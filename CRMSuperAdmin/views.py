@@ -98,13 +98,6 @@ from decimal import Decimal
 import uuid
 from django.utils import timezone
 from utils.threadlocal import get_current_tenant
-from utils.cloudinary_service import (
-    upload_image_to_cloudinary,
-    upload_multiple_images_to_cloudinary,
-    delete_image_from_cloudinary,
-    delete_multiple_from_cloudinary,
-    is_cloudinary_configured
-)
 import pandas as pd
 import numpy as np
 from psycopg2 import sql
@@ -4017,369 +4010,26 @@ class CancelPlansesearch(ListAPIView):
         data=self.request.query_params
         model=Cancelplans.objects.filter(Q(Plan_Name__icontains=data['search'])|(Q(Cancelplan_Id__icontains=data['search']))|(Q(Domain_Name__icontains=data['search'])),Is_Deleted=False).order_by('-id')
         return model
-#========================================== InstanceRequest Model APIs===========================================#
+#========================================== InstanceRequest & InstanceCreation Model APIs (Moved to tenant_management)===========================================#
+from tenant_management.views import (
+    InstanceRequestCRUD,
+    InstanceRequestlist,
+    InstanceRequestmylist,
+    InstanceRequestpendingList,
+    InstanceRequestfilter,
+    InstanceRequestsearch,
+    InstanceRequestFullList,
+    InstanceCreationtCRUD,
+    InstanceCreationList,
+    InstanceCreationmyList,
+    InstanceCreationSearch,
+    InstanceCreationFilter,
+    Gettenent,
+    InstanceAnalyticsAPI,
+    InstanceProductTypeGetApi,
+)
 
-class InstanceRequestCRUD(APIView):
-    queryset = InstanceRequest.objects.all()
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def post(self, request, *args, **kwargs):
-        try:
-            if request == {}:
-                raise TypeError
-            data=request.data
-            data['RequestId'] = 'INR' + str(ID(InstanceRequest,InstanceRequestserializer,"RequestId"))
-            # data['RequestId']=Transaction_Series(data['Organization_Id'],InstanceRequest,"InstanceRequest","RequestId",data['RequestId'])
-            serializer = InstanceRequestserializer(data=request.data)
-            # serializer = Renewalserializer(data=request)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
-            output = JSONRenderer().render(serializer.errors)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def get(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            # data = request
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializers(module)
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def put(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            # data = request
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializer(instance=module, data=data)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
-            output = JSONRenderer().render(serializer.errors)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def patch(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            if data == '':
-                raise TypeError
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializer(instance=module, data=data, partial=True)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output, content_type='application/json')
-            output = JSONRenderer().render(serializer.errors)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
-                                status=status.HTTP_417_EXPECTATION_FAILED)
-
-    def delete(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            # data = request
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializer(module, {"Is_Deleted": True}, partial=True)
-            if serializer.is_valid():
-                serializer.save()
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-class InstanceRequestlist(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        module=InstanceRequest.objects.filter(Is_Deleted=False).order_by('-id')
-        return module
-
-class InstanceRequestmylist(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data=self.request.query_params
-        module=InstanceRequest.objects.filter(Q(Is_Deleted=False)&Q(Created_By=data['Created_By'])).order_by('-id')
-        return module
-
-class InstanceRequestpendingList(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data=self.request.query_params
-        module=InstanceRequest.objects.filter(Q(Is_Deleted=False)&Q(InstanceCreatedFlag=False)&Q(Created_By=data['Created_By'])).order_by('-id')
-        return module
-
-class InstanceRequestfilter(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-
-    def post(self,request,*args,**kwargs):
-        data=request.data
-        Created_Date=[data['fromdate'],data['todate']]
-        data1 = {"PlanName__icontains":data['PlanName'],'CustomerName__icontains':data['CustomerName'],'InstanceName__icontains':data['InstanceName'],'Created_Date__range':Created_Date,"Is_Deleted":False}
-        return requestget(model=InstanceRequest,serializer=InstanceRequestserializer,data=data1,page=data['page'],Operator='and')
-
-class InstanceRequestsearch(ListAPIView):
-
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializer
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data=self.request.query_params
-        model=InstanceRequest.objects.filter(Q(PlanName__icontains=data['search']) | Q(CustomerName__icontains=data['search']) | Q(InstanceName__icontains=data['search']),Is_Deleted=False).order_by('-id')
-        return model
-
-#========================================== InstanceCreation Model APIs===========================================#
-
-
-
-# def create_tenant_database(database_name): #,User_Name,SU_Password,SU_Email_ID
-#     try:
-#         Tenant = get_current_tenant()
-#         Product_DB = ''
-#         if Tenant == 'bolt':
-#             Product_DB='Product_Bolt'
-#         elif Tenant == 'felix':
-#              Product_DB='Product_FelixHR'
-#         else:
-#             Product_DB='Product_CRM'
-
-#         # Attempt to create the database using the custom database configuration
-#         with connections[Product_DB].cursor() as cursor:
-#             create_db_query = sql.SQL('CREATE DATABASE {}').format(sql.Identifier('demo'))
-#             cursor.execute(create_db_query)
-#     except ProgrammingError as e:
-#         import traceback
-#         traceback.print_exc()
-#         print("Error creating tenant database:", e)
-#     finally:
-#         # Reset the current tenant to the default after migrations
-#         # set_current_tenant(None)
-#         print('set_current_tenant')
-
-
-class InstanceCreationtCRUD(ListAPIView):
-    queryset = Instance_Creation.objects.all().order_by('-id')
-
-    def post(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            if hasattr(data, 'dict'):
-                data = data.dict()
-            elif hasattr(data, 'copy'):
-                data = data.copy()
-
-            data['Tenent_Id'] = str(random.randint(100000, 999999))
-            data['Instance_Request_No'] = 'INC' + str(ID(Instance_Creation,Instance_CreationSerializer,"Instance_Request_No"))
-
-            # Dynamic Product Resolution
-            product_id = data.get('Product_Id') or data.get('product_id')
-            if not product_id and data.get('Subscription_Id'):
-                try:
-                    sub = Subscriptions.objects.get(id=data.get('Subscription_Id'))
-                    if sub.Product_Id:
-                        product_id = sub.Product_Id.id
-                        data['Product_Id'] = product_id
-                except Exception:
-                    pass
-
-            product_obj = ProductMaster.objects.filter(id=product_id).first() if product_id else None
-
-            # Subdomain Resolution per Product (e.g. <tenant>.crm.pegatto.com, <tenant>.hrm.pegatto.com, <tenant>.bolt.pegatto.com)
-            raw_domain = data.get('Domain_Name') or data.get('Customer_Name') or 'tenant'
-            resolved_domain = resolve_product_subdomain(raw_domain, product=product_obj or product_id)
-            data['Domain_Name'] = resolved_domain
-
-            # Database Name Resolution & Sanitization
-            raw_db_name = data.get('Database_Name')
-            if not raw_db_name:
-                prod_slug = PRODUCT_SUBDOMAIN_MAP.get(normalize_product_code(product_obj or product_id), 'app')
-                cust_slug = re.sub(r'[^a-zA-Z0-9]', '_', str(data.get('Customer_Name', 'tenant'))).lower()
-                db_name = f"{prod_slug}_{cust_slug}_{data['Tenent_Id']}"
-                data['Database_Name'] = db_name
-            else:
-                db_name = sanitize_database_name(raw_db_name)
-                data['Database_Name'] = db_name
-
-            # Set product_type string for backward compatibility
-            if not data.get('product_type') and product_obj:
-                data['product_type'] = product_obj.Product_Code
-
-            serializer = Instance_CreationSerializer(data=data)
-
-            if serializer.is_valid():
-                # Step 1: Create the database on the appropriate product server dynamically
-                try:
-                    create_tenant_database(db_name, product=product_obj or product_id)
-                except Exception as db_err:
-                    return HttpResponse(
-                        JSONRenderer().render({"Error": f"Database creation failed: {str(db_err)}"}),
-                        content_type='application/json',
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-
-                # Step 2: Save the record inside a transaction
-                with transaction.atomic():
-                    instance = serializer.save()
-
-                return HttpResponse(
-                    JSONRenderer().render(serializer.data),
-                    content_type='application/json',
-                    status=status.HTTP_201_CREATED
-                )
-            else:
-                return HttpResponse(
-                    JSONRenderer().render(serializer.errors),
-                    content_type='application/json',
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-        except Exception as e:
-            return HttpResponse(
-                JSONRenderer().render({"Error": str(e)}),
-                content_type='application/json',
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-
-    def get(self, request, *args, **kwargs):
-        try:
-            data=request.query_params
-            id=data['id']
-            module = Instance_Creation.objects.get(Domain_Name=id)
-            serializer = Instance_CreationSerializers(module)
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-    def put(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            db=request.headers
-            data['Created_By'] =UserAdmin.objects.get(id=data['Created_By'])
-            data['Updated_By'] =UserAdmin.objects.get(id=data['Updated_By'])
-            id = data['id']
-            module = Instance_Creation.objects.filter(id=id).update(**data)
-            output = JSONRenderer().render("Updated sucessfully")
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-    def delete(self, request, *args, **kwargs):
-        try:
-            data=request.headers
-            id = data['id']
-            module = Instance_Creation.objects.filter(id=id).update(Is_Deleted=True)
-            output = JSONRenderer().render("Deleted Successfully")
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-#InstanceCreation List OperationF
-class InstanceCreationList(ListAPIView):
-    queryset=Instance_Creation.objects.all().order_by('-id')
-    serializer_class=Instance_CreationSerializers
-    authentication_classes=[JWTAuthentication]
-    permission_classes=[DjangoModelPermissions]
-    def get_queryset(self):
-        Created_By=self.request.GET.get("Created_By")
-        module=Instance_Creation.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-        return filter_by_product(module, self.request)
-
-class InstanceCreationmyList(ListAPIView):
-    queryset=Instance_Creation.objects.all().order_by('-id')
-    serializer_class=Instance_CreationSerializers
-    authentication_classes=[JWTAuthentication]
-    permission_classes=[DjangoModelPermissions]
-    def get_queryset(self):
-        Created_By=self.request.GET.get("Created_By")
-        module=Instance_Creation.objects.filter(Q(Is_Deleted=False)&Q(Created_By=Created_By)).order_by('-id')
-        return filter_by_product(module, self.request)
-
-# InstanceCreation search Operation
-class InstanceCreationSearch(ListAPIView):
-    queryset=Instance_Creation.objects.all().order_by('-id')
-    serializer_class=Instance_CreationSerializers
-    authentication_classes=[JWTAuthentication]
-    permission_classes=[DjangoModelPermissions]
-
-    def get_queryset(self):
-        try:
-            data=self.request.query_params
-            module=Instance_Creation.objects.filter((Q(Instance_Request_No__icontains=data['search']) |
-                                                            Q(Customer_Name__icontains=data['search']) |Q(Domain_Name__icontains=data['search']) |
-                                                            Q(Database_Name__icontains=data['search']))&Q(Is_Deleted=False)).order_by('-id')
-
-            return filter_by_product(module, self.request)
-
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-# InstanceCreation Filter Operation
-class InstanceCreationFilter(ListAPIView):
-    queryset=Instance_Creation.objects.all().order_by('-id')
-    serializer_class=Instance_CreationSerializers
-    authentication_classes=[JWTAuthentication]
-    permission_classes=[DjangoModelPermissions]
-    def get_queryset(self):
-        try:
-            data=self.request.query_params
-            Created_Date=[data['fromdate'],data['todate']]
-            module=Instance_Creation.objects.filter(Q(Instance_Request_No__icontains=data['Request_No'])&Q(Domain_Name__icontains=data['Domain_Name'])&Q(Customer_Name__icontains=data['Customer_Name'])&Q(Database_Name__icontains=data['Database_Name'])&Q(Is_Deleted__exact=False)&Q(Created_Date__range=Created_Date)).order_by('-id')
-            return module
-        except:
-            return Instance_Creation.objects.none()
 #========================================== WebsiteVistors Model APIs===========================================#
-
-
-class Gettenent(APIView):
-    def get(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=Instance_Creation.objects.get(Tenent_Id=data['Tenent_Id'])
-            serialize=Instance_CreationSerializer(module)
-            output = JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 class WebsiteVistorsCRUD(ListAPIView):
 
@@ -4541,19 +4191,7 @@ class AddonsFullList(ListAPIView):
         return HttpResponse(output, content_type='application/json')
 
 
-class InstanceRequestFullList(ListAPIView):
-
-    queryset =InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-
-    def get(self, request, *args, **kwargs):
-        data=request.query_params
-        db=self.request.headers
-        module = InstanceRequest.objects.filter(Is_Deleted=False).order_by('-id')
-        module = filter_by_product(module, request)
-        serilizer=InstanceRequestserializers(module,many=True)
-        output=JSONRenderer().render(serilizer.data)
-        return HttpResponse(output, content_type='application/json')
+# InstanceRequestFullList is imported from tenant_management.views
 
 class StorageFullList(ListAPIView):
 
@@ -13102,21 +12740,7 @@ class PlanMenuTreeAPIView(APIView):
 # done by shajitha
 # 22-09-2026
 
-class InstanceProductTypeGetApi(ListAPIView):
-    queryset = Instance_Creation.objects.all()
-    serializer_class = Instance_CreationSerializers
-
-    def get_queryset(self):
-        data = self.request.query_params
-        domain_name = data.get('Domain_Name') or data.get('domain')
-
-        qs = Instance_Creation.objects.filter(Is_Deleted=False)
-
-        if domain_name:
-            domain_name = str(domain_name).strip().lower()
-            qs = qs.filter(Q(Domain_Name__iexact=domain_name) | Q(Domain_Name__icontains=domain_name))
-
-        return filter_by_product(qs, self.request).order_by('-id')
+# InstanceProductTypeGetApi is imported from tenant_management.views
 
 
 

@@ -1992,78 +1992,8 @@ class Cancelplans(models.Model):
         db_table = 'Cancelplans'
         ordering = ['-id']
 
-class InstanceRequest(models.Model):
-
-    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE)
-    Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE)
-    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='instance_requests')
-    Invoice_Id = models.ForeignKey(Invoice, on_delete=models.CASCADE)
-    Invoice_No=models.CharField(max_length=1000,null=True)
-    RequestId = models.CharField(max_length=20,unique=True)
-    SubscriptionId = models.CharField(max_length=30)
-    PlanName = models.CharField(max_length=50)
-    plan_id=models.ForeignKey(Plan,on_delete=models.CASCADE)
-    RequestDate = models.DateField(default=timezone.now)
-    UserId = models.ForeignKey(UserAdmin, on_delete=models.CASCADE)
-    CustomerName = models.CharField(max_length=50)
-    InstanceName = models.CharField(max_length=50)
-    URLName = models.CharField(max_length=250)
-    Noofusers = models.IntegerField()
-    Paidamount = models.IntegerField()
-    InstanceCreatedFlag = models.BooleanField(default=False)
-    InstCreatedDate = models.DateField(default=timezone.now)
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_Instancerequest_SAi1')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_Instancerequest_SA1')
-    Updated_Date = models.DateTimeField(default=timezone.now)
-
-    @property
-    def Product(self):
-        return self.Product_Id
-
-    class Meta:
-        db_table = 'InstanceRequest'
-        ordering = ['-id']
-
-class Instance_Creation(models.Model):
-    PRODUCT_CHOICES = (
-        ("education", "Education CRM"),
-        ("retail", "Retail CRM"),
-        ("it", "IT CRM"),
-    )
-    STATUS_CHOICES = (
-        ("active", "Active"),
-        ("inactive", "Inactive"),
-        ("suspended", "Suspended"),
-    )
-
-    Instance_Request_No = models.CharField(max_length=255, unique=True)
-    Customer_Name = models.CharField(max_length=100000)
-    Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE,unique=True)
-    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='instance_creations')
-    Tenent_Id=models.IntegerField(default=0)
-    product_type = models.CharField(max_length=100, blank=True, null=True)
-    Customer_Id = models.ForeignKey(Account, on_delete=models.CASCADE)
-    Domain_Name = models.CharField(max_length=1000)  # Increase the max_length value
-    Database_Name = models.CharField(max_length=1000)
-    Create_Schema = models.CharField(max_length=100,blank=True,null=True)
-    Customer_Email= models.CharField(max_length=100,blank=True,null=True)
-    Create_Application = models.CharField(max_length=100,blank=True,null=True)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE,related_name='Instance_Creation_Created_SAi1')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    status = models.CharField(max_length=20,choices=STATUS_CHOICES,default="active")
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='Instance_Creation_Updated_SAi1')
-    Updated_Date = models.DateTimeField(default=timezone.now)
-    Is_Deleted = models.BooleanField(default=False)
-
-    @property
-    def Product(self):
-        return self.Product_Id
-
-    class Meta:
-        db_table="Instance_CreationUserAdmin"
-        ordering = ['-id']
+# Re-exported from tenant_management app
+from tenant_management.models import InstanceRequest, Instance_Creation
 
 
 class WebsiteVistors(models.Model):
