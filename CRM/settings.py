@@ -53,7 +53,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = config("SECRET_KEY")
 
 
-ALLOWED_HOSTS = ["*","163.123.181.180", "https://backend.crmfarm.in","https://education.pegatto.com/"]
+ALLOWED_HOSTS = ["*","163.123.181.180", "https://backend.crmfarm.in","https://education.pegatto.com/","https://163.123.181.180:8009"]
 
 
 CORS_ALLOW_HEADERS = [

@@ -669,4 +669,36 @@ path('TrialConfigurationKPI/', TrialConfigurationKPIAPI.as_view(), name='trial-c
 
 path('ProductMasterdropdownlist/', ProductMasterdropdownlist.as_view(), name='product-master-dropdown-list'),
 
+path('SubscriptionCouponCRUD/',SubscriptionCouponCRUD.as_view()),
+path('SubscriptionCouponListwithPagination/',SubscriptionCouponListwithPagination.as_view()),
+path('SubscriptionCouponSearch/',SubscriptionCouponSearch.as_view()),
+path('SubscriptionCouponlistwithoutpaginaton/',SubscriptionCouponlistwithoutpaginaton.as_view()),
+path('SubscriptionCouponFilter/',SubscriptionCouponFilter.as_view()),
+
+path('SubscriptionCouponRedemptionCRUD/',SubscriptionCouponRedemptionCRUD.as_view()),
+path('SubscriptionCouponRedemptionListwithPagination/',SubscriptionCouponRedemptionListwithPagination.as_view()),
+path('SubscriptionCouponRedemptionSearch/',SubscriptionCouponRedemptionSearch.as_view()),
+path('SubscriptionCouponRedemptionlistwithoutpagination/',SubscriptionCouponRedemptionlistwithoutpagination.as_view()),
+path('SubscriptionCouponRedemptionFilter/',SubscriptionCouponRedemptionFilter.as_view()),
+
+path('SubscriptionHistoryCRUD/',SubscriptionHistoryCRUD.as_view()),
+path('SubscriptionHistoryListwithPagination/',SubscriptionHistoryListwithPagination.as_view()),
+path('SubscriptionHistorySearch/',SubscriptionHistorySearch.as_view()),
+path('SubscriptionHistorylistwithoutpaginaton/',SubscriptionHistorylistwithoutpaginaton.as_view()),
+path('SubscriptionHistoryFilter/',SubscriptionHistoryFilter.as_view()),
+
+
+ path('SubscriptionActivate/', SubscriptionActivate.as_view(), name='SubscriptionActivate'),
+ path('SubscriptionChangePlan/', SubscriptionChangePlan.as_view(), name='SubscriptionChangePlan'),
+ path('SubscriptionCancel/', SubscriptionCancel.as_view(), name='SubscriptionCancel'),
+ path('SubscriptionSuspend/', SubscriptionSuspend.as_view(), name='SubscriptionSuspend'),
+ path('SubscriptionReactivate/', SubscriptionReactivate.as_view(), name='SubscriptionReactivate'),
+ path('SubscriptionAutoRenewalUpdate/', SubscriptionAutoRenewalUpdate.as_view(), name='SubscriptionAutoRenewalUpdate'),
+
+path('TenantTrialStart/', TenantTrialStart.as_view(), name='TenantTrialStart'),
+path('TenantTrialExtend/', TenantTrialExtend.as_view(), name='TenantTrialExtend'),
+path('TenantTrialConvert/', TenantTrialConvert.as_view(), name='TenantTrialConvert'),
+path('SubscriptionUsageOverview/', SubscriptionUsageOverview.as_view(), name='SubscriptionUsageOverview'),
+
+
 ]

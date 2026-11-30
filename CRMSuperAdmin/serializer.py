@@ -428,7 +428,7 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'Module_Id': 'Select a saved module for an available product.'})
             if product and product.pk != module.Product_Id_id:
                 raise serializers.ValidationError({'Product_Id': 'This module belongs to another product.'})
-            attrs['Product_Id'] = module.Product_Id
+            product = attrs['Product_Id'] = module.Product_Id
         if not attrs.get('Is_Deleted'):
             if product and product.Is_Deleted:
                 raise serializers.ValidationError({'Product_Id': 'Select an available product.'})
@@ -437,6 +437,14 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
         if any(edition.Is_Deleted or edition.Product_Id_id != getattr(product, 'pk', None)
                for edition in attrs.get('Edition_Ids', [])):
             raise serializers.ValidationError({'Edition_Ids': 'Select editions belonging to this product.'})
+        if not attrs.get('Is_Deleted') and not attrs.get('ProductCategory_id'):
+            category = (
+                getattr(self.instance, 'ProductCategory_id', None)
+                or getattr(module, 'ProductCategory_id', None)
+                or getattr(product, 'Category_id', None)
+            )
+            if category:
+                attrs['ProductCategory_id'] = category
         return attrs
 
     def to_representation(self, instance):
@@ -445,6 +453,13 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
         ret['Feature_Id'] = feat_id
         if not ret.get('Feature_Code'):
             ret['Feature_Code'] = feat_id
+        if ret['ProductCategory_id'] is None:
+            module = instance.Module_Id
+            product = instance.Product_Id or getattr(module, 'Product_Id', None)
+            ret['ProductCategory_id'] = (
+                getattr(module, 'ProductCategory_id_id', None)
+                or getattr(product, 'Category_id_id', None)
+            )
         return ret
 
     def get_created_by_name(self, obj):
@@ -696,6 +711,21 @@ class PlanLimitSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+
+class ProductConfigurationWriteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProductConfiguration
+        fields = (
+            'General_Settings',
+            'Module_Configuration',
+            'Feature_Controls',
+            'Integrations',
+            'Branding',
+            'Advanced_Settings',
+            'Configuration_Status',
+            'Is_Active',
+        )
 
 
 class ProductConfigurationSerializer(serializers.ModelSerializer):
@@ -2082,17 +2112,12 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
     submodules = serializers.SerializerMethodField(read_only=True)
 
     feature_count = serializers.SerializerMethodField()
-    edition_count = serializers.SerializerMethodField()
+    edition_count = serializers.IntegerField(read_only=True, default=0)
 
     def get_feature_count(self, obj):
         if hasattr(obj, 'catalog_feature_count'):
             return obj.catalog_feature_count
         return obj.owned_features.filter(Is_Deleted=False, Product_Id_id=obj.Product_Id_id).count()
-
-    def get_edition_count(self, obj):
-        if hasattr(obj, 'catalog_edition_count'):
-            return obj.catalog_edition_count
-        return obj.Product_Edition_id.filter(Is_Deleted=False, Product_Id_id=obj.Product_Id_id).count()
 
     class Meta:
         model = ModuleMaster
@@ -2145,16 +2170,47 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
     def validate(self, attrs):
+        product = attrs.get('Product_Id', getattr(self.instance, 'Product_Id', None))
         if 'Product_Id' in attrs:
-            product = attrs['Product_Id']
             if not product or product.Is_Deleted:
                 raise serializers.ValidationError({'Product_Id': 'Select an available product.'})
             if self.instance and self.instance.Product_Id_id not in (None, product.pk):
                 raise serializers.ValidationError({'Product_Id': 'A module cannot be moved to another product.'})
+        if not attrs.get('Is_Deleted'):
+            category = (
+                attrs.get('ProductCategory_id')
+                or getattr(self.instance, 'ProductCategory_id', None)
+                or getattr(product, 'Category_id', None)
+            )
+            if category:
+                attrs['ProductCategory_id'] = category
+        if any(edition.Is_Deleted or edition.Product_Id_id != getattr(product, 'pk', None)
+               for edition in attrs.get('Product_Edition_id', [])):
+            raise serializers.ValidationError({'Product_Edition_id': 'Select editions belonging to this product.'})
         return attrs
 
     def to_representation(self, instance):
         ret = super().to_representation(instance)
+        editions = {
+            edition.pk for edition in instance.Product_Edition_id.all()
+            if instance.Product_Id_id is None
+            or (not edition.Is_Deleted and edition.Product_Id_id == instance.Product_Id_id)
+        }
+        if instance.Product_Id_id is not None:
+            features = getattr(instance, 'active_catalog_features', None)
+            if features is None:
+                features = instance.owned_features.filter(
+                    Is_Deleted=False, Product_Id_id=instance.Product_Id_id,
+                ).prefetch_related('Edition_Ids')
+            editions.update(
+                edition.pk
+                for feature in features if feature.Product_Id_id == instance.Product_Id_id
+                for edition in feature.Edition_Ids.all()
+                if not edition.Is_Deleted and edition.Product_Id_id == instance.Product_Id_id
+            )
+        if not getattr(self.Meta, 'depth', 0):
+            ret['Product_Edition_id'] = sorted(editions)
+        ret['edition_count'] = len(editions)
         mod_id = getattr(instance, 'ModuleMasterId', None)
         ret['ModuleMasterId'] = mod_id
         if not ret.get('Module_Code'):
@@ -2163,6 +2219,11 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
             ret['Module_Name'] = getattr(instance, 'Module_name', None) or ''
         if not ret.get('Status'):
             ret['Status'] = 'Active' if getattr(instance, 'Is_active', True) else 'Inactive'
+        if ret['ProductCategory_id'] is None or not ret.get('ProductCategory'):
+            category = instance.ProductCategory_id or getattr(instance.Product_Id, 'Category_id', None)
+            if category:
+                ret['ProductCategory_id'] = category.pk
+                ret['ProductCategory'] = ret.get('ProductCategory') or category.Category_Name
         return ret
 
     def get_created_by_name(self, obj):
@@ -3533,3 +3594,45 @@ class ProductMasterdropdownlistSerializer(ProductMasterSerializerMixin, serializ
         fields = '__all__'
 
 
+
+class SubscriptionCouponSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =SubscriptionCoupon
+        fields = '__all__'
+
+class SubscriptionCouponSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =SubscriptionCoupon
+        fields = '__all__'
+        depth = 1
+
+
+
+class SubscriptionCouponRedemptionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SubscriptionCouponRedemption
+        fields = '__all__'
+
+class SubscriptionCouponRedemptionSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SubscriptionCouponRedemption
+        fields = '__all__'
+        depth = 1
+
+
+class SubscriptionHistorySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =SubscriptionHistory
+        fields = '__all__'
+
+class SubscriptionHistorySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =SubscriptionHistory
+        fields = '__all__'
+        depth = 1

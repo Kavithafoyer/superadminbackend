@@ -1028,39 +1028,52 @@ class PlanLimitFilter(ListAPIView):
 # ========================================== ProductConfiguration =========================================== #
 
 class ProductConfigurationCRUD(APIView):
-    def selected_product(self, code, *, lock=False):
+    def selected_product(self, data, *, lock=False):
         products = ProductMaster.objects.filter(Is_Deleted=False)
         if lock:
             products = products.select_for_update()
-        return products.get(Product_Code=code)
+        if 'Product_Id__id' in data:
+            product_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(data['Product_Id__id'])
+            return products.get(pk=product_id)
+        return products.get(Product_Code=data['Product_Code'])
 
     def product_configuration(self, product):
         return ProductConfiguration.objects.filter(Product_Id=product, Is_Deleted=False).order_by('-Version', '-id').first()
 
     def save_for_product(self, request, *, create):
-        data = request.data.copy()
         try:
             with transaction.atomic():
-                product = self.selected_product(data['Product_Code'], lock=True)
+                product = self.selected_product(request.data, lock=True)
                 current = self.product_configuration(product)
                 if create and current is not None:
                     return Response({'detail': 'This product already has a configuration. Reload it before saving.'}, status=status.HTTP_409_CONFLICT)
                 if not create and current is None:
                     return Response({'code': 'configuration_not_found', 'detail': 'No configuration exists for this product.'}, status=status.HTTP_404_NOT_FOUND)
-                data['Product_Id'] = product.pk
-                if create:
-                    data['Configuration_Id'] = 'PCF-' + uuid.uuid4().hex
-                else:
-                    data['Configuration_Id'] = current.Configuration_Id
-                serializer = ProductConfigurationSerializer(instance=None if create else current, data=data)
+                serializer = ProductConfigurationWriteSerializer(current, data=request.data, partial=not create)
                 serializer.is_valid(raise_exception=True)
-                serializer.save()
-                return Response(serializer.data)
+                actor = request.user if isinstance(request.user, UserAdmin) else None
+                if create:
+                    configuration = serializer.save(
+                        Product_Id=product,
+                        Configuration_Id='PCF-' + uuid.uuid4().hex,
+                        Organization_Id=product.Organization_Id,
+                        Created_By=actor,
+                        Updated_By=actor,
+                    )
+                else:
+                    configuration = serializer.save(
+                        Updated_By=actor or current.Updated_By,
+                        Updated_Date=timezone.now(),
+                    )
+                return Response(
+                    ProductConfigurationSerializer(configuration).data,
+                    status=status.HTTP_201_CREATED if create else status.HTTP_200_OK,
+                )
         except ProductMaster.DoesNotExist:
             return Response({'detail': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     def post(self, request, *args, **kwargs):
-        if 'Product_Code' in request.data:
+        if 'Product_Id__id' in request.data or 'Product_Code' in request.data:
             return self.save_for_product(request, create=True)
         try:
             data = request.data
@@ -1076,14 +1089,14 @@ class ProductConfigurationCRUD(APIView):
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def get(self, request, *args, **kwargs):
-        if 'Product_Code' in request.query_params:
+        if 'Product_Id__id' in request.query_params:
             try:
-                product = self.selected_product(request.query_params['Product_Code'])
+                product = self.selected_product(request.query_params)
             except ProductMaster.DoesNotExist:
                 return Response({'detail': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
             configuration = self.product_configuration(product)
             if configuration is None:
-                return Response({'code': 'configuration_not_found', 'detail': 'No configuration exists for this product.'}, status=status.HTTP_404_NOT_FOUND)
+                return Response({})
             return Response(ProductConfigurationSerializer(configuration).data)
 
         try:
@@ -1094,7 +1107,7 @@ class ProductConfigurationCRUD(APIView):
             elif data.get('Configuration_Id'):
                 module = ProductConfiguration.objects.get(Configuration_Id=data.get('Configuration_Id'))
             else:
-                raise Exception("id or Configuration_Id parameter is required")
+                raise Exception("Product_Id__id, id or Configuration_Id parameter is required")
             serialize = ProductConfigurationSerializer(module)
             output = JSONRenderer().render(serialize.data)
             return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
@@ -1103,7 +1116,7 @@ class ProductConfigurationCRUD(APIView):
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def put(self, request, *args, **kwargs):
-        if 'Product_Code' in request.data:
+        if 'Product_Id__id' in request.data or 'Product_Code' in request.data:
             return self.save_for_product(request, create=False)
         try:
             data = request.data
@@ -1126,6 +1139,8 @@ class ProductConfigurationCRUD(APIView):
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def patch(self, request, *args, **kwargs):
+        if 'Product_Id__id' in request.data:
+            return self.save_for_product(request, create=False)
         try:
             data = request.data
             config_id = data.get('id')
@@ -2653,6 +2668,8 @@ def sync_minimal(subscription, payload):
 
     except Exception as e:
         print("❌ Sync error:", str(e))
+
+
 class subscriptionCRUD(APIView):
     queryset = Subscriptions.objects.all()
     # authentication_classes = [JWTAuthentication]
@@ -7811,21 +7828,25 @@ class ModuleMasterlistwithoutpaginaton(APIView):
                 if not edition_product.isdigit():
                     return Response({'detail': 'A numeric product ID is required.'}, status=400)
                 qs = qs.filter(
-                    Product_Edition_id__Product_Id_id=edition_product,
-                    Product_Edition_id__Is_Deleted=False,
+                    Q(Product_Edition_id__Product_Id_id=edition_product, Product_Edition_id__Is_Deleted=False)
+                    | Q(
+                        owned_features__Product_Id_id=edition_product,
+                        owned_features__Is_Deleted=False,
+                        owned_features__Edition_Ids__Product_Id_id=edition_product,
+                        owned_features__Edition_Ids__Is_Deleted=False,
+                    ),
                 ).distinct()
             elif product:
                 qs = qs.filter(Product__icontains=product)
-            module = qs.select_related('Created_By', 'Updated_By', 'Organization_Id').prefetch_related(
+            module = qs.select_related('Created_By', 'Updated_By', 'Organization_Id', 'ProductCategory_id', 'Product_Id__Category_id').prefetch_related(
                 'Product_Edition_id', 'ProductFeature_id',
+                Prefetch('owned_features', queryset=ProductFeature.objects.filter(Is_Deleted=False).prefetch_related('Edition_Ids'),
+                         to_attr='active_catalog_features'),
                 Prefetch('submodules', queryset=ModuleMaster.objects.filter(Is_Deleted=False, Is_active=True).order_by('id'),
                          to_attr='active_catalog_submodules'),
             ).annotate(
                 catalog_feature_count=Count('owned_features', filter=Q(
                     owned_features__Is_Deleted=False, owned_features__Product_Id_id=F('Product_Id_id'),
-                ), distinct=True),
-                catalog_edition_count=Count('Product_Edition_id', filter=Q(
-                    Product_Edition_id__Is_Deleted=False, Product_Edition_id__Product_Id_id=F('Product_Id_id'),
                 ), distinct=True),
             ).order_by('-id')
             serialize = ModuleMasterSerializer(module, many=True)
@@ -21385,4 +21406,1840 @@ class AddonDiscountCouponFilter(ListAPIView):
 
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+#========================================
+
+
+# Scbscription Coupon :-
+
+
+class SubscriptionCouponCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SubscriptionCouponSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionCoupon.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionCoupon.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionCoupon.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionCoupon.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionCouponListwithPagination(ListAPIView):
+    queryset = SubscriptionCoupon.objects.all()
+    serializer_class = SubscriptionCouponSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=SubscriptionCoupon.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionCouponSearch(ListAPIView):
+    queryset=SubscriptionCoupon.objects.all()
+    serializer_class = SubscriptionCouponSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = SubscriptionCoupon.objects.filter(
+                (
+                    Q(Coupon_Name__icontains=data) |
+                    Q(Discount_Type__icontains=data) |
+                    Q(Status__icontains=data)                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionCouponlistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = SubscriptionCoupon.objects.filter(Is_Deleted=False)
+        serialize = SubscriptionCouponSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class SubscriptionCouponFilter(ListAPIView):
+    queryset=SubscriptionCoupon.objects.all()
+    serializer_class=SubscriptionCouponSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Coupon_Name"):
+                filter_data["Coupon_Name__icontains"]=data.get("Coupon_Name")
+        
+            if data.get("Status"):
+                filter_data["Status__icontains"]=data.get("Status")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=SubscriptionCoupon,serializer=SubscriptionCouponSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+# Subscription Coupon Redemption :-
+
+
+class SubscriptionCouponRedemptionCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SubscriptionCouponRedemptionSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionCouponRedemption.objects.get(id=data['id'])
+            serialize=SubscriptionCouponRedemptionSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionCouponRedemption.objects.get(id=data['id'])
+            serialize=SubscriptionCouponRedemptionSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionCouponRedemption.objects.get(id=data['id'])
+            serialize=SubscriptionCouponRedemptionSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionCouponRedemption.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionCouponRedemptionListwithPagination(ListAPIView):
+    queryset = SubscriptionCouponRedemption.objects.all()
+    serializer_class = SubscriptionCouponRedemptionSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=SubscriptionCouponRedemption.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionCouponRedemptionSearch(ListAPIView):
+    queryset=SubscriptionCouponRedemption.objects.all()
+    serializer_class = SubscriptionCouponRedemptionSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = SubscriptionCoupon.objects.filter(
+                (
+                    Q(Currency_Code__icontains=data) |
+                    Q(Billing_Reference__icontains=data) 
+                                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionCouponRedemptionlistwithoutpagination(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = SubscriptionCouponRedemption.objects.filter(Is_Deleted=False)
+        serialize = SubscriptionCouponRedemptionSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class SubscriptionCouponRedemptionFilter(ListAPIView):
+    queryset=SubscriptionCouponRedemption.objects.all()
+    serializer_class=SubscriptionCouponRedemptionSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Currency_Code"):
+                filter_data["Currency_Code__icontains"]=data.get("Currency_Code")
+        
+            if data.get("Billing_Reference"):
+                filter_data["Billing_Reference__icontains"]=data.get("Billing_Reference")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=SubscriptionCouponRedemption,serializer=SubscriptionCouponRedemptionSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+# Subscription History :-
+
+
+class SubscriptionHistoryCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SubscriptionHistorySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionHistory.objects.get(id=data['id'])
+            serialize=SubscriptionHistorySerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionHistory.objects.get(id=data['id'])
+            serialize=SubscriptionHistorySerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionHistory.objects.get(id=data['id'])
+            serialize=SubscriptionHistorySerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionHistory.objects.get(id=data['id'])
+            serialize=SubscriptionHistorySerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionHistoryListwithPagination(ListAPIView):
+    queryset = SubscriptionHistory.objects.all()
+    serializer_class = SubscriptionHistorySerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=SubscriptionHistory.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionHistorySearch(ListAPIView):
+    queryset=SubscriptionHistory.objects.all()
+    serializer_class = SubscriptionHistorySerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = SubscriptionHistory.objects.filter(
+                (
+                    Q(Action__icontains=data) 
+                                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionHistorylistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = SubscriptionHistory.objects.filter(Is_Deleted=False)
+        serialize = SubscriptionHistorySerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class SubscriptionHistoryFilter(ListAPIView):
+    queryset=SubscriptionHistory.objects.all()
+    serializer_class=SubscriptionHistorySerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Action"):
+                filter_data["Action__icontains"]=data.get("Action")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=SubscriptionHistory,serializer=SubscriptionHistorySerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+
+from decimal import Decimal, InvalidOperation
+from dateutil.relativedelta import relativedelta
+from rest_framework.permissions import IsAdminUser
+from rest_framework.exceptions import (
+    ValidationError,
+    NotFound,
+    PermissionDenied
+)
+
+
+def get_subscription(subscription_id):
+
+    if not subscription_id:
+        raise ValidationError({
+            "Subscription_Id": "This field is required."
+        })
+
+    subscription = (
+        Subscriptions.objects
+        .select_for_update()
+        .filter(
+            id=subscription_id,
+            Is_Deleted=False,
+            Is_Archived=False
+        )
+        .first()
+    )
+
+    if not subscription:
+        raise NotFound("Subscription not found.")
+
+    return subscription
+
+
+def get_subscription_data(subscription):
+
+    return {
+        "Subscription_Id": subscription.id,
+        "Subscription_No": subscription.Subscription_Id,
+        "Plan_Id": subscription.Plan_Id_id,
+        "Plan_Name": subscription.Plan_Name,
+        "Product_Id": subscription.Product_Id_id,
+        "Status": subscription.status,
+        "Billing_Cycle": subscription.SubscriptionPeriod,
+        "UnitPrice": str(subscription.UnitPrice),
+        "Currency_Code": subscription.Currency_Code,
+        "Base_Users": subscription.Base_Users,
+        "Basestorage_Size": subscription.Basestorage_Size,
+        "Start_Date": (
+            str(subscription.start_date)
+            if subscription.start_date else None
+        ),
+        "End_Date": (
+            str(subscription.end_date)
+            if subscription.end_date else None
+        ),
+        "Next_Renewal_Date": (
+            str(subscription.Next_Renewal_Date)
+            if subscription.Next_Renewal_Date else None
+        ),
+        "Trial_Start_Date": (
+            str(subscription.Trial_Start_Date)
+            if subscription.Trial_Start_Date else None
+        ),
+
+        "Trial_End_Date": (
+            str(subscription.Trial_End_Date)
+            if subscription.Trial_End_Date else None
+        ),
+
+        "Trial_Converted_Date": (
+            subscription.Trial_Converted_Date.isoformat()
+            if subscription.Trial_Converted_Date else None),
+        
+        "Auto_Renewal_Flag": subscription.Auto_Renewal_Flag,
+        "Last_Payment_Status": subscription.Last_Payment_Status,
+        "Is_Trial": subscription.is_trial
+    }
+
+
+def create_subscription_history(
+    subscription,
+    action,
+    old_data,
+    remarks,
+    user
+):
+
+    SubscriptionHistory.objects.create(
+        Subscription_Id=subscription,
+        Action=action,
+        Old_Data=old_data,
+        New_Data=get_subscription_data(subscription),
+        Remarks=remarks,
+        Created_By=user,
+        Updated_By=user,
+        Created_Date=timezone.now(),
+        Updated_Date=timezone.now(),
+        Is_Deleted=False
+    )
+
+
+def calculate_subscription_dates(start_date, billing_cycle):
+
+    billing_cycles = {
+        "monthly": 1,
+        "quarterly": 3,
+        "half_yearly": 6,
+        "yearly": 12
+    }
+
+    months = billing_cycles.get(
+        str(billing_cycle).strip().lower()
+    )
+
+    if not months:
+        raise ValidationError({
+            "Billing_Cycle": "Invalid recurring billing cycle."
+        })
+
+    next_renewal_date = start_date + relativedelta(
+        months=months
+    )
+
+    end_date = next_renewal_date - timedelta(days=1)
+
+    return end_date, next_renewal_date
+
+
+def get_admin_user(request):
+
+    if isinstance(request.user, UserAdmin):
+        return request.user
+
+    raise PermissionDenied(
+        "Authenticated UserAdmin mapping is required."
+    )
+
+
+def get_money(value):
+
+    try:
+        amount = Decimal(str(value))
+
+        if not amount.is_finite() or amount < 0:
+            raise ValueError
+
+        return amount.quantize(Decimal("0.01"))
+
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError("Invalid financial amount.")
+
+
+class SubscriptionActivate(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        if subscription.status == "active":
+            return Response({
+                "Message": "Subscription is already active.",
+                "Data": get_subscription_data(subscription)
+            }, status=status.HTTP_200_OK)
+
+        if subscription.status not in [
+            "pending_payment",
+            "trial"
+        ]:
+            raise ValidationError({
+                "Error": "Subscription cannot be activated "
+                         "from its current status."
+            })
+
+        if not subscription.Plan_Id:
+            raise ValidationError({
+                "Error": "Subscription plan is not configured."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        plan = subscription.Plan_Id
+
+        if (
+            plan.Is_Deleted
+            or plan.Is_Archived
+            or not plan.Is_Active_Flg
+        ):
+            raise ValidationError({
+                "Error": "Subscription plan is unavailable."
+            })
+
+        if plan.Product_id != subscription.Product_Id_id:
+            raise ValidationError({
+                "Error": "Product and plan do not match."
+            })
+
+        if not subscription.Organization_Id_id:
+            raise ValidationError({
+                "Error": "Subscription organization is missing."
+            })
+
+        if not subscription.Customer_Id_id:
+            raise ValidationError({
+                "Error": "Subscription customer is missing."
+            })
+
+        subscription_amount = get_money(
+            subscription.SuscriptionAmount
+        )
+
+        payment_status = "not_required"
+
+        if subscription_amount > 0:
+
+            payment_id = data.get("Payment_Id")
+
+            if not payment_id:
+                raise ValidationError({
+                    "Payment_Id": "Payment is required."
+                })
+
+            payment = (
+                Payments.objects
+                .select_for_update()
+                .filter(
+                    id=payment_id,
+                    Subscription_Id=subscription,
+                    Organization_Id=subscription.Organization_Id,
+                    Customer_Id=subscription.Customer_Id,
+                    Product_Id=subscription.Product_Id,
+                    status__iexact="success",
+                    Is_Deleted=False,
+                    Is_Archived=False
+                )
+                .first()
+            )
+
+            if not payment:
+                raise ValidationError({
+                    "Error": "Successful payment not found."
+                })
+
+            if not payment.Invoice_Id_id:
+                raise ValidationError({
+                    "Error": "Payment invoice is missing."
+                })
+
+            invoice = (
+                Invoice.objects
+                .select_for_update()
+                .filter(
+                    id=payment.Invoice_Id_id,
+                    Subscription_Id=subscription,
+                    Organization_Id=subscription.Organization_Id,
+                    Customer_Id=subscription.Customer_Id,
+                    Product_Id=subscription.Product_Id,
+                    Is_Deleted=False,
+                    Is_Archived=False,
+                    Is_Combined=False
+                )
+                .first()
+            )
+
+            if not invoice:
+                raise ValidationError({
+                    "Error": "Valid subscription invoice not found."
+                })
+
+            if str(invoice.Payment_Status).lower() != "paid":
+                raise ValidationError({
+                    "Error": "Invoice payment is not completed."
+                })
+
+            # Configure this value to match the InvoiceFor
+            # value used by your actual purchase workflow.
+            if str(invoice.InvoiceFor).strip().lower() != \
+                    "subscription activation":
+
+                raise ValidationError({
+                    "Error": "Invoice is not an activation invoice."
+                })
+
+            if get_money(invoice.NetAmount) != subscription_amount:
+                raise ValidationError({
+                    "Error": "Invoice and subscription amounts "
+                             "do not match."
+                })
+
+            if get_money(payment.paid_amount) < subscription_amount:
+                raise ValidationError({
+                    "Error": "Subscription payment is incomplete."
+                })
+
+            payment_status = "paid"
+
+        else:
+
+            # Do not activate a paid plan just because
+            # SuscriptionAmount defaults to zero.
+            if (
+                str(plan.Plantype).strip().lower() != "free"
+                or get_money(plan.UnitPrice) != 0
+                or get_money(plan.Setupfees or 0) != 0
+                or get_money(plan.TotalAmount or 0) != 0
+                or get_money(plan.Planmonth_price or 0) != 0
+                or get_money(plan.Planyear_price or 0) != 0
+            ):
+                raise ValidationError({
+                    "Error": "A verified zero-charge plan "
+                             "is required."
+                })
+
+        billing_cycle = (
+            subscription.SubscriptionPeriod
+            or plan.billing_cycle
+        )
+
+        start_date = timezone.localdate()
+
+        end_date, next_renewal_date = (
+            calculate_subscription_dates(
+                start_date,
+                billing_cycle
+            )
+        )
+
+        was_trial = (
+            subscription.is_trial
+            or subscription.status == "trial"
+        )
+
+        subscription.status = "active"
+        subscription.is_trial = False
+        subscription.SubscriptionPeriod = billing_cycle
+
+        subscription.start_date = start_date
+        subscription.end_date = end_date
+        subscription.Next_Renewal_Date = next_renewal_date
+
+        subscription.Last_Payment_Status = payment_status
+
+        if was_trial:
+            subscription.Trial_Converted_Date = timezone.now()
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action=(
+                "trial_converted" if was_trial else "activated"
+            ),
+            old_data=old_data,
+            remarks="Subscription activated successfully.",
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription activated successfully.",
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionChangePlan(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        new_plan_id = data.get("New_Plan_Id")
+
+        if not new_plan_id:
+            raise ValidationError({
+                "New_Plan_Id": "This field is required."
+            })
+
+        if subscription.status != "active":
+            raise ValidationError({
+                "Error": "Only active subscriptions "
+                         "can change plans."
+            })
+
+        if (
+            not subscription.end_date
+            or subscription.end_date < timezone.localdate()
+        ):
+            raise ValidationError({
+                "Error": "Subscription validity has expired."
+            })
+
+        old_plan = subscription.Plan_Id
+
+        if not old_plan:
+            raise ValidationError({
+                "Error": "Current plan is not configured."
+            })
+
+        new_plan = (
+            Plan.objects
+            .select_for_update()
+            .filter(
+                id=new_plan_id,
+                Is_Deleted=False,
+                Is_Archived=False,
+                Is_Active_Flg=True
+            )
+            .first()
+        )
+
+        if not new_plan:
+            raise NotFound("Selected plan not found.")
+
+        if new_plan.Product_id != subscription.Product_Id_id:
+            raise ValidationError({
+                "Error": "Selected plan belongs to "
+                         "a different product."
+            })
+
+        if (
+            new_plan.Organization_Id_id
+            and new_plan.Organization_Id_id
+                != subscription.Organization_Id_id
+        ):
+            raise PermissionDenied(
+                "Selected plan is not available "
+                "for this organization."
+            )
+
+        if (
+            new_plan.Currency_Type
+            and new_plan.Currency_Type.upper()
+                != subscription.Currency_Code.upper()
+        ):
+            raise ValidationError({
+                "Error": "Plan currency does not match."
+            })
+
+        old_cycle = str(
+            subscription.SubscriptionPeriod
+        ).lower()
+
+        new_cycle = str(
+            new_plan.billing_cycle
+        ).lower()
+
+        if (
+            old_plan.id == new_plan.id
+            and old_cycle == new_cycle
+        ):
+            raise ValidationError({
+                "Error": "Selected plan is already assigned."
+            })
+
+        if new_cycle not in [
+            "monthly",
+            "quarterly",
+            "half_yearly",
+            "yearly"
+        ]:
+            raise ValidationError({
+                "Error": "Invalid billing cycle."
+            })
+
+        old_price = get_money(subscription.UnitPrice)
+        new_price = get_money(new_plan.UnitPrice)
+
+        old_amount = get_money(
+            subscription.SuscriptionAmount
+        )
+
+        new_amount = get_money(
+            new_plan.TotalAmount
+        )
+
+        old_data = get_subscription_data(subscription)
+
+        # Paid plan changes need an approved billing
+        # transaction and proration calculation.
+        # Until integrated, reject these changes safely.
+
+        if (
+            old_price != 0
+            or new_price != 0
+            or old_amount != 0
+            or new_amount != 0
+            or get_money(new_plan.Setupfees or 0) != 0
+            or get_money(new_plan.Planmonth_price or 0) != 0
+            or get_money(new_plan.Planyear_price or 0) != 0
+            or str(new_plan.Plantype).lower() != "free"
+            or str(old_plan.Plantype).lower() != "free"
+        ):
+            raise ValidationError({
+                "Error": "Paid plan changes require the "
+                         "billing and payment workflow."
+            })
+
+        # Do not reduce allocated limits without checking
+        # actual tenant usage.
+
+        if (
+            (new_plan.No_Of_Users or 0)
+            < (subscription.Base_Users or 0)
+            or
+            (new_plan.AllocatedStorage or 0)
+            < (subscription.Basestorage_Size or 0)
+        ):
+            raise ValidationError({
+                "Error": "Resource limit reduction requires "
+                         "tenant usage validation."
+            })
+
+        # Compare plan features to avoid removing access
+        # without an entitlement validation workflow.
+
+        old_features = set(
+            old_plan.Product_Feature.values_list(
+                "id", flat=True
+            )
+        )
+
+        new_features = set(
+            new_plan.Product_Feature.values_list(
+                "id", flat=True
+            )
+        )
+
+        if not old_features.issubset(new_features):
+            raise ValidationError({
+                "Error": "Feature removal requires "
+                         "entitlement validation."
+            })
+
+        if old_cycle != new_cycle:
+            action = "billing_cycle_changed"
+
+        elif old_features < new_features:
+            action = "upgraded"
+
+        else:
+            action = "plan_changed"
+
+        subscription.Plan_Id = new_plan
+        subscription.Plan_Name = new_plan.Plan_Name
+
+        subscription.SubscriptionPeriod = new_cycle
+
+        subscription.UnitPrice = float(new_price)
+        subscription.SuscriptionAmount = float(new_amount)
+
+        subscription.Base_Users = new_plan.No_Of_Users or 0
+
+        subscription.Basestorage_Size = (
+            new_plan.AllocatedStorage or 0
+        )
+
+        subscription.TaxPercentage = (
+            new_plan.TaxPercentage or 0
+        )
+
+        subscription.TaxAmount = new_plan.TaxAmount or 0
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        # Preserve current period dates and separately
+        # purchased add-ons, users and storage.
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action=action,
+            old_data=old_data,
+            remarks=data.get(
+                "Remarks",
+                "Subscription plan changed."
+            ),
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription plan changed successfully.",
+            "Action": action,
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionCancel(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        if subscription.status == "cancelled":
+            return Response({
+                "Message": "Subscription is already cancelled."
+            }, status=status.HTTP_200_OK)
+
+        allowed_status = [
+            "pending_payment",
+            "active",
+            "trial",
+            "suspended",
+            "grace_period"
+        ]
+
+        if subscription.status not in allowed_status:
+            raise ValidationError({
+                "Error": "Subscription cannot be cancelled "
+                         "from its current status."
+            })
+
+        reason = data.get("Cancellation_Reason")
+
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValidationError({
+                "Cancellation_Reason": "This field is required."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        subscription.status = "cancelled"
+
+        subscription.Cancelled_Date = timezone.now()
+
+        subscription.Cancellation_Reason = reason.strip()
+
+        subscription.Auto_Renewal_Flag = False
+
+        subscription.Next_Renewal_Date = None
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="cancelled",
+            old_data=old_data,
+            remarks=reason,
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription cancelled successfully.",
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionSuspend(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        if subscription.status == "suspended":
+            return Response({
+                "Message": "Subscription is already suspended."
+            }, status=status.HTTP_200_OK)
+
+        if subscription.status != "active":
+            raise ValidationError({
+                "Error": "Only active subscriptions "
+                         "can be suspended."
+            })
+
+        reason = data.get("Remarks")
+
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValidationError({
+                "Remarks": "Suspension reason is required."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        subscription.status = "suspended"
+
+        subscription.Auto_Renewal_Flag = False
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="suspended",
+            old_data=old_data,
+            remarks=reason,
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription suspended successfully.",
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionReactivate(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        if subscription.status != "suspended":
+            raise ValidationError({
+                "Error": "Only suspended subscriptions "
+                         "can be reactivated."
+            })
+
+        today = timezone.localdate()
+
+        if (
+            not subscription.start_date
+            or subscription.start_date > today
+            or not subscription.end_date
+            or subscription.end_date < today
+        ):
+            raise ValidationError({
+                "Error": "Subscription is outside its "
+                         "validity period."
+            })
+
+        payment_status = str(
+            subscription.Last_Payment_Status
+        ).lower()
+
+        if payment_status not in [
+            "paid",
+            "success",
+            "not_required"
+        ]:
+            raise ValidationError({
+                "Error": "Outstanding payment must be resolved."
+            })
+
+        reason = data.get("Remarks")
+
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValidationError({
+                "Remarks": "Reactivation reason is required."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        subscription.status = "active"
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="reactivated",
+            old_data=old_data,
+            remarks=reason,
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription reactivated successfully.",
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionAutoRenewalUpdate(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def patch(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        auto_renewal = data.get("Auto_Renewal_Flag")
+
+        if not isinstance(auto_renewal, bool):
+            raise ValidationError({
+                "Auto_Renewal_Flag": "Must be true or false."
+            })
+
+        if auto_renewal:
+
+            if subscription.status != "active":
+                raise ValidationError({
+                    "Error": "Only active subscriptions "
+                             "can enable auto-renewal."
+                })
+
+            if (
+                not subscription.end_date
+                or subscription.end_date < timezone.localdate()
+            ):
+                raise ValidationError({
+                    "Error": "Subscription has expired."
+                })
+
+            if not subscription.Next_Renewal_Date:
+                raise ValidationError({
+                    "Error": "Next renewal date is missing."
+                })
+
+            billing_cycle = str(
+                subscription.SubscriptionPeriod
+            ).lower()
+
+            if billing_cycle not in [
+                "monthly",
+                "quarterly",
+                "half_yearly",
+                "yearly"
+            ]:
+                raise ValidationError({
+                    "Error": "Recurring billing cycle is required."
+                })
+
+            # Your Payments model does not contain a verified
+            # recurring payment mandate or authorization.
+
+            if (
+                get_money(subscription.SuscriptionAmount) > 0
+                or get_money(subscription.UnitPrice) > 0
+                or not subscription.Plan_Id
+                or str(subscription.Plan_Id.Plantype).lower()
+                    != "free"
+            ):
+                raise ValidationError({
+                    "Error": "Verified recurring payment "
+                             "authorization is required."
+                })
+
+        if subscription.Auto_Renewal_Flag == auto_renewal:
+            return Response({
+                "Message": "Auto-renewal setting is unchanged.",
+                "Auto_Renewal_Flag": auto_renewal
+            }, status=status.HTTP_200_OK)
+
+        old_data = get_subscription_data(subscription)
+
+        subscription.Auto_Renewal_Flag = auto_renewal
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="auto_renewal_changed",
+            old_data=old_data,
+            remarks=(
+                "Auto-renewal enabled."
+                if auto_renewal
+                else "Auto-renewal disabled."
+            ),
+            user=user
+        )
+
+        return Response({
+            "Message": "Auto-renewal updated successfully.",
+            "Auto_Renewal_Flag": subscription.Auto_Renewal_Flag,
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class TenantTrialStart(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        input_serializer = serializers.Serializer(data=request.data)
+        input_serializer.fields["Subscription_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+        input_serializer.is_valid(raise_exception=True)
+
+        data = input_serializer.validated_data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data["Subscription_Id"]
+        )
+
+        if subscription.status == "trial":
+            return Response({
+                "Message": "Trial is already started.",
+                "Trial_Start_Date": subscription.Trial_Start_Date,
+                "Trial_End_Date": subscription.Trial_End_Date
+            }, status=status.HTTP_200_OK)
+
+        if subscription.status != "pending_payment":
+            raise ValidationError({
+                "Error": "Trial can only be started for "
+                         "a pending subscription."
+            })
+
+        if not subscription.Plan_Id:
+            raise ValidationError({
+                "Error": "Subscription plan is not configured."
+            })
+
+        plan = subscription.Plan_Id
+
+        if (
+            plan.Is_Deleted
+            or plan.Is_Archived
+            or not plan.Is_Active_Flg
+        ):
+            raise ValidationError({
+                "Error": "Selected plan is not available."
+            })
+
+        if plan.Product_id != subscription.Product_Id_id:
+            raise ValidationError({
+                "Error": "Plan and product do not match."
+            })
+
+        if (
+            not subscription.Organization_Id_id
+            or not subscription.Customer_Id_id
+            or not subscription.Product_Id_id
+        ):
+            raise ValidationError({
+                "Error": "Organization, customer and "
+                         "product are required."
+            })
+
+        if (
+            plan.Organization_Id_id
+            and plan.Organization_Id_id
+                != subscription.Organization_Id_id
+        ):
+            raise ValidationError({
+                "Error": "Plan is not available for "
+                         "this organization."
+            })
+
+        trial_days = plan.Trialperiod or 0
+
+        if trial_days <= 0:
+            raise ValidationError({
+                "Error": "Trial is not available "
+                         "for this plan."
+            })
+
+        # Lock organization to serialize concurrent
+        # trial requests for the same organization.
+        Userorganizationmaster.objects.select_for_update().get(
+            id=subscription.Organization_Id_id
+        )
+
+        # Prevent repeated trials for the same
+        # organization, customer and product.
+        existing_trial = Subscriptions.objects.filter(
+            Organization_Id_id=subscription.Organization_Id_id,
+            Customer_Id_id=subscription.Customer_Id_id,
+            Product_Id_id=subscription.Product_Id_id,
+            Trial_Start_Date__isnull=False
+        ).exists()
+
+        if existing_trial:
+            raise ValidationError({
+                "Error": "Customer has already used "
+                         "a trial for this product."
+            })
+
+        if subscription.Trial_Start_Date:
+            raise ValidationError({
+                "Error": "Trial has already been used."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        trial_start_date = timezone.localdate()
+
+        trial_end_date = trial_start_date + timedelta(
+            days=trial_days - 1
+        )
+
+        subscription.status = "trial"
+        subscription.is_trial = True
+
+        subscription.Trial_Start_Date = trial_start_date
+        subscription.Trial_End_Date = trial_end_date
+        subscription.Trial_Converted_Date = None
+
+        subscription.start_date = trial_start_date
+        subscription.end_date = trial_end_date
+
+        subscription.Base_Users = plan.No_Of_Users or 0
+        subscription.Basestorage_Size = (
+            plan.AllocatedStorage or 0
+        )
+
+        subscription.Plan_Name = plan.Plan_Name
+        subscription.SubscriptionPeriod = plan.billing_cycle
+
+        subscription.Auto_Renewal_Flag = False
+        subscription.Next_Renewal_Date = None
+
+        subscription.Last_Payment_Status = "not_required"
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="trial_started",
+            old_data=old_data,
+            remarks=f"Trial started for {trial_days} days.",
+            user=user
+        )
+
+        return Response({
+            "Message": "Tenant trial started successfully.",
+            "Data": {
+                "Subscription_Id": subscription.id,
+                "Subscription_No": subscription.Subscription_Id,
+                "Customer_Name": subscription.Customer_Name,
+                "Plan_Name": subscription.Plan_Name,
+                "Trial_Days": trial_days,
+                "Trial_Start_Date": trial_start_date,
+                "Trial_End_Date": trial_end_date,
+                "Status": subscription.status,
+                "Is_Trial": subscription.is_trial,
+                "Base_Users": subscription.Base_Users,
+                "Basestorage_Size": subscription.Basestorage_Size
+            }
+        }, status=status.HTTP_200_OK)
+
+
+class TenantTrialExtend(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        input_serializer = serializers.Serializer(data=request.data)
+
+        input_serializer.fields["Subscription_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+
+        input_serializer.fields["Extension_Days"] = (
+            serializers.IntegerField(min_value=1, max_value=30)
+        )
+
+        input_serializer.fields["Remarks"] = (
+            serializers.CharField(
+                required=True,
+                allow_blank=False,
+                max_length=1000
+            )
+        )
+
+        input_serializer.is_valid(raise_exception=True)
+
+        data = input_serializer.validated_data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data["Subscription_Id"]
+        )
+
+        extension_days = data["Extension_Days"]
+
+        if (
+            subscription.status != "trial"
+            or not subscription.is_trial
+        ):
+            raise ValidationError({
+                "Error": "Only active trial subscriptions "
+                         "can be extended."
+            })
+
+        if subscription.Trial_Converted_Date:
+            raise ValidationError({
+                "Error": "Trial is already converted "
+                         "to a paid subscription."
+            })
+
+        if (
+            not subscription.Trial_Start_Date
+            or not subscription.Trial_End_Date
+        ):
+            raise ValidationError({
+                "Error": "Trial dates are not configured."
+            })
+
+        if subscription.Trial_End_Date < timezone.localdate():
+            raise ValidationError({
+                "Error": "Expired trials cannot be extended."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        old_end_date = subscription.Trial_End_Date
+
+        new_end_date = old_end_date + timedelta(
+            days=extension_days
+        )
+
+        total_trial_days = (
+            new_end_date - subscription.Trial_Start_Date
+        ).days + 1
+
+        # Proposed business rule:
+        # Maximum 90 days including all extensions.
+        if total_trial_days > 90:
+            raise ValidationError({
+                "Error": "Total trial duration "
+                         "cannot exceed 90 days."
+            })
+
+        subscription.Trial_End_Date = new_end_date
+        subscription.end_date = new_end_date
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="trial_extended",
+            old_data=old_data,
+            remarks=data["Remarks"],
+            user=user
+        )
+
+        return Response({
+            "Message": "Tenant trial extended successfully.",
+            "Data": {
+                "Subscription_Id": subscription.id,
+                "Trial_Start_Date": subscription.Trial_Start_Date,
+                "Previous_Trial_End_Date": old_end_date,
+                "New_Trial_End_Date": new_end_date,
+                "Extension_Days": extension_days,
+                "Total_Trial_Days": total_trial_days,
+                "Status": subscription.status
+            }
+        }, status=status.HTTP_200_OK)
+
+
+class TenantTrialConvert(SubscriptionActivate):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        input_serializer = serializers.Serializer(data=request.data)
+
+        input_serializer.fields["Subscription_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+
+        input_serializer.fields["Payment_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+
+        input_serializer.is_valid(raise_exception=True)
+
+        data = input_serializer.validated_data
+
+        subscription = get_subscription(
+            data["Subscription_Id"]
+        )
+
+        if (
+            subscription.status == "active"
+            and subscription.Trial_Converted_Date
+        ):
+            return Response({
+                "Message": "Trial is already converted "
+                           "to a paid subscription.",
+                "Data": get_subscription_data(subscription)
+            }, status=status.HTTP_200_OK)
+
+        if (
+            subscription.status != "trial"
+            or not subscription.is_trial
+        ):
+            raise ValidationError({
+                "Error": "Only trial subscriptions "
+                         "can be converted."
+            })
+
+        if not subscription.Plan_Id:
+            raise ValidationError({
+                "Error": "Subscription plan is not configured."
+            })
+
+        if not subscription.Trial_End_Date:
+            raise ValidationError({
+                "Error": "Trial expiry date is missing."
+            })
+
+        if subscription.Trial_End_Date < timezone.localdate():
+            raise ValidationError({
+                "Error": "Trial has expired. "
+                         "Use the paid purchase workflow."
+            })
+
+        if get_money(subscription.SuscriptionAmount) <= 0:
+            raise ValidationError({
+                "Error": "Paid subscription amount "
+                         "must be greater than zero."
+            })
+
+        if str(
+            subscription.Plan_Id.Plantype
+        ).strip().lower() == "free":
+
+            raise ValidationError({
+                "Error": "Select an eligible paid plan."
+            })
+
+        # Reuse the existing SubscriptionActivate API.
+        # It verifies the invoice, payment and amount,
+        # updates subscription dates and creates history.
+
+        return super().post(
+            request,
+            *args,
+            **kwargs
+        )  
+
+class SubscriptionUsageOverview(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+
+        get_admin_user(request)
+
+        input_serializer = serializers.Serializer(
+            data=request.query_params
+        )
+
+        input_serializer.fields["Subscription_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+
+        input_serializer.is_valid(raise_exception=True)
+
+        subscription_id = (
+            input_serializer.validated_data["Subscription_Id"]
+        )
+
+        subscription = (
+            Subscriptions.objects
+            .select_related(
+                "Plan_Id",
+                "Product_Id",
+                "Customer_Id",
+                "Organization_Id"
+            )
+            .prefetch_related("AllocatedAddons")
+            .filter(
+                id=subscription_id,
+                Is_Deleted=False,
+                Is_Archived=False
+            )
+            .first()
+        )
+
+        if not subscription:
+            raise NotFound("Subscription not found.")
+
+        # User allocation
+
+        base_users = subscription.Base_Users or 0
+
+        additional_users = (
+            subscription.Additional_users or 0
+        )
+
+        total_users = base_users + additional_users
+
+        # Storage allocation
+
+        base_storage = subscription.Basestorage_Size or 0
+
+        additional_storage = (
+            subscription.Additional_storage or 0
+        )
+
+        total_storage = (
+            base_storage + additional_storage
+        )
+
+        # Add-on allocation
+
+        addons = list(
+            subscription.AllocatedAddons.values(
+                "id",
+                "Addon_Code",
+                "Addon_Name"
+            )
+        )
+
+        total_addons = len(addons)
+
+        # Actual usage is unavailable in the
+        # currently shared subscription models.
+
+        actual_users = None
+        actual_storage = None
+        activated_addons = None
+
+        today = timezone.localdate()
+
+        days_remaining = 0
+
+        if subscription.end_date:
+            days_remaining = max(
+                (subscription.end_date - today).days + 1,
+                0
+            )
+
+        response_data = {
+
+            "Subscription_Details": {
+                "Subscription_Id": subscription.id,
+                "Subscription_No": subscription.Subscription_Id,
+                "Customer_Name": subscription.Customer_Name,
+                "Organization_Id": subscription.Organization_Id_id,
+                "Product_Id": subscription.Product_Id_id,
+                "Plan_Id": subscription.Plan_Id_id,
+                "Plan_Name": subscription.Plan_Name,
+                "Status": subscription.status,
+                "Is_Trial": subscription.is_trial,
+                "Billing_Cycle": subscription.SubscriptionPeriod,
+                "Start_Date": subscription.start_date,
+                "End_Date": subscription.end_date,
+                "Days_Remaining": days_remaining
+            },
+
+            "User_Usage": {
+                "Base_Users": base_users,
+                "Additional_Users": additional_users,
+                "Total_Allocated_Users": total_users,
+                "Used_Users": actual_users,
+                "Available_Users": None,
+                "Usage_Percentage": None
+            },
+
+            "Storage_Usage": {
+                "Base_Storage": base_storage,
+                "Additional_Storage": additional_storage,
+                "Total_Allocated_Storage": total_storage,
+                "Used_Storage": actual_storage,
+                "Available_Storage": None,
+                "Usage_Percentage": None
+            },
+
+            "Addon_Usage": {
+                "Total_Allocated_Addons": total_addons,
+                "Activated_Addons": activated_addons,
+                "Usage_Percentage": None,
+                "Addon_Details": addons
+            },
+
+            "Usage_Data_Available": False
+
+        }
+
+        return Response({
+            "Message": "Subscription allocation details "
+                       "retrieved successfully.",
+            "Data": response_data
+        }, status=status.HTTP_200_OK)    
+
 
