@@ -61,8 +61,8 @@ CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_PRIVATE_NETWORK = True
 CORS_ALLOWED_ORIGINS = [
-    "http://163.123.181.180:3019",
-    "https://163.123.181.180:3019",
+    "http://163.123.181.180:3009",
+    "https://163.123.181.180:3009",
     "https://education.pegatto.com",
     "http://localhost:3003",
     "http://127.0.0.1:3003",
@@ -71,8 +71,8 @@ CORS_ALLOWED_ORIGINS = [
 ]
 
 CSRF_TRUSTED_ORIGINS = [
-    "http://163.123.181.180:3019",
-    "https://163.123.181.180:3019",
+    "http://163.123.181.180:3009",
+    "https://163.123.181.180:3009",
     "http://localhost:3003",
     "http://127.0.0.1:3003",
     "http://localhost:3000",
