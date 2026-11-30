@@ -1592,29 +1592,13 @@ class CancelplansSerializers(ProductMasterSerializerMixin, serializers.ModelSeri
         fields = '__all__'
         depth = 2
 
-class InstanceRequestserializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = InstanceRequest
-        fields = '__all__'
-
-class InstanceRequestserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = InstanceRequest
-        fields = '__all__'
-        depth = 1
-
-class Instance_CreationSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
-
-    class Meta:
-        model = Instance_Creation
-        fields = '__all__'
-
-class Instance_CreationSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
-
-    class Meta:
-        model = Instance_Creation
-        fields = '__all__'
-        depth = 1
+# Re-exported from tenant_management app
+from tenant_management.serializers import (
+    InstanceRequestserializer,
+    InstanceRequestserializers,
+    Instance_CreationSerializer,
+    Instance_CreationSerializers,
+)
 
 
 class WebsiteVistorsserializer(serializers.ModelSerializer):
