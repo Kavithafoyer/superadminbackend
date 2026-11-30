@@ -1853,29 +1853,13 @@ class CancelplansSerializers(ProductMasterSerializerMixin, serializers.ModelSeri
         fields = '__all__'
         depth = 2
 
-class InstanceRequestserializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = InstanceRequest
-        fields = '__all__'
-
-class InstanceRequestserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = InstanceRequest
-        fields = '__all__'
-        depth = 1
-
-class Instance_CreationSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
-
-    class Meta:
-        model = Instance_Creation
-        fields = '__all__'
-
-class Instance_CreationSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
-
-    class Meta:
-        model = Instance_Creation
-        fields = '__all__'
-        depth = 1
+# Re-exported from tenant_management app
+from tenant_management.serializers import (
+    InstanceRequestserializer,
+    InstanceRequestserializers,
+    Instance_CreationSerializer,
+    Instance_CreationSerializers,
+)
 
 
 class WebsiteVistorsserializer(serializers.ModelSerializer):
@@ -4080,6 +4064,254 @@ class ActivationQueueRequestSerializer(_LicenseAuditSerializerMixin):
 
     def get_reviewer_name(self, obj):
         return self._format_user_display(getattr(obj, 'Assigned_Reviewer', None))
+
+
+# ==========================================
+# Purchase Payment Transactions & Invoices Serializers
+# ==========================================
+
+class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
+    customer_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    product_code = serializers.SerializerMethodField(read_only=True)
+    plan_name = serializers.SerializerMethodField(read_only=True)
+    edition_name = serializers.SerializerMethodField(read_only=True)
+    plan_edition_display = serializers.SerializerMethodField(read_only=True)
+    product_plan_display = serializers.SerializerMethodField(read_only=True)
+    purchase_code = serializers.SerializerMethodField(read_only=True)
+    invoice_no = serializers.SerializerMethodField(read_only=True)
+    amount_formatted = serializers.SerializerMethodField(read_only=True)
+    refunded_amount_formatted = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = PurchasePaymentTransaction
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        data = self._normalize_data(data)
+
+        if 'Transaction_Id' in data and not data.get('Transaction_Code'):
+            data['Transaction_Code'] = data['Transaction_Id']
+        elif 'Transaction_Code' in data and not data.get('Transaction_Id'):
+            data['Transaction_Id'] = data['Transaction_Code']
+
+        alias_map = {
+            'order_id': 'Order_Id',
+            'purchase_id': 'Purchase_Id',
+            'customer_id': 'Customer_Id',
+            'tenant_id': 'Customer_Id',
+            'product_id': 'Product_Id',
+            'product': 'Product_Id',
+            'plan_id': 'Plan_Id',
+            'edition_id': 'Edition_Id',
+            'transaction_type': 'Transaction_Type',
+            'payment_method': 'Payment_Method',
+            'payment_ref_no': 'Payment_Ref_No',
+            'amount': 'Amount',
+            'refunded_amount': 'Refunded_Amount',
+            'transaction_date': 'Transaction_Date',
+            'status': 'Status',
+            'failure_reason': 'Failure_Reason',
+            'notes': 'Notes',
+        }
+        for src_key, dst_key in alias_map.items():
+            if src_key in data and dst_key not in data:
+                data[dst_key] = data.pop(src_key)
+
+        if 'Purchase_Id' in data:
+            data['Purchase_Id'] = self._resolve_fk_pk(
+                PurchaseActivation, data.get('Purchase_Id'), 'Purchase_Id', 'Purchase_Code'
+            )
+        if 'Customer_Id' in data:
+            data['Customer_Id'] = self._resolve_fk_pk(
+                Account, data.get('Customer_Id'), 'Account_Id', 'Organization_Name', 'Contact_Name'
+            )
+        if 'Product_Id' in data:
+            data['Product_Id'] = self._resolve_fk_pk(
+                ProductMaster, data.get('Product_Id'), 'Product_Code', 'Product_Name'
+            )
+        if 'Plan_Id' in data:
+            data['Plan_Id'] = self._resolve_fk_pk(Plan, data.get('Plan_Id'), 'Plan_Id', 'Plan_Name')
+        if 'Edition_Id' in data:
+            data['Edition_Id'] = self._resolve_fk_pk(
+                ProductEdition, data.get('Edition_Id'), 'Edition_Id', 'Edition_Code', 'Edition_Name'
+            )
+
+        self._inject_audit_defaults(data, is_partial=self.partial)
+        return super().to_internal_value(data)
+
+    def get_customer_name(self, obj):
+        if obj.Customer_Id:
+            return getattr(obj.Customer_Id, 'Organization_Name', None) or getattr(obj.Customer_Id, 'Contact_Name', None)
+        return obj.Customer_Name
+
+    def get_product_name(self, obj):
+        return getattr(obj.Product_Id, 'Product_Name', None) if obj.Product_Id else obj.Product_Name
+
+    def get_product_code(self, obj):
+        return getattr(obj.Product_Id, 'Product_Code', None) if obj.Product_Id else None
+
+    def get_plan_name(self, obj):
+        return getattr(obj.Plan_Id, 'Plan_Name', None) if obj.Plan_Id else None
+
+    def get_edition_name(self, obj):
+        return getattr(obj.Edition_Id, 'Edition_Name', None) if obj.Edition_Id else None
+
+    def get_plan_edition_display(self, obj):
+        return obj.Plan_Edition_Name or self.get_edition_name(obj) or self.get_plan_name(obj) or ''
+
+    def get_product_plan_display(self, obj):
+        prod = self.get_product_name(obj) or ''
+        pe = self.get_plan_edition_display(obj)
+        return f"{prod} – {pe}" if prod and pe else (prod or pe)
+
+    def get_purchase_code(self, obj):
+        return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
+
+    def get_invoice_no(self, obj):
+        inv = obj.invoices.filter(Is_Deleted=False).order_by('-id').first()
+        if inv:
+            return inv.Invoice_No
+        if obj.Purchase_Id:
+            pur_inv = obj.Purchase_Id.purchase_invoices.filter(Is_Deleted=False).order_by('-id').first()
+            if pur_inv:
+                return pur_inv.Invoice_No
+        return None
+
+    def get_amount_formatted(self, obj):
+        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or '₹')
+
+    def get_refunded_amount_formatted(self, obj):
+        return _format_inr_amount(obj.Refunded_Amount, obj.Currency_Symbol or '₹')
+
+
+class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
+    Invoice_Date = SafeDateField(required=False, allow_null=True)
+    Due_Date = SafeDateField(required=False, allow_null=True)
+
+    customer_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    product_code = serializers.SerializerMethodField(read_only=True)
+    plan_name = serializers.SerializerMethodField(read_only=True)
+    edition_name = serializers.SerializerMethodField(read_only=True)
+    plan_edition_display = serializers.SerializerMethodField(read_only=True)
+    product_plan_display = serializers.SerializerMethodField(read_only=True)
+    purchase_code = serializers.SerializerMethodField(read_only=True)
+    transaction_code = serializers.SerializerMethodField(read_only=True)
+    transaction_ref_no = serializers.SerializerMethodField(read_only=True)
+    amount_excl_tax_formatted = serializers.SerializerMethodField(read_only=True)
+    tax_amount_formatted = serializers.SerializerMethodField(read_only=True)
+    total_amount_formatted = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = PurchaseInvoice
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        data = self._normalize_data(data)
+
+        if 'Invoice_No' in data and not data.get('Invoice_Code'):
+            data['Invoice_Code'] = data['Invoice_No']
+        elif 'Invoice_Code' in data and not data.get('Invoice_No'):
+            data['Invoice_No'] = data['Invoice_Code']
+
+        alias_map = {
+            'invoice_no': 'Invoice_No',
+            'purchase_id': 'Purchase_Id',
+            'transaction_id': 'Transaction_Id',
+            'customer_id': 'Customer_Id',
+            'tenant_id': 'Customer_Id',
+            'product_id': 'Product_Id',
+            'product': 'Product_Id',
+            'plan_id': 'Plan_Id',
+            'edition_id': 'Edition_Id',
+            'invoice_date': 'Invoice_Date',
+            'due_date': 'Due_Date',
+            'amount_excl_tax': 'Amount_Excl_Tax',
+            'tax_percentage': 'Tax_Percentage',
+            'tax_amount': 'Tax_Amount',
+            'total_amount': 'Total_Amount',
+            'amount': 'Total_Amount',
+            'status': 'Status',
+            'payment_method': 'Payment_Method',
+            'payment_date': 'Payment_Date',
+            'payment_ref_no': 'Payment_Ref_No',
+            'sent_to_email': 'Sent_To_Email',
+            'notes': 'Notes',
+        }
+        for src_key, dst_key in alias_map.items():
+            if src_key in data and dst_key not in data:
+                data[dst_key] = data.pop(src_key)
+
+        if 'Purchase_Id' in data:
+            data['Purchase_Id'] = self._resolve_fk_pk(
+                PurchaseActivation, data.get('Purchase_Id'), 'Purchase_Id', 'Purchase_Code'
+            )
+        if 'Transaction_Id' in data:
+            data['Transaction_Id'] = self._resolve_fk_pk(
+                PurchasePaymentTransaction, data.get('Transaction_Id'), 'Transaction_Id', 'Payment_Ref_No', 'Order_Id'
+            )
+        if 'Customer_Id' in data:
+            data['Customer_Id'] = self._resolve_fk_pk(
+                Account, data.get('Customer_Id'), 'Account_Id', 'Organization_Name', 'Contact_Name'
+            )
+        if 'Product_Id' in data:
+            data['Product_Id'] = self._resolve_fk_pk(
+                ProductMaster, data.get('Product_Id'), 'Product_Code', 'Product_Name'
+            )
+        if 'Plan_Id' in data:
+            data['Plan_Id'] = self._resolve_fk_pk(Plan, data.get('Plan_Id'), 'Plan_Id', 'Plan_Name')
+        if 'Edition_Id' in data:
+            data['Edition_Id'] = self._resolve_fk_pk(
+                ProductEdition, data.get('Edition_Id'), 'Edition_Id', 'Edition_Code', 'Edition_Name'
+            )
+
+        self._inject_audit_defaults(data, is_partial=self.partial)
+        return super().to_internal_value(data)
+
+    def get_customer_name(self, obj):
+        if obj.Customer_Id:
+            return getattr(obj.Customer_Id, 'Organization_Name', None) or getattr(obj.Customer_Id, 'Contact_Name', None)
+        return obj.Customer_Name
+
+    def get_product_name(self, obj):
+        return getattr(obj.Product_Id, 'Product_Name', None) if obj.Product_Id else obj.Product_Name
+
+    def get_product_code(self, obj):
+        return getattr(obj.Product_Id, 'Product_Code', None) if obj.Product_Id else None
+
+    def get_plan_name(self, obj):
+        return getattr(obj.Plan_Id, 'Plan_Name', None) if obj.Plan_Id else None
+
+    def get_edition_name(self, obj):
+        return getattr(obj.Edition_Id, 'Edition_Name', None) if obj.Edition_Id else None
+
+    def get_plan_edition_display(self, obj):
+        return obj.Plan_Edition_Name or self.get_edition_name(obj) or self.get_plan_name(obj) or ''
+
+    def get_product_plan_display(self, obj):
+        prod = self.get_product_name(obj) or ''
+        pe = self.get_plan_edition_display(obj)
+        return f"{prod} – {pe}" if prod and pe else (prod or pe)
+
+    def get_purchase_code(self, obj):
+        return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
+
+    def get_transaction_code(self, obj):
+        return getattr(obj.Transaction_Id, 'Transaction_Id', None) if obj.Transaction_Id else None
+
+    def get_transaction_ref_no(self, obj):
+        return obj.Payment_Ref_No or (getattr(obj.Transaction_Id, 'Payment_Ref_No', None) if obj.Transaction_Id else None)
+
+    def get_amount_excl_tax_formatted(self, obj):
+        return _format_inr_amount(obj.Amount_Excl_Tax, obj.Currency_Symbol or '₹')
+
+    def get_tax_amount_formatted(self, obj):
+        return _format_inr_amount(obj.Tax_Amount, obj.Currency_Symbol or '₹')
+
+    def get_total_amount_formatted(self, obj):
+        return _format_inr_amount(obj.Total_Amount, obj.Currency_Symbol or '₹')
+
 
 
 
