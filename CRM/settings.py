@@ -11,6 +11,7 @@ import base64
 import datetime
 from datetime import timedelta
 from pathlib import Path
+from corsheaders.defaults import default_headers
 from cryptography.fernet import Fernet
 from decouple import AutoConfig
 from dotenv import load_dotenv
@@ -43,21 +44,43 @@ ALLOWED_HOSTS = [
 
 # CORS Configuration
 CORS_ALLOW_HEADERS = [
-    'Content-Type',
-    'Authorization',
+    *default_headers,
     'db',
     'Db',
-    'Accept',
+    'Session-Id',
+    'X-Product-Code',
+    'X-Product-Id',
+    'X-Razorpay-Signature',
+    'cache-control',
+    'pragma',
+    'origin',
 ]
 
 CORS_ORIGIN_ALLOW_ALL = True
 CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_PRIVATE_NETWORK = True
 CORS_ALLOWED_ORIGINS = [
+    "http://163.123.181.180:3019",
+    "https://163.123.181.180:3019",
     "https://education.pegatto.com",
     "http://localhost:3003",
     "http://127.0.0.1:3003",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+]
+
+CSRF_TRUSTED_ORIGINS = [
+    "http://163.123.181.180:3019",
+    "https://163.123.181.180:3019",
+    "http://localhost:3003",
+    "http://127.0.0.1:3003",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://education.pegatto.com",
+    "https://backend.crmfarm.in",
+    "https://*.crmfarm.in",
+    "https://*.crmfarm.app",
 ]
 
 CORS_ALLOWED_ORIGIN_REGEXES = [
@@ -146,6 +169,7 @@ CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
 # Middleware
 MIDDLEWARE = [
     'django_prometheus.middleware.PrometheusBeforeMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -154,7 +178,6 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'CRMSuperAdmin.UpdateLastActivityMiddleware.UpdateLastActivityMiddleware',
-    'corsheaders.middleware.CorsMiddleware',
     'django_prometheus.middleware.PrometheusAfterMiddleware',
 ]
 
