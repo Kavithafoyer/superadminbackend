@@ -3264,6 +3264,243 @@ class ActivationQueueRequest(models.Model):
         return self.Request_Id or ''
 
 
+# ==========================================
+# Purchase Payment Transactions & Invoices
+# ==========================================
+
+def PurchasePaymentTransaction_I():
+    import re
+    last_obj = PurchasePaymentTransaction.objects.order_by('-id').first()
+    if not last_obj or not last_obj.Transaction_Id:
+        return 'TXN-100001'
+    digits = re.findall(r'\d+', str(last_obj.Transaction_Id))
+    next_num = (int(digits[-1]) + 1) if digits else (100000 + last_obj.id + 1)
+    return f"TXN-{next_num}"
+
+
+def _generate_order_id():
+    import re
+    last_obj = PurchasePaymentTransaction.objects.order_by('-id').first()
+    if not last_obj or not last_obj.Order_Id:
+        return 'ORD-78001'
+    digits = re.findall(r'\d+', str(last_obj.Order_Id))
+    next_num = (int(digits[-1]) + 1) if digits else (78000 + last_obj.id + 1)
+    return f"ORD-{next_num}"
+
+
+def PurchaseInvoice_I():
+    import re
+    last_obj = PurchaseInvoice.objects.order_by('-id').first()
+    if not last_obj or not last_obj.Invoice_No:
+        return 'INV-100001'
+    digits = re.findall(r'\d+', str(last_obj.Invoice_No))
+    next_num = (int(digits[-1]) + 1) if digits else (100000 + last_obj.id + 1)
+    return f"INV-{next_num}"
+
+
+class PurchasePaymentTransaction(models.Model):
+    Transaction_Id = models.CharField(max_length=50, unique=True, default=PurchasePaymentTransaction_I)
+    Transaction_Code = models.CharField(max_length=100, blank=True, null=True)
+    Order_Id = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Purchase_Id = models.ForeignKey(PurchaseActivation, on_delete=models.SET_NULL, blank=True, null=True, related_name='payment_transactions')
+    Legacy_Payment_Id = models.ForeignKey('Payments', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_transactions')
+    Customer_Id = models.ForeignKey('Account', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_payment_transactions')
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_payment_transactions')
+    Product_Name = models.CharField(max_length=250, blank=True, null=True)
+    Plan_Id = models.ForeignKey('Plan', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_payment_transactions')
+    Edition_Id = models.ForeignKey('ProductEdition', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_payment_transactions')
+    Plan_Edition_Name = models.CharField(max_length=150, blank=True, null=True)
+    Transaction_Type = models.CharField(max_length=50, default='Purchase', blank=True, null=True)
+    Payment_Method = models.CharField(max_length=100, default='Razorpay (UPI)', blank=True, null=True)
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Refunded_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Currency = models.CharField(max_length=10, default='INR', blank=True, null=True)
+    Currency_Symbol = models.CharField(max_length=10, default='₹', blank=True, null=True)
+    Transaction_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Status = models.CharField(max_length=50, default='Success', blank=True, null=True)
+    Payment_Timeline = models.JSONField(default=list, blank=True, null=True)
+    Failure_Reason = models.TextField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_purchase_txn_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_purchase_txn_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'PurchasePaymentTransaction'
+        ordering = ['-id']
+
+    def build_default_timeline(self):
+        txn_ts = self.Transaction_Date.isoformat() if self.Transaction_Date else timezone.now().isoformat()
+        st = (self.Status or 'Pending').lower()
+        steps = [{'step': 'Payment Initiated', 'status': 'completed', 'timestamp': txn_ts}]
+        if st in ('success', 'paid'):
+            steps.append({'step': 'Payment Successful', 'status': 'completed', 'timestamp': txn_ts})
+            if self.Purchase_Id and (self.Purchase_Id.Activation_Status or '').lower() == 'activated':
+                steps.append({'step': 'License Activated', 'status': 'completed', 'timestamp': txn_ts})
+        elif st == 'refunded':
+            steps.append({'step': 'Payment Successful', 'status': 'completed', 'timestamp': txn_ts})
+            steps.append({'step': 'Payment Refunded', 'status': 'completed', 'timestamp': txn_ts})
+        elif st == 'failed':
+            steps.append({'step': 'Payment Failed', 'status': 'failed', 'timestamp': txn_ts})
+        else:
+            steps.append({'step': 'Payment Pending', 'status': 'pending', 'timestamp': txn_ts})
+        return steps
+
+    def save(self, *args, **kwargs):
+        if not self.Transaction_Id:
+            self.Transaction_Id = PurchasePaymentTransaction_I()
+        if not self.Transaction_Code:
+            self.Transaction_Code = self.Transaction_Id
+        if not self.Order_Id:
+            self.Order_Id = _generate_order_id()
+        if self.Customer_Id and not self.Customer_Name:
+            self.Customer_Name = (
+                getattr(self.Customer_Id, 'Organization_Name', None)
+                or getattr(self.Customer_Id, 'Contact_Name', None)
+            )
+        if self.Product_Id and not self.Product_Name:
+            self.Product_Name = getattr(self.Product_Id, 'Product_Name', None)
+        if not self.Plan_Edition_Name:
+            if self.Edition_Id and getattr(self.Edition_Id, 'Edition_Name', None):
+                self.Plan_Edition_Name = self.Edition_Id.Edition_Name
+            elif self.Plan_Id and getattr(self.Plan_Id, 'Plan_Name', None):
+                self.Plan_Edition_Name = self.Plan_Id.Plan_Name
+        if (self.Status or '').lower() in ('failed', 'refunded'):
+            self.Is_Active = False
+        else:
+            self.Is_Active = True
+        if not self.Payment_Timeline:
+            self.Payment_Timeline = self.build_default_timeline()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.Transaction_Id or ''
+
+
+class PurchaseInvoice(models.Model):
+    Invoice_No = models.CharField(max_length=50, unique=True, default=PurchaseInvoice_I)
+    Invoice_Code = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Purchase_Id = models.ForeignKey(PurchaseActivation, on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_invoices')
+    Transaction_Id = models.ForeignKey(PurchasePaymentTransaction, on_delete=models.SET_NULL, blank=True, null=True, related_name='invoices')
+    Legacy_Invoice_Id = models.ForeignKey('Invoice', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_invoices')
+    Customer_Id = models.ForeignKey('Account', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_invoices')
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_invoices')
+    Product_Name = models.CharField(max_length=250, blank=True, null=True)
+    Plan_Id = models.ForeignKey('Plan', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_invoices')
+    Edition_Id = models.ForeignKey('ProductEdition', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_invoices')
+    Plan_Edition_Name = models.CharField(max_length=150, blank=True, null=True)
+    Invoice_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
+    Due_Date = models.DateField(blank=True, null=True)
+    Amount_Excl_Tax = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18, blank=True, null=True)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Currency = models.CharField(max_length=10, default='INR', blank=True, null=True)
+    Currency_Symbol = models.CharField(max_length=10, default='₹', blank=True, null=True)
+    Status = models.CharField(max_length=50, default='Pending', blank=True, null=True)
+    Payment_Method = models.CharField(max_length=100, blank=True, null=True)
+    Payment_Date = models.DateTimeField(blank=True, null=True)
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Invoice_Timeline = models.JSONField(default=list, blank=True, null=True)
+    Sent_To_Email = models.EmailField(blank=True, null=True)
+    Sent_At = models.DateTimeField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_purchase_invoice_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_purchase_invoice_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'PurchaseInvoice'
+        ordering = ['-id']
+
+    def build_default_timeline(self):
+        from datetime import datetime as dt_cls, time as time_cls
+        inv_ts = dt_cls.combine(self.Invoice_Date, time_cls(10, 18)).isoformat() if self.Invoice_Date else timezone.now().isoformat()
+        pay_ts = self.Payment_Date.isoformat() if self.Payment_Date else timezone.now().isoformat()
+        st = (self.Status or 'Pending').lower()
+        steps = [{'step': 'Invoice Created', 'status': 'completed', 'timestamp': inv_ts}]
+        if st == 'paid':
+            steps.append({'step': 'Payment Received', 'status': 'completed', 'timestamp': pay_ts})
+            steps.append({'step': 'Invoice Closed', 'status': 'completed', 'timestamp': pay_ts})
+        elif st == 'overdue':
+            steps.append({'step': 'Payment Overdue', 'status': 'failed', 'timestamp': pay_ts})
+        elif st == 'cancelled':
+            steps.append({'step': 'Invoice Cancelled', 'status': 'cancelled', 'timestamp': pay_ts})
+        elif st == 'draft':
+            steps.append({'step': 'Awaiting Issue', 'status': 'pending', 'timestamp': inv_ts})
+        else:
+            steps.append({'step': 'Awaiting Payment', 'status': 'pending', 'timestamp': inv_ts})
+        return steps
+
+    def save(self, *args, **kwargs):
+        from datetime import timedelta as td
+        from decimal import Decimal, ROUND_HALF_UP
+        if not self.Invoice_No:
+            self.Invoice_No = PurchaseInvoice_I()
+        if not self.Invoice_Code:
+            self.Invoice_Code = self.Invoice_No
+        if not self.Due_Date and self.Invoice_Date:
+            self.Due_Date = self.Invoice_Date + td(days=15)
+        if self.Customer_Id and not self.Customer_Name:
+            self.Customer_Name = (
+                getattr(self.Customer_Id, 'Organization_Name', None)
+                or getattr(self.Customer_Id, 'Contact_Name', None)
+            )
+        if self.Product_Id and not self.Product_Name:
+            self.Product_Name = getattr(self.Product_Id, 'Product_Name', None)
+        if not self.Plan_Edition_Name:
+            if self.Edition_Id and getattr(self.Edition_Id, 'Edition_Name', None):
+                self.Plan_Edition_Name = self.Edition_Id.Edition_Name
+            elif self.Plan_Id and getattr(self.Plan_Id, 'Plan_Name', None):
+                self.Plan_Edition_Name = self.Plan_Id.Plan_Name
+
+        tax_pct = Decimal(str(self.Tax_Percentage if self.Tax_Percentage is not None else 18))
+        total_dec = Decimal(str(self.Total_Amount or 0))
+        excl_dec = Decimal(str(self.Amount_Excl_Tax or 0))
+        tax_dec = Decimal(str(self.Tax_Amount or 0))
+        factor = Decimal('1') + (tax_pct / Decimal('100'))
+        if total_dec > 0 and excl_dec == 0 and tax_dec == 0 and factor > 0:
+            excl_calc = (total_dec / factor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            self.Amount_Excl_Tax = excl_calc
+            self.Tax_Amount = (total_dec - excl_calc).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        elif excl_dec > 0 and total_dec == 0:
+            tax_calc = (excl_dec * (tax_pct / Decimal('100'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            self.Tax_Amount = tax_calc
+            self.Total_Amount = (excl_dec + tax_calc).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        if self.Transaction_Id:
+            if not self.Payment_Method:
+                self.Payment_Method = self.Transaction_Id.Payment_Method
+            if not self.Payment_Ref_No:
+                self.Payment_Ref_No = self.Transaction_Id.Payment_Ref_No
+            if not self.Payment_Date:
+                self.Payment_Date = self.Transaction_Id.Transaction_Date
+        if (self.Status or '').lower() == 'paid' and not self.Payment_Date:
+            self.Payment_Date = timezone.now()
+        if (self.Status or '').lower() == 'cancelled':
+            self.Is_Active = False
+        else:
+            self.Is_Active = True
+        if not self.Invoice_Timeline:
+            self.Invoice_Timeline = self.build_default_timeline()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.Invoice_No or ''
+
+
+
 
 
 

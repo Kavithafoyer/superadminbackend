@@ -666,6 +666,10 @@ path('TrialConfigurationlistwithoutpaginaton/', TrialConfigurationlistwithoutpag
 path('TrialConfigurationFilter/', TrialConfigurationFilter.as_view(), name='trial-configuration-filter'),
 path('TrialConfigurationKPI/', TrialConfigurationKPIAPI.as_view(), name='trial-configuration-kpi'),
 
+
+
+
+
 # Purchase & Activation (ProductCategory pattern + KPI + Tabs + Actions)
 path('PurchaseActivationCRUD/', PurchaseActivationCRUD.as_view(), name='purchase-activation-crud'),
 path('PurchaseActivationListwithPagination/', PurchaseActivationListwithPagination.as_view(), name='purchase-activation-list-paginated'),
@@ -697,6 +701,29 @@ path('ActivationQueueRequestFilter/', ActivationQueueRequestFilter.as_view(), na
 path('ActivationQueueRequestKPI/', ActivationQueueRequestKPIAPI.as_view(), name='activation-queue-kpi'),
 path('ActivationQueueAction/', ActivationQueueActionAPI.as_view(), name='activation-queue-action'),
 path('ActivationQueueExport/', ActivationQueueExportAPI.as_view(), name='activation-queue-export'),
+
+# Payment Transactions Screen (ProductCategory pattern + KPI + Actions + Export)
+path('PurchasePaymentTransactionCRUD/', PurchasePaymentTransactionCRUD.as_view(), name='purchase-payment-transaction-crud'),
+path('PurchasePaymentTransactionListwithPagination/', PurchasePaymentTransactionListwithPagination.as_view(), name='purchase-payment-transaction-list-paginated'),
+path('PurchasePaymentTransactionSearch/', PurchasePaymentTransactionSearch.as_view(), name='purchase-payment-transaction-search'),
+path('PurchasePaymentTransactionlistwithoutpaginaton/', PurchasePaymentTransactionlistwithoutpaginaton.as_view(), name='purchase-payment-transaction-list-without-pagination'),
+path('PurchasePaymentTransactionFilter/', PurchasePaymentTransactionFilter.as_view(), name='purchase-payment-transaction-filter'),
+path('PurchasePaymentTransactionKPI/', PurchasePaymentTransactionKPIAPI.as_view(), name='purchase-payment-transaction-kpi'),
+path('PurchasePaymentTransactionAction/', PurchasePaymentTransactionActionAPI.as_view(), name='purchase-payment-transaction-action'),
+path('PurchasePaymentTransactionExport/', PurchasePaymentTransactionExportAPI.as_view(), name='purchase-payment-transaction-export'),
+
+# Invoices Screen (ProductCategory pattern + KPI + Actions + Export)
+path('PurchaseInvoiceCRUD/', PurchaseInvoiceCRUD.as_view(), name='purchase-invoice-crud'),
+path('PurchaseInvoiceListwithPagination/', PurchaseInvoiceListwithPagination.as_view(), name='purchase-invoice-list-paginated'),
+path('PurchaseInvoiceSearch/', PurchaseInvoiceSearch.as_view(), name='purchase-invoice-search'),
+path('PurchaseInvoicelistwithoutpaginaton/', PurchaseInvoicelistwithoutpaginaton.as_view(), name='purchase-invoice-list-without-pagination'),
+path('PurchaseInvoiceFilter/', PurchaseInvoiceFilter.as_view(), name='purchase-invoice-filter'),
+path('PurchaseInvoiceKPI/', PurchaseInvoiceKPIAPI.as_view(), name='purchase-invoice-kpi'),
+path('PurchaseInvoiceAction/', PurchaseInvoiceActionAPI.as_view(), name='purchase-invoice-action'),
+path('PurchaseInvoiceExport/', PurchaseInvoiceExportAPI.as_view(), name='purchase-invoice-export'),
+
+# 6-Step Purchase -> Payment -> Invoice -> Queue -> Activation -> Usage Orchestrator
+path('PurchaseActivationFlow/', PurchaseActivationFlowAPI.as_view(), name='purchase-activation-flow'),
 
 
 path('ProductMasterdropdownlist/', ProductMasterdropdownlist.as_view(), name='product-master-dropdown-list'),

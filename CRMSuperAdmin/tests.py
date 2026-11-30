@@ -1421,6 +1421,172 @@ class ActivationAndQueueTests(SimpleTestCase):
         self.assertEqual(len(body["cards"]), 5)
 
 
+class PaymentTransactionInvoiceAndFlowTests(SimpleTestCase):
+    """Tests for Payment Transactions, Invoices, and 6-step PurchaseActivationFlowAPI."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = SimpleNamespace(is_authenticated=True, pk=1, id=1)
+
+    def test_payment_invoice_and_flow_urls_resolve(self):
+        from CRMSuperAdmin.views import (
+            PurchaseActivationFlowAPI,
+            PurchaseInvoiceActionAPI,
+            PurchaseInvoiceCRUD,
+            PurchaseInvoiceExportAPI,
+            PurchaseInvoiceFilter,
+            PurchaseInvoiceKPIAPI,
+            PurchaseInvoiceListwithPagination,
+            PurchaseInvoiceSearch,
+            PurchaseInvoicelistwithoutpaginaton,
+            PurchasePaymentTransactionActionAPI,
+            PurchasePaymentTransactionCRUD,
+            PurchasePaymentTransactionExportAPI,
+            PurchasePaymentTransactionFilter,
+            PurchasePaymentTransactionKPIAPI,
+            PurchasePaymentTransactionListwithPagination,
+            PurchasePaymentTransactionSearch,
+            PurchasePaymentTransactionlistwithoutpaginaton,
+        )
+
+        cases = [
+            ("purchase-payment-transaction-crud", PurchasePaymentTransactionCRUD),
+            ("purchase-payment-transaction-list-paginated", PurchasePaymentTransactionListwithPagination),
+            ("purchase-payment-transaction-search", PurchasePaymentTransactionSearch),
+            ("purchase-payment-transaction-list-without-pagination", PurchasePaymentTransactionlistwithoutpaginaton),
+            ("purchase-payment-transaction-filter", PurchasePaymentTransactionFilter),
+            ("purchase-payment-transaction-kpi", PurchasePaymentTransactionKPIAPI),
+            ("purchase-payment-transaction-action", PurchasePaymentTransactionActionAPI),
+            ("purchase-payment-transaction-export", PurchasePaymentTransactionExportAPI),
+            ("purchase-invoice-crud", PurchaseInvoiceCRUD),
+            ("purchase-invoice-list-paginated", PurchaseInvoiceListwithPagination),
+            ("purchase-invoice-search", PurchaseInvoiceSearch),
+            ("purchase-invoice-list-without-pagination", PurchaseInvoicelistwithoutpaginaton),
+            ("purchase-invoice-filter", PurchaseInvoiceFilter),
+            ("purchase-invoice-kpi", PurchaseInvoiceKPIAPI),
+            ("purchase-invoice-action", PurchaseInvoiceActionAPI),
+            ("purchase-invoice-export", PurchaseInvoiceExportAPI),
+            ("purchase-activation-flow", PurchaseActivationFlowAPI),
+        ]
+        for name, view_cls in cases:
+            url = reverse(name, kwargs={"tenant_name": "default"})
+            self.assertEqual(resolve(url).func.view_class, view_cls)
+
+    def test_txn_and_invoice_scopes_use_icontains(self):
+        from CRMSuperAdmin.views import _apply_purchase_invoice_scope, _apply_purchase_txn_scope
+
+        qs1 = MagicMock()
+        qs1.filter.return_value = qs1
+        _apply_purchase_txn_scope(
+            qs1,
+            {
+                "Transaction_Id": "TXN-100458",
+                "Order_Id": "ORD-78421",
+                "Product": "CRM",
+                "Transaction_Type": "Purchase",
+                "Payment_Method": "UPI",
+                "Tenant": "Euro",
+                "Status": "Success",
+                "search": "Euro",
+            },
+        )
+        t1 = " ".join(str(c) for c in qs1.filter.call_args_list)
+        self.assertIn("icontains", t1)
+        self.assertNotIn("iexact", t1)
+
+        qs2 = MagicMock()
+        qs2.filter.return_value = qs2
+        _apply_purchase_invoice_scope(
+            qs2,
+            {
+                "Invoice_No": "INV-100458",
+                "Product": "CRM",
+                "Plan_Edition": "Professional",
+                "Tenant": "Euro",
+                "Status": "Paid",
+                "search": "Euro",
+            },
+        )
+        t2 = " ".join(str(c) for c in qs2.filter.call_args_list)
+        self.assertIn("icontains", t2)
+        self.assertNotIn("iexact", t2)
+
+    @patch("CRMSuperAdmin.views.PurchasePaymentTransaction")
+    def test_payment_txn_kpi_returns_5_cards_and_net_revenue(self, mock_txn):
+        import json
+        from CRMSuperAdmin.views import PurchasePaymentTransactionKPIAPI
+
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        qs.count.side_effect = [1248, 1186, 14, 32, 16]
+        qs.aggregate.side_effect = [
+            {"total": 486400},
+            {"total": 12900, "fallback_amt": 12900},
+        ]
+        mock_txn.objects.filter.return_value = qs
+
+        req = self.factory.get("/default/superadmin/PurchasePaymentTransactionKPI/")
+        force_authenticate(req, user=self.user)
+        resp = PurchasePaymentTransactionKPIAPI.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertEqual(body["total_transactions"], 1248)
+        self.assertEqual(body["total_received_formatted"], "₹4,86,400")
+        self.assertEqual(body["refunded_amount_formatted"], "₹12,900")
+        self.assertEqual(body["net_revenue"], 473500.0)
+        self.assertEqual(body["net_revenue_formatted"], "₹4,73,500")
+        self.assertEqual(body["tab_counts"]["successful"], 1186)
+        self.assertEqual(len(body["cards"]), 5)
+
+    @patch("CRMSuperAdmin.views.PurchaseInvoice")
+    def test_purchase_invoice_kpi_returns_5_cards_and_6_tabs(self, mock_inv):
+        import json
+        from CRMSuperAdmin.views import PurchaseInvoiceKPIAPI
+
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        qs.exclude.return_value = qs
+        qs.count.side_effect = [1248, 1186, 32, 14, 6, 10]
+        qs.aggregate.return_value = {"total": 486400}
+        mock_inv.objects.filter.return_value = qs
+
+        req = self.factory.get("/default/superadmin/PurchaseInvoiceKPI/")
+        force_authenticate(req, user=self.user)
+        resp = PurchaseInvoiceKPIAPI.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertEqual(body["total_invoices"], 1248)
+        self.assertEqual(body["paid_count"], 1186)
+        self.assertEqual(body["pending_count"], 32)
+        self.assertEqual(body["overdue_count"], 14)
+        self.assertEqual(body["total_invoiced_amount_formatted"], "₹4,86,400")
+        self.assertEqual(body["tab_counts"]["draft"], 6)
+        self.assertEqual(body["tab_counts"]["cancelled"], 10)
+        self.assertEqual(len(body["cards"]), 5)
+
+    def test_purchase_invoice_gst_backcalculation_49900(self):
+        from decimal import Decimal
+        from CRMSuperAdmin.models import PurchaseInvoice
+
+        inv = PurchaseInvoice(
+            Invoice_No="INV-100458",
+            Customer_Name="Euro Textiles",
+            Total_Amount=Decimal("49900"),
+            Tax_Percentage=Decimal("18"),
+            Status="Paid",
+        )
+        with patch("django.db.models.Model.save"):
+            inv.save()
+        self.assertEqual(inv.Amount_Excl_Tax, Decimal("42288.14"))
+        self.assertEqual(inv.Tax_Amount, Decimal("7611.86"))
+        self.assertEqual(len(inv.Invoice_Timeline), 3)
+
+
+
 
 
 
