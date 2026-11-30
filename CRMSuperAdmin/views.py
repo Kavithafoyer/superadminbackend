@@ -14506,41 +14506,100 @@ class CustomerOverviewAnalyticsAPI(APIView):
             org_name = getattr(acc, 'Organization_Name', None) or (acc.Organization_Id.Organization_Name if getattr(acc, 'Organization_Id', None) else None) or acc.Contact_Name or "Customer"
             industry_name = getattr(acc, 'Industry', None) or "IT Services"
 
-            # Raw ARR & formatting
-            raw_arr = acc.Annual_Contract_ARR or '0'
-            cleaned_arr = ''.join(c for c in str(raw_arr) if c.isdigit() or c == '.')
-            arr_val = float(cleaned_arr) if cleaned_arr else 0.0
+            subs = Subscriptions.objects.filter(Customer_Id=acc, Is_Deleted=False).select_related("Product_Id", "Plan_Id")
+            renewals_qs = Renewal.objects.filter(Customer_Id=acc, Is_Deleted=False).order_by("-id")
+            renewal_obj = renewals_qs.first()
+            purchases_qs = PurchaseActivation.objects.filter(Customer_Id=acc, Is_Deleted=False).exclude(
+                Activation_Status__icontains="Cancelled"
+            )
+
+            company_json = acc.Company_Json if isinstance(getattr(acc, "Company_Json", None), dict) else {}
+            acc_status = getattr(acc, "Account_Status", None) or getattr(acc, "Client_Status", None) or "Active"
+            acc_primary_product = (
+                getattr(acc, "Primary_Product", None)
+                or company_json.get("Primary_Product")
+                or (acc.Product_Id.Product_Name if getattr(acc, "Product_Id", None) else None)
+            )
+            acc_subscribed_plan = getattr(acc, "Subscribed_Plan", None) or company_json.get("Subscribed_Plan")
+
+            # Raw ARR & formatting (Subscriptions -> Renewals -> PurchaseActivation -> Company_Json/Turn_Over)
+            subs_arr = sum(float(getattr(s, "NetAmount", None) or getattr(s, "Total_Amount", None) or 0) for s in subs)
+            renewals_arr = sum(float(getattr(r, "RenewalAmount", None) or getattr(r, "PlanNetAmount", None) or 0) for r in renewals_qs)
+            purchases_arr = sum(float(getattr(p, "Amount", None) or 0) for p in purchases_qs)
+            raw_arr = (
+                getattr(acc, "Annual_Contract_ARR", None)
+                or company_json.get("Annual_Contract_ARR")
+                or getattr(acc, "Turn_Over", None)
+                or "0"
+            )
+            cleaned_arr = "".join(c for c in str(raw_arr) if c.isdigit() or c == ".")
+            fallback_acc_arr = float(cleaned_arr) if cleaned_arr else 0.0
+            arr_val = subs_arr if subs_arr > 0 else (renewals_arr if renewals_arr > 0 else (purchases_arr if purchases_arr > 0 else fallback_acc_arr))
 
             if arr_val >= 10000000:
                 arr_display = f"₹{arr_val / 10000000:.2f} Cr"
             elif arr_val >= 100000:
                 arr_display = f"₹{arr_val / 100000:.1f} L"
             else:
-                arr_display = f"₹{int(arr_val):,}"
+                arr_display = f"₹{int(round(arr_val)):,}"
 
-            licensed_seats = int(acc.Licensed_User_Seats or 50)
-            active_users = max(1, int(round(licensed_seats * 0.84)))
+            # Licensed seats from Subscriptions / PurchaseActivation / Company_Json / Employees
+            sub_seats = 0
+            for s in subs:
+                base_u = getattr(s, "Base_Users", 0) or (s.Plan_Id.No_Of_Users if getattr(s, "Plan_Id", None) and getattr(s.Plan_Id, "No_Of_Users", None) else 0)
+                add_u = getattr(s, "Additional_users", 0) or 0
+                sub_seats += int(base_u or 0) + int(add_u or 0)
+            pur_seats = sum(int(getattr(p, "Entitled_Users", 0) or 0) for p in purchases_qs)
+            raw_acc_seats = (
+                getattr(acc, "Licensed_User_Seats", None)
+                or company_json.get("Licensed_User_Seats")
+                or getattr(acc, "Employees", None)
+                or 0
+            )
+            try:
+                acc_seats = int(float(str(raw_acc_seats).strip() or 0))
+            except Exception:
+                acc_seats = 0
+            licensed_seats = sub_seats if sub_seats > 0 else (pur_seats if pur_seats > 0 else acc_seats)
+            active_users = max(0, int(round(licensed_seats * 0.84))) if licensed_seats > 0 else 0
 
             today = timezone.now().date()
-            renewal_date = acc.Next_Renewal
-            days_left = (renewal_date - today).days if renewal_date else None
+            first_sub = subs.first()
+            first_pur = purchases_qs.first()
+            renewal_date = (
+                getattr(acc, "Next_Renewal", None)
+                or company_json.get("Next_Renewal")
+                or (getattr(renewal_obj, "RenewalDate", None) if renewal_obj else None)
+                or (getattr(first_sub, "end_date", None) if first_sub else None)
+                or (getattr(first_pur, "License_Valid_To", None) if first_pur else None)
+            )
+            days_left = None
+            if renewal_date:
+                if isinstance(renewal_date, str):
+                    try:
+                        renewal_date_obj = datetime.strptime(renewal_date[:10], "%Y-%m-%d").date()
+                        days_left = (renewal_date_obj - today).days
+                    except Exception:
+                        days_left = None
+                else:
+                    days_left = (renewal_date - today).days
 
-            renewal_obj = Renewal.objects.filter(Customer_Id=acc, Is_Deleted=False).first()
-            renewal_status = renewal_obj.Renewal_Status if renewal_obj else (acc.Account_Status or 'Active')
-            payment_status = renewal_obj.Payment_Status if renewal_obj else ('Paid' if str(renewal_status).lower() == 'active' else 'Pending')
+            renewal_status = (getattr(renewal_obj, "Renewal_Status", None) if renewal_obj else None) or acc_status
+            payment_status = (getattr(renewal_obj, "Payment_Status", None) if renewal_obj else None) or (
+                "Paid" if str(renewal_status).lower() == "active" else "Pending"
+            )
 
             invoices = Invoice.objects.filter(Customer_Id=acc, Is_Deleted=False)
             total_invoices = invoices.count()
             total_invoiced_amt = sum(float(inv.NetAmount or 0.0) for inv in invoices)
 
-            subs = Subscriptions.objects.filter(Customer_Id=acc, Is_Deleted=False)
             subscribed_products = []
             addon_names = []
             if subs.exists():
                 for s in subs:
-                    prod_name = s.Product_Id.Product_Name if getattr(s, 'Product_Id', None) else (acc.Primary_Product or "Product Suite")
-                    plan_name = s.Plan_Name or (s.Plan_Id.Plan_Name if getattr(s, 'Plan_Id', None) else None) or acc.Subscribed_Plan or "Professional"
-                    sub_status = (s.status or acc.Account_Status or "Active").capitalize()
+                    prod_name = s.Product_Id.Product_Name if getattr(s, 'Product_Id', None) else (acc_primary_product or "Product Suite")
+                    plan_name = getattr(s, 'Plan_Name', None) or (s.Plan_Id.Plan_Name if getattr(s, 'Plan_Id', None) else None) or acc_subscribed_plan or "Professional"
+                    sub_status = str(getattr(s, 'status', None) or acc_status or "Active").capitalize()
                     subscribed_products.append({
                         "name": prod_name,
                         "edition": plan_name,
@@ -14550,16 +14609,23 @@ class CustomerOverviewAnalyticsAPI(APIView):
                         for a in s.AllocatedAddons.all():
                             if getattr(a, 'Addon_Name', None):
                                 addon_names.append(a.Addon_Name)
+            elif purchases_qs.exists():
+                for p in purchases_qs:
+                    subscribed_products.append({
+                        "name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else "Product Suite"),
+                        "edition": p.Plan_Edition_Name or (p.Plan_Id.Plan_Name if p.Plan_Id else "Standard"),
+                        "status": p.Activation_Status or "Active",
+                    })
+                    for a in p.Allocated_Addons.all():
+                        if getattr(a, 'Addon_Name', None) and a.Addon_Name not in addon_names:
+                            addon_names.append(a.Addon_Name)
 
             if not subscribed_products:
                 subscribed_products.append({
-                    "name": acc.Primary_Product or "IT",
-                    "edition": acc.Subscribed_Plan or "Professional",
-                    "status": acc.Account_Status or "Active"
+                    "name": acc_primary_product or "IT",
+                    "edition": acc_subscribed_plan or "Professional",
+                    "status": str(acc_status),
                 })
-
-            if not addon_names:
-                addon_names = ["AI Lead Scoring", "WhatsApp CRM", "Analytics Pro"]
 
             daily_active = max(1, int(round(active_users * 0.90)))
             modules_used = 6
@@ -14622,8 +14688,8 @@ class CustomerOverviewAnalyticsAPI(APIView):
                     "days_until_renewal": days_left,
                     "renewal_status": renewal_status,
                     "payment_status": payment_status,
-                    "plan": acc.Subscribed_Plan or "Professional",
-                    "product": acc.Primary_Product or "Pegatto CRM",
+                    "plan": acc_subscribed_plan or (subscribed_products[0]["edition"] if subscribed_products else "Professional"),
+                    "product": acc_primary_product or (subscribed_products[0]["name"] if subscribed_products else "Pegatto CRM"),
                     "tenants_count": 1,
                 },
                 "subscribed_products": subscribed_products,
@@ -14657,7 +14723,7 @@ class CustomerOverviewAnalyticsAPI(APIView):
                     "max_val": max(licensed_seats, max(m["active_users"] for m in monthly_trend) if monthly_trend else 50),
                 },
                 "subscription_summary": {
-                    "plan": acc.Subscribed_Plan or "Professional",
+                    "plan": acc_subscribed_plan or (subscribed_products[0]["edition"] if subscribed_products else "Professional"),
                     "arr": arr_val,
                     "arr_formatted": f"₹{int(arr_val):,}",
                     "next_renewal": str(renewal_date) if renewal_date else "Confirmed",

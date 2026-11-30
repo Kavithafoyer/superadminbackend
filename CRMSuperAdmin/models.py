@@ -225,6 +225,22 @@ def Account_ID_I():
 
 
 class Account(models.Model):
+    
+    #for customer
+    Account_Status=models.CharField(max_length=1000,blank=True,null=True)
+    Account_Classification=models.CharField(max_length=1000,blank=True,null=True)
+    Primary_Product=models.CharField(max_length=1000,blank=True,null=True)
+    Subscribed_Plan=models.CharField(max_length=1000,blank=True,null=True)
+    Annual_Contract_ARR=models.CharField(max_length=1000,blank=True,null=True)
+    Next_Renewal=models.CharField(max_length=1000,blank=True,null=True)
+    Licensed_User_Seats=models.CharField(max_length=1000,blank=True,null=True)
+    SLA_Tier=models.CharField(max_length=1000,blank=True,null=True)
+    Description=models.CharField(max_length=1000,blank=True,null=True)
+    
+    
+    
+    
+    
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
     Account_Id = models.CharField(unique=True, max_length=20, default=Account_ID_I, blank=True, null=True)
     File = models.FileField(blank=True, null=True)

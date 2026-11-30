@@ -475,7 +475,7 @@ REST_FRAMEWORK = {
 
 SIMPLE_JWT = {
     # Access token valid for 15 minutes
-    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=50),
+    'ACCESS_TOKEN_LIFETIME': timedelta(days=1),
 
     # Refresh token valid for 1 day
     'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
