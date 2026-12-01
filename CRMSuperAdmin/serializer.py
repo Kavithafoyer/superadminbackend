@@ -3613,6 +3613,17 @@ def _format_inr_amount(value, symbol='₹'):
     return f"{prefix}{grouped}{dec_part}"
 
 
+def _latest_active_related(obj, attr_name):
+    """Return latest non-deleted object from a reverse relation, using prefetch cache when present."""
+    if not getattr(obj, 'pk', None):
+        return None
+    manager = getattr(obj, attr_name, None)
+    if manager is None:
+        return None
+    items = [item for item in manager.all() if not getattr(item, 'Is_Deleted', False)]
+    return max(items, key=lambda item: item.id or 0) if items else None
+
+
 class PurchaseActivationSerializer(_LicenseAuditSerializerMixin):
     Purchase_Date = SafeDateField(required=False, allow_null=True)
     License_Valid_From = SafeDateField(required=False, allow_null=True)
@@ -3685,8 +3696,6 @@ class PurchaseActivationSerializer(_LicenseAuditSerializerMixin):
             'activation_date': 'Activation_Date',
             'license_id': 'License_Id',
             'subscription_id': 'Subscription_Id',
-            'payment_id': 'Payment_Id',
-            'invoice_id': 'Invoice_Id',
             'license_valid_from': 'License_Valid_From',
             'license_valid_to': 'License_Valid_To',
             'valid_from': 'License_Valid_From',
@@ -3727,14 +3736,6 @@ class PurchaseActivationSerializer(_LicenseAuditSerializerMixin):
         if 'Subscription_Id' in data:
             data['Subscription_Id'] = self._resolve_fk_pk(
                 Subscriptions, data.get('Subscription_Id'), 'Subscription_Id', 'Subscription_Name'
-            )
-        if 'Payment_Id' in data:
-            data['Payment_Id'] = self._resolve_fk_pk(
-                Payments, data.get('Payment_Id'), 'Payment_Id', 'Transaction_No'
-            )
-        if 'Invoice_Id' in data:
-            data['Invoice_Id'] = self._resolve_fk_pk(
-                Invoice, data.get('Invoice_Id'), 'Invoice_Id', 'Invoice_Code'
             )
         if 'Allocated_Addons' in data:
             data['Allocated_Addons'] = self._resolve_addons_list(data.get('Allocated_Addons'))
@@ -3801,12 +3802,14 @@ class PurchaseActivationSerializer(_LicenseAuditSerializerMixin):
         return getattr(obj.Subscription_Id, 'Subscription_Id', None) if obj.Subscription_Id else None
 
     def get_payment_code(self, obj):
-        return getattr(obj.Payment_Id, 'Payment_Id', None) if obj.Payment_Id else None
+        txn = _latest_active_related(obj, 'payment_transactions')
+        return getattr(txn, 'Transaction_Id', None) if txn else None
 
     def get_invoice_code(self, obj):
-        if not obj.Invoice_Id:
+        inv = _latest_active_related(obj, 'purchase_invoices')
+        if not inv:
             return None
-        return getattr(obj.Invoice_Id, 'Invoice_Code', None) or getattr(obj.Invoice_Id, 'Invoice_Id', None)
+        return getattr(inv, 'Invoice_Code', None) or getattr(inv, 'Invoice_No', None)
 
     def get_amount_formatted(self, obj):
         return _format_inr_amount(obj.Amount, obj.Currency_Symbol or '₹')
@@ -4057,6 +4060,9 @@ class ActivationQueueRequestSerializer(_LicenseAuditSerializerMixin):
             'requested_by': 'Requested_By',
             'priority': 'Priority',
             'status': 'Status',
+            'approval_status': 'Approval_Status',
+            'is_approved': 'Is_Approved',
+            'approved': 'Is_Approved',
             'rejection_reason': 'Rejection_Reason',
             'notes': 'Notes',
         }
@@ -4230,14 +4236,8 @@ class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
         return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
 
     def get_invoice_no(self, obj):
-        inv = obj.invoices.filter(Is_Deleted=False).order_by('-id').first()
-        if inv:
-            return inv.Invoice_No
-        if obj.Purchase_Id:
-            pur_inv = obj.Purchase_Id.purchase_invoices.filter(Is_Deleted=False).order_by('-id').first()
-            if pur_inv:
-                return pur_inv.Invoice_No
-        return None
+        pur_inv = _latest_active_related(obj.Purchase_Id, 'purchase_invoices') if obj.Purchase_Id else None
+        return pur_inv.Invoice_No if pur_inv else None
 
     def get_amount_formatted(self, obj):
         return _format_inr_amount(obj.Amount, obj.Currency_Symbol or '₹')
@@ -4279,7 +4279,6 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
         alias_map = {
             'invoice_no': 'Invoice_No',
             'purchase_id': 'Purchase_Id',
-            'transaction_id': 'Transaction_Id',
             'customer_id': 'Customer_Id',
             'tenant_id': 'Customer_Id',
             'product_id': 'Product_Id',
@@ -4307,10 +4306,6 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
         if 'Purchase_Id' in data:
             data['Purchase_Id'] = self._resolve_fk_pk(
                 PurchaseActivation, data.get('Purchase_Id'), 'Purchase_Id', 'Purchase_Code'
-            )
-        if 'Transaction_Id' in data:
-            data['Transaction_Id'] = self._resolve_fk_pk(
-                PurchasePaymentTransaction, data.get('Transaction_Id'), 'Transaction_Id', 'Payment_Ref_No', 'Order_Id'
             )
         if 'Customer_Id' in data:
             data['Customer_Id'] = self._resolve_fk_pk(
@@ -4358,11 +4353,18 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
     def get_purchase_code(self, obj):
         return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
 
+    def _get_latest_purchase_txn(self, obj):
+        return _latest_active_related(obj.Purchase_Id, 'payment_transactions') if obj.Purchase_Id else None
+
     def get_transaction_code(self, obj):
-        return getattr(obj.Transaction_Id, 'Transaction_Id', None) if obj.Transaction_Id else None
+        txn = self._get_latest_purchase_txn(obj)
+        return getattr(txn, 'Transaction_Id', None) if txn else None
 
     def get_transaction_ref_no(self, obj):
-        return obj.Payment_Ref_No or (getattr(obj.Transaction_Id, 'Payment_Ref_No', None) if obj.Transaction_Id else None)
+        if obj.Payment_Ref_No:
+            return obj.Payment_Ref_No
+        txn = self._get_latest_purchase_txn(obj)
+        return getattr(txn, 'Payment_Ref_No', None) if txn else None
 
     def get_amount_excl_tax_formatted(self, obj):
         return _format_inr_amount(obj.Amount_Excl_Tax, obj.Currency_Symbol or '₹')

@@ -1922,6 +1922,17 @@ class Payments(models.Model):
     def Product(self):
         return self.Product_Id
 
+    def save(self, *args, **kwargs):
+        is_new = self.pk is None
+        super().save(*args, **kwargs)
+        if (
+            is_new
+            and self.pk is not None
+            and not self.Is_Deleted
+            and (self.status or '').strip().lower() not in ('failed', 'refunded', 'cancelled')
+        ):
+            ensure_activation_queue_for_legacy_payment(self)
+
     class Meta:
         db_table = 'Payments'
         ordering = ['-id']
@@ -3244,6 +3255,8 @@ class ActivationQueueRequest(models.Model):
     Requested_By = models.CharField(max_length=250, blank=True, null=True)
     Priority = models.CharField(max_length=30, default='Medium', blank=True, null=True)
     Status = models.CharField(max_length=50, default='Pending', blank=True, null=True)
+    Approval_Status = models.CharField(max_length=50, default='Pending', blank=True, null=True)
+    Is_Approved = models.BooleanField(default=False, blank=True, null=True)
     Assigned_Reviewer = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='assigned_queue_requests')
     Reviewed_At = models.DateTimeField(blank=True, null=True)
     Processed_At = models.DateTimeField(blank=True, null=True)
@@ -3310,6 +3323,19 @@ class ActivationQueueRequest(models.Model):
             self.Is_Active = False
         else:
             self.Is_Active = True
+        status_lower = (self.Status or '').strip().lower()
+        approval_lower = (self.Approval_Status or '').strip().lower()
+        if status_lower == 'rejected' or approval_lower == 'rejected':
+            self.Approval_Status = 'Rejected'
+            self.Is_Approved = False
+        elif status_lower == 'approved' or approval_lower == 'approved' or self.Is_Approved is True:
+            self.Approval_Status = 'Approved'
+            self.Is_Approved = True
+        else:
+            if not self.Approval_Status:
+                self.Approval_Status = 'Pending'
+            if self.Is_Approved is None:
+                self.Is_Approved = False
         if not self.Activation_Process:
             self.Activation_Process = self.build_default_process()
         super().save(*args, **kwargs)
@@ -3407,6 +3433,7 @@ class PurchasePaymentTransaction(models.Model):
         return steps
 
     def save(self, *args, **kwargs):
+        is_new = self.pk is None
         if not self.Transaction_Id:
             self.Transaction_Id = PurchasePaymentTransaction_I()
         if not self.Transaction_Code:
@@ -3432,9 +3459,153 @@ class PurchasePaymentTransaction(models.Model):
         if not self.Payment_Timeline:
             self.Payment_Timeline = self.build_default_timeline()
         super().save(*args, **kwargs)
+        if (
+            is_new
+            and self.pk is not None
+            and not self.Is_Deleted
+            and (self.Status or 'Success').strip().lower() not in ('failed', 'refunded', 'cancelled')
+        ):
+            ensure_activation_queue_for_payment_txn(self)
 
     def __str__(self):
         return self.Transaction_Id or ''
+
+
+def _resolve_queue_requester(user_obj, fallback_name=None):
+    """Return display label for Requested_By from user or customer name."""
+    if user_obj:
+        full_name = getattr(user_obj, 'get_full_name', lambda: '')()
+        if full_name:
+            return full_name
+        for attr in ('username', 'email'):
+            val = getattr(user_obj, attr, None)
+            if val:
+                return val
+    return fallback_name or ''
+
+
+def _ensure_activation_queue_request(
+    *,
+    organization=None,
+    purchase=None,
+    customer=None,
+    customer_name=None,
+    product=None,
+    product_name=None,
+    plan=None,
+    edition=None,
+    plan_edition_name=None,
+    license_obj=None,
+    request_type='Activation',
+    requested_on=None,
+    requested_by='',
+    source_ref=None,
+    legacy_ref=None,
+    created_by=None,
+    updated_by=None,
+):
+    """Create a pending ActivationQueueRequest idempotently for a newly created payment."""
+    if purchase is not None:
+        existing = ActivationQueueRequest.objects.filter(Purchase_Id=purchase, Is_Deleted=False).order_by('-id').first()
+        if existing:
+            return existing
+    for ref in (source_ref, legacy_ref):
+        if ref:
+            existing = ActivationQueueRequest.objects.filter(Notes__icontains=ref, Is_Deleted=False).order_by('-id').first()
+            if existing:
+                return existing
+
+    note_ref = source_ref or legacy_ref or ''
+    return ActivationQueueRequest.objects.create(
+        Organization_Id=organization,
+        Purchase_Id=purchase,
+        Customer_Id=customer,
+        Customer_Name=customer_name,
+        Product_Id=product,
+        Product_Name=product_name,
+        Plan_Id=plan,
+        Edition_Id=edition,
+        Plan_Edition_Name=plan_edition_name,
+        License_Id=license_obj,
+        Request_Type=request_type or 'Activation',
+        Requested_On=requested_on or timezone.now(),
+        Requested_By=requested_by or '',
+        Priority='Medium',
+        Status='Pending',
+        Approval_Status='Pending',
+        Is_Approved=False,
+        Notes=f"Auto-generated from payment {note_ref}".strip(),
+        Created_By=created_by,
+        Updated_By=updated_by or created_by,
+    )
+
+
+def ensure_activation_queue_for_payment_txn(txn):
+    """Ensure a Pending ActivationQueueRequest exists for a PurchasePaymentTransaction."""
+    pur = getattr(txn, 'Purchase_Id', None)
+    tx_type = (getattr(txn, 'Transaction_Type', None) or '').strip()
+    req_type = 'Activation' if not tx_type or tx_type.lower() == 'purchase' else tx_type
+    customer = getattr(txn, 'Customer_Id', None) or (getattr(pur, 'Customer_Id', None) if pur else None)
+    customer_name = getattr(txn, 'Customer_Name', None) or (getattr(pur, 'Customer_Name', None) if pur else None)
+    created_by = getattr(txn, 'Created_By', None) or (getattr(pur, 'Created_By', None) if pur else None)
+    legacy_payment = getattr(txn, 'Legacy_Payment_Id', None)
+    legacy_ref = getattr(legacy_payment, 'Payment_Id', None) or (f"PAY#{legacy_payment.pk}" if legacy_payment and legacy_payment.pk else None)
+    return _ensure_activation_queue_request(
+        organization=getattr(txn, 'Organization_Id', None) or (getattr(pur, 'Organization_Id', None) if pur else None),
+        purchase=pur,
+        customer=customer,
+        customer_name=customer_name,
+        product=getattr(txn, 'Product_Id', None) or (getattr(pur, 'Product_Id', None) if pur else None),
+        product_name=getattr(txn, 'Product_Name', None) or (getattr(pur, 'Product_Name', None) if pur else None),
+        plan=getattr(txn, 'Plan_Id', None) or (getattr(pur, 'Plan_Id', None) if pur else None),
+        edition=getattr(txn, 'Edition_Id', None) or (getattr(pur, 'Edition_Id', None) if pur else None),
+        plan_edition_name=getattr(txn, 'Plan_Edition_Name', None) or (getattr(pur, 'Plan_Edition_Name', None) if pur else None),
+        license_obj=getattr(pur, 'License_Id', None) if pur else None,
+        request_type=req_type,
+        requested_on=getattr(txn, 'Transaction_Date', None),
+        requested_by=_resolve_queue_requester(created_by, customer_name),
+        source_ref=getattr(txn, 'Transaction_Id', None) or f"TXN#{txn.pk}",
+        legacy_ref=legacy_ref,
+        created_by=created_by,
+        updated_by=getattr(txn, 'Updated_By', None) or created_by,
+    )
+
+
+def ensure_activation_queue_for_legacy_payment(payment):
+    """Ensure a Pending ActivationQueueRequest exists for a Payments record."""
+    linked_txn = PurchasePaymentTransaction.objects.filter(Legacy_Payment_Id=payment, Is_Deleted=False).order_by('-id').first()
+    if linked_txn:
+        return ensure_activation_queue_for_payment_txn(linked_txn)
+
+    sub = getattr(payment, 'Subscription_Id', None)
+    pur = PurchaseActivation.objects.filter(Subscription_Id=sub, Is_Deleted=False).order_by('-id').first() if sub else None
+    plan = getattr(sub, 'Plan_Id', None) if sub else None
+    product = getattr(payment, 'Product_Id', None) or (getattr(sub, 'Product_Id', None) if sub else None)
+    customer = getattr(payment, 'Customer_Id', None)
+    customer_name = getattr(payment, 'Customer_Name', None) or (
+        getattr(customer, 'Organization_Name', None) or getattr(customer, 'Contact_Name', None) if customer else None
+    )
+    plan_edition_name = (getattr(sub, 'Plan_Name', None) if sub else None) or (getattr(plan, 'Plan_Name', None) if plan else None)
+    pay_ref = getattr(payment, 'Payment_Id', None) or f"PAY#{payment.pk}"
+    req_type = 'Renewal' if 'renew' in (getattr(payment, 'InvoiceFor', None) or '').lower() else 'Activation'
+    return _ensure_activation_queue_request(
+        organization=getattr(payment, 'Organization_Id', None),
+        purchase=pur,
+        customer=customer,
+        customer_name=customer_name,
+        product=product,
+        product_name=getattr(product, 'Product_Name', None) if product else None,
+        plan=plan,
+        edition=getattr(pur, 'Edition_Id', None) if pur else None,
+        plan_edition_name=plan_edition_name,
+        license_obj=getattr(pur, 'License_Id', None) if pur else None,
+        request_type=req_type,
+        requested_on=getattr(payment, 'Created_Date', None),
+        requested_by=_resolve_queue_requester(getattr(payment, 'Created_By', None), customer_name),
+        source_ref=pay_ref,
+        created_by=getattr(payment, 'Created_By', None),
+        updated_by=getattr(payment, 'Updated_By', None) or getattr(payment, 'Created_By', None),
+    )
 
 
 class PurchaseInvoice(models.Model):
@@ -3531,13 +3702,15 @@ class PurchaseInvoice(models.Model):
             self.Tax_Amount = tax_calc
             self.Total_Amount = (excl_dec + tax_calc).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
-        if self.Transaction_Id:
-            if not self.Payment_Method:
-                self.Payment_Method = self.Transaction_Id.Payment_Method
-            if not self.Payment_Ref_No:
-                self.Payment_Ref_No = self.Transaction_Id.Payment_Ref_No
-            if not self.Payment_Date:
-                self.Payment_Date = self.Transaction_Id.Transaction_Date
+        if self.Purchase_Id_id and self.Purchase_Id:
+            latest_txn = self.Purchase_Id.payment_transactions.filter(Is_Deleted=False).order_by('-id').first()
+            if latest_txn:
+                if not self.Payment_Method:
+                    self.Payment_Method = latest_txn.Payment_Method
+                if not self.Payment_Ref_No:
+                    self.Payment_Ref_No = latest_txn.Payment_Ref_No
+                if not self.Payment_Date:
+                    self.Payment_Date = latest_txn.Transaction_Date
         if (self.Status or '').lower() == 'paid' and not self.Payment_Date:
             self.Payment_Date = timezone.now()
         if (self.Status or '').lower() == 'cancelled':

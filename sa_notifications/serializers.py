@@ -1,0 +1,114 @@
+from rest_framework import serializers
+
+from sa_notifications.models import (
+    ApprovalHistory,
+    ApprovalRequest,
+    Notification,
+    NotificationCondition,
+    NotificationEvent,
+    NotificationLog,
+    NotificationRecipient,
+    NotificationTemplate,
+    NotificationWorkflow,
+)
+
+
+class NotificationEventSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = NotificationEvent
+        fields = '__all__'
+
+
+class NotificationConditionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = NotificationCondition
+        fields = '__all__'
+
+
+class NotificationRecipientSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(source='user.username', read_only=True)
+    email = serializers.EmailField(source='user.email', read_only=True)
+
+    class Meta:
+        model = NotificationRecipient
+        fields = '__all__'
+
+
+class NotificationTemplateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = NotificationTemplate
+        fields = '__all__'
+
+
+class NotificationWorkflowSerializer(serializers.ModelSerializer):
+    event_code = serializers.CharField(source='event.event_code', read_only=True)
+    conditions = NotificationConditionSerializer(many=True, read_only=True)
+    recipients = NotificationRecipientSerializer(many=True, read_only=True)
+    template = NotificationTemplateSerializer(read_only=True)
+
+    class Meta:
+        model = NotificationWorkflow
+        fields = '__all__'
+
+
+class ApprovalHistorySerializer(serializers.ModelSerializer):
+    approver_username = serializers.CharField(source='approver.username', read_only=True)
+
+    class Meta:
+        model = ApprovalHistory
+        fields = '__all__'
+
+
+class ApprovalRequestSerializer(serializers.ModelSerializer):
+    workflow_name = serializers.CharField(source='workflow.workflow_name', read_only=True)
+    event_code = serializers.CharField(source='workflow.event.event_code', read_only=True)
+    content_type_label = serializers.SerializerMethodField()
+    history = ApprovalHistorySerializer(many=True, read_only=True)
+
+    class Meta:
+        model = ApprovalRequest
+        fields = '__all__'
+
+    def get_content_type_label(self, obj):
+        return f"{obj.content_type.app_label}.{obj.content_type.model}" if obj.content_type_id else ''
+
+
+class ApprovalActionSerializer(serializers.Serializer):
+    request_id = serializers.IntegerField(required=False)
+    id = serializers.IntegerField(required=False)
+    action = serializers.CharField()
+    comments = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def validate(self, attrs):
+        req_id = attrs.get('request_id') or attrs.get('id')
+        if not req_id:
+            raise serializers.ValidationError({'request_id': 'request_id is required.'})
+        attrs['resolved_request_id'] = req_id
+        return attrs
+
+
+class ApprovalSecureActionSerializer(serializers.Serializer):
+    token = serializers.UUIDField(required=False)
+    secure_token = serializers.UUIDField(required=False)
+    action = serializers.CharField()
+    comments = serializers.CharField(required=False, allow_blank=True, default='')
+    recipient_user_id = serializers.IntegerField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        tok = attrs.get('token') or attrs.get('secure_token')
+        if not tok:
+            raise serializers.ValidationError({'token': 'token is required.'})
+        attrs['resolved_token'] = tok
+        return attrs
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Notification
+        fields = '__all__'
+
+
+class NotificationLogSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = NotificationLog
+        fields = '__all__'
