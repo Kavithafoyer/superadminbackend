@@ -118,6 +118,8 @@ INSTALLED_APPS = [
     'partner',
     'storages',
     'tenant_management',
+    'channels',
+    'sa_notifications',
 ]
 
 AUTH_USER_MODEL = 'authapp.User'
@@ -201,6 +203,7 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'CRM.wsgi.application'
+ASGI_APPLICATION = 'CRM.asgi.application'
 
 # ==============================================================================
 # DATABASES
@@ -349,3 +352,35 @@ EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD')
 ACADEMY_MAX_VIDEO_BYTES = 2 * 1024 ** 3          # 2 GB max per video
 FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024    # 5 MB memory threshold
 DATA_UPLOAD_MAX_MEMORY_SIZE = 25 * 1024 * 1024   # 25 MB max request body
+
+# ==============================================================================
+# DJANGO CHANNELS & SA NOTIFICATIONS (ISOLATED REDIS DB /2 & PREFIX)
+# ==============================================================================
+def _build_sa_notifications_redis_url():
+    explicit = config('SA_NOTIFICATIONS_REDIS_URL', default=None)
+    if explicit:
+        return explicit
+    base_url = config('REDIS_URL', default='redis://127.0.0.1:6379/2')
+    from urllib.parse import urlsplit, urlunsplit
+    parsed = urlsplit(base_url)
+    return urlunsplit((parsed.scheme, parsed.netloc, '/2', parsed.query, parsed.fragment))
+
+SA_NOTIFICATIONS_REDIS_URL = _build_sa_notifications_redis_url()
+
+CHANNEL_LAYERS = {
+    'default': {
+        'BACKEND': 'channels_redis.core.RedisChannelLayer',
+        'CONFIG': {
+            'hosts': [SA_NOTIFICATIONS_REDIS_URL],
+            'prefix': 'sa_notifications',
+        },
+    },
+}
+
+SA_NOTIFICATIONS = {
+    'EMAIL_ENABLED': True,
+    'DEFAULT_FROM_EMAIL': EMAIL_HOST_USER,
+    'FRONTEND_APPROVAL_URL': config('SA_FRONTEND_APPROVAL_URL', default=''),
+    'ASYNC_EMAIL': True,
+    'CHANNEL_GROUP_PREFIX': 'sa_user_',
+}

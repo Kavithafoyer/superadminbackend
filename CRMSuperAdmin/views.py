@@ -21275,14 +21275,41 @@ def _apply_purchase_activation_scope(qs, params):
             | Q(Purchase_Channel__icontains=term)
             | Q(Payment_Status__icontains=term)
             | Q(Activation_Status__icontains=term)
-            | Q(Invoice_Id__Invoice_Id__icontains=term)
-            | Q(Invoice_Id__Invoice_Code__icontains=term)
-            | Q(Payment_Id__Payment_Id__icontains=term)
-            | Q(Payment_Id__Transaction_No__icontains=term)
+            | Q(purchase_invoices__Invoice_No__icontains=term)
+            | Q(purchase_invoices__Invoice_Code__icontains=term)
+            | Q(payment_transactions__Transaction_Id__icontains=term)
+            | Q(payment_transactions__Payment_Ref_No__icontains=term)
             | Q(License_Id__License_Key__icontains=term)
-        )
+        ).distinct()
 
     return qs
+
+
+_PURCHASE_ACTIVATION_SELECT_RELATED = (
+    "Customer_Id",
+    "Product_Id",
+    "Plan_Id",
+    "Edition_Id",
+    "Partner_Id",
+    "License_Id",
+    "Subscription_Id",
+)
+_PURCHASE_ACTIVATION_PREFETCH_RELATED = (
+    "Allocated_Addons",
+    "payment_transactions",
+    "purchase_invoices",
+)
+
+
+def _latest_active_related_obj(obj, attr_name):
+    """Return latest non-deleted related row from reverse manager using prefetch cache if loaded."""
+    if not getattr(obj, "pk", None):
+        return None
+    manager = getattr(obj, attr_name, None)
+    if manager is None:
+        return None
+    items = [item for item in manager.all() if not getattr(item, "Is_Deleted", False)]
+    return max(items, key=lambda item: item.id or 0) if items else None
 
 
 class PurchaseActivationCRUD(_ProductCategoryStyleCRUDView):
@@ -21290,18 +21317,8 @@ class PurchaseActivationCRUD(_ProductCategoryStyleCRUDView):
     serializer_cls = PurchaseActivationSerializer
     code_fields = ("Purchase_Id", "Purchase_Code")
     entity_label = "PurchaseActivation"
-    select_related_fields = (
-        "Customer_Id",
-        "Product_Id",
-        "Plan_Id",
-        "Edition_Id",
-        "Partner_Id",
-        "License_Id",
-        "Subscription_Id",
-        "Payment_Id",
-        "Invoice_Id",
-    )
-    prefetch_related_fields = ("Allocated_Addons",)
+    select_related_fields = _PURCHASE_ACTIVATION_SELECT_RELATED
+    prefetch_related_fields = _PURCHASE_ACTIVATION_PREFETCH_RELATED
 
 
 class PurchaseActivationListwithPagination(ListAPIView):
@@ -21312,11 +21329,8 @@ class PurchaseActivationListwithPagination(ListAPIView):
         try:
             qs = (
                 PurchaseActivation.objects.filter(Q(Is_Deleted=False))
-                .select_related(
-                    "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id",
-                    "Partner_Id", "License_Id", "Subscription_Id", "Payment_Id", "Invoice_Id",
-                )
-                .prefetch_related("Allocated_Addons")
+                .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
                 .order_by("-id")
             )
             return _apply_purchase_activation_scope(qs, self.request.query_params)
@@ -21332,11 +21346,8 @@ class PurchaseActivationSearch(ListAPIView):
         try:
             qs = (
                 PurchaseActivation.objects.filter(Is_Deleted=False)
-                .select_related(
-                    "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id",
-                    "Partner_Id", "License_Id", "Subscription_Id", "Payment_Id", "Invoice_Id",
-                )
-                .prefetch_related("Allocated_Addons")
+                .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
                 .order_by("-id")
             )
             return _apply_purchase_activation_scope(qs, self.request.GET)
@@ -21349,11 +21360,8 @@ class PurchaseActivationlistwithoutpaginaton(APIView):
         try:
             qs = (
                 PurchaseActivation.objects.filter(Is_Deleted=False)
-                .select_related(
-                    "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id",
-                    "Partner_Id", "License_Id", "Subscription_Id", "Payment_Id", "Invoice_Id",
-                )
-                .prefetch_related("Allocated_Addons")
+                .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
                 .order_by("-id")
             )
             qs = _apply_purchase_activation_scope(qs, request.query_params)
@@ -21372,11 +21380,8 @@ class PurchaseActivationFilter(ListAPIView):
             data = request.data or {}
             qs = (
                 PurchaseActivation.objects.filter(Is_Deleted=False)
-                .select_related(
-                    "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id",
-                    "Partner_Id", "License_Id", "Subscription_Id", "Payment_Id", "Invoice_Id",
-                )
-                .prefetch_related("Allocated_Addons")
+                .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
                 .order_by("-id")
             )
             qs = _apply_purchase_activation_scope(qs, data)
@@ -21589,11 +21594,8 @@ class PurchaseActivationTabAPI(APIView):
 
         qs = (
             PurchaseActivation.objects.filter(Is_Deleted=False)
-            .select_related(
-                "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id",
-                "Partner_Id", "License_Id", "Subscription_Id", "Payment_Id", "Invoice_Id",
-            )
-            .prefetch_related("Allocated_Addons")
+            .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
         )
         qs = _apply_purchase_activation_scope(qs, params)
 
@@ -21612,22 +21614,24 @@ class PurchaseActivationTabAPI(APIView):
             total = qs.count()
             start = (page_num - 1) * page_size
             items = qs[start:start + page_size]
-            results = [
-                {
-                    "id": p.id,
-                    "Purchase_Id": p.Purchase_Id,
-                    "Payment_Id": p.Payment_Id.Payment_Id if p.Payment_Id else None,
-                    "Transaction_No": p.Payment_Id.Transaction_No if p.Payment_Id else None,
-                    "Payment_Mode": p.Payment_Id.Payment_Mode if p.Payment_Id else None,
-                    "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
-                    "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
-                    "Amount": float(p.Amount or 0),
-                    "Amount_Formatted": _format_inr_total(p.Amount, p.Currency_Symbol or "₹"),
-                    "Payment_Date": p.Payment_Id.Payment_Date.isoformat() if (p.Payment_Id and p.Payment_Id.Payment_Date) else (p.Purchase_Date.isoformat() if p.Purchase_Date else None),
-                    "Payment_Status": p.Payment_Status,
-                }
-                for p in items
-            ]
+            results = []
+            for p in items:
+                txn = _latest_active_related_obj(p, "payment_transactions")
+                results.append(
+                    {
+                        "id": p.id,
+                        "Purchase_Id": p.Purchase_Id,
+                        "Payment_Id": txn.Transaction_Id if txn else None,
+                        "Transaction_No": txn.Payment_Ref_No if txn else None,
+                        "Payment_Mode": txn.Payment_Method if txn else None,
+                        "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
+                        "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
+                        "Amount": float(p.Amount or 0),
+                        "Amount_Formatted": _format_inr_total(p.Amount, p.Currency_Symbol or "₹"),
+                        "Payment_Date": txn.Transaction_Date.isoformat() if (txn and txn.Transaction_Date) else (p.Purchase_Date.isoformat() if p.Purchase_Date else None),
+                        "Payment_Status": p.Payment_Status,
+                    }
+                )
             return HttpResponse(
                 JSONRenderer().render({"count": total, "page": page_num, "results": results}),
                 content_type="application/json",
@@ -21639,21 +21643,23 @@ class PurchaseActivationTabAPI(APIView):
             total = qs.count()
             start = (page_num - 1) * page_size
             items = qs[start:start + page_size]
-            results = [
-                {
-                    "id": p.id,
-                    "Purchase_Id": p.Purchase_Id,
-                    "Invoice_Id": p.Invoice_Id.Invoice_Id if p.Invoice_Id else None,
-                    "Invoice_Code": p.Invoice_Id.Invoice_Code if p.Invoice_Id else None,
-                    "Invoice_Date": p.Invoice_Id.Invoice_Date.isoformat() if (p.Invoice_Id and p.Invoice_Id.Invoice_Date) else (p.Purchase_Date.isoformat() if p.Purchase_Date else None),
-                    "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
-                    "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
-                    "NetAmount": float(p.Invoice_Id.NetAmount) if p.Invoice_Id else float(p.Amount or 0),
-                    "Amount_Formatted": _format_inr_total(p.Invoice_Id.NetAmount if p.Invoice_Id else p.Amount, p.Currency_Symbol or "₹"),
-                    "Payment_Status": p.Payment_Status,
-                }
-                for p in items
-            ]
+            results = []
+            for p in items:
+                inv = _latest_active_related_obj(p, "purchase_invoices")
+                results.append(
+                    {
+                        "id": p.id,
+                        "Purchase_Id": p.Purchase_Id,
+                        "Invoice_Id": inv.Invoice_No if inv else None,
+                        "Invoice_Code": inv.Invoice_Code if inv else None,
+                        "Invoice_Date": inv.Invoice_Date.isoformat() if (inv and inv.Invoice_Date) else (p.Purchase_Date.isoformat() if p.Purchase_Date else None),
+                        "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
+                        "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
+                        "NetAmount": float(inv.Total_Amount) if inv else float(p.Amount or 0),
+                        "Amount_Formatted": _format_inr_total(inv.Total_Amount if inv else p.Amount, p.Currency_Symbol or "₹"),
+                        "Payment_Status": p.Payment_Status,
+                    }
+                )
             return HttpResponse(
                 JSONRenderer().render({"count": total, "page": page_num, "results": results}),
                 content_type="application/json",
@@ -22226,6 +22232,14 @@ def _apply_activation_queue_scope(qs, params):
     if status_val and str(status_val).strip().lower() not in ("all", "all requests", "all status", "all statuses"):
         qs = qs.filter(Status__icontains=str(status_val).strip())
 
+    approval_status_val = params.get("Approval_Status") or params.get("approval_status")
+    if approval_status_val and str(approval_status_val).strip().lower() not in ("all", "all requests", "all status", "all statuses"):
+        qs = qs.filter(Approval_Status__icontains=str(approval_status_val).strip())
+
+    is_approved = _parse_bool_flag(params.get("Is_Approved") if "Is_Approved" in params else params.get("is_approved"))
+    if is_approved is not None:
+        qs = qs.filter(Is_Approved=is_approved)
+
     priority_val = params.get("Priority") or params.get("priority")
     if priority_val and str(priority_val).strip().lower() != "all":
         qs = qs.filter(Priority__icontains=str(priority_val).strip())
@@ -22265,6 +22279,7 @@ def _apply_activation_queue_scope(qs, params):
             | Q(Requested_By__icontains=term)
             | Q(Priority__icontains=term)
             | Q(Status__icontains=term)
+            | Q(Approval_Status__icontains=term)
         )
 
     return qs
@@ -22424,6 +22439,8 @@ class ActivationQueueActionAPI(APIView):
             now_dt = timezone.now()
             if action == "move_to_review":
                 q_req.Status = "In Review"
+                q_req.Approval_Status = "Pending"
+                q_req.Is_Approved = False
                 q_req.Reviewed_At = now_dt
                 if data.get("reviewer_id") and str(data.get("reviewer_id")).isdigit():
                     q_req.Assigned_Reviewer_id = int(data.get("reviewer_id"))
@@ -22432,6 +22449,8 @@ class ActivationQueueActionAPI(APIView):
 
             elif action == "reject":
                 q_req.Status = "Rejected"
+                q_req.Approval_Status = "Rejected"
+                q_req.Is_Approved = False
                 q_req.Processed_At = now_dt
                 q_req.Rejection_Reason = data.get("reason") or data.get("Rejection_Reason") or q_req.Rejection_Reason
                 if q_req.Requested_On:
@@ -22441,6 +22460,8 @@ class ActivationQueueActionAPI(APIView):
 
             elif action in ("approve_activate", "approve"):
                 q_req.Status = "Approved"
+                q_req.Approval_Status = "Approved"
+                q_req.Is_Approved = True
                 if not q_req.Reviewed_At:
                     q_req.Reviewed_At = now_dt
                 q_req.Processed_At = now_dt
@@ -22653,13 +22674,17 @@ def _apply_purchase_txn_scope(qs, params):
     return qs
 
 
+_PURCHASE_TXN_SELECT_RELATED = ("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+_PURCHASE_TXN_PREFETCH_RELATED = ("Purchase_Id__purchase_invoices",)
+
+
 class PurchasePaymentTransactionCRUD(_ProductCategoryStyleCRUDView):
     model_cls = PurchasePaymentTransaction
     serializer_cls = PurchasePaymentTransactionSerializer
     code_fields = ("Transaction_Id", "Transaction_Code", "Order_Id")
     entity_label = "PurchasePaymentTransaction"
-    select_related_fields = ("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
-    prefetch_related_fields = ("invoices",)
+    select_related_fields = _PURCHASE_TXN_SELECT_RELATED
+    prefetch_related_fields = _PURCHASE_TXN_PREFETCH_RELATED
 
 
 class PurchasePaymentTransactionListwithPagination(ListAPIView):
@@ -22669,8 +22694,8 @@ class PurchasePaymentTransactionListwithPagination(ListAPIView):
     def get_queryset(self):
         qs = (
             PurchasePaymentTransaction.objects.filter(Q(Is_Deleted=False))
-            .select_related("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
-            .prefetch_related("invoices")
+            .select_related(*_PURCHASE_TXN_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_TXN_PREFETCH_RELATED)
             .order_by("-id")
         )
         return _apply_purchase_txn_scope(qs, self.request.query_params)
@@ -22683,8 +22708,8 @@ class PurchasePaymentTransactionSearch(ListAPIView):
     def get_queryset(self):
         qs = (
             PurchasePaymentTransaction.objects.filter(Is_Deleted=False)
-            .select_related("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
-            .prefetch_related("invoices")
+            .select_related(*_PURCHASE_TXN_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_TXN_PREFETCH_RELATED)
             .order_by("-id")
         )
         return _apply_purchase_txn_scope(qs, self.request.GET)
@@ -22695,8 +22720,8 @@ class PurchasePaymentTransactionlistwithoutpaginaton(APIView):
         try:
             qs = (
                 PurchasePaymentTransaction.objects.filter(Is_Deleted=False)
-                .select_related("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
-                .prefetch_related("invoices")
+                .select_related(*_PURCHASE_TXN_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_TXN_PREFETCH_RELATED)
                 .order_by("-id")
             )
             qs = _apply_purchase_txn_scope(qs, request.query_params)
@@ -22714,8 +22739,8 @@ class PurchasePaymentTransactionFilter(ListAPIView):
             data = request.data or {}
             qs = (
                 PurchasePaymentTransaction.objects.filter(Is_Deleted=False)
-                .select_related("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
-                .prefetch_related("invoices")
+                .select_related(*_PURCHASE_TXN_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_TXN_PREFETCH_RELATED)
                 .order_by("-id")
             )
             qs = _apply_purchase_txn_scope(qs, data)
@@ -22821,6 +22846,7 @@ class PurchasePaymentTransactionActionAPI(APIView):
                 if txn.Purchase_Id:
                     txn.Purchase_Id.Payment_Status = "Paid"
                     txn.Purchase_Id.save(update_fields=["Payment_Status", "Updated_Date"])
+                ensure_activation_queue_for_payment_txn(txn)
             elif action == "mark_failed":
                 txn.Status = "Failed"
                 txn.Failure_Reason = data.get("reason") or data.get("Failure_Reason") or txn.Failure_Reason
@@ -22991,12 +23017,17 @@ def _apply_purchase_invoice_scope(qs, params):
     return qs
 
 
+_PURCHASE_INVOICE_SELECT_RELATED = ("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+_PURCHASE_INVOICE_PREFETCH_RELATED = ("Purchase_Id__payment_transactions",)
+
+
 class PurchaseInvoiceCRUD(_ProductCategoryStyleCRUDView):
     model_cls = PurchaseInvoice
     serializer_cls = PurchaseInvoiceSerializer
     code_fields = ("Invoice_No", "Invoice_Code")
     entity_label = "PurchaseInvoice"
-    select_related_fields = ("Purchase_Id", "Transaction_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+    select_related_fields = _PURCHASE_INVOICE_SELECT_RELATED
+    prefetch_related_fields = _PURCHASE_INVOICE_PREFETCH_RELATED
 
 
 class PurchaseInvoiceListwithPagination(ListAPIView):
@@ -23006,7 +23037,8 @@ class PurchaseInvoiceListwithPagination(ListAPIView):
     def get_queryset(self):
         qs = (
             PurchaseInvoice.objects.filter(Q(Is_Deleted=False))
-            .select_related("Purchase_Id", "Transaction_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+            .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
             .order_by("-id")
         )
         return _apply_purchase_invoice_scope(qs, self.request.query_params)
@@ -23019,7 +23051,8 @@ class PurchaseInvoiceSearch(ListAPIView):
     def get_queryset(self):
         qs = (
             PurchaseInvoice.objects.filter(Is_Deleted=False)
-            .select_related("Purchase_Id", "Transaction_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+            .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
             .order_by("-id")
         )
         return _apply_purchase_invoice_scope(qs, self.request.GET)
@@ -23030,7 +23063,8 @@ class PurchaseInvoicelistwithoutpaginaton(APIView):
         try:
             qs = (
                 PurchaseInvoice.objects.filter(Is_Deleted=False)
-                .select_related("Purchase_Id", "Transaction_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+                .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
                 .order_by("-id")
             )
             qs = _apply_purchase_invoice_scope(qs, request.query_params)
@@ -23048,7 +23082,8 @@ class PurchaseInvoiceFilter(ListAPIView):
             data = request.data or {}
             qs = (
                 PurchaseInvoice.objects.filter(Is_Deleted=False)
-                .select_related("Purchase_Id", "Transaction_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+                .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
                 .order_by("-id")
             )
             qs = _apply_purchase_invoice_scope(qs, data)
@@ -23119,8 +23154,10 @@ class PurchaseInvoiceActionAPI(APIView):
     """Handles View PDF payload, Download, Send, Mark Paid, and Cancel actions on PurchaseInvoice."""
 
     def _get_invoice(self, data):
-        qs = PurchaseInvoice.objects.filter(Is_Deleted=False).select_related(
-            "Purchase_Id", "Transaction_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id"
+        qs = (
+            PurchaseInvoice.objects.filter(Is_Deleted=False)
+            .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
         )
         if data.get("id"):
             return qs.get(id=data.get("id"))
@@ -23389,7 +23426,6 @@ class PurchaseActivationFlowAPI(APIView):
                     i_ser = PurchaseInvoiceSerializer(
                         data={
                             "Purchase_Id": pur.id,
-                            "Transaction_Id": txn.id if txn else None,
                             "Customer_Id": pur.Customer_Id_id,
                             "Customer_Name": pur.Customer_Name,
                             "Product_Id": pur.Product_Id_id,
@@ -23438,6 +23474,8 @@ class PurchaseActivationFlowAPI(APIView):
                     q_req = q_ser.save()
                 elif step in ("approve_queue", "run_full_flow"):
                     q_req.Status = "Approved"
+                    q_req.Approval_Status = "Approved"
+                    q_req.Is_Approved = True
                     q_req.Reviewed_At = q_req.Reviewed_At or now_dt
                     q_req.Processed_At = now_dt
                     q_req.Activation_Process = q_req.build_default_process()

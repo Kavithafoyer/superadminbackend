@@ -95,6 +95,7 @@ urlpatterns = [
                 path("<str:tenant_name>/superadmin/",include('CRMSuperAdmin.urls')),
                 path("<str:tenant_name>/tenant-management/",include('tenant_management.urls')),
                 path("tenant-management/",include('tenant_management.urls')),
+                path("api/sa/notifications/", include("sa_notifications.urls")),
                 path("<str:tenant_name>/auth/",include('authapp.urls')),
                 path('<str:tenant_name>/token/', TokenObtainPairView.as_view()),
                 # path('<str:tenant_name>/token/', CustomTokenObtainPairView.as_view()),

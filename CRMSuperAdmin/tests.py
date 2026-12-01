@@ -1420,6 +1420,103 @@ class ActivationAndQueueTests(SimpleTestCase):
         self.assertEqual(body["tab_counts"]["in_review"], 6)
         self.assertEqual(len(body["cards"]), 5)
 
+    def test_activation_queue_approval_fields_default_and_sync(self):
+        from CRMSuperAdmin.models import ActivationQueueRequest
+
+        q_pending = ActivationQueueRequest(Request_Id="AQ-TEST-1", Customer_Name="Acme")
+        with patch("django.db.models.Model.save"):
+            q_pending.save()
+        self.assertEqual(q_pending.Approval_Status, "Pending")
+        self.assertFalse(q_pending.Is_Approved)
+
+        q_approved = ActivationQueueRequest(Request_Id="AQ-TEST-2", Status="Approved")
+        with patch("django.db.models.Model.save"):
+            q_approved.save()
+        self.assertEqual(q_approved.Approval_Status, "Approved")
+        self.assertTrue(q_approved.Is_Approved)
+
+        q_rejected = ActivationQueueRequest(Request_Id="AQ-TEST-3", Status="Rejected", Is_Approved=True)
+        with patch("django.db.models.Model.save"):
+            q_rejected.save()
+        self.assertEqual(q_rejected.Approval_Status, "Rejected")
+        self.assertFalse(q_rejected.Is_Approved)
+
+    def test_activation_queue_scope_filters_approval_fields(self):
+        from CRMSuperAdmin.views import _apply_activation_queue_scope
+
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        _apply_activation_queue_scope(qs, {"Approval_Status": "Pending", "Is_Approved": "false"})
+        calls = " ".join(str(c) for c in qs.filter.call_args_list)
+        self.assertIn("Approval_Status__icontains", calls)
+        self.assertIn("Is_Approved=False", calls)
+
+    @patch("CRMSuperAdmin.models.ensure_activation_queue_for_payment_txn")
+    def test_purchase_payment_txn_triggers_auto_queue_on_new_success(self, mock_ensure):
+        from CRMSuperAdmin.models import PurchasePaymentTransaction
+
+        def fake_save(instance, *args, **kwargs):
+            if instance.pk is None:
+                instance.pk = 101
+
+        txn = PurchasePaymentTransaction(Transaction_Id="TXN-9001", Order_Id="ORD-9001", Status="Success")
+        with patch("django.db.models.Model.save", autospec=True, side_effect=fake_save):
+            txn.save()
+        mock_ensure.assert_called_once_with(txn)
+
+        mock_ensure.reset_mock()
+        with patch("django.db.models.Model.save", autospec=True, side_effect=fake_save):
+            txn.save()
+        mock_ensure.assert_not_called()
+
+    @patch("CRMSuperAdmin.models.ensure_activation_queue_for_payment_txn")
+    def test_purchase_payment_txn_skips_auto_queue_when_failed(self, mock_ensure):
+        from CRMSuperAdmin.models import PurchasePaymentTransaction
+
+        def fake_save(instance, *args, **kwargs):
+            if instance.pk is None:
+                instance.pk = 102
+
+        txn = PurchasePaymentTransaction(Transaction_Id="TXN-9002", Order_Id="ORD-9002", Status="Failed")
+        with patch("django.db.models.Model.save", autospec=True, side_effect=fake_save):
+            txn.save()
+        mock_ensure.assert_not_called()
+
+    @patch("CRMSuperAdmin.models.ensure_activation_queue_for_legacy_payment")
+    def test_legacy_payment_triggers_auto_queue_on_new_paid(self, mock_ensure):
+        from CRMSuperAdmin.models import Payments
+
+        def fake_save(instance, *args, **kwargs):
+            if instance.pk is None:
+                instance.pk = 201
+
+        pay = Payments(Payment_Id="PAY9001", InvoiceFor="Subscription", status="Paid")
+        with patch("django.db.models.Model.save", autospec=True, side_effect=fake_save):
+            pay.save()
+        mock_ensure.assert_called_once_with(pay)
+
+    @patch("CRMSuperAdmin.models.ActivationQueueRequest.objects")
+    def test_ensure_activation_queue_creates_pending_record(self, mock_aq_objects):
+        from CRMSuperAdmin.models import PurchasePaymentTransaction, ensure_activation_queue_for_payment_txn
+
+        mock_aq_objects.filter.return_value.order_by.return_value.first.return_value = None
+        txn = PurchasePaymentTransaction(
+            id=55,
+            Transaction_Id="TXN-5501",
+            Customer_Name="Test Corp",
+            Product_Name="Pegatto CRM",
+            Plan_Edition_Name="Pro",
+            Transaction_Type="Purchase",
+            Status="Success",
+        )
+        ensure_activation_queue_for_payment_txn(txn)
+        mock_aq_objects.create.assert_called_once()
+        kwargs = mock_aq_objects.create.call_args.kwargs
+        self.assertEqual(kwargs["Status"], "Pending")
+        self.assertEqual(kwargs["Approval_Status"], "Pending")
+        self.assertFalse(kwargs["Is_Approved"])
+        self.assertEqual(kwargs["Customer_Name"], "Test Corp")
+
 
 class PaymentTransactionInvoiceAndFlowTests(SimpleTestCase):
     """Tests for Payment Transactions, Invoices, and 6-step PurchaseActivationFlowAPI."""
@@ -1584,6 +1681,59 @@ class PaymentTransactionInvoiceAndFlowTests(SimpleTestCase):
         self.assertEqual(inv.Amount_Excl_Tax, Decimal("42288.14"))
         self.assertEqual(inv.Tax_Amount, Decimal("7611.86"))
         self.assertEqual(len(inv.Invoice_Timeline), 3)
+
+    def test_purchase_querysets_and_serializers_without_removed_fk_fields(self):
+        from rest_framework.request import Request
+        from CRMSuperAdmin.models import (
+            PurchaseActivation,
+            PurchaseInvoice,
+            PurchasePaymentTransaction,
+        )
+        from CRMSuperAdmin.serializer import (
+            PurchaseActivationSerializer,
+            PurchaseInvoiceSerializer,
+            PurchasePaymentTransactionSerializer,
+        )
+        from CRMSuperAdmin.views import (
+            PurchaseActivationListwithPagination,
+            PurchaseInvoiceListwithPagination,
+            PurchasePaymentTransactionListwithPagination,
+            _apply_purchase_activation_scope,
+        )
+
+        pur_view = PurchaseActivationListwithPagination()
+        pur_view.request = Request(self.factory.get("/default/superadmin/PurchaseActivationListwithPagination/?search=PUR"))
+        pur_qs = pur_view.get_queryset()
+        self.assertNotIn("Payment_Id", pur_qs.query.select_related)
+        self.assertNotIn("Invoice_Id", pur_qs.query.select_related)
+        str(pur_qs.query)  # Compiles ORM query without FieldError
+
+        scoped_qs = _apply_purchase_activation_scope(
+            PurchaseActivation.objects.filter(Is_Deleted=False),
+            {"search": "INV-1001"},
+        )
+        str(scoped_qs.query)
+
+        txn_view = PurchasePaymentTransactionListwithPagination()
+        txn_view.request = Request(self.factory.get("/default/superadmin/PurchasePaymentTransactionListwithPagination/"))
+        txn_qs = txn_view.get_queryset()
+        self.assertNotIn("invoices", txn_qs._prefetch_related_lookups)
+        str(txn_qs.query)
+
+        inv_view = PurchaseInvoiceListwithPagination()
+        inv_view.request = Request(self.factory.get("/default/superadmin/PurchaseInvoiceListwithPagination/"))
+        inv_qs = inv_view.get_queryset()
+        self.assertNotIn("Transaction_Id", inv_qs.query.select_related)
+        str(inv_qs.query)
+
+        pur = PurchaseActivation(Purchase_Id="PUR-901", Customer_Name="Acme")
+        txn = PurchasePaymentTransaction(Transaction_Id="TXN-901", Purchase_Id=pur)
+        inv = PurchaseInvoice(Invoice_No="INV-901", Purchase_Id=pur)
+        self.assertIsNone(PurchaseActivationSerializer().get_payment_code(pur))
+        self.assertIsNone(PurchaseActivationSerializer().get_invoice_code(pur))
+        self.assertIsNone(PurchasePaymentTransactionSerializer().get_invoice_no(txn))
+        self.assertIsNone(PurchaseInvoiceSerializer().get_transaction_code(inv))
+        self.assertIsNone(PurchaseInvoiceSerializer().get_transaction_ref_no(inv))
 
 
 
