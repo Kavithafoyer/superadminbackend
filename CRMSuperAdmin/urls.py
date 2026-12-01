@@ -96,9 +96,9 @@ path('subscriptionfilter/', subscriptionfilter.as_view()),
 path('subscriptionsearch/', subscriptionsearch.as_view()),
 
 
-path('planmylist/', planmylist.as_view()),
+    path('planmylist/', planmylist.as_view()),
 
-path('planfilter/', planfilter.as_view()),
+    path('planfilter/', planfilter.as_view()),
 
 path('Paymentmylist/', Paymentmylist.as_view()),
 
@@ -577,6 +577,7 @@ path('ProductFeatureListwithPagination/', ProductFeatureListwithPagination.as_vi
 path('ProductFeatureSearch/', ProductFeatureSearch.as_view(), name='product-feature-search'),
 path('ProductFeaturelistwithoutpaginaton/', ProductFeaturelistwithoutpaginaton.as_view(), name='product-feature-list-without-pagination'),
 path('ProductFeatureFilter/', ProductFeatureFilter.as_view(), name='product-feature-filter'),
+path('ProductFeatureExport/', ProductFeatureExportAPI.as_view(), name='product-feature-export'),
 
 # Plan Feature
 path('PlanFeatureCRUD/', PlanFeatureCRUD.as_view(), name='plan-feature-crud'),
@@ -733,6 +734,8 @@ path('SubscriptionCouponListwithPagination/',SubscriptionCouponListwithPaginatio
 path('SubscriptionCouponSearch/',SubscriptionCouponSearch.as_view()),
 path('SubscriptionCouponlistwithoutpaginaton/',SubscriptionCouponlistwithoutpaginaton.as_view()),
 path('SubscriptionCouponFilter/',SubscriptionCouponFilter.as_view()),
+path('SubscriptionCouponKPI/',SubscriptionCouponKPIAPI.as_view(), name='subscription-coupon-kpi'),
+path('SubscriptionCouponExport/',SubscriptionCouponExportAPI.as_view(), name='subscription-coupon-export'),
 
 path('SubscriptionCouponRedemptionCRUD/',SubscriptionCouponRedemptionCRUD.as_view()),
 path('SubscriptionCouponRedemptionListwithPagination/',SubscriptionCouponRedemptionListwithPagination.as_view()),
