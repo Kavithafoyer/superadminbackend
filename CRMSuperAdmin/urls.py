@@ -761,6 +761,9 @@ path('TenantTrialStart/', TenantTrialStart.as_view(), name='TenantTrialStart'),
 path('TenantTrialExtend/', TenantTrialExtend.as_view(), name='TenantTrialExtend'),
 path('TenantTrialConvert/', TenantTrialConvert.as_view(), name='TenantTrialConvert'),
 path('SubscriptionUsageOverview/', SubscriptionUsageOverview.as_view(), name='SubscriptionUsageOverview'),
+path('SubscriptionLifecycleFilter/', SubscriptionLifecycleFilterAPI.as_view(), name='subscription-lifecycle-filter'),
+path('SubscriptionLifecycleKPI/', SubscriptionLifecycleKPIAPI.as_view(), name='subscription-lifecycle-kpi'),
+path('SubscriptionLifecycleExport/', SubscriptionLifecycleExportAPI.as_view(), name='subscription-lifecycle-export'),
 
 
 ]
