@@ -1662,6 +1662,22 @@ class Subscriptions(models.Model):
     Auto_Renewal_Flag = models.BooleanField(default=False,blank=True,null=True)
     Subscription_History = models.CharField(max_length=1000,blank=True,null=True)
 
+
+    # Subscription Billing Configuration
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Grace_Period_Days = models.PositiveIntegerField(default=0)
+
+    # Trial Management
+    Trial_Start_Date = models.DateField(blank=True, null=True)
+    Trial_End_Date = models.DateField(blank=True, null=True)
+    Trial_Converted_Date = models.DateTimeField(blank=True, null=True)
+
+    # Cancellation Management
+    Cancelled_Date = models.DateTimeField(blank=True, null=True)
+    Cancellation_Reason = models.TextField(blank=True, null=True)
+
+
+
     @property
     def Product(self):
         return self.Product_Id
@@ -1669,6 +1685,97 @@ class Subscriptions(models.Model):
     class Meta:
         db_table = 'Subscriptions'
         ordering = ['-id']
+
+
+class SubscriptionCoupon(models.Model):
+
+    # Coupon Details
+    Coupon_Code = models.CharField(max_length=50, unique=True)
+    Coupon_Name = models.CharField(max_length=150)
+
+    # Discount Configuration
+    Discount_Type = models.CharField(max_length=20, blank=True, null=True)
+    Discount_Value = models.DecimalField(max_digits=12, decimal_places=2)
+    Currency_Code = models.CharField(max_length=10, blank=True, null=True)
+
+    # Applicability Configuration
+    Applicable_Products = models.ManyToManyField(ProductMaster, blank=True, related_name='Subscription_Coupons')
+    Applicable_Plans = models.ManyToManyField(Plan, blank=True, related_name='Subscription_Coupons')
+    Applicable_Type = models.CharField(max_length=20, blank=True, null=True)
+
+    # Validity Configuration
+    Valid_From = models.DateField()
+    Valid_To = models.DateField()
+
+    # Redemption Configuration
+    Maximum_Redemptions = models.PositiveIntegerField(blank=True, null=True)
+    Redemptions_Per_Tenant = models.PositiveIntegerField(default=1)
+
+    # Status Management
+    Status = models.CharField(max_length=20, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='Created_SubscriptionCoupon', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='Updated_SubscriptionCoupon', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'SubscriptionCoupon'
+        ordering = ['-id']
+
+
+class SubscriptionCouponRedemption(models.Model):
+    # Coupon and Subscription Details
+    Coupon_Id = models.ForeignKey(SubscriptionCoupon, on_delete=models.CASCADE, related_name='Redemptions',blank=True,null=True)
+    Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE, related_name='Coupon_Redemptions',blank=True,null=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE,blank=True,null=True)
+
+    # Amount Details
+    Original_Amount = models.DecimalField(max_digits=12, decimal_places=2)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2)
+    Final_Amount = models.DecimalField(max_digits=12, decimal_places=2)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+
+    # Billing and Redemption Details
+    Billing_Reference = models.CharField(max_length=100, unique=True)
+    Redeemed_Date = models.DateTimeField(default=timezone.now)
+
+    Is_Deleted = models.BooleanField(default=False,blank=True,null=True)
+    Created_By = models.ForeignKey(UserAdmin,on_delete=models.CASCADE,related_name='created_coupon_Redemption',blank=True,null=True)
+    Created_Date = models.DateTimeField(default=timezone.now,blank=True,null=True)
+    Updated_By = models.ForeignKey(UserAdmin,on_delete=models.CASCADE,related_name='updated_coupon_Redemption',blank=True,null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now,blank=True,null=True)
+
+
+    class Meta:
+        db_table = 'SubscriptionCouponRedemption'
+        ordering = ['-id']
+
+
+class SubscriptionHistory(models.Model):
+
+    # Subscription and Action Details
+    Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE, related_name='Lifecycle_History')
+    Action = models.CharField(max_length=30, blank=True,null=True)
+
+    # History Details
+    Old_Data = models.JSONField(default=dict, blank=True,null=True)
+    New_Data = models.JSONField(default=dict, blank=True,null=True)
+    Remarks = models.TextField(blank=True, null=True)
+
+    # Audit Fields
+    Is_Deleted = models.BooleanField(default=False,blank=True,null=True)
+    Created_By = models.ForeignKey(UserAdmin,on_delete=models.CASCADE,related_name='created_Subscription_History',blank=True,null=True)
+    Created_Date = models.DateTimeField(default=timezone.now,blank=True,null=True)
+    Updated_By = models.ForeignKey(UserAdmin,on_delete=models.CASCADE,related_name='updated_Subscription_History',blank=True,null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now,blank=True,null=True)
+
+    class Meta:
+        db_table = 'SubscriptionHistory'
+        ordering = ['-id']
+
 
 
 
@@ -1802,6 +1909,7 @@ class Payments(models.Model):
     class Meta:
         db_table = 'Payments'
         ordering = ['-id']
+
 
 
 
