@@ -766,4 +766,16 @@ path('SubscriptionLifecycleKPI/', SubscriptionLifecycleKPIAPI.as_view(), name='s
 path('SubscriptionLifecycleExport/', SubscriptionLifecycleExportAPI.as_view(), name='subscription-lifecycle-export'),
 
 
+
+path('ResourceUsageOverview/', ResourceUsageOverview.as_view(), name='ResourceUsageOverview'),
+path('APIUsageOverview/', APIUsageOverview.as_view(), name='APIUsageOverview'),
+path('TenantUsageOverview/', TenantUsageOverview.as_view(), name='TenantUsageOverview'),
+path('ProductUsageOverview/', ProductUsageOverview.as_view(), name='ProductUsageOverview'),
+path('UserActivityOverview/', UserActivityOverview.as_view(), name='UserActivityOverview'),
+path('UsageOverview/', UsageOverview.as_view(), name='UsageOverview'),
+
+
+
+
+
 ]
