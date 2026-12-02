@@ -632,6 +632,50 @@ class ProductFeatureFilter(ListAPIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
+class ProductFeatureExportAPI(APIView):
+    """Exports filtered ProductFeature rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = ProductFeature.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
+        product_val = params.get("Product_Id") or params.get("product")
+        if product_val and str(product_val).strip().lower() not in ("all", "all products"):
+            p_txt = str(product_val).strip()
+            if p_txt.isdigit():
+                qs = qs.filter(Product_Id_id=int(p_txt))
+            else:
+                qs = qs.filter(Q(Product_Id__Product_Code__iexact=p_txt) | Q(Product_Id__Product_Name__icontains=p_txt))
+        if params.get("Feature_Name"):
+            qs = qs.filter(Feature_Name__icontains=str(params.get("Feature_Name")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Feature_Name__icontains=term)
+                | Q(Feature_Code__icontains=term)
+                | Q(Description__icontains=term)
+                | Q(Product_Id__Product_Name__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="product_features_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Feature Code", "Feature Name", "Product", "Description", "Status"])
+        for f in qs:
+            writer.writerow([
+                f.Feature_Code or f.Feature_Id or "",
+                f.Feature_Name or "",
+                f.Product_Id.Product_Name if f.Product_Id else "",
+                f.Description or "",
+                "Active" if f.Is_Active else "Inactive",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
 # ========================================== PlanFeature =========================================== #
 
 class PlanFeatureCRUD(APIView):
@@ -23672,6 +23716,102 @@ class SubscriptionCouponFilter(ListAPIView):
             return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
 
 
+class SubscriptionCouponKPIAPI(APIView):
+    """Returns 4 KPI cards for Subscription Coupons & Redemptions."""
+
+    def _build_kpi_response(self, params):
+        qs = SubscriptionCoupon.objects.filter(Is_Deleted=False)
+        if params.get("Status") and str(params.get("Status")).strip().lower() not in ("all", "all status", "all statuses"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Coupon_Name"):
+            qs = qs.filter(Coupon_Name__icontains=str(params.get("Coupon_Name")).strip())
+
+        total_coupons = qs.count()
+        active_coupons = qs.filter(Status__icontains="Active").count()
+
+        red_qs = SubscriptionCouponRedemption.objects.filter(Is_Deleted=False)
+        total_redemptions = red_qs.count()
+        disc_agg = red_qs.aggregate(total=Sum("Discount_Amount"))
+        total_discount_given = float(disc_agg.get("total") or 0)
+
+        payload = {
+            "status": True,
+            "total_coupons": total_coupons,
+            "active_coupons": active_coupons,
+            "total_redemptions": total_redemptions,
+            "total_discount_given": round(total_discount_given, 2),
+            "total_discount_given_formatted": _format_inr_total(total_discount_given),
+            "cards": [
+                {"key": "total_coupons", "label": "Total Coupons", "value": total_coupons},
+                {"key": "active_coupons", "label": "Active Coupons", "value": active_coupons},
+                {"key": "total_redemptions", "label": "Total Redemptions", "value": total_redemptions},
+                {"key": "total_discount_given", "label": "Total Discount Given", "value": _format_inr_total(total_discount_given)},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionCouponExportAPI(APIView):
+    """Exports filtered SubscriptionCoupon rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = SubscriptionCoupon.objects.filter(Is_Deleted=False).order_by("-id")
+        if params.get("Status") and str(params.get("Status")).strip().lower() not in ("all", "all status", "all statuses"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Coupon_Name"):
+            qs = qs.filter(Coupon_Name__icontains=str(params.get("Coupon_Name")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Coupon_Code__icontains=term)
+                | Q(Coupon_Name__icontains=term)
+                | Q(Discount_Type__icontains=term)
+                | Q(Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="subscription_coupons_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Coupon Code", "Coupon Name", "Discount Type", "Discount Value",
+            "Currency", "Applicable To", "Valid From", "Valid To",
+            "Max Redemptions", "Per Tenant", "Status",
+        ])
+        for c in qs:
+            writer.writerow([
+                c.Coupon_Code or "",
+                c.Coupon_Name or "",
+                c.Discount_Type or "",
+                str(c.Discount_Value or 0),
+                c.Currency_Code or "INR",
+                c.Applicable_Type or "",
+                c.Valid_From.isoformat() if c.Valid_From else "",
+                c.Valid_To.isoformat() if c.Valid_To else "",
+                str(c.Maximum_Redemptions or ""),
+                str(c.Redemptions_Per_Tenant or 1),
+                c.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
 # Subscription Coupon Redemption :-
 
 
@@ -25366,6 +25506,204 @@ class SubscriptionUsageOverview(APIView):
             "Message": "Subscription allocation details "
                        "retrieved successfully.",
             "Data": response_data
-        }, status=status.HTTP_200_OK)    
+        }, status=status.HTTP_200_OK)
+
+
+def _filter_subscription_lifecycle_qs(params):
+    from datetime import timedelta
+    qs = (
+        Subscriptions.objects.filter(Is_Deleted=False)
+        .filter(Q(Is_Archived=False) | Q(Is_Archived__isnull=True))
+        .select_related("Product_Id", "Plan_Id", "Customer_Id")
+        .order_by("-id")
+    )
+    prod = str(params.get("Product") or params.get("product") or "").strip()
+    if prod and prod.lower() not in ("all", "all products"):
+        if prod.isdigit():
+            qs = qs.filter(Product_Id_id=int(prod))
+        else:
+            qs = qs.filter(
+                Q(Product_Id__Product_Name__icontains=prod)
+                | Q(Product_Id__Product_Code__icontains=prod)
+            )
+
+    plan = str(params.get("Plan") or params.get("Plan_Name") or "").strip()
+    if plan and plan.lower() not in ("all", "all plans"):
+        if plan.isdigit():
+            qs = qs.filter(Plan_Id_id=int(plan))
+        else:
+            qs = qs.filter(Q(Plan_Name__icontains=plan) | Q(Plan_Id__Plan_Name__icontains=plan))
+
+    cycle = str(params.get("Billing_Cycle") or params.get("SubscriptionPeriod") or "").strip()
+    if cycle and cycle.lower() not in ("all", "all cycles"):
+        if cycle.lower() == "annual":
+            qs = qs.filter(Q(SubscriptionPeriod__icontains="year") | Q(SubscriptionPeriod__icontains="annual"))
+        else:
+            qs = qs.filter(SubscriptionPeriod__icontains=cycle)
+
+    st = str(params.get("Status") or params.get("status") or "").strip().lower()
+    today = timezone.now().date()
+    if st and st not in ("all", "all status", "all subscriptions"):
+        if st == "trial":
+            qs = qs.filter(Q(status__icontains="trial") | Q(is_trial=True))
+        elif st in ("expiring", "expiring soon"):
+            qs = qs.filter(
+                Q(end_date__gte=today, end_date__lte=today + timedelta(days=30))
+                | Q(Trial_End_Date__gte=today, Trial_End_Date__lte=today + timedelta(days=30))
+            ).exclude(status__in=["cancelled", "expired"])
+        elif st in ("renewal_due", "renewal due"):
+            qs = qs.filter(
+                end_date__gte=today,
+                end_date__lte=today + timedelta(days=7),
+            ).exclude(status__in=["cancelled", "expired"])
+        else:
+            qs = qs.filter(status__icontains=st)
+
+    search = str(params.get("search") or "").strip()
+    if search:
+        qs = qs.filter(
+            Q(Subscription_Id__icontains=search)
+            | Q(Subscription_Name__icontains=search)
+            | Q(Customer_Name__icontains=search)
+            | Q(Plan_Name__icontains=search)
+        )
+
+    fromdate = str(params.get("fromdate") or "").strip()
+    todate = str(params.get("todate") or "").strip()
+    if fromdate and todate:
+        qs = qs.filter(start_date__range=[fromdate, todate])
+    return qs
+
+
+class SubscriptionLifecycleFilterAPI(APIView):
+    """Filter & paginate Subscription Lifecycle records."""
+
+    def _handle(self, params):
+        qs = _filter_subscription_lifecycle_qs(params)
+        total = qs.count()
+        try:
+            page = max(1, int(params.get("page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(100, max(1, int(params.get("page_size") or 20)))
+        except (TypeError, ValueError):
+            page_size = 20
+        start = (page - 1) * page_size
+        items = qs[start : start + page_size]
+        serialized = Subscriptionserializers(items, many=True).data
+        payload = {
+            "status": True,
+            "count": total,
+            "page": page,
+            "page_size": page_size,
+            "results": serialized,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionLifecycleKPIAPI(APIView):
+    """Returns 5 KPI metrics for Subscription Lifecycle."""
+
+    def _build_kpi(self, params):
+        from datetime import timedelta
+        clean_params = dict(params)
+        clean_params.pop("Status", None)
+        clean_params.pop("status", None)
+        qs = _filter_subscription_lifecycle_qs(clean_params)
+        total = qs.count()
+        active_count = qs.filter(status__iexact="active").count()
+        trial_count = qs.filter(Q(status__iexact="trial") | Q(is_trial=True)).count()
+        today = timezone.now().date()
+        expiring_due_count = qs.filter(end_date__gte=today, end_date__lte=today + timedelta(days=30)).count()
+        cancelled_count = qs.filter(status__iexact="cancelled").count()
+        suspended_count = qs.filter(status__iexact="suspended").count()
+
+        pct = lambda n: round((n / total) * 100, 1) if total > 0 else 0.0
+        retention_rate = round(((total - cancelled_count) / total) * 100, 1) if total > 0 else 0.0
+
+        payload = {
+            "status": True,
+            "total_subscriptions": total,
+            "active_count": active_count,
+            "active_pct": pct(active_count),
+            "trial_count": trial_count,
+            "trial_pct": pct(trial_count),
+            "expiring_due_count": expiring_due_count,
+            "expiring_due_pct": pct(expiring_due_count),
+            "cancelled_count": cancelled_count,
+            "suspended_count": suspended_count,
+            "retention_rate": retention_rate,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionLifecycleExportAPI(APIView):
+    """Exports filtered Subscription Lifecycle rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = _filter_subscription_lifecycle_qs(params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="subscription_lifecycle_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Subscription No", "Subscription Name", "Customer Name", "Product",
+            "Plan Name", "Billing Cycle", "Start Date", "End Date",
+            "Users", "Storage (GB)", "Amount", "Status",
+        ])
+        for s in qs:
+            prod_name = getattr(s.Product_Id, "Product_Name", "") if s.Product_Id else ""
+            writer.writerow([
+                s.Subscription_Id or f"SUB-{s.id}",
+                s.Subscription_Name or "",
+                s.Customer_Name or "",
+                prod_name,
+                s.Plan_Name or "",
+                s.SubscriptionPeriod or "",
+                s.start_date.isoformat() if s.start_date else "",
+                s.end_date.isoformat() if s.end_date else "",
+                str(s.Base_Users or 0),
+                str(s.Basestorage_Size or 0),
+                str(s.SuscriptionAmount or 0),
+                s.status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
 
 
