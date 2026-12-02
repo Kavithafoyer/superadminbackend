@@ -8,7 +8,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('CRMSuperAdmin', '0053_purchase_payment_and_invoice'),
+        ('CRMSuperAdmin', '0006_alter_accountactivities_created_date_and_more'),
     ]
 
     operations = []

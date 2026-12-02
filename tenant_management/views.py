@@ -524,17 +524,23 @@ class TenantApplicationListCreateAPIView(APIView):
         return Response({'status': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
 
+def _get_tenant_application_by_pk(pk):
+    if str(pk).isdigit():
+        return TenantApplication.objects.get(Q(id=int(pk)) | Q(application_no=str(pk)), is_deleted=False)
+    return TenantApplication.objects.get(application_no=str(pk), is_deleted=False)
+
+
 class TenantApplicationDetailAPIView(APIView):
     def get(self, request, pk=None, *args, **kwargs):
         try:
-            app = TenantApplication.objects.get(Q(id=pk) | Q(application_no=pk), is_deleted=False)
+            app = _get_tenant_application_by_pk(pk)
             return Response({'status': True, 'data': TenantApplicationDetailSerializer(app).data})
         except TenantApplication.DoesNotExist:
             return Response({'status': False, 'message': 'Application not found'}, status=status.HTTP_404_NOT_FOUND)
 
     def patch(self, request, pk=None, *args, **kwargs):
         try:
-            app = TenantApplication.objects.get(Q(id=pk) | Q(application_no=pk), is_deleted=False)
+            app = _get_tenant_application_by_pk(pk)
             serializer = TenantApplicationSerializer(app, data=request.data, partial=True)
             if serializer.is_valid():
                 updated_app = serializer.save()
@@ -547,7 +553,7 @@ class TenantApplicationDetailAPIView(APIView):
 class TenantApplicationReviewAPIView(APIView):
     def post(self, request, pk=None, *args, **kwargs):
         try:
-            app = TenantApplication.objects.get(Q(id=pk) | Q(application_no=pk), is_deleted=False)
+            app = _get_tenant_application_by_pk(pk)
             new_status = request.data.get('status', 'Approved') # 'Approved' or 'Rejected'
             notes = request.data.get('review_notes', '')
 

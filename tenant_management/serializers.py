@@ -82,8 +82,8 @@ class TenantApplicationSerializer(serializers.ModelSerializer):
 
 class TenantApplicationDetailSerializer(serializers.ModelSerializer):
     reviewed_by_username = serializers.CharField(source='reviewed_by.username', read_only=True)
-    product_title = serializers.CharField(source='product.ProductName', read_only=True)
-    plan_title = serializers.CharField(source='plan.PlanName', read_only=True)
+    product_title = serializers.CharField(source='product.Product_Name', read_only=True)
+    plan_title = serializers.CharField(source='plan.Plan_Name', read_only=True)
 
     class Meta:
         model = TenantApplication

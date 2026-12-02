@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [('CRMSuperAdmin', '0045_sync_existing_schema_state')]
+    dependencies = [('CRMSuperAdmin', '0040_alter_accountactivities_created_date_and_more')]
 
     operations = [
         migrations.SeparateDatabaseAndState(
