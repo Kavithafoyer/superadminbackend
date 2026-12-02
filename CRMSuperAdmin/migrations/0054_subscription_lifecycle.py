@@ -9,8 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('CRMSuperAdmin', '0040_alter_accountactivities_created_date_and_more'),
-        ('CRMSuperAdmin', '0053_purchase_payment_and_invoice'),
+        ('CRMSuperAdmin', '0047_addonproductcompatibility_local_dates'),
         ('CRMUserAdmin', '0001_initial'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
