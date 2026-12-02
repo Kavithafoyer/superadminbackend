@@ -25369,3 +25369,1746 @@ class SubscriptionUsageOverview(APIView):
         }, status=status.HTTP_200_OK)    
 
 
+
+
+# promothesis :-
+
+
+import math
+import logging
+
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.permissions import IsAdminUser
+from rest_framework import status
+
+from CRM.prometheus_service import PrometheusService
+
+from django.db.models.functions import TruncDate, TruncMonth
+from django.db.models import Count, Max, Q
+from datetime import timedelta
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+
+class ResourceUsageOverview(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            cpu_query = '''
+                100 * (
+                    1 - avg by (job) (
+                        rate(node_cpu_seconds_total{mode="idle"}[5m])
+                    )
+                )
+            '''
+
+            memory_query = '''
+                100 * (
+                    1 - (
+                        node_memory_MemAvailable_bytes
+                        /
+                        node_memory_MemTotal_bytes
+                    )
+                )
+            '''
+
+            disk_query = '''
+                100 * (
+                    1 - (
+                        node_filesystem_avail_bytes{
+                            fstype!~"tmpfs|overlay|squashfs",
+                            mountpoint="/"
+                        }
+                        /
+                        node_filesystem_size_bytes{
+                            fstype!~"tmpfs|overlay|squashfs",
+                            mountpoint="/"
+                        }
+                    )
+                )
+            '''
+
+            up_query = 'up'
+
+            cpu_data = PrometheusService.query(cpu_query)
+            memory_data = PrometheusService.query(memory_query)
+            disk_data = PrometheusService.query(disk_query)
+            up_data = PrometheusService.query(up_query)
+
+            servers = {}
+
+            def update_resource(data, field):
+
+                for item in data:
+
+                    job = item.get("metric", {}).get("job")
+
+                    if not job:
+                        continue
+
+                    if job not in servers:
+                        servers[job] = {
+                            "Server_Name": job,
+                            "CPU_Usage": None,
+                            "Memory_Usage": None,
+                            "Disk_Usage": None,
+                            "Status": "Unknown"
+                        }
+
+                    value = float(item["value"][1])
+
+                    servers[job][field] = (
+                        round(value, 2)
+                        if math.isfinite(value)
+                        else None
+                    )
+
+            update_resource(cpu_data, "CPU_Usage")
+            update_resource(memory_data, "Memory_Usage")
+            update_resource(disk_data, "Disk_Usage")
+
+            for item in up_data:
+
+                job = item.get("metric", {}).get("job")
+
+                if job in servers:
+
+                    servers[job]["Status"] = (
+                        "Up"
+                        if float(item["value"][1]) == 1
+                        else "Down"
+                    )
+
+            server_list = list(servers.values())
+
+            def calculate_average(field):
+
+                values = [
+                    server[field]
+                    for server in server_list
+                    if server[field] is not None
+                ]
+
+                return (
+                    round(sum(values) / len(values), 2)
+                    if values
+                    else None
+                )
+
+            return Response({
+                "Status": "Success",
+                "Total_Servers": len(server_list),
+
+                "Active_Servers": sum(
+                    1 for server in server_list
+                    if server["Status"] == "Up"
+                ),
+
+                "Inactive_Servers": sum(
+                    1 for server in server_list
+                    if server["Status"] == "Down"
+                ),
+
+                "Average_CPU_Usage": calculate_average(
+                    "CPU_Usage"
+                ),
+
+                "Average_Memory_Usage": calculate_average(
+                    "Memory_Usage"
+                ),
+
+                "Average_Disk_Usage": calculate_average(
+                    "Disk_Usage"
+                ),
+
+                "Server_Details": server_list
+
+            }, status=status.HTTP_200_OK)
+
+        except Exception:
+
+            logger.exception("Failed to retrieve resource usage")
+
+            return Response({
+                "Status": "Failed",
+                "Message": "Unable to retrieve resource usage"
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+
+class APIUsageOverview(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+
+            duration = request.query_params.get("duration", "1h")
+
+            allowed_durations = [
+                "1h",
+                "24h",
+                "7d",
+                "30d"
+            ]
+
+            if duration not in allowed_durations:
+                return Response({
+                    "Status": "Failed",
+                    "Message": "Invalid duration"
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            def get_value(query):
+
+                result = PrometheusService.query(query)
+
+                if not result:
+                    return None
+
+                value = float(result[0]["value"][1])
+
+                return value if math.isfinite(value) else None
+
+            total_query = (
+                f'sum(increase(crm_api_requests_total[{duration}]))'
+            )
+
+            success_query = (
+                f'sum(increase(crm_api_requests_total'
+                f'{{status=~"2.."}}[{duration}]))'
+            )
+
+            failed_query = (
+                f'sum(increase(crm_api_requests_total'
+                f'{{status=~"4..|5.."}}[{duration}]))'
+            )
+
+            average_response_query = (
+                f'sum(increase(crm_api_request_duration_seconds_sum'
+                f'[{duration}])) / '
+                f'sum(increase(crm_api_request_duration_seconds_count'
+                f'[{duration}]))'
+            )
+
+            p95_response_query = (
+                f'histogram_quantile(0.95, '
+                f'sum by (le) ('
+                f'rate(crm_api_request_duration_seconds_bucket'
+                f'[{duration}])))'
+            )
+
+            top_routes_query = (
+                f'topk(10, sum by (route) ('
+                f'increase(crm_api_requests_total[{duration}])))'
+            )
+
+            total_requests = get_value(total_query)
+            successful_requests = get_value(success_query)
+            failed_requests = get_value(failed_query)
+
+            average_response = get_value(
+                average_response_query
+            )
+
+            p95_response = get_value(
+                p95_response_query
+            )
+
+            error_rate = None
+
+            if total_requests is not None and total_requests > 0:
+                successful_requests = successful_requests or 0
+                failed_requests = failed_requests or 0
+
+                error_rate = round(
+                    (failed_requests / total_requests) * 100,
+                    2
+                )
+
+            top_routes_data = PrometheusService.query(
+                top_routes_query
+            )
+
+            top_routes = []
+
+            for item in top_routes_data:
+
+                value = float(item["value"][1])
+
+                if not math.isfinite(value):
+                    continue
+
+                if value <= 0:
+                    continue
+
+                top_routes.append({
+                    "Route": item.get(
+                        "metric", {}
+                    ).get("route", "Unknown"),
+
+                    "Total_Requests": round(value)
+                })
+
+            return Response({
+
+                "Status": "Success",
+
+                "Duration": duration,
+
+                "Total_API_Requests": (
+                    round(total_requests)
+                    if total_requests is not None
+                    else None
+                ),
+
+                "Successful_API_Requests": (
+                    round(successful_requests)
+                    if successful_requests is not None
+                    else None
+                ),
+
+                "Failed_API_Requests": (
+                    round(failed_requests)
+                    if failed_requests is not None
+                    else None
+                ),
+
+                "Error_Rate": error_rate,
+
+                "Average_Response_Time_ms": (
+                    round(average_response * 1000, 2)
+                    if average_response is not None
+                    else None
+                ),
+
+                "P95_Response_Time_ms": (
+                    round(p95_response * 1000, 2)
+                    if p95_response is not None
+                    else None
+                ),
+
+                "Top_API_Routes": top_routes
+
+            }, status=status.HTTP_200_OK)
+
+        except Exception:
+
+            logger.exception("Failed to retrieve API usage")
+
+            return Response({
+                "Status": "Failed",
+                "Message": "Unable to retrieve API usage"
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class TenantUsageOverview(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+
+            product_id = request.query_params.get("Product_Id")
+            tenant_status = request.query_params.get("status")
+            search = request.query_params.get("search")
+
+            queryset = Instance_Creation.objects.filter(
+                Is_Deleted=False
+            ).select_related(
+                "Customer_Id",
+                "Product_Id"
+            )
+
+            if product_id:
+                queryset = queryset.filter(
+                    Q(Product_Id__Product_Code=product_id) |
+                    Q(
+                        Product_Id__isnull=True,
+                        Subscription_Id__Product_Id__Product_Code=product_id
+                    )
+                )
+
+            if search:
+                queryset = queryset.filter(
+                    Q(Customer_Name__icontains=search) |
+                    Q(Domain_Name__icontains=search)
+                )
+
+            counts = queryset.aggregate(
+
+                Total_Tenants=Count("id"),
+
+                Active_Tenants=Count(
+                    "id",
+                    filter=Q(status="active")
+                ),
+
+                Inactive_Tenants=Count(
+                    "id",
+                    filter=Q(status="inactive")
+                ),
+
+                Suspended_Tenants=Count(
+                    "id",
+                    filter=Q(status="suspended")
+                )
+            )
+
+            if tenant_status:
+
+                if tenant_status not in [
+                    "active", "inactive", "suspended"
+                ]:
+                    return Response({
+                        "Status": "Failed",
+                        "Message": "Invalid tenant status"
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+                queryset = queryset.filter(
+                    status=tenant_status
+                )
+
+            instances = list(queryset)
+
+            subscription_ids = [
+                instance.Subscription_Id_id
+                for instance in instances
+                if instance.Subscription_Id_id
+            ]
+
+            subscriptions = Subscriptions.objects.filter(
+                id__in=subscription_ids,
+                 Is_Deleted=False
+            ).select_related(
+                "Product_Id",
+                "Plan_Id"
+            )
+
+            subscription_map = {
+                subscription.id: subscription
+                for subscription in subscriptions
+            }
+
+            tenant_details = []
+
+            for instance in instances:
+
+                subscription = subscription_map.get(
+                    instance.Subscription_Id_id
+                )
+
+                product = instance.Product_Id or (
+                    subscription.Product_Id
+                    if subscription else None
+                )
+
+                plan = (
+                    subscription.Plan_Id
+                    if subscription else None
+                )
+
+                base_users = (
+                    (subscription.Base_Users or 0)
+                    if subscription else None
+                )
+
+                additional_users = (
+                    (subscription.Additional_users or 0)
+                    if subscription else None
+                )
+
+                base_storage = (
+                    (subscription.Basestorage_Size or 0)
+                    if subscription else None
+                )
+
+                additional_storage = (
+                    (subscription.Additional_storage or 0)
+                    if subscription else None
+                )
+
+                allocated_users = (
+                    base_users + additional_users
+                    if subscription else None
+                )
+
+                allocated_storage = (
+                    base_storage + additional_storage
+                    if subscription else None
+                )
+
+                tenant_details.append({
+
+                    "id": instance.id,
+
+                    "Tenant_Id": instance.Tenent_Id,
+
+                    "Tenant_Name": instance.Customer_Name,
+
+                    "Domain_Name": instance.Domain_Name,
+
+                    "Customer_Id": (
+                        instance.Customer_Id.Account_Id
+                    ),
+
+                    "Product_Id": (
+                        product.Product_Code
+                        if product else None
+                    ),
+
+                    "Product_Name": (
+                        product.Product_Name
+                        if product else None
+                    ),
+
+                    "Subscription_Id": (
+                        subscription.Subscription_Id
+                        if subscription else None
+                    ),
+
+                    "Subscription_Status": (
+                        subscription.status
+                        if subscription else None
+                    ),
+
+                    "Plan_Id": (
+                        plan.Plan_Id
+                        if plan else None
+                    ),
+
+                    "Plan_Name": (
+                        plan.Plan_Name if plan else (
+                            subscription.Plan_Name
+                            if subscription else None
+                        )
+                    ),
+
+                    "Base_Users": base_users,
+
+                    "Additional_Users": additional_users,
+
+                    "Allocated_Users": allocated_users,
+
+                    "Base_Storage": base_storage,
+
+                    "Additional_Storage": additional_storage,
+
+                    "Allocated_Storage": allocated_storage,
+
+                    "Active_Users": None,
+
+                    "Storage_Used": None,
+
+                    "Total_API_Requests": None,
+
+                    "Failed_API_Requests": None,
+
+                    "Error_Rate": None,
+
+                    "Average_Response_Time_ms": None,
+
+                    "Monitoring_Status": "Unavailable",
+
+                    "Tenant_Status": instance.status
+
+                })
+
+            return Response({
+
+                "Status": "Success",
+
+                **counts,
+
+                "Filtered_Count": len(tenant_details),
+
+                "Tenant_Details": tenant_details
+
+            }, status=status.HTTP_200_OK)
+
+        except Exception:
+
+            logger.exception(
+                "Failed to retrieve tenant usage"
+            )
+
+            return Response({
+                "Status": "Failed",
+                "Message": "Unable to retrieve tenant usage"
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+
+class ProductUsageOverview(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+
+            product_id = request.query_params.get("Product_Id")
+            search = request.query_params.get("search")
+
+            products = ProductMaster.objects.filter(
+                Is_Deleted=False
+            )
+
+            if product_id:
+                products = products.filter(
+                    Product_Code=product_id
+                )
+
+            if search:
+                products = products.filter(
+                    Product_Name__icontains=search
+                )
+
+            products = list(products)
+
+            instances = list(
+                Instance_Creation.objects.filter(
+                    Is_Deleted=False
+                )
+            )
+
+            subscription_ids = [
+                instance.Subscription_Id_id
+                for instance in instances
+                if instance.Subscription_Id_id
+            ]
+
+            subscriptions = Subscriptions.objects.filter(
+                id__in=subscription_ids,
+                Is_Deleted=False
+            )
+
+            subscription_map = {
+                subscription.id: subscription
+                for subscription in subscriptions
+            }
+
+            product_map = {}
+
+            for product in products:
+
+                product_map[product.id] = {
+
+                    "Product_Id": product.Product_Code,
+
+                    "Product_Name": product.Product_Name,
+
+                    "Product_Status": (
+                        "Active" if product.Is_Active
+                        else "Inactive"
+                    ),
+
+                    "Total_Tenants": 0,
+
+                    "Active_Tenants": 0,
+
+                    "Inactive_Tenants": 0,
+
+                    "Suspended_Tenants": 0,
+
+                    "Active_Subscriptions": 0,
+
+                    "Trial_Subscriptions": 0,
+
+                    "Expired_Subscriptions": 0,
+
+                    "Cancelled_Subscriptions": 0,
+
+                    "Total_Allocated_Users": 0,
+
+                    "Total_Allocated_Storage": 0,
+
+                    "Missing_Subscriptions": 0,
+
+                    "Active_Users": None,
+
+                    "Storage_Used": None,
+
+                    "Total_API_Requests": None,
+
+                    "Error_Rate": None,
+
+                    "Average_Response_Time_ms": None,
+
+                    "Monitoring_Status": "Unavailable"
+
+                }
+
+            for instance in instances:
+
+                subscription = subscription_map.get(
+                    instance.Subscription_Id_id
+                )
+
+                instance_product_id = instance.Product_Id_id
+
+                if not instance_product_id and subscription:
+                    instance_product_id = subscription.Product_Id_id
+
+                if instance_product_id not in product_map:
+                    continue
+
+                product_data = product_map[instance_product_id]
+
+                product_data["Total_Tenants"] += 1
+
+                if instance.status == "active":
+                    product_data["Active_Tenants"] += 1
+
+                elif instance.status == "inactive":
+                    product_data["Inactive_Tenants"] += 1
+
+                elif instance.status == "suspended":
+                    product_data["Suspended_Tenants"] += 1
+
+                if not subscription:
+
+                    product_data["Missing_Subscriptions"] += 1
+
+                    continue
+
+                if subscription.status == "active":
+                    product_data["Active_Subscriptions"] += 1
+
+                elif subscription.status == "trial":
+                    product_data["Trial_Subscriptions"] += 1
+
+                elif subscription.status == "expired":
+                    product_data["Expired_Subscriptions"] += 1
+
+                elif subscription.status == "cancelled":
+                    product_data["Cancelled_Subscriptions"] += 1
+
+                allocated_users = (
+                    (subscription.Base_Users or 0) +
+                    (subscription.Additional_users or 0)
+                )
+
+                allocated_storage = (
+                    (subscription.Basestorage_Size or 0) +
+                    (subscription.Additional_storage or 0)
+                )
+
+                product_data["Total_Allocated_Users"] += (
+                    allocated_users
+                )
+
+                product_data["Total_Allocated_Storage"] += (
+                    allocated_storage
+                )
+
+            product_details = list(product_map.values())
+
+            total_tenants = sum(
+                item["Total_Tenants"]
+                for item in product_details
+            )
+
+            for item in product_details:
+
+                item["Tenant_Distribution_Percentage"] = round(
+                    (
+                        item["Total_Tenants"] /
+                        total_tenants
+                    ) * 100, 2
+                ) if total_tenants else 0
+
+            product_details.sort(
+                key=lambda item: item["Total_Tenants"],
+                reverse=True
+            )
+
+            return Response({
+
+                "Status": "Success",
+
+                "Total_Products": len(products),
+
+                "Active_Products": sum(
+                    1 for product in products
+                    if product.Is_Active
+                ),
+
+                "Inactive_Products": sum(
+                    1 for product in products
+                    if not product.Is_Active
+                ),
+
+                "Total_Tenants": total_tenants,
+
+                "Active_Tenants": sum(
+                    item["Active_Tenants"]
+                    for item in product_details
+                ),
+
+                "Total_Allocated_Users": sum(
+                    item["Total_Allocated_Users"]
+                    for item in product_details
+                ),
+
+                "Total_Allocated_Storage": sum(
+                    item["Total_Allocated_Storage"]
+                    for item in product_details
+                ),
+
+                "Missing_Subscriptions": sum(
+                    item["Missing_Subscriptions"]
+                    for item in product_details
+                ),
+
+                "Product_Details": product_details
+
+            }, status=status.HTTP_200_OK)
+
+        except Exception:
+
+            logger.exception(
+                "Failed to retrieve product usage"
+            )
+
+            return Response({
+
+                "Status": "Failed",
+
+                "Message": "Unable to retrieve product usage"
+
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class UserActivityOverview(APIView):
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            product_id = request.query_params.get("Product_Id")
+            instance_id = request.query_params.get("Instance_Id")
+            duration = request.query_params.get("duration", "30d")
+
+            duration_mapping = {
+                "7d": 7,
+                "30d": 30,
+                "90d": 90,
+            }
+
+            if duration not in duration_mapping:
+                return Response(
+                    {
+                        "Status": "Failed",
+                        "Message": "Invalid duration. Use 7d, 30d or 90d"
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if instance_id and not instance_id.isdigit():
+                return Response(
+                    {
+                        "Status": "Failed",
+                        "Message": "Invalid Instance_Id"
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            current_time = timezone.now()
+            today = timezone.localdate(current_time)
+
+            start_date = today - timedelta(
+                days=duration_mapping[duration] - 1
+            )
+
+            week_start = today - timedelta(days=6)
+            month_start = today.replace(day=1)
+
+            # Get available tenant instances
+            instances = Instance_Creation.objects.filter(
+                Is_Deleted=False
+            ).select_related("Product_Id")
+
+            if instance_id:
+                instances = instances.filter(id=instance_id)
+
+            instances = list(instances)
+
+            # Get available subscriptions
+            subscription_ids = [
+                instance.Subscription_Id_id
+                for instance in instances
+                if instance.Subscription_Id_id
+            ]
+
+            subscriptions = Subscriptions.objects.filter(
+                id__in=subscription_ids,
+                Is_Deleted=False
+            ).select_related("Product_Id")
+
+            subscription_map = {
+                subscription.id: subscription
+                for subscription in subscriptions
+            }
+
+            instance_map = {}
+            total_allocated_users = 0
+            unavailable_subscriptions = 0
+
+            for instance in instances:
+
+                subscription = subscription_map.get(
+                    instance.Subscription_Id_id
+                )
+
+                product = instance.Product_Id or (
+                    subscription.Product_Id
+                    if subscription else None
+                )
+
+                if product_id and (
+                    not product or
+                    product.Product_Code != product_id
+                ):
+                    continue
+
+                instance_map[instance.id] = {
+                    "Instance_Id": instance.id,
+                    "Tenant_Id": instance.Tenent_Id,
+                    "Tenant_Name": instance.Customer_Name,
+                    "Domain_Name": instance.Domain_Name,
+                    "Product_Id": (
+                        product.Product_Code if product else None
+                    ),
+                    "Product_Name": (
+                        product.Product_Name if product else None
+                    )
+                }
+
+                if subscription:
+                    total_allocated_users += (
+                        (subscription.Base_Users or 0) +
+                        (subscription.Additional_users or 0)
+                    )
+                else:
+                    unavailable_subscriptions += 1
+
+            # Get recorded user activities
+            activities = UserActivity.objects.filter(
+                instance_id__in=list(instance_map.keys()),
+                created_at__lte=current_time
+            ).exclude(
+                external_user_id=""
+            ).order_by()
+
+            period_activities = activities.filter(
+                created_at__date__gte=start_date
+            )
+
+            # Count unique users within each instance
+            def count_unique_users(queryset):
+                return queryset.order_by().values(
+                    "instance_id",
+                    "external_user_id"
+                ).distinct().count()
+
+            daily_active_users = count_unique_users(
+                activities.filter(created_at__date=today)
+            )
+
+            weekly_active_users = count_unique_users(
+                activities.filter(
+                    created_at__date__gte=week_start
+                )
+            )
+
+            monthly_active_users = count_unique_users(
+                activities.filter(
+                    created_at__date__gte=month_start
+                )
+            )
+
+            # Daily active user trend
+            daily_records = period_activities.annotate(
+                day=TruncDate("created_at")
+            ).values(
+                "day",
+                "instance_id",
+                "external_user_id"
+            ).distinct().order_by()
+
+            daily_map = {}
+
+            for record in daily_records:
+                day = record["day"]
+                daily_map[day] = daily_map.get(day, 0) + 1
+
+            daily_trend = []
+
+            for day_number in range(duration_mapping[duration]):
+
+                day = start_date + timedelta(days=day_number)
+
+                daily_trend.append({
+                    "Date": day.isoformat(),
+                    "Active_Users": daily_map.get(day, 0)
+                })
+
+            # Monthly active user trend
+            monthly_records = activities.filter(
+                created_at__date__gte=start_date.replace(day=1)
+            ).annotate(
+                month=TruncMonth("created_at")
+            ).values(
+                "month",
+                "instance_id",
+                "external_user_id"
+            ).distinct().order_by()
+
+            monthly_map = {}
+
+            for record in monthly_records:
+
+                month = record["month"].strftime("%Y-%m")
+
+                monthly_map[month] = (
+                    monthly_map.get(month, 0) + 1
+                )
+
+            monthly_trend = [
+                {
+                    "Month": month,
+                    "Active_Users": count
+                }
+                for month, count in sorted(monthly_map.items())
+            ]
+
+            # Feature usage
+            feature_usage = list(
+                period_activities.values(
+                    "action"
+                ).annotate(
+                    Total_Actions=Count("id")
+                ).order_by("-Total_Actions")
+            )
+
+            # Top active users
+            top_user_records = period_activities.values(
+                "instance_id",
+                "external_user_id"
+            ).annotate(
+                Total_Actions=Count("id"),
+                Last_Activity=Max("created_at")
+            ).order_by("-Total_Actions")[:10]
+
+            top_users = []
+
+            for record in top_user_records:
+
+                top_users.append({
+                    **instance_map[record["instance_id"]],
+                    "User_Id": record["external_user_id"],
+                    "Total_Actions": record["Total_Actions"],
+                    "Last_Activity": record["Last_Activity"]
+                })
+
+            # Tenant-wise activity
+            tenant_records = period_activities.values(
+                "instance_id"
+            ).annotate(
+                Active_Users=Count(
+                    "external_user_id",
+                    distinct=True
+                ),
+                Total_Actions=Count("id"),
+                Last_Activity=Max("created_at")
+            ).order_by()
+
+            tenant_activity_map = {
+                record["instance_id"]: record
+                for record in tenant_records
+            }
+
+            tenant_details = []
+            product_map = {}
+
+            for instance_key, instance_data in instance_map.items():
+
+                activity = tenant_activity_map.get(
+                    instance_key, {}
+                )
+
+                active_users = activity.get("Active_Users", 0)
+                total_actions = activity.get("Total_Actions", 0)
+
+                tenant_details.append({
+                    **instance_data,
+                    "Active_Users": active_users,
+                    "Total_Actions": total_actions,
+                    "Last_Activity": activity.get("Last_Activity")
+                })
+
+                product_key = instance_data["Product_Id"]
+
+                if product_key not in product_map:
+
+                    product_map[product_key] = {
+                        "Product_Id": product_key,
+                        "Product_Name": instance_data["Product_Name"],
+                        "Total_Tenants": 0,
+                        "Active_Users": 0,
+                        "Total_Actions": 0
+                    }
+
+                product_map[product_key]["Total_Tenants"] += 1
+                product_map[product_key]["Active_Users"] += active_users
+                product_map[product_key]["Total_Actions"] += total_actions
+
+            # Recent activities
+            recent_records = activities.order_by(
+                "-created_at"
+            ).values(
+                "instance_id",
+                "external_user_id",
+                "action",
+                "created_at"
+            )[:10]
+
+            recent_activities = []
+
+            for record in recent_records:
+
+                recent_activities.append({
+                    **instance_map[record["instance_id"]],
+                    "User_Id": record["external_user_id"],
+                    "Action": record["action"],
+                    "Activity_Date": record["created_at"]
+                })
+
+            total_activity_records = activities.count()
+
+            last_activity = activities.aggregate(
+                last_activity=Max("created_at")
+            )["last_activity"]
+
+            if total_activity_records == 0:
+                monitoring_status = "No_Data"
+
+            elif not activities.filter(
+                created_at__date__gte=week_start
+            ).exists():
+                monitoring_status = "Stale_Data"
+
+            else:
+                monitoring_status = "Recent_Data"
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Duration": duration,
+                    "Total_Tenants": len(instance_map),
+                    "Total_Allocated_Users": total_allocated_users,
+                    "Unavailable_Subscriptions": unavailable_subscriptions,
+
+                    "Total_Registered_Users": None,
+                    "Inactive_Users": None,
+
+                    "Total_Tracked_Users": count_unique_users(
+                        activities
+                    ),
+
+                    "Daily_Active_Users": daily_active_users,
+                    "Weekly_Active_Users": weekly_active_users,
+                    "Monthly_Active_Users": monthly_active_users,
+
+                    "Total_Activity_Records": total_activity_records,
+                    "Period_Activity_Records": period_activities.count(),
+
+                    "Total_Login_Records": activities.filter(
+                        action="login"
+                    ).count(),
+
+                    "Last_Activity": last_activity,
+                    "Monitoring_Status": monitoring_status,
+
+                    "Daily_Activity_Trend": daily_trend,
+                    "Monthly_Activity_Trend": monthly_trend,
+                    "Feature_Usage": feature_usage,
+                    "Top_Active_Users": top_users,
+                    "Tenant_Activity": tenant_details,
+                    "Product_Activity": list(product_map.values()),
+                    "Recent_Activities": recent_activities
+                },
+                status=status.HTTP_200_OK
+            )
+
+        except Exception:
+
+            logger.exception(
+                "Failed to retrieve user activity overview"
+            )
+
+            return Response(
+                {
+                    "Status": "Failed",
+                    "Message": "Unable to retrieve user activity overview"
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class UsageOverview(APIView):
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+
+            current_time = timezone.now()
+            local_time = timezone.localtime(current_time)
+
+            month_start = local_time.replace(
+                day=1,
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0
+            )
+
+            month_seconds = max(
+                1,
+                int(
+                    current_time.timestamp() -
+                    month_start.timestamp()
+                )
+            )
+
+            # =====================================
+            # 1. PRODUCT DETAILS
+            # =====================================
+
+            products = list(
+                ProductMaster.objects.filter(
+                    Is_Deleted=False
+                )
+            )
+
+            total_products = len(products)
+
+            active_products = sum(
+                1 for product in products
+                if product.Is_Active
+            )
+
+            inactive_products = (
+                total_products - active_products
+            )
+
+            # =====================================
+            # 2. TENANT DETAILS
+            # =====================================
+
+            instances = list(
+                Instance_Creation.objects.filter(
+                    Is_Deleted=False
+                )
+            )
+
+            total_tenants = len(instances)
+
+            active_tenants = sum(
+                1 for instance in instances
+                if instance.status == "active"
+            )
+
+            inactive_tenants = sum(
+                1 for instance in instances
+                if instance.status == "inactive"
+            )
+
+            suspended_tenants = sum(
+                1 for instance in instances
+                if instance.status == "suspended"
+            )
+
+            instance_ids = [
+                instance.id
+                for instance in instances
+            ]
+
+            # =====================================
+            # 3. SUBSCRIPTION DETAILS
+            # =====================================
+
+            subscription_ids = [
+                instance.Subscription_Id_id
+                for instance in instances
+                if instance.Subscription_Id_id
+            ]
+
+            subscriptions = Subscriptions.objects.filter(
+                id__in=subscription_ids,
+                Is_Deleted=False
+            )
+
+            subscription_map = {
+                subscription.id: subscription
+                for subscription in subscriptions
+            }
+
+            total_allocated_users = 0
+            total_allocated_storage = 0
+            unavailable_subscriptions = 0
+
+            # =====================================
+            # 4. PRODUCT DISTRIBUTION
+            # =====================================
+
+            product_map = {}
+
+            for product in products:
+
+                product_map[product.id] = {
+                    "Product_Id": product.Product_Code,
+                    "Product_Name": product.Product_Name,
+                    "Total_Tenants": 0,
+                    "Active_Tenants": 0,
+                    "Allocated_Users": 0,
+                    "Allocated_Storage": 0
+                }
+
+            unmapped_tenants = 0
+
+            for instance in instances:
+
+                subscription = subscription_map.get(
+                    instance.Subscription_Id_id
+                )
+
+                product_key = instance.Product_Id_id
+
+                if not product_key and subscription:
+
+                    product_key = subscription.Product_Id_id
+
+                allocated_users = 0
+                allocated_storage = 0
+
+                if subscription:
+
+                    allocated_users = (
+                        (subscription.Base_Users or 0) +
+                        (subscription.Additional_users or 0)
+                    )
+
+                    allocated_storage = (
+                        (subscription.Basestorage_Size or 0) +
+                        (subscription.Additional_storage or 0)
+                    )
+
+                    total_allocated_users += allocated_users
+                    total_allocated_storage += allocated_storage
+
+                else:
+
+                    unavailable_subscriptions += 1
+
+                if product_key in product_map:
+
+                    product_data = product_map[product_key]
+
+                    product_data["Total_Tenants"] += 1
+
+                    if instance.status == "active":
+
+                        product_data["Active_Tenants"] += 1
+
+                    product_data["Allocated_Users"] += (
+                        allocated_users
+                    )
+
+                    product_data["Allocated_Storage"] += (
+                        allocated_storage
+                    )
+
+                else:
+
+                    unmapped_tenants += 1
+
+            product_distribution = list(
+                product_map.values()
+            )
+
+            for product in product_distribution:
+
+                product["Percentage"] = round(
+                    (
+                        product["Total_Tenants"] /
+                        total_tenants
+                    ) * 100,
+                    2
+                ) if total_tenants else 0
+
+            product_distribution.sort(
+                key=lambda item: item["Total_Tenants"],
+                reverse=True
+            )
+
+            # =====================================
+            # 5. USER ACTIVITY
+            # =====================================
+
+            activities = UserActivity.objects.filter(
+                instance_id__in=instance_ids,
+                created_at__lte=current_time
+            ).exclude(
+                external_user_id=""
+            ).order_by()
+
+            monthly_activities = activities.filter(
+                created_at__gte=month_start
+            )
+
+            recorded_active_users = (
+                monthly_activities.values(
+                    "instance_id",
+                    "external_user_id"
+                ).distinct().count()
+            )
+
+            total_tracked_users = (
+                activities.values(
+                    "instance_id",
+                    "external_user_id"
+                ).distinct().count()
+            )
+
+            total_activity_records = activities.count()
+
+            if total_activity_records == 0:
+
+                activity_status = "No_Data"
+
+            elif not monthly_activities.exists():
+
+                activity_status = "Stale_Data"
+
+            else:
+
+                activity_status = "Recent_Data"
+
+            # =====================================
+            # 6. PROMETHEUS HELPER FUNCTIONS
+            # =====================================
+
+            prometheus_errors = []
+            successful_metrics = 0
+
+            def get_metric_values(metric_name, query):
+
+                nonlocal successful_metrics
+
+                try:
+
+                    results = PrometheusService.query(query)
+
+                    values = []
+
+                    for item in results:
+
+                        raw_value = item.get("value", [])
+
+                        if len(raw_value) < 2:
+                            continue
+
+                        value = float(raw_value[1])
+
+                        if math.isfinite(value):
+                            values.append(value)
+
+                    if values:
+                        successful_metrics += 1
+
+                    return values
+
+                except Exception:
+
+                    logger.exception(
+                        "Failed to retrieve %s",
+                        metric_name
+                    )
+
+                    prometheus_errors.append(metric_name)
+
+                    return []
+
+            def get_average(metric_name, query):
+
+                values = get_metric_values(
+                    metric_name,
+                    query
+                )
+
+                return round(
+                    sum(values) / len(values),
+                    2
+                ) if values else None
+
+            def get_single_value(metric_name, query):
+
+                values = get_metric_values(
+                    metric_name,
+                    query
+                )
+
+                return values[0] if values else None
+
+            # =====================================
+            # 7. RESOURCE USAGE
+            # =====================================
+
+            cpu_query = (
+                '100 * (1 - avg by (job) '
+                '(rate(node_cpu_seconds_total'
+                '{mode="idle"}[5m])))'
+            )
+
+            memory_query = (
+                '100 * (1 - '
+                '(node_memory_MemAvailable_bytes / '
+                'node_memory_MemTotal_bytes))'
+            )
+
+            disk_query = (
+                '100 * (1 - '
+                '(node_filesystem_avail_bytes'
+                '{fstype!~"tmpfs|overlay|squashfs",'
+                'mountpoint="/"} / '
+                'node_filesystem_size_bytes'
+                '{fstype!~"tmpfs|overlay|squashfs",'
+                'mountpoint="/"}))'
+            )
+
+            average_cpu_usage = get_average(
+                "CPU_Usage",
+                cpu_query
+            )
+
+            average_memory_usage = get_average(
+                "Memory_Usage",
+                memory_query
+            )
+
+            average_disk_usage = get_average(
+                "Disk_Usage",
+                disk_query
+            )
+
+            # =====================================
+            # 8. API USAGE THIS MONTH
+            # =====================================
+
+            period = f"{month_seconds}s"
+
+            total_requests_query = (
+                f"sum(increase("
+                f"crm_api_requests_total[{period}]))"
+            )
+
+            failed_requests_query = (
+                'sum(increase('
+                'crm_api_requests_total'
+                '{status=~"4..|5.."}'
+                f'[{period}]))'
+            )
+
+            response_time_query = (
+                f"sum(increase("
+                f"crm_api_request_duration_seconds_sum"
+                f"[{period}])) / "
+                f"sum(increase("
+                f"crm_api_request_duration_seconds_count"
+                f"[{period}]))"
+            )
+
+            total_requests = get_single_value(
+                "Total_API_Requests",
+                total_requests_query
+            )
+
+            failed_requests = get_single_value(
+                "Failed_API_Requests",
+                failed_requests_query
+            )
+
+            response_time = get_single_value(
+                "Average_Response_Time",
+                response_time_query
+            )
+
+            # No matching error series can mean zero errors
+            if (
+                total_requests is not None
+                and total_requests > 0
+                and failed_requests is None
+                and "Failed_API_Requests"
+                not in prometheus_errors
+            ):
+
+                failed_requests = 0
+
+            error_rate = None
+
+            if (
+                total_requests is not None
+                and total_requests > 0
+                and failed_requests is not None
+            ):
+
+                error_rate = round(
+                    (failed_requests / total_requests) * 100,
+                    2
+                )
+
+            # =====================================
+            # 9. PROMETHEUS MONITORING STATUS
+            # =====================================
+
+            if successful_metrics == 0:
+
+                prometheus_status = "Unavailable"
+
+            elif (
+                prometheus_errors or
+                successful_metrics < 6
+            ):
+
+                prometheus_status = "Partial_Data"
+
+            else:
+
+                prometheus_status = "Available"
+
+            # =====================================
+            # 10. FINAL RESPONSE
+            # =====================================
+
+            return Response(
+                {
+                    "Status": "Success",
+
+                    "Last_Updated": current_time,
+
+                    "Total_Products": total_products,
+                    "Active_Products": active_products,
+                    "Inactive_Products": inactive_products,
+
+                    "Total_Tenants": total_tenants,
+                    "Active_Tenants": active_tenants,
+                    "Inactive_Tenants": inactive_tenants,
+                    "Suspended_Tenants": suspended_tenants,
+                    "Unmapped_Tenants": unmapped_tenants,
+
+                    "Total_Allocated_Users": (
+                        total_allocated_users
+                    ),
+
+                    "Total_Registered_Users": None,
+
+                    "Active_Users": None,
+
+                    "Recorded_Monthly_Active_Users": (
+                        recorded_active_users
+                    ),
+
+                    "Total_Tracked_Users": (
+                        total_tracked_users
+                    ),
+
+                    "Total_Activity_Records": (
+                        total_activity_records
+                    ),
+
+                    "Total_Allocated_Storage": (
+                        total_allocated_storage
+                    ),
+
+                    "Total_Storage_Used": None,
+
+                    "Unavailable_Subscriptions": (
+                        unavailable_subscriptions
+                    ),
+
+                    "Compute_Usage": average_cpu_usage,
+
+                    "Average_CPU_Usage": average_cpu_usage,
+
+                    "Average_Memory_Usage": (
+                        average_memory_usage
+                    ),
+
+                    "Average_Disk_Usage": average_disk_usage,
+
+                    "Database_Usage": None,
+
+                    "API_Calls_This_Month": (
+                        round(total_requests)
+                        if total_requests is not None
+                        else None
+                    ),
+
+                    "Failed_API_Calls_This_Month": (
+                        round(failed_requests)
+                        if failed_requests is not None
+                        else None
+                    ),
+
+                    "API_Error_Rate": error_rate,
+
+                    "Average_Response_Time_ms": (
+                        round(response_time * 1000, 2)
+                        if response_time is not None
+                        else None
+                    ),
+
+                    "API_Metric_Scope": "CRM",
+
+                    "API_Period_Start": month_start,
+
+                    "Product_Distribution": (
+                        product_distribution
+                    ),
+
+                    "User_Activity_Status": activity_status,
+
+                    "Prometheus_Status": prometheus_status,
+
+                    "Unavailable_Metrics": prometheus_errors
+                },
+                status=status.HTTP_200_OK
+            )
+
+        except Exception:
+
+            logger.exception(
+                "Failed to retrieve usage overview"
+            )
+
+            return Response(
+                {
+                    "Status": "Failed",
+                    "Message": "Unable to retrieve usage overview"
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+
+            
+
+
+
+
+
+
+
