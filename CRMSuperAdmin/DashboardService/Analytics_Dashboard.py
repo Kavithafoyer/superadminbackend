@@ -111,9 +111,8 @@ def renewal_dashboard_service():
 
     renewals_this_month = Renewal.objects.filter(
         Is_Deleted=False,
-        Is_Archived=False,
-        RenewaldueDate__month=current_month,
-        RenewaldueDate__year=current_year
+        Created_Date__month=current_month,
+        Created_Date__year=current_year
     ).count()
 
 
@@ -159,7 +158,6 @@ def renewal_dashboard_service():
 
     renewals_completed = Renewal.objects.filter(
         Is_Deleted=False,
-        Is_Archived=False,
         InvoicegenFlag=True,
         status="Active"
     ).count()
