@@ -764,6 +764,8 @@ path('SubscriptionUsageOverview/', SubscriptionUsageOverview.as_view(), name='Su
 path('SubscriptionLifecycleFilter/', SubscriptionLifecycleFilterAPI.as_view(), name='subscription-lifecycle-filter'),
 path('SubscriptionLifecycleKPI/', SubscriptionLifecycleKPIAPI.as_view(), name='subscription-lifecycle-kpi'),
 path('SubscriptionLifecycleExport/', SubscriptionLifecycleExportAPI.as_view(), name='subscription-lifecycle-export'),
+path('SubscriptionLifecycleDetail/', SubscriptionLifecycleDetailAPI.as_view(), name='subscription-lifecycle-detail'),
+path('SubscriptionLifecycleDetail/<int:pk>/', SubscriptionLifecycleDetailAPI.as_view(), name='subscription-lifecycle-detail-pk'),
 
 
 

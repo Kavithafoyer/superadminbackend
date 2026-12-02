@@ -1627,8 +1627,11 @@ class Storagemaster(models.Model):
 
 class Subscriptions(models.Model):
     STATUS_CHOICES = (
+        ("pending_payment", "Pending Payment"),
         ("trial", "Trial"),
         ("active", "Active"),
+        ("grace_period", "Grace Period"),
+        ("suspended", "Suspended"),
         ("expired", "Expired"),
         ("cancelled", "Cancelled"),
     )
@@ -1691,6 +1694,10 @@ class Subscriptions(models.Model):
     # Cancellation Management
     Cancelled_Date = models.DateTimeField(blank=True, null=True)
     Cancellation_Reason = models.TextField(blank=True, null=True)
+
+    # Suspension Management
+    Suspended_Date = models.DateTimeField(blank=True, null=True)
+    Suspension_Reason = models.TextField(blank=True, null=True)
 
 
 

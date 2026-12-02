@@ -19,7 +19,7 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from CRMSuperAdmin.views import requestget
+from tenant_management.utils import requestget
 from .models import *
 from .serializer import *
 # Create your views here.

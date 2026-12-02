@@ -24791,6 +24791,8 @@ class SubscriptionSuspend(APIView):
         old_data = get_subscription_data(subscription)
 
         subscription.status = "suspended"
+        subscription.Suspension_Reason = reason.strip()
+        subscription.Suspended_Date = timezone.localdate()
 
         subscription.Auto_Renewal_Flag = False
 
@@ -24869,6 +24871,7 @@ class SubscriptionReactivate(APIView):
         old_data = get_subscription_data(subscription)
 
         subscription.status = "active"
+        subscription.Suspended_Date = None
 
         subscription.Updated_By = user
         subscription.Updated_Date = timezone.now()
@@ -24945,21 +24948,6 @@ class SubscriptionAutoRenewalUpdate(APIView):
                     "Error": "Recurring billing cycle is required."
                 })
 
-            # Your Payments model does not contain a verified
-            # recurring payment mandate or authorization.
-
-            if (
-                get_money(subscription.SuscriptionAmount) > 0
-                or get_money(subscription.UnitPrice) > 0
-                or not subscription.Plan_Id
-                or str(subscription.Plan_Id.Plantype).lower()
-                    != "free"
-            ):
-                raise ValidationError({
-                    "Error": "Verified recurring payment "
-                             "authorization is required."
-                })
-
         if subscription.Auto_Renewal_Flag == auto_renewal:
             return Response({
                 "Message": "Auto-renewal setting is unchanged.",
@@ -24992,6 +24980,9 @@ class SubscriptionAutoRenewalUpdate(APIView):
             "Auto_Renewal_Flag": subscription.Auto_Renewal_Flag,
             "Data": get_subscription_data(subscription)
         }, status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        return self.patch(request, *args, **kwargs)
 
 
 class TenantTrialStart(APIView):
@@ -25367,6 +25358,9 @@ class SubscriptionUsageOverview(APIView):
     permission_classes = [IsAdminUser]
 
     def get(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            compute_subscription_usage_overview,
+        )
 
         get_admin_user(request)
 
@@ -25396,111 +25390,15 @@ class SubscriptionUsageOverview(APIView):
             .filter(
                 id=subscription_id,
                 Is_Deleted=False,
-                Is_Archived=False
             )
+            .filter(Q(Is_Archived=False) | Q(Is_Archived__isnull=True))
             .first()
         )
 
         if not subscription:
             raise NotFound("Subscription not found.")
 
-        # User allocation
-
-        base_users = subscription.Base_Users or 0
-
-        additional_users = (
-            subscription.Additional_users or 0
-        )
-
-        total_users = base_users + additional_users
-
-        # Storage allocation
-
-        base_storage = subscription.Basestorage_Size or 0
-
-        additional_storage = (
-            subscription.Additional_storage or 0
-        )
-
-        total_storage = (
-            base_storage + additional_storage
-        )
-
-        # Add-on allocation
-
-        addons = list(
-            subscription.AllocatedAddons.values(
-                "id",
-                "Addon_Code",
-                "Addon_Name"
-            )
-        )
-
-        total_addons = len(addons)
-
-        # Actual usage is unavailable in the
-        # currently shared subscription models.
-
-        actual_users = None
-        actual_storage = None
-        activated_addons = None
-
-        today = timezone.localdate()
-
-        days_remaining = 0
-
-        if subscription.end_date:
-            days_remaining = max(
-                (subscription.end_date - today).days + 1,
-                0
-            )
-
-        response_data = {
-
-            "Subscription_Details": {
-                "Subscription_Id": subscription.id,
-                "Subscription_No": subscription.Subscription_Id,
-                "Customer_Name": subscription.Customer_Name,
-                "Organization_Id": subscription.Organization_Id_id,
-                "Product_Id": subscription.Product_Id_id,
-                "Plan_Id": subscription.Plan_Id_id,
-                "Plan_Name": subscription.Plan_Name,
-                "Status": subscription.status,
-                "Is_Trial": subscription.is_trial,
-                "Billing_Cycle": subscription.SubscriptionPeriod,
-                "Start_Date": subscription.start_date,
-                "End_Date": subscription.end_date,
-                "Days_Remaining": days_remaining
-            },
-
-            "User_Usage": {
-                "Base_Users": base_users,
-                "Additional_Users": additional_users,
-                "Total_Allocated_Users": total_users,
-                "Used_Users": actual_users,
-                "Available_Users": None,
-                "Usage_Percentage": None
-            },
-
-            "Storage_Usage": {
-                "Base_Storage": base_storage,
-                "Additional_Storage": additional_storage,
-                "Total_Allocated_Storage": total_storage,
-                "Used_Storage": actual_storage,
-                "Available_Storage": None,
-                "Usage_Percentage": None
-            },
-
-            "Addon_Usage": {
-                "Total_Allocated_Addons": total_addons,
-                "Activated_Addons": activated_addons,
-                "Usage_Percentage": None,
-                "Addon_Details": addons
-            },
-
-            "Usage_Data_Available": False
-
-        }
+        response_data = compute_subscription_usage_overview(subscription)
 
         return Response({
             "Message": "Subscription allocation details "
@@ -25510,76 +25408,25 @@ class SubscriptionUsageOverview(APIView):
 
 
 def _filter_subscription_lifecycle_qs(params):
-    from datetime import timedelta
-    qs = (
-        Subscriptions.objects.filter(Is_Deleted=False)
-        .filter(Q(Is_Archived=False) | Q(Is_Archived__isnull=True))
-        .select_related("Product_Id", "Plan_Id", "Customer_Id")
-        .order_by("-id")
+    from CRMSuperAdmin.services.subscription_lifecycle_service import (
+        filter_subscription_lifecycle_qs,
     )
-    prod = str(params.get("Product") or params.get("product") or "").strip()
-    if prod and prod.lower() not in ("all", "all products"):
-        if prod.isdigit():
-            qs = qs.filter(Product_Id_id=int(prod))
-        else:
-            qs = qs.filter(
-                Q(Product_Id__Product_Name__icontains=prod)
-                | Q(Product_Id__Product_Code__icontains=prod)
-            )
-
-    plan = str(params.get("Plan") or params.get("Plan_Name") or "").strip()
-    if plan and plan.lower() not in ("all", "all plans"):
-        if plan.isdigit():
-            qs = qs.filter(Plan_Id_id=int(plan))
-        else:
-            qs = qs.filter(Q(Plan_Name__icontains=plan) | Q(Plan_Id__Plan_Name__icontains=plan))
-
-    cycle = str(params.get("Billing_Cycle") or params.get("SubscriptionPeriod") or "").strip()
-    if cycle and cycle.lower() not in ("all", "all cycles"):
-        if cycle.lower() == "annual":
-            qs = qs.filter(Q(SubscriptionPeriod__icontains="year") | Q(SubscriptionPeriod__icontains="annual"))
-        else:
-            qs = qs.filter(SubscriptionPeriod__icontains=cycle)
-
-    st = str(params.get("Status") or params.get("status") or "").strip().lower()
-    today = timezone.now().date()
-    if st and st not in ("all", "all status", "all subscriptions"):
-        if st == "trial":
-            qs = qs.filter(Q(status__icontains="trial") | Q(is_trial=True))
-        elif st in ("expiring", "expiring soon"):
-            qs = qs.filter(
-                Q(end_date__gte=today, end_date__lte=today + timedelta(days=30))
-                | Q(Trial_End_Date__gte=today, Trial_End_Date__lte=today + timedelta(days=30))
-            ).exclude(status__in=["cancelled", "expired"])
-        elif st in ("renewal_due", "renewal due"):
-            qs = qs.filter(
-                end_date__gte=today,
-                end_date__lte=today + timedelta(days=7),
-            ).exclude(status__in=["cancelled", "expired"])
-        else:
-            qs = qs.filter(status__icontains=st)
-
-    search = str(params.get("search") or "").strip()
-    if search:
-        qs = qs.filter(
-            Q(Subscription_Id__icontains=search)
-            | Q(Subscription_Name__icontains=search)
-            | Q(Customer_Name__icontains=search)
-            | Q(Plan_Name__icontains=search)
-        )
-
-    fromdate = str(params.get("fromdate") or "").strip()
-    todate = str(params.get("todate") or "").strip()
-    if fromdate and todate:
-        qs = qs.filter(start_date__range=[fromdate, todate])
-    return qs
+    return filter_subscription_lifecycle_qs(params)
 
 
 class SubscriptionLifecycleFilterAPI(APIView):
-    """Filter & paginate Subscription Lifecycle records."""
+    """Filter, sort & paginate Subscription Lifecycle records."""
+
+    permission_classes = [IsAdminUser]
 
     def _handle(self, params):
-        qs = _filter_subscription_lifecycle_qs(params)
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            _resolve_paid_subscription_ids,
+            filter_subscription_lifecycle_qs,
+            serialize_subscription_lifecycle_row,
+        )
+
+        qs = filter_subscription_lifecycle_qs(params)
         total = qs.count()
         try:
             page = max(1, int(params.get("page") or 1))
@@ -25590,8 +25437,12 @@ class SubscriptionLifecycleFilterAPI(APIView):
         except (TypeError, ValueError):
             page_size = 20
         start = (page - 1) * page_size
-        items = qs[start : start + page_size]
-        serialized = Subscriptionserializers(items, many=True).data
+        items = list(qs[start : start + page_size])
+        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in items])
+        serialized = [
+            serialize_subscription_lifecycle_row(s, paid_sub_ids=paid_sub_ids)
+            for s in items
+        ]
         payload = {
             "status": True,
             "count": total,
@@ -25617,36 +25468,13 @@ class SubscriptionLifecycleFilterAPI(APIView):
 class SubscriptionLifecycleKPIAPI(APIView):
     """Returns 5 KPI metrics for Subscription Lifecycle."""
 
+    permission_classes = [IsAdminUser]
+
     def _build_kpi(self, params):
-        from datetime import timedelta
-        clean_params = dict(params)
-        clean_params.pop("Status", None)
-        clean_params.pop("status", None)
-        qs = _filter_subscription_lifecycle_qs(clean_params)
-        total = qs.count()
-        active_count = qs.filter(status__iexact="active").count()
-        trial_count = qs.filter(Q(status__iexact="trial") | Q(is_trial=True)).count()
-        today = timezone.now().date()
-        expiring_due_count = qs.filter(end_date__gte=today, end_date__lte=today + timedelta(days=30)).count()
-        cancelled_count = qs.filter(status__iexact="cancelled").count()
-        suspended_count = qs.filter(status__iexact="suspended").count()
-
-        pct = lambda n: round((n / total) * 100, 1) if total > 0 else 0.0
-        retention_rate = round(((total - cancelled_count) / total) * 100, 1) if total > 0 else 0.0
-
-        payload = {
-            "status": True,
-            "total_subscriptions": total,
-            "active_count": active_count,
-            "active_pct": pct(active_count),
-            "trial_count": trial_count,
-            "trial_pct": pct(trial_count),
-            "expiring_due_count": expiring_due_count,
-            "expiring_due_pct": pct(expiring_due_count),
-            "cancelled_count": cancelled_count,
-            "suspended_count": suspended_count,
-            "retention_rate": retention_rate,
-        }
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            build_subscription_lifecycle_kpi,
+        )
+        payload = build_subscription_lifecycle_kpi(params)
         return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
 
     def get(self, request, *args, **kwargs):
@@ -25665,31 +25493,45 @@ class SubscriptionLifecycleKPIAPI(APIView):
 class SubscriptionLifecycleExportAPI(APIView):
     """Exports filtered Subscription Lifecycle rows to CSV."""
 
+    permission_classes = [IsAdminUser]
+
     def _export_csv(self, params):
-        qs = _filter_subscription_lifecycle_qs(params)
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            _resolve_paid_subscription_ids,
+            filter_subscription_lifecycle_qs,
+            serialize_subscription_lifecycle_row,
+        )
+
+        qs = list(filter_subscription_lifecycle_qs(params))
+        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in qs])
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="subscription_lifecycle_export.csv"'
         writer = csv.writer(response)
         writer.writerow([
-            "Subscription No", "Subscription Name", "Customer Name", "Product",
-            "Plan Name", "Billing Cycle", "Start Date", "End Date",
-            "Users", "Storage (GB)", "Amount", "Status",
+            "Subscription No", "Subscription Name", "Customer Name", "Tenant Code",
+            "Product", "Plan Name", "Billing Cycle", "Start Date", "End Date",
+            "Next Renewal Date", "Users", "Storage (GB)", "Amount",
+            "Payment Status", "Auto Renewal", "Status",
         ])
         for s in qs:
-            prod_name = getattr(s.Product_Id, "Product_Name", "") if s.Product_Id else ""
+            row = serialize_subscription_lifecycle_row(s, paid_sub_ids=paid_sub_ids)
             writer.writerow([
-                s.Subscription_Id or f"SUB-{s.id}",
-                s.Subscription_Name or "",
-                s.Customer_Name or "",
-                prod_name,
-                s.Plan_Name or "",
-                s.SubscriptionPeriod or "",
-                s.start_date.isoformat() if s.start_date else "",
-                s.end_date.isoformat() if s.end_date else "",
-                str(s.Base_Users or 0),
-                str(s.Basestorage_Size or 0),
-                str(s.SuscriptionAmount or 0),
-                s.status or "",
+                row["Subscription_Id"],
+                row["Subscription_Name"],
+                row["Customer_Name"],
+                row["Tenant_Code"],
+                row["Product_Name"],
+                row["Plan_Name"],
+                row["SubscriptionPeriod"],
+                row["start_date"] or "",
+                row["end_date"] or "",
+                row["Next_Renewal_Date"] or "",
+                str(row["Total_Licensed_Users"]),
+                str(row["Total_Storage_GB"]),
+                str(row["SuscriptionAmount"]),
+                row["Last_Payment_Status"],
+                "Yes" if row["Auto_Renewal_Flag"] else "No",
+                row["Status_Label"],
             ])
         return response
 
@@ -25705,6 +25547,42 @@ class SubscriptionLifecycleExportAPI(APIView):
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
+
+class SubscriptionLifecycleDetailAPI(APIView):
+    """Unified subscription detail endpoint covering Overview, Lifecycle, Usage, Invoices, and History."""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, pk=None, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            build_subscription_detail_payload,
+        )
+
+        sub_id = pk or request.query_params.get("Subscription_Id") or request.query_params.get("id")
+        if not sub_id:
+            raise ValidationError({"Subscription_Id": "This field is required."})
+
+        qs = Subscriptions.objects.filter(Is_Deleted=False).filter(
+            Q(Is_Archived=False) | Q(Is_Archived__isnull=True)
+        ).select_related("Product_Id", "Plan_Id", "Customer_Id", "Organization_Id").prefetch_related(
+            "AllocatedAddons", "Storage_Id", "Addtionaluser_Id"
+        )
+
+        sub_str = str(sub_id).strip()
+        if sub_str.isdigit():
+            subscription = qs.filter(id=int(sub_str)).first()
+        else:
+            subscription = qs.filter(Subscription_Id__iexact=sub_str).first()
+
+        if not subscription:
+            raise NotFound("Subscription not found.")
+
+        payload = build_subscription_detail_payload(subscription)
+        return Response({
+            "status": True,
+            "Message": "Subscription lifecycle details retrieved successfully.",
+            "Data": payload,
+        }, status=status.HTTP_200_OK)
 
 
 

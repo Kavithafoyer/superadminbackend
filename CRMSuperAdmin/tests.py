@@ -1736,8 +1736,466 @@ class PaymentTransactionInvoiceAndFlowTests(SimpleTestCase):
         self.assertIsNone(PurchaseInvoiceSerializer().get_transaction_ref_no(inv))
 
 
+class SubscriptionLifecycleManagementTests(SimpleTestCase):
+    """Tests for Subscription Lifecycle filters, KPI, detail, actions, and Celery tasks."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.admin_user = SimpleNamespace(
+            is_authenticated=True,
+            is_staff=True,
+            is_superuser=True,
+            pk=1,
+            id=1,
+            username="superadmin",
+            email="superadmin@pegatto.local",
+        )
+
+    def test_lifecycle_urls_and_permissions(self):
+        from CRMSuperAdmin.views import (
+            SubscriptionAutoRenewalUpdate,
+            SubscriptionLifecycleDetailAPI,
+            SubscriptionLifecycleExportAPI,
+            SubscriptionLifecycleFilterAPI,
+            SubscriptionLifecycleKPIAPI,
+        )
+
+        filter_url = reverse("subscription-lifecycle-filter", kwargs={"tenant_name": "default"})
+        kpi_url = reverse("subscription-lifecycle-kpi", kwargs={"tenant_name": "default"})
+        export_url = reverse("subscription-lifecycle-export", kwargs={"tenant_name": "default"})
+        detail_url = reverse("subscription-lifecycle-detail", kwargs={"tenant_name": "default"})
+        detail_pk_url = reverse("subscription-lifecycle-detail-pk", kwargs={"tenant_name": "default", "pk": 42})
+
+        self.assertEqual(resolve(filter_url).func.view_class, SubscriptionLifecycleFilterAPI)
+        self.assertEqual(resolve(kpi_url).func.view_class, SubscriptionLifecycleKPIAPI)
+        self.assertEqual(resolve(export_url).func.view_class, SubscriptionLifecycleExportAPI)
+        self.assertEqual(resolve(detail_url).func.view_class, SubscriptionLifecycleDetailAPI)
+        self.assertEqual(resolve(detail_pk_url).func.view_class, SubscriptionLifecycleDetailAPI)
+
+        for view_cls, method in [
+            (SubscriptionLifecycleFilterAPI, "post"),
+            (SubscriptionLifecycleKPIAPI, "get"),
+            (SubscriptionLifecycleExportAPI, "get"),
+            (SubscriptionLifecycleDetailAPI, "get"),
+            (SubscriptionAutoRenewalUpdate, "post"),
+            (SubscriptionAutoRenewalUpdate, "patch"),
+        ]:
+            req = getattr(self.factory, method)("/default/superadmin/test/")
+            resp = view_cls.as_view()(req, tenant_name="default")
+            self.assertIn(resp.status_code, (401, 403))
+
+    def test_filter_queryset_compiles_all_statuses_and_sorts(self):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            filter_subscription_lifecycle_qs,
+        )
+
+        for st in (
+            "all",
+            "active",
+            "trial",
+            "expiring",
+            "renewal_due",
+            "grace_period",
+            "pending_payment",
+            "suspended",
+            "expired",
+            "cancelled",
+        ):
+            qs = filter_subscription_lifecycle_qs({
+                "Status": st,
+                "Product": "CRM",
+                "Plan": "Pro",
+                "Billing_Cycle": "Annual",
+                "search": "ACME",
+                "period_date": "2026-12-02",
+                "sort_by": "end_date",
+                "sort_dir": "asc",
+            })
+            self.assertTrue(len(str(qs.query)) > 0)
+
+    def test_status_normalization_and_row_serialization(self):
+        from datetime import date, timedelta
+        from django.utils import timezone
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            build_lifecycle_stepper,
+            normalize_lifecycle_status,
+            serialize_subscription_lifecycle_row,
+        )
+
+        today = date(2026, 12, 2)
+        active_sub = SimpleNamespace(
+            id=11,
+            Subscription_Id="SUB-011",
+            Subscription_Name="Acme CRM",
+            Organization_Id_id=5,
+            Organization_Id=SimpleNamespace(Organization_Name="Acme Org"),
+            Customer_Id_id=8,
+            Customer_Id=SimpleNamespace(Account_Id="ACC-008", Organization_Name="Acme Corp", Contact_Name="Alice"),
+            Customer_Name="Acme Corp",
+            Product_Id_id=2,
+            Product_Id=SimpleNamespace(Product_Name="CRM Pro"),
+            Plan_Id_id=3,
+            Plan_Id=SimpleNamespace(Plan_Name="Enterprise"),
+            Plan_Name="Enterprise",
+            SubscriptionPeriod="yearly",
+            Base_Users=25,
+            Additional_users=5,
+            Basestorage_Size=100,
+            Additional_storage=50,
+            UnitPrice=12000,
+            SuscriptionAmount=14160,
+            TaxPercentage=18,
+            TaxAmount=2160,
+            discount=0,
+            Currency_Code="INR",
+            start_date=today - timedelta(days=20),
+            SubscriptionDate=today - timedelta(days=20),
+            end_date=today + timedelta(days=60),
+            Renewal_Date=None,
+            Next_Renewal_Date=today + timedelta(days=60),
+            Trial_Start_Date=None,
+            Trial_End_Date=None,
+            Trial_Converted_Date=None,
+            Grace_Period_Days=7,
+            Cancelled_Date=None,
+            Cancellation_Reason=None,
+            Suspended_Date=None,
+            Suspension_Reason=None,
+            status="active",
+            is_trial=False,
+            Auto_Renewal_Flag=True,
+            Last_Payment_Status="paid",
+        )
+        self.assertEqual(normalize_lifecycle_status(active_sub, today=today), ("active", "Active"))
+        row = serialize_subscription_lifecycle_row(active_sub)
+        self.assertEqual(row["Tenant_Code"], "ACC-008")
+        self.assertEqual(row["Total_Licensed_Users"], 30)
+        self.assertEqual(row["Total_Storage_GB"], 150)
+        self.assertEqual(row["Last_Payment_Status"], "Paid")
+        self.assertTrue(row["SubInvoicePaidFlag"])
+
+        suspended_sub = SimpleNamespace(**{**active_sub.__dict__, "status": "suspended", "Suspended_Date": timezone.now(), "Suspension_Reason": "Overdue invoice"})
+        self.assertEqual(normalize_lifecycle_status(suspended_sub, today=today), ("suspended", "Suspended"))
+        steps = build_lifecycle_stepper(suspended_sub)
+        self.assertEqual(steps[-1]["label"], "Suspended")
+        self.assertEqual(steps[-1]["status"], "suspended")
+
+    def test_auto_renewal_post_and_suspend_updates_fields(self):
+        from datetime import date, timedelta
+        from CRMSuperAdmin.views import SubscriptionAutoRenewalUpdate, SubscriptionSuspend
+
+        today = date(2026, 12, 2)
+        sub_obj = SimpleNamespace(
+            id=21,
+            Subscription_Id="SUB-021",
+            Plan_Id=SimpleNamespace(id=3, Plantype="paid"),
+            Plan_Id_id=3,
+            Plan_Name="Growth",
+            Product_Id_id=1,
+            status="active",
+            SubscriptionPeriod="monthly",
+            UnitPrice=1000,
+            SuscriptionAmount=1000,
+            Currency_Code="INR",
+            Base_Users=10,
+            Basestorage_Size=20,
+            start_date=today - timedelta(days=5),
+            end_date=today + timedelta(days=25),
+            Next_Renewal_Date=today + timedelta(days=25),
+            Trial_Start_Date=None,
+            Trial_End_Date=None,
+            Trial_Converted_Date=None,
+            Suspended_Date=None,
+            Suspension_Reason=None,
+            Cancelled_Date=None,
+            Cancellation_Reason=None,
+            Auto_Renewal_Flag=False,
+            Last_Payment_Status="paid",
+            is_trial=False,
+            Updated_By=None,
+            Updated_Date=None,
+            save=MagicMock(),
+        )
+
+        with (
+            patch("CRMSuperAdmin.views.get_admin_user", return_value=self.admin_user),
+            patch("CRMSuperAdmin.views.get_subscription", return_value=sub_obj),
+            patch("CRMSuperAdmin.views.create_subscription_history") as hist_mock,
+            patch("django.db.transaction.Atomic.__enter__", return_value=None),
+            patch("django.db.transaction.Atomic.__exit__", return_value=None),
+        ):
+            req = self.factory.post(
+                "/default/superadmin/SubscriptionAutoRenewalUpdate/",
+                {"Subscription_Id": 21, "Auto_Renewal_Flag": True},
+                format="json",
+            )
+            force_authenticate(req, user=self.admin_user)
+            resp = SubscriptionAutoRenewalUpdate.as_view()(req, tenant_name="default")
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(sub_obj.Auto_Renewal_Flag)
+            hist_mock.assert_called_once()
+
+            req_susp = self.factory.post(
+                "/default/superadmin/SubscriptionSuspend/",
+                {"Subscription_Id": 21, "Remarks": "Non-payment"},
+                format="json",
+            )
+            force_authenticate(req_susp, user=self.admin_user)
+            resp_susp = SubscriptionSuspend.as_view()(req_susp, tenant_name="default")
+            self.assertEqual(resp_susp.status_code, 200)
+            self.assertEqual(sub_obj.status, "suspended")
+            self.assertEqual(sub_obj.Suspension_Reason, "Non-payment")
+            self.assertIsNotNone(sub_obj.Suspended_Date)
+            self.assertFalse(sub_obj.Auto_Renewal_Flag)
+
+    def test_celery_lifecycle_transition_task_registered(self):
+        from CRMSuperAdmin.tasks import process_subscription_lifecycle_transitions
+
+        self.assertEqual(
+            process_subscription_lifecycle_transitions.name,
+            "CRMSuperAdmin.tasks.process_subscription_lifecycle_transitions",
+        )
 
 
+class DashboardTenantManagementSourceTests(SimpleTestCase):
+    """Verify dashboard APIs read tenant metrics directly from tenant_management models."""
 
+    def test_dashboard_services_import_tenant_management_models(self):
+        from tenant_management.models import (
+            InstanceRequest,
+            Instance_Creation,
+            TenantApplication,
+            TenantLifecycleProfile,
+        )
+        from CRMSuperAdmin.DashboardService import (
+            Analytics_Dashboard,
+            Instance_Analytics,
+            revenue_subscription_analytics_service,
+            superadmin_dashboard_service,
+        )
+
+        self.assertIs(superadmin_dashboard_service.TenantLifecycleProfile, TenantLifecycleProfile)
+        self.assertIs(superadmin_dashboard_service.Instance_Creation, Instance_Creation)
+        self.assertIs(superadmin_dashboard_service.TenantApplication, TenantApplication)
+        self.assertIs(superadmin_dashboard_service.InstanceRequest, InstanceRequest)
+        self.assertIs(revenue_subscription_analytics_service.Instance_Creation, Instance_Creation)
+        self.assertIs(revenue_subscription_analytics_service.TenantLifecycleProfile, TenantLifecycleProfile)
+        self.assertIs(Instance_Analytics.Instance_Creation, Instance_Creation)
+        self.assertIs(Instance_Analytics.TenantLifecycleProfile, TenantLifecycleProfile)
+        self.assertIs(Analytics_Dashboard.InstanceRequest, InstanceRequest)
+
+    def test_filtered_tenant_querysets_compile_sql(self):
+        from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
+            _filtered_instances_qs,
+            _filtered_tenant_profiles_qs,
+        )
+
+        filters = parse_dashboard_filters(
+            {"product_id": "2", "partner_id": "3", "country": "India", "customer_type": "partner"}
+        )
+        profiles_sql = str(_filtered_tenant_profiles_qs(filters).query)
+        instances_sql = str(_filtered_instances_qs(filters).query)
+        self.assertIn("tenant_lifecycle_profile", profiles_sql)
+        self.assertIn("Instance_CreationUserAdmin", instances_sql)
+
+    def test_product_adoption_donut_supports_subscription_product_fallback(self):
+        from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
+            _build_product_adoption_donut,
+        )
+
+        prod = SimpleNamespace(id=5, Product_Name="Education CRM", Product_Code="EDU")
+        inst1 = SimpleNamespace(id=1, Product_Id=prod, Product_Id_id=5, Subscription_Id_id=None, Subscription_Id=None, product_type="education")
+        inst2 = SimpleNamespace(id=2, Product_Id=None, Product_Id_id=None, Subscription_Id_id=10, Subscription_Id=SimpleNamespace(Product_Id=prod), product_type=None)
+
+        qs = MagicMock()
+        qs.select_related.return_value = [inst1, inst2]
+        res = _build_product_adoption_donut(qs, 2)
+        self.assertEqual(res["total_active_tenants"], 2)
+        self.assertEqual(len(res["segments"]), 1)
+        self.assertEqual(res["segments"][0]["active_tenants"], 2)
+        self.assertEqual(res["segments"][0]["pct"], 100.0)
+
+    def test_build_tenant_details_list_reads_from_tenant_management(self):
+        from datetime import date, datetime, timezone as dt_tz
+        from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
+            _build_tenant_details_list,
+        )
+
+        prod = SimpleNamespace(id=5, Product_Name="Education CRM", Product_Code="EDU")
+        inst1 = SimpleNamespace(
+            id=11,
+            Product_Id=prod,
+            Product_Id_id=5,
+            status="active",
+            Domain_Name="alpha.pegatto.com",
+            Database_Name="alpha_db",
+            Customer_Name="Alpha School",
+            Customer_Email="alpha@alpha.edu",
+            Created_Date=datetime(2026, 5, 1, 10, 0, 0, tzinfo=dt_tz.utc),
+            Tenent_Id=101,
+            product_type="education",
+        )
+        inst2 = SimpleNamespace(
+            id=12,
+            Product_Id=None,
+            Product_Id_id=None,
+            status="active",
+            Domain_Name="beta.pegatto.com",
+            Database_Name="beta_db",
+            Customer_Name="Beta Academy",
+            Customer_Email="beta@beta.edu",
+            Created_Date=datetime(2026, 6, 1, 10, 0, 0, tzinfo=dt_tz.utc),
+            Tenent_Id=102,
+            product_type="Pegatto CRM",
+        )
+        prof1 = SimpleNamespace(
+            id=1,
+            tenant_code="TEN-101",
+            tenant_name="Alpha School",
+            product_name="Education CRM",
+            plan_name="Base plan",
+            status="Active",
+            instance=inst1,
+            application=None,
+            subdomain=None,
+            database_name=None,
+            since_date=date(2026, 5, 1),
+            next_renewal_date=date(2027, 5, 1),
+            primary_contact_name="Alice",
+            primary_contact_email="alice@alpha.edu",
+            primary_contact_phone="9999999999",
+        )
+
+        profiles_qs = MagicMock()
+        profiles_filtered = MagicMock()
+        profiles_filtered.order_by.return_value = [prof1]
+        profiles_qs.filter.return_value = profiles_filtered
+
+        instances_qs = MagicMock()
+        instances_qs.filter.return_value = [inst1, inst2]
+
+        core = {
+            "tenant_profiles_qs": profiles_qs,
+            "instances_qs": instances_qs,
+        }
+        filters = {
+            "end_date": date(2026, 12, 2),
+            "end_dt": datetime(2026, 12, 2, 23, 59, 59, tzinfo=dt_tz.utc),
+        }
+
+        details = _build_tenant_details_list(core, filters)
+        self.assertEqual(len(details), 2)
+        self.assertEqual(details[0]["source"], "tenant_management")
+        self.assertEqual(details[0]["tenant_code"], "TEN-101")
+        self.assertEqual(details[0]["tenant_name"], "Alpha School")
+        self.assertEqual(details[0]["subdomain"], "alpha.pegatto.com")
+        self.assertEqual(details[1]["source"], "tenant_management")
+        self.assertEqual(details[1]["tenant_code"], "TEN-102")
+        self.assertEqual(details[1]["tenant_name"], "Beta Academy")
+        self.assertEqual(details[1]["product_name"], "Pegatto CRM")
+
+    def test_plan_customer_distribution_reads_from_tenant_management(self):
+        from datetime import datetime, timezone as dt_tz
+        from CRMSuperAdmin.DashboardService.revenue_subscription_analytics_service import (
+            _build_plan_customer_distribution,
+        )
+
+        plan_prem = SimpleNamespace(Plan_Name="Premium Plan")
+        sub1 = SimpleNamespace(id=10, Plan_Id_id=2, Plan_Id=plan_prem, Plan_Name="Premium Plan")
+        inst1 = SimpleNamespace(id=1, Subscription_Id_id=10, Subscription_Id=sub1)
+        inst2 = SimpleNamespace(id=2, Subscription_Id_id=10, Subscription_Id=sub1)
+        inst3 = SimpleNamespace(
+            id=3,
+            Subscription_Id_id=None,
+            Subscription_Id=None,
+            lifecycle_profile=SimpleNamespace(plan_name="Standard"),
+        )
+
+        active_instances_qs = MagicMock()
+        active_instances_qs.filter.return_value = [inst1, inst2, inst3]
+        end_dt = datetime(2026, 12, 2, 23, 59, 59, tzinfo=dt_tz.utc)
+
+        dist = _build_plan_customer_distribution(
+            MagicMock(),
+            end_dt,
+            active_instances_qs=active_instances_qs,
+            tenant_profiles_qs=MagicMock(),
+        )
+        self.assertEqual(dist["total_active_tenants"], 3)
+        by_name = {s["plan_name"]: s for s in dist["segments"]}
+        self.assertEqual(by_name["Premium Plan"]["customers_count"], 2)
+        self.assertEqual(by_name["Standard"]["customers_count"], 1)
+
+    @patch("CRMSuperAdmin.DashboardService.Instance_Analytics.Subscriptions")
+    @patch("CRMSuperAdmin.DashboardService.Instance_Analytics.Instance_Creation")
+    @patch("CRMSuperAdmin.DashboardService.Instance_Analytics.TenantLifecycleProfile")
+    def test_instance_analytics_fleet_tenant_details_reads_from_tenant_management(
+        self, mock_tlp, mock_ic, mock_subs
+    ):
+        from datetime import date, datetime, timezone as dt_tz
+        from CRMSuperAdmin.DashboardService.Instance_Analytics import (
+            get_fleet_tenant_details,
+        )
+
+        prod = SimpleNamespace(id=3, Product_Name="Education CRM", Product_Code="EDU")
+        plan = SimpleNamespace(Plan_Name="Enterprise", billing_cycle="monthly")
+        sub = SimpleNamespace(
+            id=50,
+            Plan_Id=plan,
+            Plan_Name="Enterprise",
+            No_Of_Users=25,
+            SuscriptionAmount=5000,
+            SubscriptionPeriod="monthly",
+            is_trial=False,
+            Customer_Id_id=9,
+            end_date=date(2027, 1, 15),
+        )
+        inst = SimpleNamespace(
+            id=7,
+            Product_Id=prod,
+            Product_Id_id=3,
+            Subscription_Id_id=50,
+            Customer_Id_id=9,
+            status="active",
+            Domain_Name="school.pegatto.com",
+            Database_Name="tenant_school",
+            Customer_Name="Sunrise School",
+            Customer_Email="admin@sunrise.edu",
+            Created_Date=datetime(2026, 6, 1, tzinfo=dt_tz.utc),
+            Tenent_Id=77,
+            product_type="education",
+        )
+        prof = SimpleNamespace(
+            id=1,
+            tenant_code="TEN-77",
+            tenant_name="Sunrise School",
+            product_name="Education CRM",
+            plan_name="Standard",
+            status="Active",
+            instance=inst,
+            instance_id=7,
+            application=None,
+            application_id=None,
+            subdomain="school",
+            database_name="tenant_school",
+            since_date=date(2026, 6, 1),
+            next_renewal_date=date(2027, 1, 15),
+            primary_contact_name="Principal",
+            primary_contact_email="admin@sunrise.edu",
+            primary_contact_phone="9999999999",
+        )
+
+        mock_tlp.objects.select_related.return_value.order_by.return_value = [prof]
+        mock_ic.objects.filter.return_value.select_related.return_value.order_by.return_value = [inst]
+        mock_subs.objects.filter.return_value.select_related.return_value = [sub]
+
+        details = get_fleet_tenant_details()
+        self.assertEqual(len(details), 1)
+        self.assertEqual(details[0]["source"], "tenant_management")
+        self.assertEqual(details[0]["tenant_name"], "Sunrise School")
+        self.assertEqual(details[0]["plan_name"], "Enterprise")
+        self.assertEqual(details[0]["seats"], 25)
+        self.assertEqual(details[0]["account_id"], 9)
+        self.assertEqual(details[0]["mrr"], 5000.0)
 
 

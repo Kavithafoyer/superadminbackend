@@ -2,6 +2,7 @@ from django.db.models import Sum, Count, Avg, F, ExpressionWrapper, DurationFiel
 from django.db.models.functions import Coalesce,TruncMonth
 from datetime import timedelta
 from CRMSuperAdmin.models import *
+from tenant_management.models import InstanceRequest
 from django.db.models import FloatField
 from django.utils.timezone import now
 

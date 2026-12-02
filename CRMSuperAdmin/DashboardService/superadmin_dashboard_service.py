@@ -17,8 +17,6 @@ from CRMSuperAdmin.models import (
     Additionalstoragerequest,
     Addsubscriptionrequest,
     Cancelplans,
-    InstanceRequest,
-    Instance_Creation,
     InvoiceLineItem,
     ProductMaster,
     Renewal,
@@ -29,6 +27,12 @@ from CRMSuperAdmin.models import (
 from CRMSuperAdmin.services.customer_overview_service import parse_positive_int
 from partner.models import KycRecord, Partner, PartnerApplication
 from partneracademy.models import Certificate
+from tenant_management.models import (
+    InstanceRequest,
+    Instance_Creation,
+    TenantApplication,
+    TenantLifecycleProfile,
+)
 
 CLOSED_TICKET_STATUSES = ("fixed", "closed", "resolved")
 
@@ -251,12 +255,17 @@ def _filtered_accounts_qs(filters):
 
 
 def _filtered_instances_qs(filters):
-    """Build filtered Instance_Creation queryset."""
-    qs = Instance_Creation.objects.select_related("Product_Id", "Customer_Id", "Subscription_Id").filter(
+    """Build filtered Instance_Creation queryset from tenant_management."""
+    # Avoid select_related on non-nullable Customer_Id / Subscription_Id so orphaned FKs
+    # never become an INNER JOIN that silently drops active tenant instances.
+    qs = Instance_Creation.objects.select_related("Product_Id").filter(
         Is_Deleted=False
     )
     if filters["product_id"] is not None:
-        qs = qs.filter(Product_Id_id=filters["product_id"])
+        pid = filters["product_id"]
+        qs = qs.filter(
+            Q(Product_Id_id=pid) | Q(Product_Id__isnull=True, Subscription_Id__Product_Id_id=pid)
+        )
     if filters["partner_id"] is not None:
         qs = qs.filter(Customer_Id__Partner_Id_id=filters["partner_id"])
     if filters.get("partner_type"):
@@ -274,6 +283,45 @@ def _filtered_instances_qs(filters):
     elif filters["customer_type"] in ("free", "paying", "trial"):
         sub_ids = _active_subscription_qs(filters).values_list("id", flat=True)
         qs = qs.filter(Subscription_Id_id__in=sub_ids)
+    return qs
+
+
+def _filtered_tenant_profiles_qs(filters):
+    """Build filtered TenantLifecycleProfile queryset from tenant_management."""
+    # Only select_related nullable relations to avoid INNER JOIN dropping rows with orphaned instance FKs.
+    qs = TenantLifecycleProfile.objects.select_related(
+        "instance",
+        "instance__Product_Id",
+        "application",
+        "application__product",
+    )
+    if filters["product_id"] is not None:
+        pid = filters["product_id"]
+        qs = qs.filter(
+            Q(instance__Product_Id_id=pid)
+            | Q(instance__Subscription_Id__Product_Id_id=pid)
+            | Q(application__product_id=pid)
+        )
+    if filters["partner_id"] is not None:
+        qs = qs.filter(instance__Customer_Id__Partner_Id_id=filters["partner_id"])
+    if filters.get("partner_type"):
+        pt = filters["partner_type"]
+        qs = qs.filter(
+            Q(instance__Customer_Id__Partner_Id__Tier__icontains=pt)
+            | Q(instance__Customer_Id__Partner_Id__Partner_Type__icontains=pt)
+        )
+    if filters["country"]:
+        qs = qs.filter(instance__Customer_Id__Country__icontains=filters["country"])
+    if filters["customer_type"] == "direct":
+        qs = qs.filter(instance__Customer_Id__Partner_Id__isnull=True)
+    elif filters["customer_type"] == "partner":
+        qs = qs.filter(instance__Customer_Id__Partner_Id__isnull=False)
+    elif filters["customer_type"] in ("free", "paying", "trial"):
+        sub_ids = _active_subscription_qs(filters).values_list("id", flat=True)
+        if filters["customer_type"] == "trial":
+            qs = qs.filter(Q(status__iexact="trial") | Q(instance__Subscription_Id_id__in=sub_ids))
+        else:
+            qs = qs.filter(instance__Subscription_Id_id__in=sub_ids)
     return qs
 
 
@@ -376,6 +424,7 @@ def _compute_pending_approvals(filters):
         Q(status__icontains="pending") | Q(status__icontains="submitted")
     )
     inst_pending = InstanceRequest.objects.filter(Is_Deleted=False, InstanceCreatedFlag=False)
+    tenant_apps_pending = TenantApplication.objects.filter(is_deleted=False, status__iexact="Pending")
     renewals_pending = Renewal.objects.filter(Is_Deleted=False, Renewal_Status__icontains="pending")
     cancels_pending = Cancelplans.objects.filter(Is_Deleted=False, status=False)
     addon_reqs = Addsubscriptionrequest.objects.filter(Paymentsflg=False)
@@ -385,6 +434,7 @@ def _compute_pending_approvals(filters):
     if filters["product_id"] is not None:
         pid = filters["product_id"]
         inst_pending = inst_pending.filter(Product_Id_id=pid)
+        tenant_apps_pending = tenant_apps_pending.filter(product_id=pid)
         renewals_pending = renewals_pending.filter(Product_Id_id=pid)
         cancels_pending = cancels_pending.filter(Product_Id_id=pid)
         addon_reqs = addon_reqs.filter(Product_Id_id=pid)
@@ -401,6 +451,7 @@ def _compute_pending_approvals(filters):
     breakdown = {
         "partner_applications": partner_apps.count(),
         "kyc_records": kyc_pending.count(),
+        "tenant_applications": tenant_apps_pending.count(),
         "instance_requests": inst_pending.count(),
         "renewals": renewals_pending.count(),
         "cancellations": cancels_pending.count(),
@@ -532,6 +583,7 @@ def get_system_health():
 def _compute_core_metrics(filters):
     """Compute core tenant, partner, and revenue counts shared across dashboards."""
     accounts_qs = _filtered_accounts_qs(filters)
+    tenant_profiles_qs = _filtered_tenant_profiles_qs(filters)
     instances_qs = _filtered_instances_qs(filters)
     subs_qs = _active_subscription_qs(filters)
     partners_qs = _filtered_partners_qs(filters)
@@ -539,53 +591,58 @@ def _compute_core_metrics(filters):
     end_dt = filters["end_dt"]
     prev_end_dt = filters["prev_end_dt"]
 
-    total_tenants = accounts_qs.filter(Created_Date__lte=filters["end_date"]).count()
-    prev_total_tenants = accounts_qs.filter(Created_Date__lte=filters["prev_end_date"]).count()
+    total_tenants = tenant_profiles_qs.filter(since_date__lte=filters["end_date"]).count()
+    prev_total_tenants = tenant_profiles_qs.filter(since_date__lte=filters["prev_end_date"]).count()
 
     active_instances_qs = instances_qs.filter(status__icontains="active").exclude(status__icontains="inactive")
-    active_tenants = (
-        active_instances_qs.filter(Created_Date__lte=end_dt)
-        .values("Customer_Id_id")
-        .distinct()
-        .count()
+    active_tenants = active_instances_qs.filter(Created_Date__lte=end_dt).count()
+    prev_active_tenants = active_instances_qs.filter(Created_Date__lte=prev_end_dt).count()
+
+    tm_inst_sub_ids = set(
+        instances_qs.exclude(Subscription_Id_id__isnull=True).values_list("Subscription_Id_id", flat=True)
     )
-    prev_active_tenants = (
-        active_instances_qs.filter(Created_Date__lte=prev_end_dt)
-        .values("Customer_Id_id")
-        .distinct()
-        .count()
+    tm_prof_sub_ids = set(
+        tenant_profiles_qs.exclude(instance__Subscription_Id_id__isnull=True).values_list(
+            "instance__Subscription_Id_id", flat=True
+        )
     )
+    tm_app_sub_ids = set(
+        tenant_profiles_qs.exclude(application__subscription_id__isnull=True).values_list(
+            "application__subscription_id", flat=True
+        )
+    )
+    tm_sub_ids = {sid for sid in (tm_inst_sub_ids | tm_prof_sub_ids | tm_app_sub_ids) if sid}
 
     active_sub_records = (
         subs_qs.filter(Q(status__icontains="active") | Q(status__icontains="trial"))
         .exclude(status__icontains="inactive")
     )
+    tm_active_sub_records = active_sub_records.filter(id__in=tm_sub_ids)
 
-    free_core_tenants = (
-        active_sub_records.filter(_free_subscription_q(), Created_Date__lte=end_dt)
-        .values("Customer_Id_id")
-        .distinct()
-        .count()
-    )
-    prev_free_core_tenants = (
-        active_sub_records.filter(_free_subscription_q(), Created_Date__lte=prev_end_dt)
-        .values("Customer_Id_id")
-        .distinct()
-        .count()
-    )
+    free_core_tenants = tm_active_sub_records.filter(_free_subscription_q(), Created_Date__lte=end_dt).count()
+    prev_free_core_tenants = tm_active_sub_records.filter(
+        _free_subscription_q(), Created_Date__lte=prev_end_dt
+    ).count()
 
     paying_sub_qs = active_sub_records.filter(status__icontains="active").exclude(
         status__icontains="inactive"
     ).filter(_paying_subscription_q())
-    paying_tenants = paying_sub_qs.filter(Created_Date__lte=end_dt).values("Customer_Id_id").distinct().count()
-    prev_paying_tenants = (
-        paying_sub_qs.filter(Created_Date__lte=prev_end_dt).values("Customer_Id_id").distinct().count()
-    )
+    tm_paying_sub_qs = tm_active_sub_records.filter(status__icontains="active").exclude(
+        status__icontains="inactive"
+    ).filter(_paying_subscription_q())
+    paying_tenants = tm_paying_sub_qs.filter(Created_Date__lte=end_dt).count()
+    prev_paying_tenants = tm_paying_sub_qs.filter(Created_Date__lte=prev_end_dt).count()
 
-    trial_sub_qs = active_sub_records.filter(_trial_subscription_q())
-    trial_tenants = trial_sub_qs.filter(Created_Date__lte=end_dt).values("Customer_Id_id").distinct().count()
+    tm_trial_sub_qs = tm_active_sub_records.filter(_trial_subscription_q())
+    extra_trial_profiles = tenant_profiles_qs.filter(
+        status__iexact="trial", since_date__lte=filters["end_date"]
+    ).exclude(instance__Subscription_Id_id__in=tm_trial_sub_qs.values_list("id", flat=True))
+    prev_extra_trial_profiles = tenant_profiles_qs.filter(
+        status__iexact="trial", since_date__lte=filters["prev_end_date"]
+    ).exclude(instance__Subscription_Id_id__in=tm_trial_sub_qs.values_list("id", flat=True))
+    trial_tenants = tm_trial_sub_qs.filter(Created_Date__lte=end_dt).count() + extra_trial_profiles.count()
     prev_trial_tenants = (
-        trial_sub_qs.filter(Created_Date__lte=prev_end_dt).values("Customer_Id_id").distinct().count()
+        tm_trial_sub_qs.filter(Created_Date__lte=prev_end_dt).count() + prev_extra_trial_profiles.count()
     )
 
     active_partners_qs = partners_qs.filter(
@@ -614,9 +671,11 @@ def _compute_core_metrics(filters):
 
     return {
         "accounts_qs": accounts_qs,
+        "tenant_profiles_qs": tenant_profiles_qs,
         "instances_qs": instances_qs,
         "active_instances_qs": active_instances_qs,
         "subs_qs": subs_qs,
+        "tm_sub_ids": tm_sub_ids,
         "partners_qs": partners_qs,
         "active_partners_qs": active_partners_qs,
         "total_tenants": total_tenants,
@@ -642,13 +701,13 @@ def _compute_core_metrics(filters):
     }
 
 
-def _build_monthly_customer_growth(accounts_qs, filters):
-    """Build cumulative monthly registered tenant series."""
+def _build_monthly_customer_growth(tenant_profiles_qs, filters):
+    """Build cumulative monthly registered tenant series from tenant_management.TenantLifecycleProfile."""
     slots = _build_month_slots(filters["start_date"], filters["end_date"])
-    baseline = accounts_qs.filter(Created_Date__lt=filters["start_date"]).count()
+    baseline = tenant_profiles_qs.filter(since_date__lt=filters["start_date"]).count()
     rows = (
-        accounts_qs.filter(Created_Date__gte=filters["start_date"], Created_Date__lte=filters["end_date"])
-        .annotate(month=TruncMonth("Created_Date"))
+        tenant_profiles_qs.filter(since_date__gte=filters["start_date"], since_date__lte=filters["end_date"])
+        .annotate(month=TruncMonth("since_date"))
         .values("month")
         .annotate(total=Count("id"))
         .order_by("month")
@@ -670,25 +729,39 @@ def _build_monthly_customer_growth(accounts_qs, filters):
 
 
 def _build_product_adoption_donut(active_instances_qs, total_active_tenants):
-    """Group active tenants by ProductMaster PK for donut chart without duplicate rows."""
-    instances = list(
-        active_instances_qs.filter(Customer_Id_id__isnull=False).select_related("Product_Id")
-    )
+    """Group active tenants by ProductMaster PK from tenant_management.Instance_Creation."""
+    instances = list(active_instances_qs.select_related("Product_Id"))
+    missing_sub_ids = []
+    for inst in instances:
+        if not inst.Product_Id_id and inst.Subscription_Id_id:
+            cached_sub = getattr(getattr(inst, "_state", None), "fields_cache", {}).get("Subscription_Id")
+            if cached_sub is None and "Subscription_Id" not in getattr(inst, "__dict__", {}):
+                missing_sub_ids.append(inst.Subscription_Id_id)
+    sub_prod_map = {}
+    if missing_sub_ids:
+        for sub in Subscriptions.objects.filter(id__in=missing_sub_ids).select_related("Product_Id"):
+            if sub.Product_Id_id:
+                sub_prod_map[sub.id] = sub.Product_Id
+
     by_product = {}
     for inst in instances:
-        pid = inst.Product_Id_id
+        prod_obj = inst.Product_Id if inst.Product_Id_id else sub_prod_map.get(inst.Subscription_Id_id)
+        if not prod_obj and "Subscription_Id" in getattr(inst, "__dict__", {}):
+            sub_obj = inst.__dict__.get("Subscription_Id")
+            prod_obj = getattr(sub_obj, "Product_Id", None) if sub_obj else None
+        pid = prod_obj.id if prod_obj else None
         pname = (
-            (inst.Product_Id.Product_Name or inst.Product_Id.Product_Code)
-            if inst.Product_Id
+            (prod_obj.Product_Name or prod_obj.Product_Code)
+            if prod_obj
             else (inst.product_type or "Unassigned")
         )
         if pid not in by_product:
-            by_product[pid] = {"product_id": pid, "product_name": pname, "customers": set()}
-        by_product[pid]["customers"].add(inst.Customer_Id_id)
+            by_product[pid] = {"product_id": pid, "product_name": pname, "tenants": set()}
+        by_product[pid]["tenants"].add(inst.id)
 
     segments = []
-    for item in sorted(by_product.values(), key=lambda x: len(x["customers"]), reverse=True):
-        cnt = len(item["customers"])
+    for item in sorted(by_product.values(), key=lambda x: len(x["tenants"]), reverse=True):
+        cnt = len(item["tenants"])
         pct = round((cnt / total_active_tenants) * 100, 1) if total_active_tenants > 0 else 0.0
         segments.append(
             {
@@ -705,38 +778,41 @@ def _build_product_adoption_donut(active_instances_qs, total_active_tenants):
 
 
 def _build_free_to_paid_conversion(core):
-    """Build Free -> Engaged -> Converted to Paid funnel metrics."""
+    """Build Free -> Engaged -> Converted to Paid funnel metrics scoped to tenant_management."""
     free_core = core["free_core_tenants"]
-    free_cust_ids = list(
+    tm_sub_ids = core.get("tm_sub_ids")
+    free_subs_qs = (
         core["subs_qs"]
         .filter(Q(status__icontains="active") | Q(status__icontains="trial"))
         .exclude(status__icontains="inactive")
         .filter(_free_subscription_q())
-        .values_list("Customer_Id_id", flat=True)
-        .distinct()
     )
+    if tm_sub_ids is not None:
+        free_subs_qs = free_subs_qs.filter(id__in=tm_sub_ids)
+    free_sub_ids = list(free_subs_qs.values_list("id", flat=True))
+
     engaged_tenants = 0
-    if free_cust_ids:
+    if free_sub_ids:
         cutoff = timezone.now() - timedelta(days=30)
         engaged_tenants = (
             UserActivity.objects.filter(
-                instance__Customer_Id_id__in=free_cust_ids,
+                instance__Subscription_Id_id__in=free_sub_ids,
                 created_at__gte=cutoff,
             )
-            .values("instance__Customer_Id_id")
+            .values("instance_id")
             .distinct()
             .count()
         )
 
-    converted = (
+    converted_qs = (
         core["subs_qs"]
         .filter(status__icontains="active")
         .exclude(status__icontains="inactive")
         .filter(_paying_subscription_q(), previous_subscription__isnull=False)
-        .values("Customer_Id_id")
-        .distinct()
-        .count()
     )
+    if tm_sub_ids is not None:
+        converted_qs = converted_qs.filter(id__in=tm_sub_ids)
+    converted = converted_qs.count()
     denominator = free_core + converted
     conversion_rate = round((converted / denominator) * 100, 1) if denominator > 0 else 0.0
     engaged_pct = round((engaged_tenants / free_core) * 100, 1) if free_core > 0 else 0.0
@@ -876,6 +952,83 @@ def _build_revenue_and_churn_trends(core, filters):
     }
 
 
+def _build_tenant_details_list(core, filters):
+    """Serialize tenant details directly from tenant_management.TenantLifecycleProfile and Instance_Creation."""
+    profiles = list(
+        core["tenant_profiles_qs"]
+        .filter(since_date__lte=filters["end_date"])
+        .order_by("-since_date", "-id")
+    )
+    seen_inst_ids = set()
+    rows = []
+    for prof in profiles:
+        inst = prof.instance
+        app = prof.application
+        if inst:
+            seen_inst_ids.add(inst.id)
+        prod_name = (
+            (inst.Product_Id.Product_Name or inst.Product_Id.Product_Code)
+            if inst and inst.Product_Id_id and inst.Product_Id
+            else (
+                (app.product.Product_Name or app.product.Product_Code)
+                if app and app.product_id and app.product
+                else prof.product_name
+            )
+        )
+        rows.append(
+            {
+                "id": prof.id,
+                "tenant_code": prof.tenant_code,
+                "tenant_name": prof.tenant_name,
+                "product_name": prod_name,
+                "plan_name": prof.plan_name,
+                "status": prof.status,
+                "instance_id": inst.id if inst else None,
+                "instance_status": inst.status if inst else None,
+                "application_id": app.id if app else None,
+                "subdomain": prof.subdomain or (inst.Domain_Name if inst else None),
+                "database_name": prof.database_name or (inst.Database_Name if inst else None),
+                "since_date": str(prof.since_date) if prof.since_date else None,
+                "next_renewal_date": str(prof.next_renewal_date) if prof.next_renewal_date else None,
+                "primary_contact_name": prof.primary_contact_name,
+                "primary_contact_email": prof.primary_contact_email,
+                "primary_contact_phone": prof.primary_contact_phone,
+                "source": "tenant_management",
+            }
+        )
+    # Include any tenant_management.Instance_Creation records without a TenantLifecycleProfile yet
+    for inst in core["instances_qs"].filter(Created_Date__lte=filters["end_dt"]):
+        if inst.id in seen_inst_ids:
+            continue
+        prod_name = (
+            (inst.Product_Id.Product_Name or inst.Product_Id.Product_Code)
+            if inst.Product_Id_id and inst.Product_Id
+            else (inst.product_type or "Unassigned")
+        )
+        rows.append(
+            {
+                "id": None,
+                "tenant_code": f"TEN-{inst.Tenent_Id or inst.id}",
+                "tenant_name": inst.Customer_Name,
+                "product_name": prod_name,
+                "plan_name": None,
+                "status": str(inst.status or "active").title(),
+                "instance_id": inst.id,
+                "instance_status": inst.status,
+                "application_id": None,
+                "subdomain": inst.Domain_Name,
+                "database_name": inst.Database_Name,
+                "since_date": str(inst.Created_Date.date()) if inst.Created_Date else None,
+                "next_renewal_date": None,
+                "primary_contact_name": inst.Customer_Name,
+                "primary_contact_email": inst.Customer_Email,
+                "primary_contact_phone": None,
+                "source": "tenant_management",
+            }
+        )
+    return rows
+
+
 def build_business_overview_dashboard(filters):
     """Build complete payload for the Business Overview (/dashboard) screen."""
     core = _compute_core_metrics(filters)
@@ -947,9 +1100,10 @@ def build_business_overview_dashboard(filters):
             "partner_id": filters["partner_id"],
         },
         "kpis": kpis,
+        "tenant_details": _build_tenant_details_list(core, filters),
         "monthly_customer_growth": {
             **_calc_growth(core["total_tenants"], core["prev_total_tenants"]),
-            "monthly_data": _build_monthly_customer_growth(core["accounts_qs"], filters),
+            "monthly_data": _build_monthly_customer_growth(core["tenant_profiles_qs"], filters),
         },
         "product_wise_adoption": _build_product_adoption_donut(
             core["active_instances_qs"], core["active_tenants"]
@@ -971,37 +1125,53 @@ def build_product_performance_dashboard(filters):
     cutoff_30d = timezone.now() - timedelta(days=30)
 
     for prod in products_qs:
-        p_accounts = core["accounts_qs"].filter(Product_Id_id=prod.id)
-        p_instances = core["instances_qs"].filter(Product_Id_id=prod.id)
-        p_active_instances = core["active_instances_qs"].filter(Product_Id_id=prod.id)
+        prod_profile_q = (
+            Q(instance__Product_Id_id=prod.id)
+            | Q(instance__Subscription_Id__Product_Id_id=prod.id)
+            | Q(application__product_id=prod.id)
+        )
+        if prod.Product_Name:
+            prod_profile_q |= Q(instance__isnull=True, application__isnull=True, product_name__icontains=prod.Product_Name)
+        p_profiles = core["tenant_profiles_qs"].filter(prod_profile_q)
+
+        prod_inst_q = Q(Product_Id_id=prod.id) | Q(Product_Id__isnull=True, Subscription_Id__Product_Id_id=prod.id)
+        p_instances = core["instances_qs"].filter(prod_inst_q)
+        p_active_instances = core["active_instances_qs"].filter(prod_inst_q)
         p_subs = core["subs_qs"].filter(Product_Id_id=prod.id)
 
         p_total_tenants = max(
-            p_accounts.filter(Created_Date__lte=filters["end_date"]).count(),
-            p_instances.filter(Created_Date__lte=filters["end_dt"]).values("Customer_Id_id").distinct().count(),
+            p_profiles.filter(since_date__lte=filters["end_date"]).count(),
+            p_instances.filter(Created_Date__lte=filters["end_dt"]).count(),
         )
         p_prev_tenants = max(
-            p_accounts.filter(Created_Date__lte=filters["prev_end_date"]).count(),
-            p_instances.filter(Created_Date__lte=filters["prev_end_dt"]).values("Customer_Id_id").distinct().count(),
+            p_profiles.filter(since_date__lte=filters["prev_end_date"]).count(),
+            p_instances.filter(Created_Date__lte=filters["prev_end_dt"]).count(),
         )
 
-        p_active = p_active_instances.filter(Created_Date__lte=filters["end_dt"]).values("Customer_Id_id").distinct().count()
+        p_active = p_active_instances.filter(Created_Date__lte=filters["end_dt"]).count()
+        tm_sub_ids = core.get("tm_sub_ids")
         p_active_subs = p_subs.filter(Q(status__icontains="active") | Q(status__icontains="trial")).exclude(
             status__icontains="inactive"
         ).filter(Created_Date__lte=filters["end_dt"])
+        p_tm_active_subs = p_active_subs.filter(id__in=tm_sub_ids) if tm_sub_ids is not None else p_active_subs
         p_paying_qs = (
             p_active_subs.filter(status__icontains="active")
             .exclude(status__icontains="inactive")
             .filter(_paying_subscription_q())
         )
-        p_paying = p_paying_qs.values("Customer_Id_id").distinct().count()
-        p_trial = p_active_subs.filter(_trial_subscription_q()).values("Customer_Id_id").distinct().count()
-        p_free = p_active_subs.filter(_free_subscription_q()).values("Customer_Id_id").distinct().count()
+        p_tm_paying_qs = (
+            p_tm_active_subs.filter(status__icontains="active")
+            .exclude(status__icontains="inactive")
+            .filter(_paying_subscription_q())
+        )
+        p_paying = p_tm_paying_qs.count()
+        p_trial = p_tm_active_subs.filter(_trial_subscription_q()).count()
+        p_free = p_tm_active_subs.filter(_free_subscription_q()).count()
 
         p_mrr, p_arr = _compute_mrr_arr_from_subs(list(p_paying_qs))
         p_addon_rev = _compute_addon_revenue(filters, filters["start_dt"], filters["end_dt"], product_id=prod.id)
 
-        p_converted = p_paying_qs.filter(previous_subscription__isnull=False).values("Customer_Id_id").distinct().count()
+        p_converted = p_tm_paying_qs.filter(previous_subscription__isnull=False).count()
         conv_denom = p_free + p_trial + p_converted
         p_conversion_pct = round((p_converted / conv_denom) * 100, 1) if conv_denom > 0 else 0.0
 
@@ -1081,7 +1251,7 @@ def build_product_performance_dashboard(filters):
         .filter(Created_Date__gte=filters["start_dt"], Created_Date__lte=filters["end_dt"])
         .annotate(month=TruncMonth("Created_Date"))
         .values("month", "Product_Id_id", "Product_Id__Product_Name")
-        .annotate(total=Count("Customer_Id_id", distinct=True))
+        .annotate(total=Count("id"))
         .order_by("month")
     )
     by_month_prod = {}
@@ -1091,9 +1261,11 @@ def build_product_performance_dashboard(filters):
 
     running_by_prod = {
         r["product_id"]: core["active_instances_qs"]
-        .filter(Product_Id_id=r["product_id"], Created_Date__lt=filters["start_dt"])
-        .values("Customer_Id_id")
-        .distinct()
+        .filter(
+            Q(Product_Id_id=r["product_id"])
+            | Q(Product_Id__isnull=True, Subscription_Id__Product_Id_id=r["product_id"]),
+            Created_Date__lt=filters["start_dt"],
+        )
         .count()
         for r in summary_rows
     }
