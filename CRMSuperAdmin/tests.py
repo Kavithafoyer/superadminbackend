@@ -1815,6 +1815,224 @@ class PaymentTransactionInvoiceAndFlowTests(SimpleTestCase):
             resp_missing = ProductConfigurationCRUD.as_view()(req_missing, tenant_name="pegatto_superadmin")
             self.assertEqual(resp_missing.status_code, 404)
 
+class MultiProductPrometheusTests(SimpleTestCase):
+    """Tests for ProductPrometheusMiddleware and multi-product Prometheus usage APIs."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.admin_user = SimpleNamespace(
+            is_authenticated=True,
+            is_staff=True,
+            is_superuser=True,
+            pk=1,
+            id=1,
+        )
+
+    def test_middleware_records_counter_and_histogram(self):
+        from django.http import HttpResponse
+        from django.test import override_settings
+        from CRM.prometheus_middleware import (
+            API_REQUESTS_TOTAL,
+            ProductPrometheusMiddleware,
+            metrics_view,
+        )
+
+        def fake_view(request):
+            request.resolver_match = SimpleNamespace(
+                route="<str:tenant_name>/api/courses/<int:id>/",
+                kwargs={"tenant_name": "educationtest", "id": 42},
+            )
+            return HttpResponse("ok", status=201)
+
+        mw = ProductPrometheusMiddleware(fake_view)
+        before = API_REQUESTS_TOTAL.labels(
+            product="Education",
+            method="POST",
+            route="educationtest/api/courses/<int:id>/",
+            status="201",
+        )._value.get()
+
+        with override_settings(PROMETHEUS_PRODUCT_CODE="Education"):
+            req = self.factory.post("/educationtest/api/courses/42/")
+            resp = mw(req)
+            self.assertEqual(resp.status_code, 201)
+
+            # Skip paths like /metrics and /prometheus/metrics
+            metrics_req = self.factory.get("/metrics")
+            metrics_resp = ProductPrometheusMiddleware(metrics_view)(metrics_req)
+            self.assertEqual(metrics_resp.status_code, 200)
+            self.assertIn(b"app_api_requests_total", metrics_resp.content)
+
+        after = API_REQUESTS_TOTAL.labels(
+            product="Education",
+            method="POST",
+            route="educationtest/api/courses/<int:id>/",
+            status="201",
+        )._value.get()
+        self.assertEqual(after, before + 1.0)
+
+    def test_get_api_usage_metrics_multi_product_and_crm_fallback(self):
+        from CRM.prometheus_service import PrometheusService
+
+        def fake_query(promql):
+            if "app_api_requests_total" in promql and "by (product)" in promql:
+                if 'status=~"2.."' in promql:
+                    return [
+                        {"metric": {"product": "Education"}, "value": [0, "95"]},
+                        {"metric": {"product": "boltMM"}, "value": [0, "40"]},
+                    ]
+                if 'status=~"4..|5.."' in promql:
+                    return [
+                        {"metric": {"product": "Education"}, "value": [0, "5"]},
+                    ]
+                return [
+                    {"metric": {"product": "Education"}, "value": [0, "100"]},
+                    {"metric": {"product": "boltMM"}, "value": [0, "50"]},
+                ]
+            if "app_api_request_duration_seconds_sum" in promql and "by (product)" in promql:
+                return [
+                    {"metric": {"product": "Education"}, "value": [0, "0.12"]},
+                    {"metric": {"product": "boltMM"}, "value": [0, "0.25"]},
+                ]
+            if "histogram_quantile" in promql and "app_api_request_duration_seconds_bucket" in promql:
+                return [
+                    {"metric": {"product": "Education"}, "value": [0, "0.35"]},
+                    {"metric": {"product": "boltMM"}, "value": [0, "0.60"]},
+                ]
+            if "count by (job) (app_api_requests_total)" in promql:
+                return [
+                    {"metric": {"job": "pegatto-local"}, "value": [0, "2"]},
+                ]
+            if "sum by (job) (increase(crm_api_requests_total" in promql:
+                return [
+                    {"metric": {"job": "pegatto-local"}, "value": [0, "20"]},
+                ]
+            if "crm_api_requests_total" in promql:
+                if 'status=~"2.."' in promql:
+                    return [{"metric": {}, "value": [0, "18"]}]
+                if 'status=~"4..|5.."' in promql:
+                    return [{"metric": {}, "value": [0, "2"]}]
+                if "by (route)" in promql:
+                    return [{"metric": {"route": "user/List/"}, "value": [0, "20"]}]
+                return [{"metric": {}, "value": [0, "20"]}]
+            if "crm_api_request_duration_seconds_sum" in promql:
+                return [{"metric": {}, "value": [0, "0.10"]}]
+            if "crm_api_request_duration_seconds_bucket" in promql:
+                return [{"metric": {}, "value": [0, "0.20"]}]
+            if "by (route)" in promql:
+                return [{"metric": {"route": "courses/list/"}, "value": [0, "80"]}]
+            return []
+
+        with patch.object(PrometheusService, "query", side_effect=fake_query):
+            result = PrometheusService.get_api_usage_metrics(duration="24h")
+
+        # pegatto-local already emits app_api_requests_total, so crm_api_requests_total is skipped dynamically
+        self.assertNotIn("CRM", result["products"])
+        self.assertEqual(result["summary"]["Total_API_Requests"], 150)
+        self.assertEqual(result["summary"]["Successful_API_Requests"], 135)
+        self.assertEqual(result["summary"]["Failed_API_Requests"], 5)
+        self.assertEqual(result["summary"]["Success_Rate"], 90.0)
+        self.assertEqual(result["summary"]["Failure_Rate"], 3.33)
+
+        edu = result["products"]["Education"]
+        self.assertEqual(edu["Success_Rate"], 95.0)
+        self.assertEqual(edu["Failure_Rate"], 5.0)
+        self.assertEqual(edu["Average_Response_Time_ms"], 120.0)
+
+        bolt = result["products"]["boltMM"]
+        self.assertEqual(bolt["Failed_API_Requests"], 0)
+        self.assertEqual(bolt["Success_Rate"], 80.0)
+        self.assertEqual(bolt["Failure_Rate"], 0.0)
+
+        # When legacy job (crm-api) has NOT migrated to app_api_requests_total yet, fallback triggers
+        def fake_legacy_only(promql):
+            if "count by (job) (app_api_requests_total)" in promql:
+                return [{"metric": {"job": "bolt-api"}, "value": [0, "1"]}]
+            if "sum by (job) (increase(crm_api_requests_total" in promql:
+                return [{"metric": {"job": "crm-api"}, "value": [0, "20"]}]
+            if "app_api_requests_total" in promql and "by (product)" in promql:
+                if 'status=~"2.."' in promql:
+                    return [{"metric": {"product": "boltMM"}, "value": [0, "40"]}]
+                if 'status=~"4..|5.."' in promql:
+                    return []
+                return [{"metric": {"product": "boltMM"}, "value": [0, "50"]}]
+            return fake_query(promql)
+
+        with patch.object(PrometheusService, "query", side_effect=fake_legacy_only):
+            legacy_res = PrometheusService.get_api_usage_metrics(duration="24h")
+
+        crm = legacy_res["products"]["CRM"]
+        self.assertEqual(crm["Metric_Source"], "crm_api_requests_total")
+        self.assertEqual(crm["Success_Rate"], 90.0)
+        self.assertEqual(crm["Failure_Rate"], 10.0)
+
+    def test_api_usage_overview_product_filter_and_validation(self):
+        from CRMSuperAdmin.views import APIUsageOverview
+
+        view = APIUsageOverview.as_view()
+        req = self.factory.get("/pegatto_superadmin/superadmin/APIUsageOverview/?duration=24h&Product_Id=bad;query")
+        force_authenticate(req, user=self.admin_user)
+        resp = view(req)
+        self.assertEqual(resp.status_code, 400)
+
+        mock_payload = {
+            "summary": {
+                "Total_API_Requests": 100,
+                "Successful_API_Requests": 95,
+                "Failed_API_Requests": 5,
+                "Success_Rate": 95.0,
+                "Failure_Rate": 5.0,
+                "Error_Rate": 5.0,
+                "Average_Response_Time_ms": 120.0,
+                "P95_Response_Time_ms": 350.0,
+            },
+            "products": {},
+            "breakdown": [
+                {
+                    "Product_Id": "Education",
+                    "Metric_Source": "app_api_requests_total",
+                    "Total_API_Requests": 100,
+                    "Successful_API_Requests": 95,
+                    "Failed_API_Requests": 5,
+                    "Success_Rate": 95.0,
+                    "Failure_Rate": 5.0,
+                    "Error_Rate": 5.0,
+                    "Average_Response_Time_ms": 120.0,
+                    "P95_Response_Time_ms": 350.0,
+                }
+            ],
+            "top_routes": [{"Route": "courses/list/", "Total_Requests": 80}],
+        }
+        with patch("CRMSuperAdmin.views.PrometheusService.get_api_usage_metrics", return_value=mock_payload):
+            req2 = self.factory.get("/pegatto_superadmin/superadmin/APIUsageOverview/?duration=24h&Product_Id=Education")
+            force_authenticate(req2, user=self.admin_user)
+            resp2 = view(req2)
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.data["Product_Id"], "Education")
+        self.assertEqual(resp2.data["Success_Rate"], 95.0)
+        self.assertEqual(resp2.data["Failure_Rate"], 5.0)
+        self.assertEqual(len(resp2.data["Product_Breakdown"]), 1)
+
+        with patch("CRMSuperAdmin.views.PrometheusService.get_api_usage_metrics", return_value=mock_payload) as mock_prom:
+            req_custom = self.factory.get(
+                "/pegatto_superadmin/superadmin/APIUsageOverview/?duration=custom&start_date=2026-12-01&end_date=2026-12-03"
+            )
+            force_authenticate(req_custom, user=self.admin_user)
+            resp_custom = view(req_custom)
+        self.assertEqual(resp_custom.status_code, 200)
+        self.assertEqual(resp_custom.data["Start_Date"], "2026-12-01")
+        self.assertEqual(resp_custom.data["End_Date"], "2026-12-03")
+        self.assertIsNotNone(mock_prom.call_args.kwargs.get("eval_time"))
+
+        req_bad_range = self.factory.get(
+            "/pegatto_superadmin/superadmin/APIUsageOverview/?duration=custom&start_date=2026-12-03&end_date=2026-12-01"
+        )
+        force_authenticate(req_bad_range, user=self.admin_user)
+        resp_bad = view(req_bad_range)
+        self.assertEqual(resp_bad.status_code, 400)
+
+
+
 
 class SubscriptionLifecycleManagementTests(SimpleTestCase):
     """Tests for Subscription Lifecycle filters, KPI, detail, actions, and Celery tasks."""

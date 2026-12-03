@@ -60,3 +60,4 @@ Thumbs.db
 !CRMSuperAdmin/migrations/0055_activationqueuerequest_approval_fields.py
 !sa_notifications/migrations/*.py
 __pycache__/
+prometheus/local/
