@@ -1,9 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, time, timedelta
 import math
 import re
 
 import requests
 from django.conf import settings
+from django.utils import timezone
 
 _PRODUCT_CODE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _SESSION = requests.Session()
@@ -25,6 +27,11 @@ def _build_rate_metrics(total, success, failed, avg_sec, p95_sec):
         failed_int = max(0, round(failed)) if failed is not None else 0
         success_rate = min(100.0, max(0.0, round((success_int / total_int) * 100, 2)))
         failure_rate = min(100.0, max(0.0, round((failed_int / total_int) * 100, 2)))
+    elif total_int == 0:
+        success_int = max(0, round(success)) if success is not None else 0
+        failed_int = max(0, round(failed)) if failed is not None else 0
+        success_rate = None
+        failure_rate = None
     else:
         success_int = round(success) if success is not None else None
         failed_int = round(failed) if failed is not None else None
@@ -46,14 +53,54 @@ def _build_rate_metrics(total, success, failed, avg_sec, p95_sec):
 class PrometheusService:
 
     @staticmethod
-    def query(query, timeout=None):
+    def resolve_time_window(
+        duration="24h",
+        start_date=None,
+        end_date=None,
+        allowed_durations=("1h", "24h", "7d", "30d"),
+    ):
+        """Resolves preset duration or YYYY-MM-DD start/end dates into (window_str, eval_time, label)."""
+        has_custom = bool(start_date or end_date or duration == "custom")
+        if has_custom:
+            if not start_date or not end_date:
+                raise ValueError("Both start_date and end_date are required for custom duration")
+            try:
+                parsed_start = datetime.strptime(start_date, "%Y-%m-%d").date()
+                parsed_end = datetime.strptime(end_date, "%Y-%m-%d").date()
+            except ValueError as exc:
+                raise ValueError("Invalid date format. Use YYYY-MM-DD") from exc
+
+            if parsed_start > parsed_end:
+                raise ValueError("start_date cannot be after end_date")
+
+            now = timezone.now()
+            tz = timezone.get_current_timezone()
+            start_dt = timezone.make_aware(datetime.combine(parsed_start, time.min), tz)
+            if start_dt > now:
+                raise ValueError("start_date cannot be in the future")
+
+            end_candidate = timezone.make_aware(datetime.combine(parsed_end, time.max), tz)
+            end_dt = min(end_candidate, now)
+            seconds = max(60, int((end_dt - start_dt).total_seconds()))
+            return f"{seconds}s", end_dt.timestamp(), f"{start_date} to {end_date}"
+
+        if duration not in allowed_durations:
+            raise ValueError("Invalid duration")
+
+        return duration, None, duration
+
+    @staticmethod
+    def query(query, timeout=None, eval_time=None):
 
         url = f"{settings.PROMETHEUS_URL.rstrip('/')}/api/v1/query"
+        params = {"query": query}
+        if eval_time is not None:
+            params["time"] = eval_time
 
         try:
             response = _SESSION.get(
                 url,
-                params={"query": query},
+                params=params,
                 timeout=timeout or settings.PROMETHEUS_TIMEOUT,
             )
 
@@ -74,15 +121,24 @@ class PrometheusService:
             ) from e
 
     @classmethod
-    def query_scalar(cls, query, timeout=None):
-        result = cls.query(query) if timeout is None else cls.query(query, timeout=timeout)
+    def _call_query(cls, query, timeout=None, eval_time=None):
+        kwargs = {}
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        if eval_time is not None:
+            kwargs["eval_time"] = eval_time
+        return cls.query(query, **kwargs)
+
+    @classmethod
+    def query_scalar(cls, query, timeout=None, eval_time=None):
+        result = cls._call_query(query, timeout=timeout, eval_time=eval_time)
         if not result:
             return None
         return _safe_finite(result[0].get("value", [None, None])[1])
 
     @classmethod
-    def query_by_label(cls, query, label="product", timeout=None):
-        results = cls.query(query) if timeout is None else cls.query(query, timeout=timeout)
+    def query_by_label(cls, query, label="product", timeout=None, eval_time=None):
+        results = cls._call_query(query, timeout=timeout, eval_time=eval_time)
         mapped = {}
         for item in results:
             key = item.get("metric", {}).get(label)
@@ -94,10 +150,10 @@ class PrometheusService:
         return mapped
 
     @classmethod
-    def _query_top_routes(cls, metric_name, duration, selector=""):
+    def _query_top_routes(cls, metric_name, duration, selector="", eval_time=None):
         query = f"topk(10, sum by (route) (increase({metric_name}{selector}[{duration}])))"
         routes = []
-        for item in cls.query(query):
+        for item in cls._call_query(query, eval_time=eval_time):
             val = _safe_finite(item.get("value", [None, None])[1])
             if val is None or val <= 0:
                 continue
@@ -108,16 +164,16 @@ class PrometheusService:
         return routes
 
     @classmethod
-    def _safe_p95_scalar(cls, query):
+    def _safe_p95_scalar(cls, query, eval_time=None):
         try:
-            return cls.query_scalar(query)
+            return cls.query_scalar(query, eval_time=eval_time)
         except Exception:
             return None
 
     @classmethod
-    def _safe_p95_by_label(cls, query):
+    def _safe_p95_by_label(cls, query, eval_time=None):
         try:
-            return cls.query_by_label(query)
+            return cls.query_by_label(query, eval_time=eval_time)
         except Exception:
             return {}
 
@@ -128,6 +184,7 @@ class PrometheusService:
         product_code=None,
         include_p95=True,
         include_routes=True,
+        eval_time=None,
     ):
         """Fetch per-product and overall API usage metrics from Prometheus.
 
@@ -148,7 +205,8 @@ class PrometheusService:
             status_failed = '{status=~"4..|5.."}'
 
         totals = cls.query_by_label(
-            f"sum by (product) (increase(app_api_requests_total{selector}[{duration}]))"
+            f"sum by (product) (increase(app_api_requests_total{selector}[{duration}]))",
+            eval_time=eval_time,
         )
 
         products_map = {}
@@ -161,26 +219,36 @@ class PrometheusService:
                 fut_succ = pool.submit(
                     cls.query_by_label,
                     f"sum by (product) (increase(app_api_requests_total{status_success}[{duration}]))",
+                    "product",
+                    None,
+                    eval_time,
                 )
                 fut_fail = pool.submit(
                     cls.query_by_label,
                     f"sum by (product) (increase(app_api_requests_total{status_failed}[{duration}]))",
+                    "product",
+                    None,
+                    eval_time,
                 )
                 fut_avg = pool.submit(
                     cls.query_by_label,
                     f"sum by (product) (increase(app_api_request_duration_seconds_sum{selector}[{duration}])) / "
                     f"sum by (product) (increase(app_api_request_duration_seconds_count{selector}[{duration}]))",
+                    "product",
+                    None,
+                    eval_time,
                 )
                 fut_p95 = (
                     pool.submit(
                         cls._safe_p95_by_label,
                         f"histogram_quantile(0.95, sum by (product, le) (rate(app_api_request_duration_seconds_bucket{selector}[{duration}])))",
+                        eval_time,
                     )
                     if include_p95
                     else None
                 )
                 fut_routes = (
-                    pool.submit(cls._query_top_routes, "app_api_requests_total", duration, selector)
+                    pool.submit(cls._query_top_routes, "app_api_requests_total", duration, selector, eval_time)
                     if include_routes
                     else None
                 )
@@ -206,45 +274,81 @@ class PrometheusService:
             if len(products_map) > 1:
                 overall_app_avg = cls.query_scalar(
                     f"sum(increase(app_api_request_duration_seconds_sum{selector}[{duration}])) / "
-                    f"sum(increase(app_api_request_duration_seconds_count{selector}[{duration}]))"
+                    f"sum(increase(app_api_request_duration_seconds_count{selector}[{duration}]))",
+                    eval_time=eval_time,
                 )
                 if include_p95:
                     overall_app_p95 = cls._safe_p95_scalar(
-                        f"histogram_quantile(0.95, sum by (le) (rate(app_api_request_duration_seconds_bucket{selector}[{duration}])))"
+                        f"histogram_quantile(0.95, sum by (le) (rate(app_api_request_duration_seconds_bucket{selector}[{duration}])))",
+                        eval_time=eval_time,
                     )
 
-        include_legacy_crm = (not product_code or product_code.lower() == "crm") and not any(
-            k.lower() == "crm" for k in products_map
-        )
+        include_legacy_crm = not product_code or product_code.lower() == "crm"
         legacy_crm_used = False
         if include_legacy_crm:
-            crm_total = cls.query_scalar(f"sum(increase(crm_api_requests_total[{duration}]))")
+            legacy_jobs = cls.query_by_label(
+                f"sum by (job) (increase(crm_api_requests_total[{duration}]))",
+                label="job",
+                eval_time=eval_time,
+            )
+            unmigrated_jobs = []
+            if legacy_jobs:
+                app_jobs = cls.query_by_label(
+                    "count by (job) (app_api_requests_total)",
+                    label="job",
+                    eval_time=eval_time,
+                )
+                unmigrated_jobs = [j for j in legacy_jobs if j not in app_jobs]
+
+            if unmigrated_jobs:
+                job_regex = "|".join(re.escape(j) for j in unmigrated_jobs)
+                job_sel = f'job=~"^({job_regex})$"'
+                crm_total = cls.query_scalar(
+                    f"sum(increase(crm_api_requests_total{{{job_sel}}}[{duration}]))",
+                    eval_time=eval_time,
+                )
+            else:
+                crm_total = None
+
             if crm_total is not None:
                 legacy_crm_used = True
                 with ThreadPoolExecutor(max_workers=5) as pool:
                     fut_succ = pool.submit(
                         cls.query_scalar,
-                        f'sum(increase(crm_api_requests_total{{status=~"2.."}}[{duration}]))',
+                        f'sum(increase(crm_api_requests_total{{{job_sel},status=~"2.."}}[{duration}]))',
+                        None,
+                        eval_time,
                     )
                     fut_fail = pool.submit(
                         cls.query_scalar,
-                        f'sum(increase(crm_api_requests_total{{status=~"4..|5.."}}[{duration}]))',
+                        f'sum(increase(crm_api_requests_total{{{job_sel},status=~"4..|5.."}}[{duration}]))',
+                        None,
+                        eval_time,
                     )
                     fut_avg = pool.submit(
                         cls.query_scalar,
-                        f"sum(increase(crm_api_request_duration_seconds_sum[{duration}])) / "
-                        f"sum(increase(crm_api_request_duration_seconds_count[{duration}]))",
+                        f"sum(increase(crm_api_request_duration_seconds_sum{{{job_sel}}}[{duration}])) / "
+                        f"sum(increase(crm_api_request_duration_seconds_count{{{job_sel}}}[{duration}]))",
+                        None,
+                        eval_time,
                     )
                     fut_p95 = (
                         pool.submit(
                             cls._safe_p95_scalar,
-                            f"histogram_quantile(0.95, sum by (le) (rate(crm_api_request_duration_seconds_bucket[{duration}])))",
+                            f"histogram_quantile(0.95, sum by (le) (rate(crm_api_request_duration_seconds_bucket{{{job_sel}}}[{duration}])))",
+                            eval_time,
                         )
                         if include_p95
                         else None
                     )
                     fut_routes = (
-                        pool.submit(cls._query_top_routes, "crm_api_requests_total", duration)
+                        pool.submit(
+                            cls._query_top_routes,
+                            "crm_api_requests_total",
+                            duration,
+                            f"{{{job_sel}}}",
+                            eval_time,
+                        )
                         if include_routes
                         else None
                     )

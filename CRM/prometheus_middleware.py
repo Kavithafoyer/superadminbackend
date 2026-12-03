@@ -46,7 +46,12 @@ def _get_product_code():
 def _resolve_route(request):
     resolver_match = getattr(request, "resolver_match", None)
     if resolver_match and getattr(resolver_match, "route", None):
-        return resolver_match.route
+        route = resolver_match.route
+        tenant_name = (getattr(resolver_match, "kwargs", None) or {}).get("tenant_name")
+        if tenant_name:
+            tenant_val = str(tenant_name)
+            route = route.replace("<str:tenant_name>", tenant_val).replace("<tenant_name>", tenant_val)
+        return route[:200]
     return "unresolved"
 
 

@@ -25887,23 +25887,19 @@ class APIUsageOverview(APIView):
 
             duration = request.query_params.get("duration", "1h")
             product_id = request.query_params.get("Product_Id")
+            start_date = request.query_params.get("start_date") or request.query_params.get("from_date")
+            end_date = request.query_params.get("end_date") or request.query_params.get("to_date")
 
-            allowed_durations = [
-                "1h",
-                "24h",
-                "7d",
-                "30d"
-            ]
-
-            if duration not in allowed_durations:
-                return Response({
-                    "Status": "Failed",
-                    "Message": "Invalid duration"
-                }, status=status.HTTP_400_BAD_REQUEST)
+            prom_duration, eval_time, duration_label = PrometheusService.resolve_time_window(
+                duration=duration,
+                start_date=start_date,
+                end_date=end_date,
+            )
 
             metrics_data = PrometheusService.get_api_usage_metrics(
-                duration=duration,
+                duration=prom_duration,
                 product_code=product_id,
+                eval_time=eval_time,
             )
             summary = metrics_data["summary"]
 
@@ -25911,7 +25907,11 @@ class APIUsageOverview(APIView):
 
                 "Status": "Success",
 
-                "Duration": duration,
+                "Duration": duration_label,
+
+                "Start_Date": start_date,
+
+                "End_Date": end_date,
 
                 "Product_Id": product_id,
 
@@ -25961,209 +25961,78 @@ class TenantUsageOverview(APIView):
     def get(self, request, *args, **kwargs):
         try:
 
+            from .usage_helpers import load_usage_tenant_records
+
             product_id = request.query_params.get("Product_Id")
             tenant_status = request.query_params.get("status")
             search = request.query_params.get("search")
 
-            queryset = Instance_Creation.objects.filter(
-                Is_Deleted=False
-            ).select_related(
-                "Customer_Id",
-                "Product_Id"
+            if tenant_status and tenant_status not in ["active", "inactive", "suspended"]:
+                return Response({
+                    "Status": "Failed",
+                    "Message": "Invalid tenant status"
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            records = load_usage_tenant_records(
+                product_code=product_id,
+                search=search,
             )
 
-            if product_id:
-                queryset = queryset.filter(
-                    Q(Product_Id__Product_Code=product_id) |
-                    Q(
-                        Product_Id__isnull=True,
-                        Subscription_Id__Product_Id__Product_Code=product_id
-                    )
-                )
-
-            if search:
-                queryset = queryset.filter(
-                    Q(Customer_Name__icontains=search) |
-                    Q(Domain_Name__icontains=search)
-                )
-
-            counts = queryset.aggregate(
-
-                Total_Tenants=Count("id"),
-
-                Active_Tenants=Count(
-                    "id",
-                    filter=Q(status="active")
-                ),
-
-                Inactive_Tenants=Count(
-                    "id",
-                    filter=Q(status="inactive")
-                ),
-
-                Suspended_Tenants=Count(
-                    "id",
-                    filter=Q(status="suspended")
-                )
-            )
+            counts = {
+                "Total_Tenants": len(records),
+                "Active_Tenants": sum(1 for r in records if r.status == "active"),
+                "Inactive_Tenants": sum(1 for r in records if r.status == "inactive"),
+                "Suspended_Tenants": sum(1 for r in records if r.status == "suspended"),
+            }
 
             if tenant_status:
-
-                if tenant_status not in [
-                    "active", "inactive", "suspended"
-                ]:
-                    return Response({
-                        "Status": "Failed",
-                        "Message": "Invalid tenant status"
-                    }, status=status.HTTP_400_BAD_REQUEST)
-
-                queryset = queryset.filter(
-                    status=tenant_status
-                )
-
-            instances = list(queryset)
-
-            subscription_ids = [
-                instance.Subscription_Id_id
-                for instance in instances
-                if instance.Subscription_Id_id
-            ]
-
-            subscriptions = Subscriptions.objects.filter(
-                id__in=subscription_ids,
-                 Is_Deleted=False
-            ).select_related(
-                "Product_Id",
-                "Plan_Id"
-            )
-
-            subscription_map = {
-                subscription.id: subscription
-                for subscription in subscriptions
-            }
+                records = [r for r in records if r.status == tenant_status]
 
             tenant_details = []
 
-            for instance in instances:
+            for record in records:
 
-                subscription = subscription_map.get(
-                    instance.Subscription_Id_id
-                )
+                subscription = record.subscription
+                plan = subscription.Plan_Id if subscription else None
 
-                product = instance.Product_Id or (
-                    subscription.Product_Id
-                    if subscription else None
-                )
+                base_users = (subscription.Base_Users or 0) if subscription else None
+                additional_users = (subscription.Additional_users or 0) if subscription else None
+                base_storage = (subscription.Basestorage_Size or 0) if subscription else None
+                additional_storage = (subscription.Additional_storage or 0) if subscription else None
 
-                plan = (
-                    subscription.Plan_Id
-                    if subscription else None
-                )
-
-                base_users = (
-                    (subscription.Base_Users or 0)
-                    if subscription else None
-                )
-
-                additional_users = (
-                    (subscription.Additional_users or 0)
-                    if subscription else None
-                )
-
-                base_storage = (
-                    (subscription.Basestorage_Size or 0)
-                    if subscription else None
-                )
-
-                additional_storage = (
-                    (subscription.Additional_storage or 0)
-                    if subscription else None
-                )
-
-                allocated_users = (
-                    base_users + additional_users
-                    if subscription else None
-                )
-
-                allocated_storage = (
-                    base_storage + additional_storage
-                    if subscription else None
-                )
+                allocated_users = (base_users + additional_users) if subscription else None
+                allocated_storage = (base_storage + additional_storage) if subscription else None
 
                 tenant_details.append({
-
-                    "id": instance.id,
-
-                    "Tenant_Id": instance.Tenent_Id,
-
-                    "Tenant_Name": instance.Customer_Name,
-
-                    "Domain_Name": instance.Domain_Name,
-
-                    "Customer_Id": (
-                        instance.Customer_Id.Account_Id
-                    ),
-
-                    "Product_Id": (
-                        product.Product_Code
-                        if product else None
-                    ),
-
-                    "Product_Name": (
-                        product.Product_Name
-                        if product else None
-                    ),
-
-                    "Subscription_Id": (
-                        subscription.Subscription_Id
-                        if subscription else None
-                    ),
-
-                    "Subscription_Status": (
-                        subscription.status
-                        if subscription else None
-                    ),
-
-                    "Plan_Id": (
-                        plan.Plan_Id
-                        if plan else None
-                    ),
-
+                    "id": record.id,
+                    "Tenant_Id": record.tenant_id,
+                    "Tenant_Name": record.tenant_name,
+                    "Domain_Name": record.domain_name,
+                    "Customer_Id": record.customer_id,
+                    "Product_Id": record.product_code,
+                    "Product_Name": record.product_name,
+                    "Subscription_Id": subscription.Subscription_Id if subscription else None,
+                    "Subscription_Status": subscription.status if subscription else None,
+                    "Plan_Id": plan.Plan_Id if plan else None,
                     "Plan_Name": (
-                        plan.Plan_Name if plan else (
-                            subscription.Plan_Name
-                            if subscription else None
-                        )
+                        plan.Plan_Name
+                        if plan
+                        else (subscription.Plan_Name if subscription else record.fallback_plan_name)
                     ),
-
                     "Base_Users": base_users,
-
                     "Additional_Users": additional_users,
-
                     "Allocated_Users": allocated_users,
-
                     "Base_Storage": base_storage,
-
                     "Additional_Storage": additional_storage,
-
                     "Allocated_Storage": allocated_storage,
-
                     "Active_Users": None,
-
                     "Storage_Used": None,
-
                     "Total_API_Requests": None,
-
                     "Failed_API_Requests": None,
-
                     "Error_Rate": None,
-
                     "Average_Response_Time_ms": None,
-
                     "Monitoring_Status": "Unavailable",
-
-                    "Tenant_Status": instance.status
-
+                    "Tenant_Status": record.status,
                 })
 
             return Response({
@@ -26201,12 +26070,19 @@ class ProductUsageOverview(APIView):
             product_id = request.query_params.get("Product_Id")
             search = request.query_params.get("search")
             duration = request.query_params.get("duration", "24h")
+            start_date = request.query_params.get("start_date") or request.query_params.get("from_date")
+            end_date = request.query_params.get("end_date") or request.query_params.get("to_date")
 
-            allowed_durations = ["1h", "24h", "7d", "30d"]
-            if duration not in allowed_durations:
+            try:
+                prom_duration, eval_time, duration_label = PrometheusService.resolve_time_window(
+                    duration=duration,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+            except ValueError as e:
                 return Response({
                     "Status": "Failed",
-                    "Message": "Invalid duration"
+                    "Message": str(e)
                 }, status=status.HTTP_400_BAD_REQUEST)
 
             products = ProductMaster.objects.filter(
@@ -26220,32 +26096,14 @@ class ProductUsageOverview(APIView):
 
             if search:
                 products = products.filter(
-                    Product_Name__icontains=search
+                    Q(Product_Name__icontains=search) |
+                    Q(Product_Code__icontains=search)
                 )
+
+            from .usage_helpers import load_usage_tenant_records
 
             products = list(products)
-
-            instances = list(
-                Instance_Creation.objects.filter(
-                    Is_Deleted=False
-                )
-            )
-
-            subscription_ids = [
-                instance.Subscription_Id_id
-                for instance in instances
-                if instance.Subscription_Id_id
-            ]
-
-            subscriptions = Subscriptions.objects.filter(
-                id__in=subscription_ids,
-                Is_Deleted=False
-            )
-
-            subscription_map = {
-                subscription.id: subscription
-                for subscription in subscriptions
-            }
+            tenant_records = load_usage_tenant_records()
 
             product_map = {}
 
@@ -26308,16 +26166,10 @@ class ProductUsageOverview(APIView):
 
                 }
 
-            for instance in instances:
+            for record in tenant_records:
 
-                subscription = subscription_map.get(
-                    instance.Subscription_Id_id
-                )
-
-                instance_product_id = instance.Product_Id_id
-
-                if not instance_product_id and subscription:
-                    instance_product_id = subscription.Product_Id_id
+                subscription = record.subscription
+                instance_product_id = record.product_id_pk
 
                 if instance_product_id not in product_map:
                     continue
@@ -26326,13 +26178,13 @@ class ProductUsageOverview(APIView):
 
                 product_data["Total_Tenants"] += 1
 
-                if instance.status == "active":
+                if record.status == "active":
                     product_data["Active_Tenants"] += 1
 
-                elif instance.status == "inactive":
+                elif record.status == "inactive":
                     product_data["Inactive_Tenants"] += 1
 
-                elif instance.status == "suspended":
+                elif record.status == "suspended":
                     product_data["Suspended_Tenants"] += 1
 
                 if not subscription:
@@ -26375,10 +26227,11 @@ class ProductUsageOverview(APIView):
 
             try:
                 api_metrics = PrometheusService.get_api_usage_metrics(
-                    duration=duration,
+                    duration=prom_duration,
                     product_code=product_id,
-                    include_p95=False,
+                    include_p95=True,
                     include_routes=False,
+                    eval_time=eval_time,
                 )
                 prom_by_code = {
                     k.lower(): v for k, v in api_metrics.get("products", {}).items()
@@ -26426,6 +26279,12 @@ class ProductUsageOverview(APIView):
             return Response({
 
                 "Status": "Success",
+
+                "Duration": duration_label,
+
+                "Start_Date": start_date,
+
+                "End_Date": end_date,
 
                 "Total_Products": len(products),
 
@@ -26523,67 +26382,27 @@ class UserActivityOverview(APIView):
             week_start = today - timedelta(days=6)
             month_start = today.replace(day=1)
 
-            # Get available tenant instances
-            instances = Instance_Creation.objects.filter(
-                Is_Deleted=False
-            ).select_related("Product_Id")
+            from .usage_helpers import has_legacy_instance_table, load_usage_tenant_records
 
-            if instance_id:
-                instances = instances.filter(id=instance_id)
-
-            instances = list(instances)
-
-            # Get available subscriptions
-            subscription_ids = [
-                instance.Subscription_Id_id
-                for instance in instances
-                if instance.Subscription_Id_id
-            ]
-
-            subscriptions = Subscriptions.objects.filter(
-                id__in=subscription_ids,
-                Is_Deleted=False
-            ).select_related("Product_Id")
-
-            subscription_map = {
-                subscription.id: subscription
-                for subscription in subscriptions
-            }
+            tenant_records_list = load_usage_tenant_records(
+                product_code=product_id,
+                instance_id=int(instance_id) if instance_id else None,
+            )
 
             instance_map = {}
             total_allocated_users = 0
             unavailable_subscriptions = 0
 
-            for instance in instances:
-
-                subscription = subscription_map.get(
-                    instance.Subscription_Id_id
-                )
-
-                product = instance.Product_Id or (
-                    subscription.Product_Id
-                    if subscription else None
-                )
-
-                if product_id and (
-                    not product or
-                    product.Product_Code != product_id
-                ):
-                    continue
-
-                instance_map[instance.id] = {
-                    "Instance_Id": instance.id,
-                    "Tenant_Id": instance.Tenent_Id,
-                    "Tenant_Name": instance.Customer_Name,
-                    "Domain_Name": instance.Domain_Name,
-                    "Product_Id": (
-                        product.Product_Code if product else None
-                    ),
-                    "Product_Name": (
-                        product.Product_Name if product else None
-                    )
+            for rec in tenant_records_list:
+                subscription = rec.subscription
+                instance_map[rec.id] = {
+                    "Instance_Id": rec.id,
+                    "Tenant_Id": rec.tenant_id,
+                    "Tenant_Name": rec.tenant_name,
+                    "Domain_Name": rec.domain_name,
+                    "Product_Id": rec.product_code,
+                    "Product_Name": rec.product_name,
                 }
-
                 if subscription:
                     total_allocated_users += (
                         (subscription.Base_Users or 0) +
@@ -26592,9 +26411,13 @@ class UserActivityOverview(APIView):
                 else:
                     unavailable_subscriptions += 1
 
-            # Get recorded user activities
+            # Get recorded user activities (also preserve detached activities if legacy table was removed)
+            activity_filter = Q(instance_id__in=list(instance_map.keys()))
+            if not has_legacy_instance_table() and not product_id and not instance_id:
+                activity_filter = activity_filter | Q(instance_id__isnull=True)
+
             activities = UserActivity.objects.filter(
-                instance_id__in=list(instance_map.keys()),
+                activity_filter,
                 created_at__lte=current_time
             ).exclude(
                 external_user_id=""
@@ -26700,12 +26523,21 @@ class UserActivityOverview(APIView):
                 Last_Activity=Max("created_at")
             ).order_by("-Total_Actions")[:10]
 
+            fallback_instance = {
+                "Instance_Id": None,
+                "Tenant_Id": "Unassigned",
+                "Tenant_Name": "Unassigned Tenant",
+                "Domain_Name": None,
+                "Product_Id": None,
+                "Product_Name": None,
+            }
+
             top_users = []
 
             for record in top_user_records:
 
                 top_users.append({
-                    **instance_map[record["instance_id"]],
+                    **instance_map.get(record["instance_id"], fallback_instance),
                     "User_Id": record["external_user_id"],
                     "Total_Actions": record["Total_Actions"],
                     "Last_Activity": record["Last_Activity"]
@@ -26778,7 +26610,7 @@ class UserActivityOverview(APIView):
             for record in recent_records:
 
                 recent_activities.append({
-                    **instance_map[record["instance_id"]],
+                    **instance_map.get(record["instance_id"], fallback_instance),
                     "User_Id": record["external_user_id"],
                     "Action": record["action"],
                     "Activity_Date": record["created_at"]
@@ -26906,61 +26738,39 @@ class UsageOverview(APIView):
             # 2. TENANT DETAILS
             # =====================================
 
-            instances = list(
-                Instance_Creation.objects.filter(
-                    Is_Deleted=False
-                )
-            )
+            from .usage_helpers import has_legacy_instance_table, load_usage_tenant_records
 
-            total_tenants = len(instances)
+            tenant_records = load_usage_tenant_records()
+
+            total_tenants = len(tenant_records)
 
             active_tenants = sum(
-                1 for instance in instances
-                if instance.status == "active"
+                1 for rec in tenant_records
+                if rec.status == "active"
             )
 
             inactive_tenants = sum(
-                1 for instance in instances
-                if instance.status == "inactive"
+                1 for rec in tenant_records
+                if rec.status == "inactive"
             )
 
             suspended_tenants = sum(
-                1 for instance in instances
-                if instance.status == "suspended"
+                1 for rec in tenant_records
+                if rec.status == "suspended"
             )
 
             instance_ids = [
-                instance.id
-                for instance in instances
+                rec.id
+                for rec in tenant_records
             ]
 
             # =====================================
-            # 3. SUBSCRIPTION DETAILS
+            # 3. SUBSCRIPTION DETAILS & 4. PRODUCT DISTRIBUTION
             # =====================================
-
-            subscription_ids = [
-                instance.Subscription_Id_id
-                for instance in instances
-                if instance.Subscription_Id_id
-            ]
-
-            subscriptions = Subscriptions.objects.filter(
-                id__in=subscription_ids,
-                Is_Deleted=False
-            )
-
-            subscription_map = {
-                subscription.id: subscription
-                for subscription in subscriptions
-            }
 
             total_allocated_users = 0
             total_allocated_storage = 0
             unavailable_subscriptions = 0
-
-            # =====================================
-            # 4. PRODUCT DISTRIBUTION
-            # =====================================
 
             product_map = {}
 
@@ -26977,17 +26787,10 @@ class UsageOverview(APIView):
 
             unmapped_tenants = 0
 
-            for instance in instances:
+            for rec in tenant_records:
 
-                subscription = subscription_map.get(
-                    instance.Subscription_Id_id
-                )
-
-                product_key = instance.Product_Id_id
-
-                if not product_key and subscription:
-
-                    product_key = subscription.Product_Id_id
+                subscription = rec.subscription
+                product_key = rec.product_id_pk
 
                 allocated_users = 0
                 allocated_storage = 0
@@ -27017,7 +26820,7 @@ class UsageOverview(APIView):
 
                     product_data["Total_Tenants"] += 1
 
-                    if instance.status == "active":
+                    if rec.status == "active":
 
                         product_data["Active_Tenants"] += 1
 
@@ -27056,8 +26859,12 @@ class UsageOverview(APIView):
             # 5. USER ACTIVITY
             # =====================================
 
+            usage_activity_filter = Q(instance_id__in=instance_ids)
+            if not has_legacy_instance_table():
+                usage_activity_filter = usage_activity_filter | Q(instance_id__isnull=True)
+
             activities = UserActivity.objects.filter(
-                instance_id__in=instance_ids,
+                usage_activity_filter,
                 created_at__lte=current_time
             ).exclude(
                 external_user_id=""

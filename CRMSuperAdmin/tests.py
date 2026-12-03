@@ -1759,19 +1759,22 @@ class MultiProductPrometheusTests(SimpleTestCase):
         )
 
         def fake_view(request):
-            request.resolver_match = SimpleNamespace(route="api/courses/<int:id>/")
+            request.resolver_match = SimpleNamespace(
+                route="<str:tenant_name>/api/courses/<int:id>/",
+                kwargs={"tenant_name": "educationtest", "id": 42},
+            )
             return HttpResponse("ok", status=201)
 
         mw = ProductPrometheusMiddleware(fake_view)
         before = API_REQUESTS_TOTAL.labels(
             product="Education",
             method="POST",
-            route="api/courses/<int:id>/",
+            route="educationtest/api/courses/<int:id>/",
             status="201",
         )._value.get()
 
         with override_settings(PROMETHEUS_PRODUCT_CODE="Education"):
-            req = self.factory.post("/api/courses/42/")
+            req = self.factory.post("/educationtest/api/courses/42/")
             resp = mw(req)
             self.assertEqual(resp.status_code, 201)
 
@@ -1784,7 +1787,7 @@ class MultiProductPrometheusTests(SimpleTestCase):
         after = API_REQUESTS_TOTAL.labels(
             product="Education",
             method="POST",
-            route="api/courses/<int:id>/",
+            route="educationtest/api/courses/<int:id>/",
             status="201",
         )._value.get()
         self.assertEqual(after, before + 1.0)
@@ -1817,6 +1820,14 @@ class MultiProductPrometheusTests(SimpleTestCase):
                     {"metric": {"product": "Education"}, "value": [0, "0.35"]},
                     {"metric": {"product": "boltMM"}, "value": [0, "0.60"]},
                 ]
+            if "count by (job) (app_api_requests_total)" in promql:
+                return [
+                    {"metric": {"job": "pegatto-local"}, "value": [0, "2"]},
+                ]
+            if "sum by (job) (increase(crm_api_requests_total" in promql:
+                return [
+                    {"metric": {"job": "pegatto-local"}, "value": [0, "20"]},
+                ]
             if "crm_api_requests_total" in promql:
                 if 'status=~"2.."' in promql:
                     return [{"metric": {}, "value": [0, "18"]}]
@@ -1836,11 +1847,13 @@ class MultiProductPrometheusTests(SimpleTestCase):
         with patch.object(PrometheusService, "query", side_effect=fake_query):
             result = PrometheusService.get_api_usage_metrics(duration="24h")
 
-        self.assertEqual(result["summary"]["Total_API_Requests"], 170)
-        self.assertEqual(result["summary"]["Successful_API_Requests"], 153)
-        self.assertEqual(result["summary"]["Failed_API_Requests"], 7)
+        # pegatto-local already emits app_api_requests_total, so crm_api_requests_total is skipped dynamically
+        self.assertNotIn("CRM", result["products"])
+        self.assertEqual(result["summary"]["Total_API_Requests"], 150)
+        self.assertEqual(result["summary"]["Successful_API_Requests"], 135)
+        self.assertEqual(result["summary"]["Failed_API_Requests"], 5)
         self.assertEqual(result["summary"]["Success_Rate"], 90.0)
-        self.assertEqual(result["summary"]["Failure_Rate"], 4.12)
+        self.assertEqual(result["summary"]["Failure_Rate"], 3.33)
 
         edu = result["products"]["Education"]
         self.assertEqual(edu["Success_Rate"], 95.0)
@@ -1852,7 +1865,24 @@ class MultiProductPrometheusTests(SimpleTestCase):
         self.assertEqual(bolt["Success_Rate"], 80.0)
         self.assertEqual(bolt["Failure_Rate"], 0.0)
 
-        crm = result["products"]["CRM"]
+        # When legacy job (crm-api) has NOT migrated to app_api_requests_total yet, fallback triggers
+        def fake_legacy_only(promql):
+            if "count by (job) (app_api_requests_total)" in promql:
+                return [{"metric": {"job": "bolt-api"}, "value": [0, "1"]}]
+            if "sum by (job) (increase(crm_api_requests_total" in promql:
+                return [{"metric": {"job": "crm-api"}, "value": [0, "20"]}]
+            if "app_api_requests_total" in promql and "by (product)" in promql:
+                if 'status=~"2.."' in promql:
+                    return [{"metric": {"product": "boltMM"}, "value": [0, "40"]}]
+                if 'status=~"4..|5.."' in promql:
+                    return []
+                return [{"metric": {"product": "boltMM"}, "value": [0, "50"]}]
+            return fake_query(promql)
+
+        with patch.object(PrometheusService, "query", side_effect=fake_legacy_only):
+            legacy_res = PrometheusService.get_api_usage_metrics(duration="24h")
+
+        crm = legacy_res["products"]["CRM"]
         self.assertEqual(crm["Metric_Source"], "crm_api_requests_total")
         self.assertEqual(crm["Success_Rate"], 90.0)
         self.assertEqual(crm["Failure_Rate"], 10.0)
@@ -1903,6 +1933,24 @@ class MultiProductPrometheusTests(SimpleTestCase):
         self.assertEqual(resp2.data["Success_Rate"], 95.0)
         self.assertEqual(resp2.data["Failure_Rate"], 5.0)
         self.assertEqual(len(resp2.data["Product_Breakdown"]), 1)
+
+        with patch("CRMSuperAdmin.views.PrometheusService.get_api_usage_metrics", return_value=mock_payload) as mock_prom:
+            req_custom = self.factory.get(
+                "/pegatto_superadmin/superadmin/APIUsageOverview/?duration=custom&start_date=2026-12-01&end_date=2026-12-03"
+            )
+            force_authenticate(req_custom, user=self.admin_user)
+            resp_custom = view(req_custom)
+        self.assertEqual(resp_custom.status_code, 200)
+        self.assertEqual(resp_custom.data["Start_Date"], "2026-12-01")
+        self.assertEqual(resp_custom.data["End_Date"], "2026-12-03")
+        self.assertIsNotNone(mock_prom.call_args.kwargs.get("eval_time"))
+
+        req_bad_range = self.factory.get(
+            "/pegatto_superadmin/superadmin/APIUsageOverview/?duration=custom&start_date=2026-12-03&end_date=2026-12-01"
+        )
+        force_authenticate(req_bad_range, user=self.admin_user)
+        resp_bad = view(req_bad_range)
+        self.assertEqual(resp_bad.status_code, 400)
 
 
 
