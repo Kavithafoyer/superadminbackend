@@ -27,7 +27,7 @@ from django.dispatch import receiver
 # =========================
 # 3. Project-Specific Imports
 # =========================
-from CRMSuperAdmin.Tenant_DB_Creation import create_tenant_database
+from tenant_management.Tenant_DB_Creation import create_tenant_database
 from CRMUserAdmin.models import *
 
 
@@ -761,11 +761,28 @@ def Product_Id_I():
         return "P_ID" + "000000001"
 
 
+def Product_Code_I():
+    import re
+    max_num = 0
+    for code in ProductMaster.objects.values_list('Product_Code', flat=True):
+        if code:
+            match = re.match(r'^PRD(\d+)$', str(code).strip(), re.IGNORECASE)
+            if match:
+                max_num = max(max_num, int(match.group(1)))
+    if max_num == 0:
+        last_item = ProductMaster.objects.all().order_by('id').last()
+        max_num = last_item.id if last_item else 0
+    candidate = f"PRD{str(max_num + 1).zfill(4)}"
+    while ProductMaster.objects.filter(Product_Code__iexact=candidate).exists():
+        max_num += 1
+        candidate = f"PRD{str(max_num + 1).zfill(4)}"
+    return candidate
+
 
 class ProductMaster(models.Model):
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
     Product_Id=models.CharField(max_length=1000,unique=True,default=Product_Id_I)
-    Product_Code = models.CharField(max_length=100, blank=True, null=True, unique=True)
+    Product_Code = models.CharField(max_length=100, blank=True, null=True, unique=True, default=Product_Code_I)
     Product_Name = models.CharField(max_length=250, blank=True, null=True)
     Description = models.TextField(blank=True, null=True)
     Detailed_Description = models.TextField(blank=True, null=True)
@@ -789,6 +806,13 @@ class ProductMaster(models.Model):
     class Meta:
         db_table = 'ProductMaster'
         ordering = ['-id']
+
+    def save(self, *args, **kwargs):
+        if not self.Product_Id:
+            self.Product_Id = Product_Id_I()
+        if not self.Product_Code or str(self.Product_Code).strip().lower() in ('automatic', 'auto'):
+            self.Product_Code = Product_Code_I()
+        super().save(*args, **kwargs)
 
 
 

@@ -1597,9 +1597,7 @@ class ProductEditionFilter(ListAPIView):
 #========================================== Addon Model===========================================#
 
 def generate_product_code():
-    last_item = ProductMaster.objects.all().order_by('id').last()
-    next_num = (last_item.id + 1) if last_item else 1
-    return f"PRD{str(next_num).zfill(4)}"
+    return Product_Code_I()
 
 
 class ProductMasterCRUD(APIView):
@@ -1685,10 +1683,10 @@ class ProductMasterCRUD(APIView):
                     if first_org:
                         data['Organization_Id'] = first_org.id
 
-            # Auto-generate Product_Code if missing or "Automatic"
-            prod_code = data.get('Product_Code')
-            if not prod_code or prod_code == 'Automatic':
-                data['Product_Code'] = generate_product_code()
+            # Always auto-generate Product_Code when omitted or set to Automatic/Auto
+            prod_code = str(data.get('Product_Code') or '').strip()
+            if not prod_code or prod_code.lower() in ('automatic', 'auto', 'null', 'none'):
+                data['Product_Code'] = Product_Code_I()
             else:
                 data['Product_Code'] = prod_code
 
@@ -6627,20 +6625,54 @@ class AddonListAPI(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 class ProductDropdownAPI(APIView):
+    PRODUCT_SERVER_IP_MAP = {
+        "hrm": "69.197.176.205",
+        "boltmm": "209.209.40.238",
+        "qintrasa": "163.123.181.180",
+        "qintra": "163.123.181.180",
+        "education": "69.30.247.77",
+        "realestate": "69.30.247.77",
+        "retail": "69.30.247.77",
+        "it": "69.30.247.77",
+        "crm": "69.30.247.77",
+    }
+
     def get(self, request, *args, **kwargs):
         products = ProductMaster.objects.filter(Is_Deleted=False, Is_Active=True).order_by('id')
-        data = [
-            {
+        data = []
+        for p in products:
+            norm_code = normalize_product_code(p)
+            code_lower = (p.Product_Code or '').strip().lower()
+            name_lower = (p.Product_Name or '').strip().lower()
+            if 'hrm' in code_lower or 'hrm' in name_lower or 'people' in name_lower:
+                server_ip = "69.197.176.205"
+                dns_zone = "pegattopeople.com"
+                db_alias = "Product_FelixHR"
+            elif 'bolt' in code_lower or 'bolt' in name_lower or (p.Category or '').strip().upper() == 'MM':
+                server_ip = "209.209.40.238"
+                dns_zone = "pegatto.com"
+                db_alias = "Product_Bolt"
+            elif 'qintra' in code_lower or 'qintra' in name_lower or 'qualiy' in (p.Category or '').lower():
+                server_ip = "163.123.181.180"
+                dns_zone = "qintra.in"
+                db_alias = "Product_Qintra"
+            else:
+                server_ip = self.PRODUCT_SERVER_IP_MAP.get(norm_code, self.PRODUCT_SERVER_IP_MAP.get(code_lower, "69.30.247.77"))
+                dns_zone = "pegatto.com"
+                db_alias = PRODUCT_DB_ALIAS_MAP.get(norm_code, 'Product_CRM')
+
+            data.append({
                 "id": p.id,
                 "name": p.Product_Code or p.Product_Name,
                 "product_name": p.Product_Name,
                 "product_code": p.Product_Code,
-                "subdomain": PRODUCT_SUBDOMAIN_MAP.get(normalize_product_code(p), (p.Product_Code or '').lower()),
-                "db_alias": PRODUCT_DB_ALIAS_MAP.get(normalize_product_code(p), 'Product_CRM'),
+                "category": p.Category,
+                "server_ip": server_ip,
+                "dns_zone": dns_zone,
+                "subdomain": PRODUCT_SUBDOMAIN_MAP.get(norm_code, code_lower),
+                "db_alias": db_alias,
                 "is_active": p.Is_Active
-            }
-            for p in products
-        ]
+            })
         return Response(data, status=status.HTTP_200_OK)
 
 def _next_plan_id():
@@ -13112,12 +13144,16 @@ class CreatePegattoSubdomainAPIView(APIView):
 
     ZONE = "pegatto.com"
     HR_ZONE = "pegattopeople.com"
+    QINTRA_ZONE = "qintra.in"
 
     GODADDY_API = "https://api.godaddy.com/v3/domains/zones"
 
     FRONTEND_SERVERS = {
-        "209.209.40.238": "root@209.209.40.238",  # MMandSuper
-        "69.197.178.115": "root@69.197.178.115",  # Website
+        "69.30.247.77": "root@69.30.247.77",       # CRM (Education, Realestate, Retails, IT)
+        "69.197.176.205": "root@69.197.176.205",   # HRM
+        "209.209.40.238": "root@209.209.40.238",   # BoltMM
+        "163.123.181.180": "root@163.123.181.180", # Qintra
+        "69.197.178.115": "root@69.197.178.115",   # Website
     }
 
     def post(self, request, *args, **kwargs):
@@ -13131,7 +13167,9 @@ class CreatePegattoSubdomainAPIView(APIView):
             request.data.get("product_type", "")
         ).strip().upper()
 
-        if product_type == "HR":
+        if "QINTRA" in product_type or "QUALI" in product_type:
+            selected_zone = self.QINTRA_ZONE
+        elif product_type == "HR" or "HRM" in product_type or "PEOPLE" in product_type:
             selected_zone = self.HR_ZONE
         else:
             selected_zone = self.ZONE
