@@ -59,11 +59,18 @@ def _select_best_subscription(
         if exact_active:
             return exact_active[0]
         exact_any = [s for s in candidates if s.Product_Id_id == product_pk]
-        if exact_any:
-            return exact_any[0]
+        return exact_any[0] if exact_any else None
 
     any_active = [s for s in candidates if (s.status or "").lower() == "active"]
     return any_active[0] if any_active else candidates[0]
+
+
+def _usage_subscriptions():
+    return Subscriptions.objects.filter(Is_Deleted=False).select_related("Product_Id", "Plan_Id").only(
+        "Customer_Id", "Product_Id", "Product_Id__Product_Code", "Product_Id__Product_Name",
+        "Plan_Id", "Plan_Id__Plan_Id", "Plan_Id__Plan_Name", "Plan_Name", "Subscription_Id",
+        "status", "Base_Users", "Additional_users", "Basestorage_Size", "Additional_storage",
+    )
 
 
 def load_usage_tenant_records(
@@ -82,6 +89,10 @@ def load_usage_tenant_records(
         queryset = Instance_Creation.objects.filter(Is_Deleted=False).select_related(
             "Customer_Id",
             "Product_Id",
+        ).only(
+            "Tenent_Id", "Customer_Name", "Domain_Name", "status", "Subscription_Id",
+            "Customer_Id", "Customer_Id__Account_Id",
+            "Product_Id", "Product_Id__Product_Code", "Product_Id__Product_Name",
         )
         if instance_id is not None:
             queryset = queryset.filter(id=instance_id)
@@ -100,10 +111,7 @@ def load_usage_tenant_records(
 
         instances = list(queryset)
         sub_ids = [inst.Subscription_Id_id for inst in instances if inst.Subscription_Id_id]
-        subs = Subscriptions.objects.filter(
-            id__in=sub_ids,
-            Is_Deleted=False,
-        ).select_related("Product_Id", "Plan_Id")
+        subs = _usage_subscriptions().filter(id__in=sub_ids)
         sub_map = {sub.id: sub for sub in subs}
 
         records: List[UsageTenantRecord] = []
@@ -159,7 +167,9 @@ def load_usage_tenant_records(
         cursor.execute(sql, params)
         rows = cursor.fetchall()
 
-    products = list(ProductMaster.objects.filter(Is_Deleted=False))
+    products = list(
+        ProductMaster.objects.filter(Is_Deleted=False).only("Product_Code", "Product_Name")
+    )
     prod_by_id = {p.id: p for p in products}
     prod_by_code = {(p.Product_Code or "").strip().lower(): p for p in products if p.Product_Code}
     prod_by_name = {(p.Product_Name or "").strip().lower(): p for p in products if p.Product_Name}
@@ -173,11 +183,8 @@ def load_usage_tenant_records(
     subs_by_customer: Dict[int, List[Subscriptions]] = {}
     if account_ids:
         subs = (
-            Subscriptions.objects.filter(
-                Customer_Id_id__in=account_ids,
-                Is_Deleted=False,
-            )
-            .select_related("Product_Id", "Plan_Id")
+            _usage_subscriptions()
+            .filter(Customer_Id_id__in=account_ids)
             .order_by("-id")
         )
         for sub in subs:

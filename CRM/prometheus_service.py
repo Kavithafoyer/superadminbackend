@@ -25,8 +25,8 @@ def _build_rate_metrics(total, success, failed, avg_sec, p95_sec):
     if total_int is not None and total_int > 0:
         success_int = max(0, round(success)) if success is not None else 0
         failed_int = max(0, round(failed)) if failed is not None else 0
-        success_rate = min(100.0, max(0.0, round((success_int / total_int) * 100, 2)))
-        failure_rate = min(100.0, max(0.0, round((failed_int / total_int) * 100, 2)))
+        success_rate = min(100.0, max(0.0, round(((success or 0) / total) * 100, 2)))
+        failure_rate = min(100.0, max(0.0, round(((failed or 0) / total) * 100, 2)))
     elif total_int == 0:
         success_int = max(0, round(success)) if success is not None else 0
         failed_int = max(0, round(failed)) if failed is not None else 0
@@ -42,6 +42,10 @@ def _build_rate_metrics(total, success, failed, avg_sec, p95_sec):
         "Total_API_Requests": total_int,
         "Successful_API_Requests": success_int,
         "Failed_API_Requests": failed_int,
+        "Other_API_Requests": (
+            round(max(0, total - (success or 0) - (failed or 0)))
+            if total is not None else None
+        ),
         "Success_Rate": success_rate,
         "Failure_Rate": failure_rate,
         "Error_Rate": failure_rate,
@@ -92,11 +96,15 @@ class PrometheusService:
     @staticmethod
     def query(query, timeout=None, eval_time=None):
 
-        url = f"{settings.PROMETHEUS_URL.rstrip('/')}/api/v1/query"
         params = {"query": query}
         if eval_time is not None:
             params["time"] = eval_time
 
+        return PrometheusService._query_api("query", params, timeout)
+
+    @staticmethod
+    def _query_api(endpoint, params, timeout=None):
+        url = f"{settings.PROMETHEUS_URL.rstrip('/')}/api/v1/{endpoint}"
         try:
             response = _SESSION.get(
                 url,
@@ -119,6 +127,41 @@ class PrometheusService:
             raise Exception(
                 f"Prometheus connection failed: {str(e)}"
             ) from e
+
+    @classmethod
+    def get_daily_api_requests(cls, first_end, last_end, product_code=None):
+        """Return request counts keyed by the end timestamp of each complete day."""
+        selector = ""
+        if product_code:
+            if not _PRODUCT_CODE_RE.fullmatch(product_code):
+                raise ValueError("Invalid Product_Id")
+            escaped = product_code.replace(".", "\\\\.")
+            selector = f'{{product=~"(?i)^{escaped}$"}}'
+
+        application_requests = f"sum by (job) (increase(app_api_requests_total{selector}[1d]))"
+        requests = application_requests
+        if not product_code or product_code.lower() == "crm":
+            window_seconds = last_end - first_end + 86400
+            legacy_requests = (
+                'sum by (job) (increase(crm_api_requests_total{job!=""}[1d]) '
+                'unless on (job) count by (job) '
+                f'(count_over_time(app_api_requests_total[{window_seconds}s] @ {last_end})))'
+            )
+            requests = f"({application_requests}) or ({legacy_requests})"
+
+        series = cls._query_api("query_range", {
+            "query": f"sum({requests})",
+            "start": first_end,
+            "end": last_end,
+            "step": 86400,
+        })
+        counts = {}
+        for item in series:
+            for timestamp, raw_value in item.get("values", []):
+                value = _safe_finite(raw_value)
+                if value is not None:
+                    counts[timestamp] = round(value)
+        return counts
 
     @classmethod
     def _call_query(cls, query, timeout=None, eval_time=None):
@@ -192,6 +235,9 @@ class PrometheusService:
         to legacy `crm_api_requests_total` for `CRM` if not yet emitted under
         `app_api_requests_total`.
         """
+        if eval_time is None:
+            eval_time = timezone.now().timestamp()
+
         selector = ""
         if product_code:
             if not _PRODUCT_CODE_RE.fullmatch(product_code):
@@ -210,6 +256,7 @@ class PrometheusService:
         )
 
         products_map = {}
+        raw_counts = {}
         top_routes = []
         overall_app_avg = None
         overall_app_p95 = None
@@ -262,13 +309,9 @@ class PrometheusService:
 
             all_keys = sorted(set(totals) | set(successes) | set(failures))
             for key in all_keys:
-                metrics = _build_rate_metrics(
-                    totals.get(key),
-                    successes.get(key),
-                    failures.get(key),
-                    avg_latencies.get(key),
-                    p95_latencies.get(key),
-                )
+                counts = (totals.get(key), successes.get(key), failures.get(key))
+                raw_counts[key] = counts
+                metrics = _build_rate_metrics(*counts, avg_latencies.get(key), p95_latencies.get(key))
                 products_map[key] = {"Product_Id": key, "Metric_Source": "app_api_requests_total", **metrics}
 
             if len(products_map) > 1:
@@ -294,7 +337,7 @@ class PrometheusService:
             unmigrated_jobs = []
             if legacy_jobs:
                 app_jobs = cls.query_by_label(
-                    "count by (job) (app_api_requests_total)",
+                    f"count by (job) (count_over_time(app_api_requests_total[{duration}]))",
                     label="job",
                     eval_time=eval_time,
                 )
@@ -359,6 +402,7 @@ class PrometheusService:
                     crm_p95 = fut_p95.result() if fut_p95 else None
                     crm_routes = fut_routes.result() if fut_routes else []
 
+                raw_counts["CRM"] = (crm_total, crm_success, crm_failed)
                 products_map["CRM"] = {
                     "Product_Id": "CRM",
                     "Metric_Source": "crm_api_requests_total",
@@ -387,9 +431,10 @@ class PrometheusService:
         if len(breakdown) == 1:
             summary = {k: v for k, v in breakdown[0].items() if k not in ("Product_Id", "Metric_Source")}
         elif breakdown:
-            sum_total = sum(p["Total_API_Requests"] or 0 for p in breakdown)
-            sum_success = sum(p["Successful_API_Requests"] or 0 for p in breakdown)
-            sum_failed = sum(p["Failed_API_Requests"] or 0 for p in breakdown)
+            sum_total, sum_success, sum_failed = (
+                sum(value or 0 for value in counts)
+                for counts in zip(*raw_counts.values())
+            )
             if legacy_crm_used:
                 weighted_items = [
                     (p["Average_Response_Time_ms"], p["Total_API_Requests"])
@@ -402,8 +447,8 @@ class PrometheusService:
                     if w_total > 0
                     else None
                 )
-                p95_vals = [p["P95_Response_Time_ms"] for p in breakdown if p["P95_Response_Time_ms"] is not None]
-                overall_p95 = (max(p95_vals) / 1000.0) if p95_vals else None
+                # Per-product quantiles cannot be combined into a platform quantile.
+                overall_p95 = None
             else:
                 overall_avg = overall_app_avg
                 overall_p95 = overall_app_p95
