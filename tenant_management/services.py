@@ -1026,12 +1026,81 @@ def create_tenant_admin_credentials(
                     )
                 else:
                     cur.execute(
-                        f"""
-                        INSERT INTO "{table_name}"
-                            (password, is_superuser, username, first_name, last_name, email, is_staff, is_active, date_joined)
-                        VALUES (%s, TRUE, %s, '', '', %s, TRUE, TRUE, %s)
+                        """
+                        SELECT column_name, data_type, is_nullable, column_default, is_identity
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = %s
+                        ORDER BY ordinal_position
                         """,
-                        [hashed_pw, admin_username, admin_email, now_ts],
+                        [table_name],
+                    )
+                    columns_meta = cur.fetchall()
+                    cur.execute(f'SELECT COALESCE(MAX(id), 0) + 1 FROM "{table_name}"')
+                    next_seq_id = cur.fetchone()[0]
+                    generated_user_id = f'USR{next_seq_id:04d}'
+
+                    known_values = {
+                        'password': hashed_pw,
+                        'is_superuser': True,
+                        'username': admin_username,
+                        'first_name': '',
+                        'last_name': '',
+                        'email': admin_email,
+                        'is_staff': True,
+                        'is_active': True,
+                        'date_joined': now_ts,
+                        'UserType': 'Admin',
+                        'Organization_Id': 1,
+                        'User_Name': admin_username,
+                        'User_emailId': admin_email,
+                        'User_Id': generated_user_id,
+                        'UserId': generated_user_id,
+                        'User_Photo': 'default.png',
+                        'User_Login_Status': False,
+                        'Is_Deleted': False,
+                        'is_Tenantactive': True,
+                    }
+
+                    insert_cols = []
+                    insert_vals = []
+                    for col_name, data_type, is_nullable, col_default, is_identity in columns_meta:
+                        if col_name == 'id':
+                            if col_default is None and is_identity != 'YES':
+                                insert_cols.append('"id"')
+                                insert_vals.append(next_seq_id)
+                            continue
+
+                        if col_name in known_values:
+                            insert_cols.append(f'"{col_name}"')
+                            insert_vals.append(known_values[col_name])
+                        elif is_nullable == 'NO' and col_default is None and is_identity != 'YES':
+                            dt = (data_type or '').lower()
+                            if dt == 'boolean':
+                                default_val = False
+                            elif dt in ('integer', 'bigint', 'smallint', 'numeric', 'decimal', 'real', 'double precision'):
+                                default_val = 0
+                            elif dt == 'date':
+                                default_val = now_ts.date()
+                            elif 'timestamp' in dt:
+                                default_val = now_ts
+                            elif 'time' in dt:
+                                default_val = now_ts.time()
+                            elif dt == 'uuid':
+                                import uuid
+                                default_val = str(uuid.uuid4())
+                            elif 'json' in dt:
+                                default_val = '{}'
+                            else:
+                                default_val = ''
+                            insert_cols.append(f'"{col_name}"')
+                            insert_vals.append(default_val)
+
+                    cols_sql = ', '.join(insert_cols)
+                    placeholders_sql = ', '.join(['%s'] * len(insert_vals))
+                    cur.execute(
+                        f'INSERT INTO "{table_name}" ({cols_sql}) VALUES ({placeholders_sql})',
+                        insert_vals,
                     )
         return True, info
     except Exception as e:

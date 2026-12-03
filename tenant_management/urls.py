@@ -51,8 +51,8 @@ urlpatterns = [
     # -------------------------------------------------------------------------
     path('tenants/', TenantLifecycleProfileListCreateAPIView.as_view(), name='tenant-lifecycle-list-create'),
     path('customers/<int:customer_id>/tenants/', CustomerTenantLifecycleProfileListAPIView.as_view(), name='customer-tenant-lifecycle-list'),
-    path('tenants/<str:pk>/', TenantLifecycleProfileDetailAPIView.as_view(), name='tenant-lifecycle-detail'),
     path('tenants/sync-instances/', TenantSyncInstancesAPIView.as_view(), name='tenant-sync-instances'),
+    path('tenants/<str:pk>/', TenantLifecycleProfileDetailAPIView.as_view(), name='tenant-lifecycle-detail'),
 
     # -------------------------------------------------------------------------
     # Pillar 4: Tenant Health & Usage (Monitor & Maintain Tenant)
