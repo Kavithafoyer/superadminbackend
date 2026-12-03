@@ -2758,7 +2758,8 @@ class AddonDiscountCouponSerializer(serializers.ModelSerializer):
         if applicability == 'Add-on' and attrs.get('Applicable_Products'):
             errors['Applicable_Products'] = 'Select products only for Subscription or All.'
         for key in ('Applicable_Products', 'Applicable_Addons', 'Applicable_Plans'):
-            if any(item.Is_Deleted for item in attrs.get(key, [])):
+            existing_ids = set(getattr(self.instance, key).values_list('pk', flat=True)) if self.instance else set()
+            if any(item.Is_Deleted and item.pk not in existing_ids for item in attrs.get(key, [])):
                 errors[key] = 'Select records that are available.'
         products = {item.pk for item in field('Applicable_Products', [])} if 'Applicable_Products' in attrs else (
             set(self.instance.Applicable_Products.values_list('pk', flat=True)) if self.instance else set()
@@ -2795,7 +2796,6 @@ class AddonDiscountCouponSerializer(serializers.ModelSerializer):
                 ret['Formatted_Value'] = f"₹{int(val_num) if val_num.is_integer() else val_num:,.2f}"
             ret['Applicable_Addon_Names'] = [a.Addon_Name for a in instance.Applicable_Addons.all()]
             ret['Addon_Count'] = instance.Applicable_Addons.count()
-            ret['Status'] = 'Active' if instance.Is_Active else 'Inactive'
         except Exception:
             pass
         return ret
