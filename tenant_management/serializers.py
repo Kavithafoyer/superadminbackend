@@ -1,7 +1,5 @@
 from rest_framework import serializers
 from tenant_management.models import (
-    InstanceRequest,
-    Instance_Creation,
     TenantApplication,
     TenantOnboardingPipeline,
     TenantLifecycleProfile,
@@ -41,36 +39,6 @@ class ProductMasterSerializerMixin:
 
 
 # ==============================================================================
-# CORE INSTANCE SERIALIZERS
-# ==============================================================================
-
-class InstanceRequestserializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = InstanceRequest
-        fields = '__all__'
-
-
-class InstanceRequestserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = InstanceRequest
-        fields = '__all__'
-        depth = 1
-
-
-class Instance_CreationSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = Instance_Creation
-        fields = '__all__'
-
-
-class Instance_CreationSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = Instance_Creation
-        fields = '__all__'
-        depth = 1
-
-
-# ==============================================================================
 # 1. TENANT APPLICATION (Review -> Approve)
 # ==============================================================================
 
@@ -82,8 +50,8 @@ class TenantApplicationSerializer(serializers.ModelSerializer):
 
 class TenantApplicationDetailSerializer(serializers.ModelSerializer):
     reviewed_by_username = serializers.CharField(source='reviewed_by.username', read_only=True)
-    product_title = serializers.CharField(source='product.ProductName', read_only=True)
-    plan_title = serializers.CharField(source='plan.PlanName', read_only=True)
+    product_title = serializers.CharField(source='product.Product_Name', read_only=True)
+    plan_title = serializers.CharField(source='plan.Plan_Name', read_only=True)
 
     class Meta:
         model = TenantApplication
@@ -122,8 +90,6 @@ class TenantLifecycleProfileDetailSerializer(serializers.ModelSerializer):
     def get_domain(self, obj):
         if getattr(obj, 'subdomain', None):
             return obj.subdomain
-        if obj.instance and hasattr(obj.instance, 'Domain_Name') and obj.instance.Domain_Name:
-            return obj.instance.Domain_Name
         if obj.application and obj.application.url_name:
             return obj.application.url_name
         return f"{obj.tenant_name.lower().replace(' ', '')}.crm.pegatto.com"
@@ -131,8 +97,6 @@ class TenantLifecycleProfileDetailSerializer(serializers.ModelSerializer):
     def get_database(self, obj):
         if getattr(obj, 'database_name', None):
             return obj.database_name
-        if obj.instance and hasattr(obj.instance, 'Database_Name') and obj.instance.Database_Name:
-            return obj.instance.Database_Name
         return f"tenant_{obj.tenant_name.lower().replace(' ', '_')}"
 
     class Meta:

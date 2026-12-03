@@ -18,7 +18,7 @@ from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
     _to_aware_datetime,
 )
 from CRMSuperAdmin.models import InvoiceLineItem, Payments, ProductMaster, Renewal, Subscriptions
-from tenant_management.models import Instance_Creation, TenantLifecycleProfile
+from tenant_management.models import TenantLifecycleProfile
 
 
 def _compute_subscription_revenue(filters, start_dt, end_dt, arr_fallback=0.0):

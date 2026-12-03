@@ -1,7 +1,5 @@
 from django.contrib import admin
 from tenant_management.models import (
-    InstanceRequest,
-    Instance_Creation,
     TenantApplication,
     TenantOnboardingPipeline,
     TenantLifecycleProfile,
@@ -11,51 +9,6 @@ from tenant_management.models import (
     TenantRetentionSettingModel,
     TenantPolicyVersion,
 )
-
-
-@admin.register(InstanceRequest)
-class InstanceRequestAdmin(admin.ModelAdmin):
-    list_display = (
-        'RequestId',
-        'CustomerName',
-        'InstanceName',
-        'PlanName',
-        'Product_Id',
-        'Noofusers',
-        'Paidamount',
-        'InstanceCreatedFlag',
-        'RequestDate',
-        'Is_Deleted',
-    )
-    list_filter = ('InstanceCreatedFlag', 'Is_Deleted', 'PlanName', 'RequestDate')
-    search_fields = ('RequestId', 'CustomerName', 'InstanceName', 'SubscriptionId', 'Invoice_No')
-    ordering = ('-id',)
-
-
-@admin.register(Instance_Creation)
-class InstanceCreationAdmin(admin.ModelAdmin):
-    list_display = (
-        'Instance_Request_No',
-        'Customer_Name',
-        'Domain_Name',
-        'Database_Name',
-        'Tenent_Id',
-        'Product_Id',
-        'product_type',
-        'status',
-        'Created_Date',
-        'Is_Deleted',
-    )
-    list_filter = ('status', 'product_type', 'Is_Deleted', 'Created_Date')
-    search_fields = (
-        'Instance_Request_No',
-        'Customer_Name',
-        'Domain_Name',
-        'Database_Name',
-        'Tenent_Id',
-        'Customer_Email',
-    )
-    ordering = ('-id',)
 
 
 @admin.register(TenantApplication)

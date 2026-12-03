@@ -2,7 +2,7 @@ from django.db.models import Sum, Count, Avg, F, ExpressionWrapper, DurationFiel
 from django.db.models.functions import Coalesce,TruncMonth
 from datetime import timedelta
 from CRMSuperAdmin.models import *
-from tenant_management.models import InstanceRequest
+from tenant_management.models import TenantApplication
 from django.db.models import FloatField
 from django.utils.timezone import now
 
@@ -710,8 +710,8 @@ def request_operations_dashboard_service():
     # =====================================
 
     instance_requests_queryset = (
-        InstanceRequest.objects.filter(
-            Is_Deleted=False
+        TenantApplication.objects.filter(
+            is_deleted=False
         )
     )
 

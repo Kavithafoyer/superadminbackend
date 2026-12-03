@@ -171,6 +171,7 @@ CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
 # Middleware
 MIDDLEWARE = [
     'django_prometheus.middleware.PrometheusBeforeMiddleware',
+    'CRM.prometheus_middleware.ProductPrometheusMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -389,8 +390,9 @@ SA_NOTIFICATIONS = {
 # PROMETHEUS
 
 
-PROMETHEUS_URL = "http://69.30.247.77:9091"
+PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://69.30.247.77:9091")
 PROMETHEUS_TIMEOUT = 10
+PROMETHEUS_PRODUCT_CODE = os.getenv("PROMETHEUS_PRODUCT_CODE", "SuperAdmin")
 
 
 

@@ -1,16 +1,25 @@
 global:
-  scrape_interval: 15s
-  evaluation_interval: 15s
+  scrape_interval: 5s
+  evaluation_interval: 5s
 
 scrape_configs:
-  - job_name: 'django'
+  - job_name: 'superadmin-local'
     scrape_interval: 5s
     metrics_path: '/prometheus/metrics'
     scheme: 'https'
     tls_config:
       insecure_skip_verify: true
     static_configs:
-      - targets: ['app:8000']
+      - targets: ['127.0.0.1:8000']
 
-# THis has to run in the command prompt
+  - job_name: 'hrm-local'
+    scrape_interval: 5s
+    metrics_path: '/metrics'
+    scheme: 'https'
+    tls_config:
+      insecure_skip_verify: true
+    static_configs:
+      - targets: ['127.0.0.1:8001']
+
+# Run locally in Command Prompt / PowerShell from the prometheus folder:
 # prometheus.exe --config.file=prometheus.yml

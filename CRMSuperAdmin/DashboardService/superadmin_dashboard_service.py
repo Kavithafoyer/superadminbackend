@@ -28,8 +28,6 @@ from CRMSuperAdmin.services.customer_overview_service import parse_positive_int
 from partner.models import KycRecord, Partner, PartnerApplication
 from partneracademy.models import Certificate
 from tenant_management.models import (
-    InstanceRequest,
-    Instance_Creation,
     TenantApplication,
     TenantLifecycleProfile,
 )
@@ -255,73 +253,46 @@ def _filtered_accounts_qs(filters):
 
 
 def _filtered_instances_qs(filters):
-    """Build filtered Instance_Creation queryset from tenant_management."""
-    # Avoid select_related on non-nullable Customer_Id / Subscription_Id so orphaned FKs
-    # never become an INNER JOIN that silently drops active tenant instances.
-    qs = Instance_Creation.objects.select_related("Product_Id").filter(
-        Is_Deleted=False
-    )
-    if filters["product_id"] is not None:
-        pid = filters["product_id"]
-        qs = qs.filter(
-            Q(Product_Id_id=pid) | Q(Product_Id__isnull=True, Subscription_Id__Product_Id_id=pid)
-        )
-    if filters["partner_id"] is not None:
-        qs = qs.filter(Customer_Id__Partner_Id_id=filters["partner_id"])
-    if filters.get("partner_type"):
-        pt = filters["partner_type"]
-        qs = qs.filter(
-            Q(Customer_Id__Partner_Id__Tier__icontains=pt)
-            | Q(Customer_Id__Partner_Id__Partner_Type__icontains=pt)
-        )
-    if filters["country"]:
-        qs = qs.filter(Customer_Id__Country__icontains=filters["country"])
-    if filters["customer_type"] == "direct":
-        qs = qs.filter(Customer_Id__Partner_Id__isnull=True)
-    elif filters["customer_type"] == "partner":
-        qs = qs.filter(Customer_Id__Partner_Id__isnull=False)
-    elif filters["customer_type"] in ("free", "paying", "trial"):
-        sub_ids = _active_subscription_qs(filters).values_list("id", flat=True)
-        qs = qs.filter(Subscription_Id_id__in=sub_ids)
-    return qs
+    """Build filtered TenantLifecycleProfile queryset (replaces legacy Instance_Creation)."""
+    return _filtered_tenant_profiles_qs(filters)
 
 
 def _filtered_tenant_profiles_qs(filters):
     """Build filtered TenantLifecycleProfile queryset from tenant_management."""
-    # Only select_related nullable relations to avoid INNER JOIN dropping rows with orphaned instance FKs.
     qs = TenantLifecycleProfile.objects.select_related(
-        "instance",
-        "instance__Product_Id",
+        "account",
+        "product",
         "application",
         "application__product",
+        "application__subscription",
     )
     if filters["product_id"] is not None:
         pid = filters["product_id"]
         qs = qs.filter(
-            Q(instance__Product_Id_id=pid)
-            | Q(instance__Subscription_Id__Product_Id_id=pid)
+            Q(product_id=pid)
             | Q(application__product_id=pid)
+            | Q(application__subscription__Product_Id_id=pid)
         )
     if filters["partner_id"] is not None:
-        qs = qs.filter(instance__Customer_Id__Partner_Id_id=filters["partner_id"])
+        qs = qs.filter(account__Partner_Id_id=filters["partner_id"])
     if filters.get("partner_type"):
         pt = filters["partner_type"]
         qs = qs.filter(
-            Q(instance__Customer_Id__Partner_Id__Tier__icontains=pt)
-            | Q(instance__Customer_Id__Partner_Id__Partner_Type__icontains=pt)
+            Q(account__Partner_Id__Tier__icontains=pt)
+            | Q(account__Partner_Id__Partner_Type__icontains=pt)
         )
     if filters["country"]:
-        qs = qs.filter(instance__Customer_Id__Country__icontains=filters["country"])
+        qs = qs.filter(account__Country__icontains=filters["country"])
     if filters["customer_type"] == "direct":
-        qs = qs.filter(instance__Customer_Id__Partner_Id__isnull=True)
+        qs = qs.filter(account__Partner_Id__isnull=True)
     elif filters["customer_type"] == "partner":
-        qs = qs.filter(instance__Customer_Id__Partner_Id__isnull=False)
+        qs = qs.filter(account__Partner_Id__isnull=False)
     elif filters["customer_type"] in ("free", "paying", "trial"):
         sub_ids = _active_subscription_qs(filters).values_list("id", flat=True)
         if filters["customer_type"] == "trial":
-            qs = qs.filter(Q(status__iexact="trial") | Q(instance__Subscription_Id_id__in=sub_ids))
+            qs = qs.filter(Q(status__iexact="trial") | Q(application__subscription_id__in=sub_ids))
         else:
-            qs = qs.filter(instance__Subscription_Id_id__in=sub_ids)
+            qs = qs.filter(application__subscription_id__in=sub_ids)
     return qs
 
 
@@ -423,7 +394,6 @@ def _compute_pending_approvals(filters):
     kyc_pending = KycRecord.objects.filter(Is_Deleted=False).filter(
         Q(status__icontains="pending") | Q(status__icontains="submitted")
     )
-    inst_pending = InstanceRequest.objects.filter(Is_Deleted=False, InstanceCreatedFlag=False)
     tenant_apps_pending = TenantApplication.objects.filter(is_deleted=False, status__iexact="Pending")
     renewals_pending = Renewal.objects.filter(Is_Deleted=False, Renewal_Status__icontains="pending")
     cancels_pending = Cancelplans.objects.filter(Is_Deleted=False, status=False)
@@ -433,7 +403,6 @@ def _compute_pending_approvals(filters):
 
     if filters["product_id"] is not None:
         pid = filters["product_id"]
-        inst_pending = inst_pending.filter(Product_Id_id=pid)
         tenant_apps_pending = tenant_apps_pending.filter(product_id=pid)
         renewals_pending = renewals_pending.filter(Product_Id_id=pid)
         cancels_pending = cancels_pending.filter(Product_Id_id=pid)
@@ -452,7 +421,6 @@ def _compute_pending_approvals(filters):
         "partner_applications": partner_apps.count(),
         "kyc_records": kyc_pending.count(),
         "tenant_applications": tenant_apps_pending.count(),
-        "instance_requests": inst_pending.count(),
         "renewals": renewals_pending.count(),
         "cancellations": cancels_pending.count(),
         "addon_requests": addon_reqs.count(),
@@ -728,36 +696,21 @@ def _build_monthly_customer_growth(tenant_profiles_qs, filters):
     return series
 
 
-def _build_product_adoption_donut(active_instances_qs, total_active_tenants):
-    """Group active tenants by ProductMaster PK from tenant_management.Instance_Creation."""
-    instances = list(active_instances_qs.select_related("Product_Id"))
-    missing_sub_ids = []
-    for inst in instances:
-        if not inst.Product_Id_id and inst.Subscription_Id_id:
-            cached_sub = getattr(getattr(inst, "_state", None), "fields_cache", {}).get("Subscription_Id")
-            if cached_sub is None and "Subscription_Id" not in getattr(inst, "__dict__", {}):
-                missing_sub_ids.append(inst.Subscription_Id_id)
-    sub_prod_map = {}
-    if missing_sub_ids:
-        for sub in Subscriptions.objects.filter(id__in=missing_sub_ids).select_related("Product_Id"):
-            if sub.Product_Id_id:
-                sub_prod_map[sub.id] = sub.Product_Id
-
+def _build_product_adoption_donut(active_profiles_qs, total_active_tenants):
+    """Group active tenants by ProductMaster PK from TenantLifecycleProfile."""
+    profiles = list(active_profiles_qs.select_related("product", "application__product"))
     by_product = {}
-    for inst in instances:
-        prod_obj = inst.Product_Id if inst.Product_Id_id else sub_prod_map.get(inst.Subscription_Id_id)
-        if not prod_obj and "Subscription_Id" in getattr(inst, "__dict__", {}):
-            sub_obj = inst.__dict__.get("Subscription_Id")
-            prod_obj = getattr(sub_obj, "Product_Id", None) if sub_obj else None
+    for prof in profiles:
+        prod_obj = prof.product or (prof.application.product if prof.application_id and prof.application.product_id else None)
         pid = prod_obj.id if prod_obj else None
         pname = (
             (prod_obj.Product_Name or prod_obj.Product_Code)
             if prod_obj
-            else (inst.product_type or "Unassigned")
+            else (prof.product_name or "Unassigned")
         )
         if pid not in by_product:
             by_product[pid] = {"product_id": pid, "product_name": pname, "tenants": set()}
-        by_product[pid]["tenants"].add(inst.id)
+        by_product[pid]["tenants"].add(prof.id)
 
     segments = []
     for item in sorted(by_product.values(), key=lambda x: len(x["tenants"]), reverse=True):
@@ -953,27 +906,20 @@ def _build_revenue_and_churn_trends(core, filters):
 
 
 def _build_tenant_details_list(core, filters):
-    """Serialize tenant details directly from tenant_management.TenantLifecycleProfile and Instance_Creation."""
+    """Serialize tenant details directly from tenant_management.TenantLifecycleProfile."""
     profiles = list(
         core["tenant_profiles_qs"]
         .filter(since_date__lte=filters["end_date"])
         .order_by("-since_date", "-id")
     )
-    seen_inst_ids = set()
     rows = []
     for prof in profiles:
-        inst = prof.instance
         app = prof.application
-        if inst:
-            seen_inst_ids.add(inst.id)
+        prod_obj = prof.product or (app.product if app and app.product_id else None)
         prod_name = (
-            (inst.Product_Id.Product_Name or inst.Product_Id.Product_Code)
-            if inst and inst.Product_Id_id and inst.Product_Id
-            else (
-                (app.product.Product_Name or app.product.Product_Code)
-                if app and app.product_id and app.product
-                else prof.product_name
-            )
+            (prod_obj.Product_Name or prod_obj.Product_Code)
+            if prod_obj
+            else prof.product_name
         )
         rows.append(
             {
@@ -983,46 +929,17 @@ def _build_tenant_details_list(core, filters):
                 "product_name": prod_name,
                 "plan_name": prof.plan_name,
                 "status": prof.status,
-                "instance_id": inst.id if inst else None,
-                "instance_status": inst.status if inst else None,
+                "instance_id": None,
+                "instance_status": str(prof.status or "active").lower(),
                 "application_id": app.id if app else None,
-                "subdomain": prof.subdomain or (inst.Domain_Name if inst else None),
-                "database_name": prof.database_name or (inst.Database_Name if inst else None),
+                "account_id": prof.account_id,
+                "subdomain": prof.subdomain,
+                "database_name": prof.database_name,
                 "since_date": str(prof.since_date) if prof.since_date else None,
                 "next_renewal_date": str(prof.next_renewal_date) if prof.next_renewal_date else None,
                 "primary_contact_name": prof.primary_contact_name,
                 "primary_contact_email": prof.primary_contact_email,
                 "primary_contact_phone": prof.primary_contact_phone,
-                "source": "tenant_management",
-            }
-        )
-    # Include any tenant_management.Instance_Creation records without a TenantLifecycleProfile yet
-    for inst in core["instances_qs"].filter(Created_Date__lte=filters["end_dt"]):
-        if inst.id in seen_inst_ids:
-            continue
-        prod_name = (
-            (inst.Product_Id.Product_Name or inst.Product_Id.Product_Code)
-            if inst.Product_Id_id and inst.Product_Id
-            else (inst.product_type or "Unassigned")
-        )
-        rows.append(
-            {
-                "id": None,
-                "tenant_code": f"TEN-{inst.Tenent_Id or inst.id}",
-                "tenant_name": inst.Customer_Name,
-                "product_name": prod_name,
-                "plan_name": None,
-                "status": str(inst.status or "active").title(),
-                "instance_id": inst.id,
-                "instance_status": inst.status,
-                "application_id": None,
-                "subdomain": inst.Domain_Name,
-                "database_name": inst.Database_Name,
-                "since_date": str(inst.Created_Date.date()) if inst.Created_Date else None,
-                "next_renewal_date": None,
-                "primary_contact_name": inst.Customer_Name,
-                "primary_contact_email": inst.Customer_Email,
-                "primary_contact_phone": None,
                 "source": "tenant_management",
             }
         )
