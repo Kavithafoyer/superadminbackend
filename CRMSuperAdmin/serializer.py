@@ -3288,6 +3288,8 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
     subscription_code = serializers.SerializerMethodField(read_only=True)
     entitlements_count = serializers.SerializerMethodField(read_only=True)
     entitlements = serializers.SerializerMethodField(read_only=True)
+    assignments_count = serializers.SerializerMethodField(read_only=True)
+    assignments = serializers.SerializerMethodField(read_only=True)
     is_expiring_soon = serializers.SerializerMethodField(read_only=True)
     days_to_expiry = serializers.SerializerMethodField(read_only=True)
 
@@ -3411,6 +3413,13 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
     def get_entitlements(self, obj):
         qs = obj.entitlements.filter(Is_Deleted=False).order_by('id')
         return LicenseEntitlementSerializer(qs, many=True).data
+
+    def get_assignments_count(self, obj):
+        return obj.assignments.filter(Is_Deleted=False).count()
+
+    def get_assignments(self, obj):
+        qs = obj.assignments.filter(Is_Deleted=False).order_by('id')
+        return LicenseAssignmentSerializer(qs, many=True).data
 
     def get_days_to_expiry(self, obj):
         if not obj.Valid_To:
