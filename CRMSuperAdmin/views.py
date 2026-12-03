@@ -399,6 +399,27 @@ class ProductCategoryFilter(ListAPIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
+class StatusLookupAPIView(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            lookup = Userlookup.objects.filter(Lookupname__iexact="Status", Is_Deleted=False).first()
+            if lookup and isinstance(lookup.Values, list) and len(lookup.Values) > 0:
+                statuses = [
+                    v for v in lookup.Values
+                    if str((v.get("value") if isinstance(v, dict) else v) or "").strip().lower() in ("active", "inactive")
+                ]
+            else:
+                statuses = []
+            if not statuses:
+                statuses = [
+                    {"label": "Active", "value": "Active"},
+                    {"label": "Inactive", "value": "Inactive"},
+                ]
+            return Response({"status": True, "statuses": statuses}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 # ========================================== ProductFeature =========================================== #
 
 class ProductFeatureCRUD(APIView):
@@ -2189,7 +2210,7 @@ class PlanLookupsAPIView(APIView):
     def get(self, request, *args, **kwargs):
         try:
             plans = (
-                Plan.objects.select_related('Product', 'ProductEdition_id', 'ProductEdition_id__Product_Id')
+                Plan.objects.select_related('Product')
                 .filter(Is_Deleted=False, Is_Active_Flg=True)
                 .order_by('id')
             )
@@ -2216,7 +2237,15 @@ class PlanLookupsAPIView(APIView):
             if edition_id:
                 e_txt = str(edition_id).strip()
                 if e_txt.isdigit():
-                    plans = plans.filter(ProductEdition_id_id=int(e_txt))
+                    e_pk = int(e_txt)
+                    ed_obj = ProductEdition.objects.filter(id=e_pk).first()
+                    if ed_obj and ed_obj.Product_Id_id:
+                        plans = plans.filter(
+                            Q(ProductEdition_id_id=e_pk)
+                            | (Q(ProductEdition_id__isnull=True) & Q(Product_id=ed_obj.Product_Id_id))
+                        )
+                    else:
+                        plans = plans.filter(ProductEdition_id_id=e_pk)
                 else:
                     plans = plans.filter(
                         Q(ProductEdition_id__Edition_Id__icontains=e_txt)
@@ -2241,15 +2270,17 @@ class PlanLookupsAPIView(APIView):
                 p_txt = str(product_id).strip()
                 if p_txt.isdigit():
                     p_pk = int(p_txt)
+                    ed_ids = ProductEdition.objects.filter(Product_Id_id=p_pk).values('id')
                     plans = plans.filter(
-                        Q(Product_id=p_pk) | Q(ProductEdition_id__Product_Id_id=p_pk)
+                        Q(Product_id=p_pk) | Q(ProductEdition_id_id__in=ed_ids)
                     )
                 else:
+                    prod_ids = ProductMaster.objects.filter(
+                        Q(Product_Code__icontains=p_txt) | Q(Product_Name__icontains=p_txt)
+                    ).values('id')
+                    ed_ids = ProductEdition.objects.filter(Product_Id_id__in=prod_ids).values('id')
                     plans = plans.filter(
-                        Q(Product__Product_Code__icontains=p_txt)
-                        | Q(Product__Product_Name__icontains=p_txt)
-                        | Q(ProductEdition_id__Product_Id__Product_Code__icontains=p_txt)
-                        | Q(ProductEdition_id__Product_Id__Product_Name__icontains=p_txt)
+                        Q(Product_id__in=prod_ids) | Q(ProductEdition_id_id__in=ed_ids)
                     )
 
             if search:
