@@ -1026,13 +1026,38 @@ def create_tenant_admin_credentials(
                     )
                 else:
                     cur.execute(
-                        f"""
-                        INSERT INTO "{table_name}"
-                            (password, is_superuser, username, first_name, last_name, email, is_staff, is_active, date_joined)
-                        VALUES (%s, TRUE, %s, '', '', %s, TRUE, TRUE, %s)
+                        """
+                        SELECT column_default, is_identity
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = %s
+                          AND column_name = 'id'
+                        LIMIT 1
                         """,
-                        [hashed_pw, admin_username, admin_email, now_ts],
+                        [table_name],
                     )
+                    col_meta = cur.fetchone()
+                    has_auto_id = bool(col_meta and (col_meta[0] is not None or col_meta[1] == 'YES'))
+                    if has_auto_id:
+                        cur.execute(
+                            f"""
+                            INSERT INTO "{table_name}"
+                                (password, is_superuser, username, first_name, last_name, email, is_staff, is_active, date_joined)
+                            VALUES (%s, TRUE, %s, '', '', %s, TRUE, TRUE, %s)
+                            """,
+                            [hashed_pw, admin_username, admin_email, now_ts],
+                        )
+                    else:
+                        cur.execute(f'SELECT COALESCE(MAX(id), 0) + 1 FROM "{table_name}"')
+                        next_id = cur.fetchone()[0]
+                        cur.execute(
+                            f"""
+                            INSERT INTO "{table_name}"
+                                (id, password, is_superuser, username, first_name, last_name, email, is_staff, is_active, date_joined)
+                            VALUES (%s, %s, TRUE, %s, '', '', %s, TRUE, TRUE, %s)
+                            """,
+                            [next_id, hashed_pw, admin_username, admin_email, now_ts],
+                        )
         return True, info
     except Exception as e:
         logger.error(f"Failed to create admin credentials in '{safe_db_name}' ({db_host}): {e}")
