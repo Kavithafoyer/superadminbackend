@@ -2849,6 +2849,7 @@ class LicenseEntitlement(models.Model):
     Used_Value = models.IntegerField(default=0, blank=True, null=True)
     Unit = models.CharField(max_length=50, blank=True, null=True)
     Status = models.CharField(max_length=50, default='Enabled', blank=True, null=True)
+    Scope = models.CharField(max_length=50, blank=True, null=True)
     Description = models.TextField(blank=True, null=True)
     Is_Active = models.BooleanField(default=True, blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
