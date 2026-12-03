@@ -3084,6 +3084,20 @@ class _LicenseAuditSerializerMixin(serializers.ModelSerializer):
         return dict(data)
 
     @staticmethod
+    def _sync_code_pair(data, primary_field, alias_field):
+        """Strip blank code fields so model defaults auto-generate IDs cleanly, or mirror non-empty values."""
+        primary_val = data.get(primary_field)
+        alias_val = data.get(alias_field)
+        if primary_val in (None, ''):
+            data.pop(primary_field, None)
+        if alias_val in (None, ''):
+            data.pop(alias_field, None)
+        if primary_field in data and alias_field not in data:
+            data[alias_field] = data[primary_field]
+        elif alias_field in data and primary_field not in data:
+            data[primary_field] = data[alias_field]
+
+    @staticmethod
     def _inject_audit_defaults(data, is_partial=False):
         if is_partial:
             return
@@ -3671,11 +3685,7 @@ class PurchaseActivationSerializer(_LicenseAuditSerializerMixin):
 
     def to_internal_value(self, data):
         data = self._normalize_data(data)
-
-        if 'Purchase_Id' in data and not data.get('Purchase_Code'):
-            data['Purchase_Code'] = data['Purchase_Id']
-        elif 'Purchase_Code' in data and not data.get('Purchase_Id'):
-            data['Purchase_Id'] = data['Purchase_Code']
+        self._sync_code_pair(data, 'Purchase_Id', 'Purchase_Code')
 
         alias_map = {
             'customer_id': 'Customer_Id',
@@ -3878,11 +3888,7 @@ class ActivationRecordSerializer(_LicenseAuditSerializerMixin):
 
     def to_internal_value(self, data):
         data = self._normalize_data(data)
-
-        if 'Activation_Id' in data and not data.get('Activation_Code'):
-            data['Activation_Code'] = data['Activation_Id']
-        elif 'Activation_Code' in data and not data.get('Activation_Id'):
-            data['Activation_Id'] = data['Activation_Code']
+        self._sync_code_pair(data, 'Activation_Id', 'Activation_Code')
 
         alias_map = {
             'purchase_id': 'Purchase_Id',
@@ -4038,11 +4044,12 @@ class ActivationQueueRequestSerializer(_LicenseAuditSerializerMixin):
 
     def to_internal_value(self, data):
         data = self._normalize_data(data)
-
-        if 'Request_Id' in data and not data.get('Request_Code'):
-            data['Request_Code'] = data['Request_Id']
-        elif 'Request_Code' in data and not data.get('Request_Id'):
-            data['Request_Id'] = data['Request_Code']
+        self._sync_code_pair(data, 'Request_Id', 'Request_Code')
+        if 'Requested_On' in data and data.get('Requested_On') in (None, ''):
+            data.pop('Requested_On', None)
+        for dt_key in ('Reviewed_At', 'Processed_At'):
+            if dt_key in data and data.get(dt_key) == '':
+                data[dt_key] = None
 
         alias_map = {
             'purchase_id': 'Purchase_Id',
@@ -4095,6 +4102,10 @@ class ActivationQueueRequestSerializer(_LicenseAuditSerializerMixin):
         if 'License_Id' in data:
             data['License_Id'] = self._resolve_fk_pk(
                 LicenseMaster, data.get('License_Id'), 'License_Id', 'License_Key'
+            )
+        if 'Assigned_Reviewer' in data:
+            data['Assigned_Reviewer'] = self._resolve_fk_pk(
+                UserAdmin, data.get('Assigned_Reviewer'), 'username', 'email'
             )
 
         self._inject_audit_defaults(data, is_partial=self.partial)
@@ -4156,11 +4167,7 @@ class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
 
     def to_internal_value(self, data):
         data = self._normalize_data(data)
-
-        if 'Transaction_Id' in data and not data.get('Transaction_Code'):
-            data['Transaction_Code'] = data['Transaction_Id']
-        elif 'Transaction_Code' in data and not data.get('Transaction_Id'):
-            data['Transaction_Id'] = data['Transaction_Code']
+        self._sync_code_pair(data, 'Transaction_Id', 'Transaction_Code')
 
         alias_map = {
             'order_id': 'Order_Id',
@@ -4270,11 +4277,7 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
 
     def to_internal_value(self, data):
         data = self._normalize_data(data)
-
-        if 'Invoice_No' in data and not data.get('Invoice_Code'):
-            data['Invoice_Code'] = data['Invoice_No']
-        elif 'Invoice_Code' in data and not data.get('Invoice_No'):
-            data['Invoice_No'] = data['Invoice_Code']
+        self._sync_code_pair(data, 'Invoice_No', 'Invoice_Code')
 
         alias_map = {
             'invoice_no': 'Invoice_No',

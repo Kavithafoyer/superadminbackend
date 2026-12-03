@@ -2724,15 +2724,22 @@ class ProductPriceHistory(models.Model):
 # ==========================================
 
 def _generate_prefixed_code(model_cls, field_name, prefix, width=9):
-    """Generate sequential prefixed code like LIC000000001."""
-    import re
-    last_obj = model_cls.objects.order_by('-id').first()
-    if not last_obj:
-        return f"{prefix}{1:0{width}d}"
-    raw_val = getattr(last_obj, field_name, None) or ''
-    digits = re.findall(r'\d+', str(raw_val))
-    next_num = (int(digits[-1]) + 1) if digits else (last_obj.id + 1)
-    return f"{prefix}{next_num:0{width}d}"
+    """Generate sequential prefixed code without hyphen like PUR000000001."""
+    values = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).values_list(field_name, flat=True)
+    max_num = 0
+    prefix_len = len(prefix)
+    for raw_val in values:
+        suffix = str(raw_val or '')[prefix_len:]
+        if suffix.isdigit():
+            num = int(suffix)
+            if num > max_num:
+                max_num = num
+    next_num = max_num + 1
+    candidate = f"{prefix}{str(next_num).zfill(width)}"
+    while model_cls.objects.filter(**{field_name: candidate}).exists():
+        next_num += 1
+        candidate = f"{prefix}{str(next_num).zfill(width)}"
+    return candidate
 
 
 def LicenseMaster_I():
@@ -3010,13 +3017,7 @@ class TrialConfiguration(models.Model):
 # ==========================================
 
 def PurchaseActivation_I():
-    import re
-    last_obj = PurchaseActivation.objects.order_by('-id').first()
-    if not last_obj or not last_obj.Purchase_Id:
-        return 'PUR-100001'
-    digits = re.findall(r'\d+', str(last_obj.Purchase_Id))
-    next_num = (int(digits[-1]) + 1) if digits else (100000 + last_obj.id + 1)
-    return f"PUR-{next_num}"
+    return _generate_prefixed_code(PurchaseActivation, 'Purchase_Id', 'PUR', 9)
 
 
 class PurchaseActivation(models.Model):
@@ -3129,23 +3130,11 @@ class PurchaseActivation(models.Model):
 # ==========================================
 
 def ActivationRecord_I():
-    import re
-    last_obj = ActivationRecord.objects.order_by('-id').first()
-    if not last_obj or not last_obj.Activation_Id:
-        return 'ACT-100001'
-    digits = re.findall(r'\d+', str(last_obj.Activation_Id))
-    next_num = (int(digits[-1]) + 1) if digits else (100000 + last_obj.id + 1)
-    return f"ACT-{next_num}"
+    return _generate_prefixed_code(ActivationRecord, 'Activation_Id', 'ACT', 9)
 
 
 def ActivationQueueRequest_I():
-    import re
-    last_obj = ActivationQueueRequest.objects.order_by('-id').first()
-    if not last_obj or not last_obj.Request_Id:
-        return 'AQ-100001'
-    digits = re.findall(r'\d+', str(last_obj.Request_Id))
-    next_num = (int(digits[-1]) + 1) if digits else (100000 + last_obj.id + 1)
-    return f"AQ-{next_num}"
+    return _generate_prefixed_code(ActivationQueueRequest, 'Request_Id', 'AQ', 9)
 
 
 class ActivationRecord(models.Model):
@@ -3356,33 +3345,15 @@ class ActivationQueueRequest(models.Model):
 # ==========================================
 
 def PurchasePaymentTransaction_I():
-    import re
-    last_obj = PurchasePaymentTransaction.objects.order_by('-id').first()
-    if not last_obj or not last_obj.Transaction_Id:
-        return 'TXN-100001'
-    digits = re.findall(r'\d+', str(last_obj.Transaction_Id))
-    next_num = (int(digits[-1]) + 1) if digits else (100000 + last_obj.id + 1)
-    return f"TXN-{next_num}"
+    return _generate_prefixed_code(PurchasePaymentTransaction, 'Transaction_Id', 'TXN', 9)
 
 
 def _generate_order_id():
-    import re
-    last_obj = PurchasePaymentTransaction.objects.order_by('-id').first()
-    if not last_obj or not last_obj.Order_Id:
-        return 'ORD-78001'
-    digits = re.findall(r'\d+', str(last_obj.Order_Id))
-    next_num = (int(digits[-1]) + 1) if digits else (78000 + last_obj.id + 1)
-    return f"ORD-{next_num}"
+    return _generate_prefixed_code(PurchasePaymentTransaction, 'Order_Id', 'ORD', 9)
 
 
 def PurchaseInvoice_I():
-    import re
-    last_obj = PurchaseInvoice.objects.order_by('-id').first()
-    if not last_obj or not last_obj.Invoice_No:
-        return 'INV-100001'
-    digits = re.findall(r'\d+', str(last_obj.Invoice_No))
-    next_num = (int(digits[-1]) + 1) if digits else (100000 + last_obj.id + 1)
-    return f"INV-{next_num}"
+    return _generate_prefixed_code(PurchaseInvoice, 'Invoice_No', 'INV', 9)
 
 
 class PurchasePaymentTransaction(models.Model):

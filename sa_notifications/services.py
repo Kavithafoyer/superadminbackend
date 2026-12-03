@@ -497,13 +497,16 @@ class NotificationService:
         require_current_step_recipient=True,
         recipient_user_id=None,
     ):
-        qs = ApprovalRequest.objects.select_for_update().select_related('workflow__event', 'workflow__template', 'content_type')
+        qs = ApprovalRequest.objects.select_for_update()
         if approval_request_id is not None:
-            req = qs.get(pk=approval_request_id)
+            locked_req = qs.get(pk=approval_request_id)
         elif secure_token is not None:
-            req = qs.get(secure_token=secure_token)
+            locked_req = qs.get(secure_token=secure_token)
         else:
             raise ValueError("approval_request_id or secure_token is required")
+        req = ApprovalRequest.objects.select_related(
+            'workflow__event', 'workflow__template', 'content_type'
+        ).get(pk=locked_req.pk)
 
         if req.status != 'PENDING':
             raise ValueError(f"Approval request is already {req.status}")

@@ -1065,14 +1065,30 @@ class PlanLimitFilter(ListAPIView):
 # ========================================== ProductConfiguration =========================================== #
 
 class ProductConfigurationCRUD(APIView):
+    @staticmethod
+    def _has_product_selector(data):
+        return (
+            data.get('Product_Id__id') not in (None, '')
+            or data.get('Product_Code') not in (None, '')
+        )
+
     def selected_product(self, data, *, lock=False):
         products = ProductMaster.objects.filter(Is_Deleted=False)
         if lock:
             products = products.select_for_update()
-        if 'Product_Id__id' in data:
+        if data.get('Product_Id__id') not in (None, ''):
             product_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(data['Product_Id__id'])
             return products.get(pk=product_id)
-        return products.get(Product_Code=data['Product_Code'])
+        code = str(data.get('Product_Code') or '').strip()
+        if not code:
+            raise ProductMaster.DoesNotExist()
+        exact = products.filter(Product_Code=code).first()
+        if exact is not None:
+            return exact
+        obj = products.filter(Product_Code__iexact=code).order_by('-id').first()
+        if obj is None:
+            raise ProductMaster.DoesNotExist()
+        return obj
 
     def product_configuration(self, product):
         return ProductConfiguration.objects.filter(Product_Id=product, Is_Deleted=False).order_by('-Version', '-id').first()
@@ -1110,7 +1126,7 @@ class ProductConfigurationCRUD(APIView):
             return Response({'detail': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     def post(self, request, *args, **kwargs):
-        if 'Product_Id__id' in request.data or 'Product_Code' in request.data:
+        if self._has_product_selector(request.data):
             return self.save_for_product(request, create=True)
         try:
             data = request.data
@@ -1126,7 +1142,7 @@ class ProductConfigurationCRUD(APIView):
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def get(self, request, *args, **kwargs):
-        if 'Product_Id__id' in request.query_params:
+        if self._has_product_selector(request.query_params):
             try:
                 product = self.selected_product(request.query_params)
             except ProductMaster.DoesNotExist:
@@ -1144,7 +1160,7 @@ class ProductConfigurationCRUD(APIView):
             elif data.get('Configuration_Id'):
                 module = ProductConfiguration.objects.get(Configuration_Id=data.get('Configuration_Id'))
             else:
-                raise Exception("Product_Id__id, id or Configuration_Id parameter is required")
+                raise Exception("Product_Id__id, Product_Code, id or Configuration_Id parameter is required")
             serialize = ProductConfigurationSerializer(module)
             output = JSONRenderer().render(serialize.data)
             return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
@@ -1153,7 +1169,7 @@ class ProductConfigurationCRUD(APIView):
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def put(self, request, *args, **kwargs):
-        if 'Product_Id__id' in request.data or 'Product_Code' in request.data:
+        if self._has_product_selector(request.data):
             return self.save_for_product(request, create=False)
         try:
             data = request.data
@@ -1176,7 +1192,7 @@ class ProductConfigurationCRUD(APIView):
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def patch(self, request, *args, **kwargs):
-        if 'Product_Id__id' in request.data:
+        if self._has_product_selector(request.data):
             return self.save_for_product(request, create=False)
         try:
             data = request.data
