@@ -11,6 +11,7 @@ from tenant_management.views import (
     TenantOnboardingAdvanceAPIView,
     TenantOnboardingMigrationStreamAPIView,
     # 3. All Tenants
+    CustomerTenantLifecycleProfileListAPIView,
     TenantLifecycleProfileListCreateAPIView,
     TenantLifecycleProfileDetailAPIView,
     TenantSyncInstancesAPIView,
@@ -49,6 +50,7 @@ urlpatterns = [
     # Pillar 3: All Tenants (Manage Tenant Profile & Lifecycle)
     # -------------------------------------------------------------------------
     path('tenants/', TenantLifecycleProfileListCreateAPIView.as_view(), name='tenant-lifecycle-list-create'),
+    path('customers/<int:customer_id>/tenants/', CustomerTenantLifecycleProfileListAPIView.as_view(), name='customer-tenant-lifecycle-list'),
     path('tenants/<str:pk>/', TenantLifecycleProfileDetailAPIView.as_view(), name='tenant-lifecycle-detail'),
     path('tenants/sync-instances/', TenantSyncInstancesAPIView.as_view(), name='tenant-sync-instances'),
 

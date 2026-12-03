@@ -1014,6 +1014,19 @@ class TenantLifecycleProfileListCreateAPIView(APIView):
         return Response({'status': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
 
+class CustomerTenantLifecycleProfileListAPIView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, customer_id, *args, **kwargs):
+        profiles = (
+            TenantLifecycleProfile.objects.filter(account_id=customer_id)
+            .select_related('application')
+            .order_by('-since_date', '-pk')
+        )
+        data = TenantLifecycleProfileDetailSerializer(profiles, many=True).data
+        return Response({'status': True, 'count': len(data), 'data': data})
+
+
 class TenantLifecycleProfileDetailAPIView(APIView):
     def get(self, request, pk=None, *args, **kwargs):
         try:
