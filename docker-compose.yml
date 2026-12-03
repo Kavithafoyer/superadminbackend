@@ -8,10 +8,12 @@ services:
     restart: always
     ports:
       - "8000:8000"
+      - "8019:8019"
     env_file:
       - .env
     volumes:
       - media_data:/app/media
+      - sql_backups_data:/app/tenant_management/sql_backups
 
   prometheus:
     image: prom/prometheus:latest
@@ -42,5 +44,6 @@ services:
 
 volumes:
   media_data:
+  sql_backups_data:
   prometheus_data:
   grafana_data:

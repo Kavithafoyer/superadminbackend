@@ -24,6 +24,7 @@ from tenant_management.views import (
     TenantOnboardingListCreateAPIView,
     TenantOnboardingDetailAPIView,
     TenantOnboardingAdvanceAPIView,
+    TenantOnboardingMigrationStreamAPIView,
     # 3. All Tenants
     TenantLifecycleProfileListCreateAPIView,
     TenantLifecycleProfileDetailAPIView,
@@ -38,6 +39,7 @@ from tenant_management.views import (
     TenantPolicyVersionListCreateAPIView,
     # KPI Dashboard Summary
     TenantManagementDashboardSummaryAPIView,
+    ProductSQLBackupAPIView,
 )
 
 urlpatterns = [
@@ -77,6 +79,7 @@ urlpatterns = [
     path('onboarding/', TenantOnboardingListCreateAPIView.as_view(), name='tenant-onboarding-list-create'),
     path('onboarding/<int:pk>/', TenantOnboardingDetailAPIView.as_view(), name='tenant-onboarding-detail'),
     path('onboarding/<int:pk>/advance/', TenantOnboardingAdvanceAPIView.as_view(), name='tenant-onboarding-advance'),
+    path('onboarding/<int:pk>/migration-stream/', TenantOnboardingMigrationStreamAPIView.as_view(), name='tenant-onboarding-migration-stream'),
 
     # -------------------------------------------------------------------------
     # Pillar 3: All Tenants (Manage Tenant Profile & Lifecycle)
@@ -103,4 +106,5 @@ urlpatterns = [
     # KPI Dashboard Summary
     # -------------------------------------------------------------------------
     path('dashboard-summary/', TenantManagementDashboardSummaryAPIView.as_view(), name='tenant-dashboard-summary'),
+    path('product-sql-backups/', ProductSQLBackupAPIView.as_view(), name='tenant-product-sql-backups'),
 ]

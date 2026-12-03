@@ -13,28 +13,30 @@ User = get_user_model()
 from shutil import which
 from django.conf import settings
 from utils.threadlocal import get_current_tenant, get_current_product
-from CRMSuperAdmin.services.provisioning_service import (
+from tenant_management.services import (
     create_tenant_database as dynamic_create_tenant_database,
+    create_tenant_database_on_server,
     resolve_product_subdomain,
     get_product_db_alias,
     sanitize_database_name,
 )
 
 
-def create_tenant_database(database_name, product=None): #,User_Name,SU_Password,SU_Email_ID
+def create_tenant_database(database_name, product=None):
     try:
-        # Determine product if not explicitly provided
         if not product:
             product = get_current_product() or get_current_tenant()
-        
-        result = dynamic_create_tenant_database(database_name, product=product)
-        print("Tenant database created/verified:", result)
-        return result
+
+        ok, info = create_tenant_database_on_server(database_name, product=product)
+        print("Tenant database result:", ok, info)
+        if not ok:
+            raise RuntimeError(info.get("error") or f"Failed to create database '{database_name}'")
+        return info
     except Exception as e:
         import traceback
         traceback.print_exc()
         print("Error creating tenant database:", e)
-        raise e
+        raise
     finally:
         set_current_tenant(None)
 # def print_default_connection_settings():
