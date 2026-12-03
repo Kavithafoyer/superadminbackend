@@ -1883,15 +1883,6 @@ class CancelplansSerializers(ProductMasterSerializerMixin, serializers.ModelSeri
         fields = '__all__'
         depth = 2
 
-# Re-exported from tenant_management app
-from tenant_management.serializers import (
-    InstanceRequestserializer,
-    InstanceRequestserializers,
-    Instance_CreationSerializer,
-    Instance_CreationSerializers,
-)
-
-
 class WebsiteVistorsserializer(serializers.ModelSerializer):
     class Meta:
         model = WebsiteVistors

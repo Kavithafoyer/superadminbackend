@@ -9,7 +9,6 @@ from django.utils import timezone
 from CRMSuperAdmin.models import (
     Account,
     Cancelplans,
-    Instance_Creation,
     Invoice,
     ModuleMaster,
     Payments,
@@ -63,13 +62,13 @@ def _get_customer_scope(account, product_pk=None):
         .filter(Customer_Id_id=account.id, Is_Deleted=False)
         .exclude(Is_Archived=True)
     )
-    inst_qs = Instance_Creation.objects.select_related("Product_Id", "Subscription_Id").filter(
-        Customer_Id_id=account.id, Is_Deleted=False
+    inst_qs = TenantLifecycleProfile.objects.select_related("product", "application__subscription").filter(
+        account_id=account.id
     )
 
     if product_pk is not None:
         subs_qs = subs_qs.filter(Product_Id_id=product_pk)
-        inst_qs = inst_qs.filter(Product_Id_id=product_pk)
+        inst_qs = inst_qs.filter(product_id=product_pk)
 
     active_subs = list(
         subs_qs.filter(Q(status__icontains="active") | Q(status__icontains="trial")).exclude(

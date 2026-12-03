@@ -2159,7 +2159,7 @@ class Cancelplans(models.Model):
         ordering = ['-id']
 
 # Re-exported from tenant_management app
-from tenant_management.models import InstanceRequest, Instance_Creation
+from tenant_management.models import TenantLifecycleProfile
 
 
 class WebsiteVistors(models.Model):
@@ -2185,7 +2185,7 @@ class UserActivity(models.Model):
 
     # 🔥 IMPORTANT CHANGE
     external_user_id = models.CharField(max_length=100)
-    instance = models.ForeignKey(Instance_Creation, on_delete=models.CASCADE,blank=True, null=True)
+    instance = models.ForeignKey(TenantLifecycleProfile, on_delete=models.SET_NULL, blank=True, null=True)
     action = models.CharField(max_length=50, choices=ACTION_CHOICES)
     metadata = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -25,8 +25,6 @@ from tenant_management.utils import generate_next_id as ID, requestget
 from CRMSuperAdmin.DashboardService.Instance_Analytics import get_cached_instance_analytics
 
 from tenant_management.models import (
-    InstanceRequest,
-    Instance_Creation,
     TenantApplication,
     TenantOnboardingPipeline,
     TenantLifecycleProfile,
@@ -37,10 +35,6 @@ from tenant_management.models import (
     TenantPolicyVersion,
 )
 from tenant_management.serializers import (
-    InstanceRequestserializer,
-    InstanceRequestserializers,
-    Instance_CreationSerializer,
-    Instance_CreationSerializers,
     TenantApplicationSerializer,
     TenantApplicationDetailSerializer,
     TenantApplicationReviewSerializer,
@@ -62,425 +56,13 @@ from tenant_management.services import (
     filter_by_product,
     seed_tenant_initial_data,
     sync_existing_instances_to_profiles,
-    streamline_instance_provisioning,
 )
-
-
-# ==============================================================================
-# InstanceRequest APIs
-# ==============================================================================
-
-class InstanceRequestCRUD(APIView):
-    queryset = InstanceRequest.objects.all()
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def post(self, request, *args, **kwargs):
-        try:
-            if request == {}:
-                raise TypeError
-            data = request.data
-            data['RequestId'] = 'INR' + str(ID(InstanceRequest, InstanceRequestserializer, "RequestId"))
-            serializer = InstanceRequestserializer(data=request.data)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
-            output = JSONRenderer().render(serializer.errors)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def get(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializers(module)
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def put(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializer(instance=module, data=data)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
-            output = JSONRenderer().render(serializer.errors)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def patch(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            if data == '':
-                raise TypeError
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializer(instance=module, data=data, partial=True)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output, content_type='application/json')
-            output = JSONRenderer().render(serializer.errors)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
-                                status=status.HTTP_417_EXPECTATION_FAILED)
-
-    def delete(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializer(module, {"Is_Deleted": True}, partial=True)
-            if serializer.is_valid():
-                serializer.save()
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-
-class InstanceRequestlist(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        module = InstanceRequest.objects.filter(Is_Deleted=False).order_by('-id')
-        return module
-
-
-class InstanceRequestmylist(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data = self.request.query_params
-        module = InstanceRequest.objects.filter(Q(Is_Deleted=False) & Q(Created_By=data['Created_By'])).order_by('-id')
-        return module
-
-
-class InstanceRequestpendingList(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data = self.request.query_params
-        module = InstanceRequest.objects.filter(Q(Is_Deleted=False) & Q(InstanceCreatedFlag=False) & Q(Created_By=data['Created_By'])).order_by('-id')
-        return module
-
-
-class InstanceRequestfilter(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def post(self, request, *args, **kwargs):
-        data = request.data
-        Created_Date = [data['fromdate'], data['todate']]
-        data1 = {
-            "PlanName__icontains": data['PlanName'],
-            'CustomerName__icontains': data['CustomerName'],
-            'InstanceName__icontains': data['InstanceName'],
-            'Created_Date__range': Created_Date,
-            "Is_Deleted": False
-        }
-        return requestget(model=InstanceRequest, serializer=InstanceRequestserializer, data=data1, page=data['page'], Operator='and')
-
-
-class InstanceRequestsearch(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializer
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data = self.request.query_params
-        model = InstanceRequest.objects.filter(
-            Q(PlanName__icontains=data['search']) |
-            Q(CustomerName__icontains=data['search']) |
-            Q(InstanceName__icontains=data['search']),
-            Is_Deleted=False
-        ).order_by('-id')
-        return model
-
-
-class InstanceRequestFullList(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get(self, request, *args, **kwargs):
-        module = InstanceRequest.objects.filter(Is_Deleted=False).order_by('-id')
-        module = filter_by_product(module, request)
-        serializer = InstanceRequestserializers(module, many=True)
-        output = JSONRenderer().render(serializer.data)
-        return HttpResponse(output, content_type='application/json')
-
-
-# ==============================================================================
-# Instance_Creation (Tenant Provisioning) APIs
-# ==============================================================================
-
-class InstanceCreationtCRUD(ListAPIView):
-    queryset = Instance_Creation.objects.all().order_by('-id')
-
-    def post(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            if hasattr(data, 'dict'):
-                data = data.dict()
-            elif hasattr(data, 'copy'):
-                data = data.copy()
-
-            data['Tenent_Id'] = str(random.randint(100000, 999999))
-
-            # Unified Tenant Application Linkage
-            app_id = data.get('application') or data.get('application_id')
-            app = None
-            if app_id:
-                app = TenantApplication.objects.filter(Q(id=app_id) | Q(application_no=app_id)).first()
-            if not app and data.get('Customer_Name'):
-                app = TenantApplication.objects.filter(organization_name__iexact=data['Customer_Name']).first()
-
-            if app:
-                data['application'] = app.id
-                data['Instance_Request_No'] = app.application_no
-            elif not data.get('Instance_Request_No'):
-                data['Instance_Request_No'] = 'INC' + str(ID(Instance_Creation, Instance_CreationSerializer, "Instance_Request_No"))
-
-            # Dynamic Product Resolution
-            product_id = data.get('Product_Id') or data.get('product_id')
-            if not product_id and data.get('Subscription_Id'):
-                try:
-                    sub = Subscriptions.objects.get(id=data.get('Subscription_Id'))
-                    if sub.Product_Id:
-                        product_id = sub.Product_Id.id
-                        data['Product_Id'] = product_id
-                except Exception:
-                    pass
-
-            product_obj = ProductMaster.objects.filter(id=product_id).first() if product_id else None
-
-            # Subdomain Resolution per Product
-            raw_domain = data.get('Domain_Name') or data.get('Customer_Name') or 'tenant'
-            resolved_domain = resolve_product_subdomain(raw_domain, product=product_obj or product_id)
-            data['Domain_Name'] = resolved_domain
-
-            # Database Name Resolution & Sanitization
-            raw_db_name = data.get('Database_Name')
-            if not raw_db_name:
-                prod_slug = PRODUCT_SUBDOMAIN_MAP.get(normalize_product_code(product_obj or product_id), 'app')
-                cust_slug = re.sub(r'[^a-zA-Z0-9]', '_', str(data.get('Customer_Name', 'tenant'))).lower()
-                db_name = f"{prod_slug}_{cust_slug}_{data['Tenent_Id']}"
-                data['Database_Name'] = db_name
-            else:
-                db_name = sanitize_database_name(raw_db_name)
-                data['Database_Name'] = db_name
-
-            if not data.get('product_type') and product_obj:
-                data['product_type'] = product_obj.Product_Code
-
-            serializer = Instance_CreationSerializer(data=data)
-
-            if serializer.is_valid():
-                # Step 1: Create the database on the appropriate product server dynamically
-                try:
-                    create_tenant_database(db_name, product=product_obj or product_id)
-                except Exception as db_err:
-                    return HttpResponse(
-                        JSONRenderer().render({"Error": f"Database creation failed: {str(db_err)}"}),
-                        content_type='application/json',
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-
-                # Step 2: Save the record inside a transaction
-                with transaction.atomic():
-                    instance = serializer.save()
-                    # Step 3: Streamline the entire lifecycle (InstanceRequest -> Pipeline -> Profile -> Quotas)
-                    try:
-                        streamline_instance_provisioning(instance, request_user=request.user)
-                    except Exception as sl_err:
-                        logger.warning(f"Lifecycle streamlining notice: {sl_err}")
-
-                return HttpResponse(
-                    JSONRenderer().render(serializer.data),
-                    content_type='application/json',
-                    status=status.HTTP_201_CREATED
-                )
-            else:
-                return HttpResponse(
-                    JSONRenderer().render(serializer.errors),
-                    content_type='application/json',
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-        except Exception as e:
-            return HttpResponse(
-                JSONRenderer().render({"Error": str(e)}),
-                content_type='application/json',
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-    def get(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            id = data['id']
-            module = Instance_Creation.objects.get(Domain_Name=id)
-            serializer = Instance_CreationSerializers(module)
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def put(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            data['Created_By'] = UserAdmin.objects.get(id=data['Created_By'])
-            data['Updated_By'] = UserAdmin.objects.get(id=data['Updated_By'])
-            id = data['id']
-            module = Instance_Creation.objects.filter(id=id).update(**data)
-            output = JSONRenderer().render("Updated sucessfully")
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def delete(self, request, *args, **kwargs):
-        try:
-            data = request.headers
-            id = data['id']
-            module = Instance_Creation.objects.filter(id=id).update(Is_Deleted=True)
-            output = JSONRenderer().render("Deleted Successfully")
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-
-class InstanceCreationList(ListAPIView):
-    queryset = Instance_Creation.objects.all().order_by('-id')
-    serializer_class = Instance_CreationSerializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        module = Instance_Creation.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-        return filter_by_product(module, self.request)
-
-
-class InstanceCreationmyList(ListAPIView):
-    queryset = Instance_Creation.objects.all().order_by('-id')
-    serializer_class = Instance_CreationSerializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        Created_By = self.request.GET.get("Created_By")
-        module = Instance_Creation.objects.filter(Q(Is_Deleted=False) & Q(Created_By=Created_By)).order_by('-id')
-        return filter_by_product(module, self.request)
-
-
-class InstanceCreationSearch(ListAPIView):
-    queryset = Instance_Creation.objects.all().order_by('-id')
-    serializer_class = Instance_CreationSerializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        try:
-            data = self.request.query_params
-            module = Instance_Creation.objects.filter(
-                (Q(Instance_Request_No__icontains=data['search']) |
-                 Q(Customer_Name__icontains=data['search']) |
-                 Q(Domain_Name__icontains=data['search']) |
-                 Q(Database_Name__icontains=data['search'])) & Q(Is_Deleted=False)
-            ).order_by('-id')
-            return filter_by_product(module, self.request)
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-
-class InstanceCreationFilter(ListAPIView):
-    queryset = Instance_Creation.objects.all().order_by('-id')
-    serializer_class = Instance_CreationSerializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        try:
-            data = self.request.query_params
-            Created_Date = [data['fromdate'], data['todate']]
-            module = Instance_Creation.objects.filter(
-                Q(Instance_Request_No__icontains=data['Request_No']) &
-                Q(Domain_Name__icontains=data['Domain_Name']) &
-                Q(Customer_Name__icontains=data['Customer_Name']) &
-                Q(Database_Name__icontains=data['Database_Name']) &
-                Q(Is_Deleted__exact=False) &
-                Q(Created_Date__range=Created_Date)
-            ).order_by('-id')
-            return module
-        except Exception:
-            return Instance_Creation.objects.none()
-
-
-class Gettenent(APIView):
-    def get(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            module = Instance_Creation.objects.get(Tenent_Id=data['Tenent_Id'])
-            serialize = Instance_CreationSerializer(module)
-            output = JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class InstanceAnalyticsAPI(APIView):
     def get(self, request, *args, **kwargs):
         data = get_cached_instance_analytics()
         return Response(data)
-
-
-class InstanceProductTypeGetApi(ListAPIView):
-    queryset = Instance_Creation.objects.all()
-    serializer_class = Instance_CreationSerializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data = self.request.query_params
-        domain_name = data.get('Domain_Name') or data.get('domain')
-
-        qs = Instance_Creation.objects.filter(Is_Deleted=False)
-
-        if domain_name:
-            domain_name = str(domain_name).strip().lower()
-            qs = qs.filter(Q(Domain_Name__iexact=domain_name) | Q(Domain_Name__icontains=domain_name))
-
-        return filter_by_product(qs, self.request).order_by('-id')
 
 
 # ==============================================================================
@@ -556,9 +138,11 @@ class TenantApplicationDetailAPIView(APIView):
                     checklist = pipeline.checklist_data or {}
                     if not checklist.get('migrations_completed'):
                         pipeline.product_name = updated_app.product_name or pipeline.product_name
+                        pipeline.product = updated_app.product
+                        pipeline.account = updated_app.account
                         pipeline.plan_name = updated_app.plan_name or pipeline.plan_name
                         pipeline.tenant_name = updated_app.organization_name or pipeline.tenant_name
-                        pipeline.save(update_fields=['product_name', 'plan_name', 'tenant_name', 'updated_at'])
+                        pipeline.save(update_fields=['product_name', 'product', 'account', 'plan_name', 'tenant_name', 'updated_at'])
                 return Response({'status': True, 'data': TenantApplicationDetailSerializer(updated_app).data})
             return Response({'status': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
         except TenantApplication.DoesNotExist:
@@ -594,6 +178,8 @@ class TenantApplicationReviewAPIView(APIView):
                     application=app,
                     defaults={
                         'tenant_name': app.organization_name,
+                        'account': app.account,
+                        'product': app.product,
                         'subdomain': default_subdomain,
                         'database_name': default_db_name,
                         'database_engine': 'PostgreSQL',
@@ -897,6 +483,64 @@ def _provision_godaddy_subdomain(label, target_ip, raw_port, product_type=""):
         "provisioned": True,
         "details": ssh_res.stdout[-1000:],
     }, 201 if dns_created else 200
+
+
+def _activate_lifecycle_profile(pipeline):
+    """Create or activate TenantLifecycleProfile with resolved account and product FKs and default quotas."""
+    from CRMSuperAdmin.models import Account, ProductMaster
+
+    app = pipeline.application
+
+    product = (pipeline.product if pipeline.product_id else None) or (app.product if app and app.product_id else None)
+    if not product and pipeline.product_name:
+        product = ProductMaster.objects.filter(Product_Name__iexact=pipeline.product_name).first()
+
+    account = (pipeline.account if pipeline.account_id else None) or (app.account if app and app.account_id else None)
+    if not account and app and app.subscription_id and getattr(app.subscription, 'Customer_Id_id', None):
+        account = app.subscription.Customer_Id
+    if not account and app and app.organization_id:
+        account = Account.objects.filter(Organization_Id=app.organization).first()
+    if not account:
+        email = pipeline.admin_email or (app.email if app else '')
+        if email:
+            account = Account.objects.filter(Mail__iexact=email).first()
+
+    base_code = f"TEN-{pipeline.id:04d}"
+    tenant_code = base_code
+    suffix = 1
+    while TenantLifecycleProfile.objects.filter(tenant_code=tenant_code).exclude(tenant_name=pipeline.tenant_name).exists():
+        tenant_code = f"{base_code}-{suffix}"
+        suffix += 1
+
+    profile, _ = TenantLifecycleProfile.objects.update_or_create(
+        tenant_name=pipeline.tenant_name,
+        defaults={
+            'application': app,
+            'onboarding': pipeline,
+            'account': account,
+            'product': product,
+            'subdomain': pipeline.subdomain,
+            'database_name': pipeline.database_name,
+            'tenant_code': tenant_code,
+            'status': 'Active',
+            'lifecycle_stage': 3,
+            'product_name': pipeline.product_name or 'Education',
+            'plan_name': pipeline.plan_name or 'Standard',
+            'primary_contact_email': pipeline.admin_email or "",
+        }
+    )
+
+    if profile.quotas.count() == 0:
+        default_quotas = [
+            {'resource': 'Users', 'icon_type': 'users', 'plan_limit': '150', 'current_usage': '1', 'percent_used': 1, 'status': 'Normal'},
+            {'resource': 'Contacts', 'icon_type': 'students', 'plan_limit': '3,000', 'current_usage': '0', 'percent_used': 0, 'status': 'Normal'},
+            {'resource': 'Storage', 'icon_type': 'storage', 'plan_limit': '200 GB', 'current_usage': '0.5 GB', 'percent_used': 1, 'status': 'Normal'},
+            {'resource': 'API Calls', 'icon_type': 'api', 'plan_limit': '100,000', 'current_usage': '100', 'percent_used': 1, 'status': 'Normal'},
+        ]
+        for q in default_quotas:
+            TenantResourceQuota.objects.create(tenant=profile, **q)
+
+    return profile
 
 
 class TenantOnboardingAdvanceAPIView(APIView):
@@ -1258,41 +902,7 @@ class TenantOnboardingAdvanceAPIView(APIView):
                     app.status = 'Approved'
                     app.save(update_fields=['is_instance_created', 'instance_created_at', 'status'])
 
-                # Generate unique tenant code
-                base_code = f"TEN-{pipeline.id:04d}"
-                tenant_code = base_code
-                suffix = 1
-                while TenantLifecycleProfile.objects.filter(tenant_code=tenant_code).exclude(tenant_name=pipeline.tenant_name).exists():
-                    tenant_code = f"{base_code}-{suffix}"
-                    suffix += 1
-
-                # Create or activate TenantLifecycleProfile
-                profile, _ = TenantLifecycleProfile.objects.update_or_create(
-                    tenant_name=pipeline.tenant_name,
-                    defaults={
-                        'application': pipeline.application,
-                        'onboarding': pipeline,
-                        'subdomain': pipeline.subdomain,
-                        'database_name': pipeline.database_name,
-                        'tenant_code': tenant_code,
-                        'status': 'Active',
-                        'lifecycle_stage': 3,
-                        'product_name': pipeline.product_name or 'Education',
-                        'plan_name': pipeline.plan_name or 'Standard',
-                        'primary_contact_email': pipeline.admin_email or "",
-                    }
-                )
-
-                # Seed Resource Quotas
-                if profile.quotas.count() == 0:
-                    default_quotas = [
-                        {'resource': 'Users', 'icon_type': 'users', 'plan_limit': '150', 'current_usage': '1', 'percent_used': 1, 'status': 'Normal'},
-                        {'resource': 'Contacts', 'icon_type': 'students', 'plan_limit': '3,000', 'current_usage': '0', 'percent_used': 0, 'status': 'Normal'},
-                        {'resource': 'Storage', 'icon_type': 'storage', 'plan_limit': '200 GB', 'current_usage': '0.5 GB', 'percent_used': 1, 'status': 'Normal'},
-                        {'resource': 'API Calls', 'icon_type': 'api', 'plan_limit': '100,000', 'current_usage': '100', 'percent_used': 1, 'status': 'Normal'},
-                    ]
-                    for q in default_quotas:
-                        TenantResourceQuota.objects.create(tenant=profile, **q)
+                _activate_lifecycle_profile(pipeline)
 
                 return Response({
                     'status': True,
@@ -1333,38 +943,7 @@ class TenantOnboardingAdvanceAPIView(APIView):
                     app.status = 'Approved'
                     app.save(update_fields=['is_instance_created', 'instance_created_at', 'status'])
 
-                base_code = f"TEN-{pipeline.id:04d}"
-                tenant_code = base_code
-                suffix = 1
-                while TenantLifecycleProfile.objects.filter(tenant_code=tenant_code).exclude(tenant_name=pipeline.tenant_name).exists():
-                    tenant_code = f"{base_code}-{suffix}"
-                    suffix += 1
-
-                profile, _ = TenantLifecycleProfile.objects.update_or_create(
-                    tenant_name=pipeline.tenant_name,
-                    defaults={
-                        'application': pipeline.application,
-                        'onboarding': pipeline,
-                        'subdomain': pipeline.subdomain,
-                        'database_name': pipeline.database_name,
-                        'tenant_code': tenant_code,
-                        'status': 'Active',
-                        'lifecycle_stage': 3,
-                        'product_name': pipeline.product_name or 'Education',
-                        'plan_name': pipeline.plan_name or 'Standard',
-                        'primary_contact_email': pipeline.admin_email or "",
-                    }
-                )
-
-                if profile.quotas.count() == 0:
-                    default_quotas = [
-                        {'resource': 'Users', 'icon_type': 'users', 'plan_limit': '150', 'current_usage': '1', 'percent_used': 1, 'status': 'Normal'},
-                        {'resource': 'Contacts', 'icon_type': 'students', 'plan_limit': '3,000', 'current_usage': '0', 'percent_used': 0, 'status': 'Normal'},
-                        {'resource': 'Storage', 'icon_type': 'storage', 'plan_limit': '200 GB', 'current_usage': '0.5 GB', 'percent_used': 1, 'status': 'Normal'},
-                        {'resource': 'API Calls', 'icon_type': 'api', 'plan_limit': '100,000', 'current_usage': '100', 'percent_used': 1, 'status': 'Normal'},
-                    ]
-                    for q in default_quotas:
-                        TenantResourceQuota.objects.create(tenant=profile, **q)
+                _activate_lifecycle_profile(pipeline)
 
                 return Response({
                     'status': True,
@@ -1532,11 +1111,6 @@ class TenantSuspensionToggleAPIView(APIView):
         if profile:
             profile.status = new_status
             profile.save()
-
-        # Update provisioned instance
-        Instance_Creation.objects.filter(Customer_Name__iexact=tenant_name).update(
-            status='suspended' if new_status == 'Suspended' else 'active'
-        )
 
         # Create audit record
         susp_record = TenantSuspensionRecord.objects.create(

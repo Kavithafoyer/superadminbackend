@@ -1,21 +1,6 @@
 from django.urls import path
 from tenant_management.views import (
-    # Core Instance APIs
-    InstanceRequestCRUD,
-    InstanceRequestlist,
-    InstanceRequestmylist,
-    InstanceRequestpendingList,
-    InstanceRequestfilter,
-    InstanceRequestsearch,
-    InstanceRequestFullList,
-    InstanceCreationtCRUD,
-    InstanceCreationList,
-    InstanceCreationmyList,
-    InstanceCreationSearch,
-    InstanceCreationFilter,
-    Gettenent,
     InstanceAnalyticsAPI,
-    InstanceProductTypeGetApi,
     # 1. Tenant Applications
     TenantApplicationListCreateAPIView,
     TenantApplicationDetailAPIView,
@@ -43,28 +28,7 @@ from tenant_management.views import (
 )
 
 urlpatterns = [
-    # -------------------------------------------------------------------------
-    # Core Instance Request Endpoints (Backward Compatible)
-    # -------------------------------------------------------------------------
-    path('InstanceRequest/', InstanceRequestCRUD.as_view(), name='tenant-instance-request-crud'),
-    path('InstanceRequestlist/', InstanceRequestlist.as_view(), name='tenant-instance-request-list'),
-    path('InstanceRequestfilter/', InstanceRequestfilter.as_view(), name='tenant-instance-request-filter'),
-    path('InstanceRequestsearch/', InstanceRequestsearch.as_view(), name='tenant-instance-request-search'),
-    path('InstanceRequestmylist/', InstanceRequestmylist.as_view(), name='tenant-instance-request-mylist'),
-    path('InstanceRequestpendingList/', InstanceRequestpendingList.as_view(), name='tenant-instance-request-pending-list'),
-    path('InstanceRequestFullList/', InstanceRequestFullList.as_view(), name='tenant-instance-request-full-list'),
-
-    # -------------------------------------------------------------------------
-    # Core Instance Creation / Provisioning Endpoints (Backward Compatible)
-    # -------------------------------------------------------------------------
-    path('InstanceCreationtCRUD/', InstanceCreationtCRUD.as_view(), name='tenant-instance-creation-crud'),
-    path('InstanceCreationList/', InstanceCreationList.as_view(), name='tenant-instance-creation-list'),
-    path('InstanceCreationmyList/', InstanceCreationmyList.as_view(), name='tenant-instance-creation-mylist'),
-    path('InstanceCreationSearch/', InstanceCreationSearch.as_view(), name='tenant-instance-creation-search'),
-    path('InstanceCreationFilter/', InstanceCreationFilter.as_view(), name='tenant-instance-creation-filter'),
     path('InstanceAnalyticsAPI/', InstanceAnalyticsAPI.as_view(), name='tenant-instance-analytics'),
-    path('InstanceProductTypeGetApi/', InstanceProductTypeGetApi.as_view(), name='tenant-instance-product-type-get'),
-    path('gettenent/', Gettenent.as_view(), name='tenant-gettenent'),
 
     # -------------------------------------------------------------------------
     # Pillar 1: Tenant Application (Review -> Approve)

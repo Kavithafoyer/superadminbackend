@@ -2042,8 +2042,6 @@ class DashboardTenantManagementSourceTests(SimpleTestCase):
 
     def test_dashboard_services_import_tenant_management_models(self):
         from tenant_management.models import (
-            InstanceRequest,
-            Instance_Creation,
             TenantApplication,
             TenantLifecycleProfile,
         )
@@ -2055,14 +2053,10 @@ class DashboardTenantManagementSourceTests(SimpleTestCase):
         )
 
         self.assertIs(superadmin_dashboard_service.TenantLifecycleProfile, TenantLifecycleProfile)
-        self.assertIs(superadmin_dashboard_service.Instance_Creation, Instance_Creation)
         self.assertIs(superadmin_dashboard_service.TenantApplication, TenantApplication)
-        self.assertIs(superadmin_dashboard_service.InstanceRequest, InstanceRequest)
-        self.assertIs(revenue_subscription_analytics_service.Instance_Creation, Instance_Creation)
         self.assertIs(revenue_subscription_analytics_service.TenantLifecycleProfile, TenantLifecycleProfile)
-        self.assertIs(Instance_Analytics.Instance_Creation, Instance_Creation)
         self.assertIs(Instance_Analytics.TenantLifecycleProfile, TenantLifecycleProfile)
-        self.assertIs(Analytics_Dashboard.InstanceRequest, InstanceRequest)
+        self.assertIs(Analytics_Dashboard.TenantApplication, TenantApplication)
 
     def test_filtered_tenant_querysets_compile_sql(self):
         from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
@@ -2076,7 +2070,7 @@ class DashboardTenantManagementSourceTests(SimpleTestCase):
         profiles_sql = str(_filtered_tenant_profiles_qs(filters).query)
         instances_sql = str(_filtered_instances_qs(filters).query)
         self.assertIn("tenant_lifecycle_profile", profiles_sql)
-        self.assertIn("Instance_CreationUserAdmin", instances_sql)
+        self.assertIn("tenant_lifecycle_profile", instances_sql)
 
     def test_product_adoption_donut_supports_subscription_product_fallback(self):
         from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (

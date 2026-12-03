@@ -5,26 +5,6 @@ from partner.views import PartnerMailConfigurationCRUD
 
 urlpatterns=[
 
-path('InstanceCreationtCRUD/',InstanceCreationtCRUD.as_view()),
-
-path('InstanceCreationList/',InstanceCreationList.as_view()),
-
-path('InstanceCreationSearch/',InstanceCreationSearch.as_view()),
-
-path('InstanceCreationFilter/',InstanceCreationFilter.as_view()),
-
-path('Gettenent/',Gettenent.as_view()),
-
-path('InstanceRequest/',InstanceRequestCRUD.as_view()),
-
-path('InstanceRequestlist/',InstanceRequestlist.as_view()),
-
-path('InstanceRequestfilter/',InstanceRequestfilter.as_view()),
-
-path('InstanceRequestsearch/',InstanceRequestsearch.as_view()),
-
-path('InstanceRequestmylist/',InstanceRequestmylist.as_view()),
-
 path('CancelPlanPost/',CancelPlanPost.as_view()),
 
 path('CancelPlanCRUD/',CancelPlanCRUD.as_view()),
@@ -148,10 +128,6 @@ path('renewalCRUD/',renewalCRUD.as_view()),
 path('renewallistwithoutpagination/',renewallistwithoutpagination.as_view()),
 
 path('AddsubscriptionrequestCRUDPost/',AddsubscriptionrequestCRUDPost.as_view()),
-
-path('InstanceRequestpendingList/',InstanceRequestpendingList.as_view()),
-
-path('InstanceRequestFullList/',InstanceRequestFullList.as_view()),
 
 path('renewallist/',renewallist.as_view()),
 
@@ -420,7 +396,6 @@ path('GeneratePaymentBill/',GeneratePaymentBill.as_view()),
 path('PlanModuleFeatures/',PlanModuleFeatures.as_view()),
 
 path('PlanMenuTreeAPIView/',PlanMenuTreeAPIView.as_view()),
-path('InstanceProductTypeGetApi/', InstanceProductTypeGetApi.as_view()),
 path('CreatePegattoSubdomainAPIView/',CreatePegattoSubdomainAPIView.as_view()),
 
 # Product Master

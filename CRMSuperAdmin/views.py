@@ -3141,7 +3141,7 @@ class InvoiceCRUD(APIView):
 
             # ---------- Partner Commission: check BEFORE saving the invoice ----------
             # Payload keys (only when this invoice has a partner):
-            #   Commission_Partner_Id, Commission_Customer_Id, Commission_InstanceRequest_Id (optional),
+            #   Commission_Partner_Id, Commission_Customer_Id,
             #   Commission_Items = [{"Commission_Type": "Implementation", "Amount": 100000},
             #                       {"Commission_Type": "Product", "Product_Id": 3, "Amount": 50000}]
             commission = None
@@ -3150,7 +3150,6 @@ class InvoiceCRUD(APIView):
                     data.get('Commission_Partner_Id'),
                     data.get('Commission_Customer_Id'),
                     data.get('Commission_Items'),
-                    data.get('Commission_InstanceRequest_Id'),
                 )
 
             # ---------- Save invoice + commission together ----------
@@ -3160,8 +3159,8 @@ class InvoiceCRUD(APIView):
                 if commission and response.status_code in [200, 201]:
                     invoice_data = json.loads(response.content)
                     invoice = Invoice.objects.get(id=invoice_data['id'])
-                    partner, customer, instance_request, items = commission
-                    calculate_invoice_commissions(invoice, partner, customer, items, instance_request, save=True)
+                    partner, customer, items = commission
+                    calculate_invoice_commissions(invoice, partner, customer, items, save=True)
 
             return response
 
@@ -4085,24 +4084,60 @@ class CancelPlansesearch(ListAPIView):
         data=self.request.query_params
         model=Cancelplans.objects.filter(Q(Plan_Name__icontains=data['search'])|(Q(Cancelplan_Id__icontains=data['search']))|(Q(Domain_Name__icontains=data['search'])),Is_Deleted=False).order_by('-id')
         return model
-#========================================== InstanceRequest & InstanceCreation Model APIs (Moved to tenant_management)===========================================#
-from tenant_management.views import (
-    InstanceRequestCRUD,
-    InstanceRequestlist,
-    InstanceRequestmylist,
-    InstanceRequestpendingList,
-    InstanceRequestfilter,
-    InstanceRequestsearch,
-    InstanceRequestFullList,
-    InstanceCreationtCRUD,
-    InstanceCreationList,
-    InstanceCreationmyList,
-    InstanceCreationSearch,
-    InstanceCreationFilter,
-    Gettenent,
-    InstanceAnalyticsAPI,
-    InstanceProductTypeGetApi,
-)
+#========================================== Tenant Management APIs ===========================================#
+from tenant_management.views import InstanceAnalyticsAPI
+from types import SimpleNamespace
+
+
+def _resolve_tenant_domain_for_subscription(subscription):
+    from tenant_management.models import TenantLifecycleProfile
+    profile = TenantLifecycleProfile.objects.filter(
+        Q(application__subscription=subscription) |
+        Q(account=getattr(subscription, 'Customer_Id', None))
+    ).first()
+    if not profile:
+        return None
+    if profile.onboarding_id and isinstance(profile.onboarding.checklist_data, dict):
+        gd = profile.onboarding.checklist_data.get('godaddy_domain')
+        if gd:
+            return gd
+    return profile.subdomain
+
+
+def _load_lifecycle_instances(product_code=None, search=None, tenant_status=None, instance_id=None):
+    from tenant_management.models import TenantLifecycleProfile
+    qs = TenantLifecycleProfile.objects.select_related(
+        "account", "product", "application", "application__subscription", "onboarding"
+    ).all()
+    if product_code:
+        qs = qs.filter(
+            Q(product__Product_Code=product_code) |
+            Q(product__isnull=True, application__subscription__Product_Id__Product_Code=product_code)
+        )
+    if search:
+        qs = qs.filter(Q(tenant_name__icontains=search) | Q(subdomain__icontains=search))
+    if tenant_status:
+        qs = qs.filter(status__iexact=tenant_status)
+    if instance_id:
+        qs = qs.filter(id=instance_id)
+    out = []
+    for p in qs:
+        sub_id = p.application.subscription_id if p.application_id else None
+        out.append(SimpleNamespace(
+            id=p.id,
+            Tenent_Id=p.tenant_code,
+            Customer_Name=p.tenant_name,
+            Domain_Name=p.subdomain or '',
+            Database_Name=p.database_name or '',
+            Product_Id=p.product,
+            Product_Id_id=p.product_id,
+            Customer_Id=p.account,
+            Customer_Id_id=p.account_id,
+            Subscription_Id_id=sub_id,
+            status=(p.status or 'active').lower(),
+            Created_Date=p.created_at,
+        ))
+    return out
 
 #========================================== WebsiteVistors Model APIs===========================================#
 
@@ -8170,11 +8205,9 @@ class AdditionalUserupdate(APIView):
             # ---------------------------------
             # 4. GET TENANT INFO
             # ---------------------------------
-            instance = Instance_Creation.objects.filter(
-                Subscription_Id=subscription).first()
-            if not instance:
+            tenant = _resolve_tenant_domain_for_subscription(subscription)
+            if not tenant:
                 return Response({"error": "Instance not found"}, status=404)
-            tenant = instance.Domain_Name
             # ---------------------------------
             # 5. UPDATE SUPERADMIN REQUEST TABLE
             # ---------------------------------
@@ -8275,10 +8308,9 @@ class AdditionalStorageUpdate(APIView):
             # ---------------------------------
             # 4. GET TENANT
             # ---------------------------------
-            instance = Instance_Creation.objects.filter(Subscription_Id=subscription).first()
-            if not instance:
+            tenant = _resolve_tenant_domain_for_subscription(subscription)
+            if not tenant:
                 return Response({"error": "Instance not found"}, status=404)
-            tenant = instance.Domain_Name
             # ---------------------------------
             # 5. UPDATE STORAGE REQUEST (SUPERADMIN)
             # ---------------------------------
@@ -8391,14 +8423,11 @@ class AdditionalAddonUpdate(APIView):
             # -----------------------------
             # 5. GET TENANT DOMAIN
             # -----------------------------
-            instance = Instance_Creation.objects.filter(
-                Subscription_Id=subscription
-            ).first()
-            if not instance:
+            tenant = _resolve_tenant_domain_for_subscription(subscription)
+            if not tenant:
                 return Response(
                     {"error": "Instance not found"},
                     status=status.HTTP_404_NOT_FOUND)
-            tenant = instance.Domain_Name
             # -----------------------------
             # 6. TENANT SYNC
             # -----------------------------
@@ -9654,17 +9683,13 @@ def SubscriptionRenewalTask(self, **kwargs):
         subscription = Subscriptions.objects.get(id=subscription_id,Is_Deleted=False)
         print("subscription :", subscription)
         # GET TENANT
-        instance = Instance_Creation.objects.filter(
-            Subscription_Id=subscription
-        ).first()
+        tenant = _resolve_tenant_domain_for_subscription(subscription)
 
-        if not instance:
+        if not tenant:
 
             print("INSTANCE NOT FOUND")
 
             return
-
-        tenant = instance.Domain_Name
         def RenewalId():
 
             now = DT.datetime.now()
@@ -25986,47 +26011,14 @@ class TenantUsageOverview(APIView):
             tenant_status = request.query_params.get("status")
             search = request.query_params.get("search")
 
-            queryset = Instance_Creation.objects.filter(
-                Is_Deleted=False
-            ).select_related(
-                "Customer_Id",
-                "Product_Id"
-            )
+            all_instances = _load_lifecycle_instances(product_code=product_id, search=search)
 
-            if product_id:
-                queryset = queryset.filter(
-                    Q(Product_Id__Product_Code=product_id) |
-                    Q(
-                        Product_Id__isnull=True,
-                        Subscription_Id__Product_Id__Product_Code=product_id
-                    )
-                )
-
-            if search:
-                queryset = queryset.filter(
-                    Q(Customer_Name__icontains=search) |
-                    Q(Domain_Name__icontains=search)
-                )
-
-            counts = queryset.aggregate(
-
-                Total_Tenants=Count("id"),
-
-                Active_Tenants=Count(
-                    "id",
-                    filter=Q(status="active")
-                ),
-
-                Inactive_Tenants=Count(
-                    "id",
-                    filter=Q(status="inactive")
-                ),
-
-                Suspended_Tenants=Count(
-                    "id",
-                    filter=Q(status="suspended")
-                )
-            )
+            counts = {
+                "Total_Tenants": len(all_instances),
+                "Active_Tenants": sum(1 for i in all_instances if i.status == "active"),
+                "Inactive_Tenants": sum(1 for i in all_instances if i.status == "inactive"),
+                "Suspended_Tenants": sum(1 for i in all_instances if i.status == "suspended"),
+            }
 
             if tenant_status:
 
@@ -26038,11 +26030,9 @@ class TenantUsageOverview(APIView):
                         "Message": "Invalid tenant status"
                     }, status=status.HTTP_400_BAD_REQUEST)
 
-                queryset = queryset.filter(
-                    status=tenant_status
-                )
-
-            instances = list(queryset)
+                instances = [i for i in all_instances if i.status == tenant_status]
+            else:
+                instances = all_instances
 
             subscription_ids = [
                 instance.Subscription_Id_id
@@ -26238,11 +26228,7 @@ class ProductUsageOverview(APIView):
 
             products = list(products)
 
-            instances = list(
-                Instance_Creation.objects.filter(
-                    Is_Deleted=False
-                )
-            )
+            instances = _load_lifecycle_instances()
 
             subscription_ids = [
                 instance.Subscription_Id_id
@@ -26496,14 +26482,7 @@ class UserActivityOverview(APIView):
             month_start = today.replace(day=1)
 
             # Get available tenant instances
-            instances = Instance_Creation.objects.filter(
-                Is_Deleted=False
-            ).select_related("Product_Id")
-
-            if instance_id:
-                instances = instances.filter(id=instance_id)
-
-            instances = list(instances)
+            instances = _load_lifecycle_instances(instance_id=instance_id)
 
             # Get available subscriptions
             subscription_ids = [
@@ -26878,11 +26857,7 @@ class UsageOverview(APIView):
             # 2. TENANT DETAILS
             # =====================================
 
-            instances = list(
-                Instance_Creation.objects.filter(
-                    Is_Deleted=False
-                )
-            )
+            instances = _load_lifecycle_instances()
 
             total_tenants = len(instances)
 

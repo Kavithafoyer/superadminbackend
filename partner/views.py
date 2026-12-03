@@ -8192,14 +8192,13 @@ def refresh_commission_eligibility(commission):
 
 
 def create_partner_commission(Partner_Id, Commission_Type, Sales_Order_Value, Customer_Id=None,
-                              Invoice_Id=None, InstanceRequest_Id=None, Product_Id=None):
+                              Invoice_Id=None, Product_Id=None):
     # Pass model objects, e.g. Partner_Id=partner_obj, Customer_Id=account_obj
     rule, percentage, amount = calculate_commission(Commission_Type, Sales_Order_Value)
     commission = PartnerCommission.objects.create(
         Partner_Id=Partner_Id,
         Customer_Id=Customer_Id,
         Invoice_Id=Invoice_Id,
-        InstanceRequest_Id=InstanceRequest_Id,
         Product_Id=Product_Id,
         Rule_Id=rule,
         Commission_Type=Commission_Type,
@@ -8212,7 +8211,7 @@ def create_partner_commission(Partner_Id, Commission_Type, Sales_Order_Value, Cu
     return refresh_commission_eligibility(commission)
 
 
-def calculate_invoice_commissions(invoice, partner, customer, items, instance_request=None, save=True):
+def calculate_invoice_commissions(invoice, partner, customer, items, save=True):
     """
     Called when Super Admin creates the customer's Invoice (customer requested product / implementation).
     items = [{"Commission_Type": "Implementation", "Amount": 100000},
@@ -8250,7 +8249,6 @@ def calculate_invoice_commissions(invoice, partner, customer, items, instance_re
             elif existing:
                 existing.Partner_Id = partner
                 existing.Customer_Id = customer
-                existing.InstanceRequest_Id = instance_request
                 existing.Rule_Id = rule
                 existing.Sales_Order_Value = amount_value
                 existing.Commission_Percentage = percentage
@@ -8261,7 +8259,7 @@ def calculate_invoice_commissions(invoice, partner, customer, items, instance_re
             else:
                 commission = create_partner_commission(
                     Partner_Id=partner, Commission_Type=commission_type, Sales_Order_Value=amount_value,
-                    Customer_Id=customer, Invoice_Id=invoice, InstanceRequest_Id=instance_request, Product_Id=product)
+                    Customer_Id=customer, Invoice_Id=invoice, Product_Id=product)
                 row['Action'] = 'Created'
 
             row['id'] = commission.id
@@ -8271,10 +8269,10 @@ def calculate_invoice_commissions(invoice, partner, customer, items, instance_re
         results.append(row)
     return results
 
-def validate_commission_payload(partner_id, customer_id, items, instance_request_id=None):
+def validate_commission_payload(partner_id, customer_id, items):
     """
     Checks Partner / Customer / Items before anything is saved.
-    Returns (partner, customer, instance_request, items). Raises ValueError with a clear message.
+    Returns (partner, customer, items). Raises ValueError with a clear message.
     Used by PartnerCommissionCalculate and by InvoiceCRUD.post.
     """
     partner = Partner.objects.filter(id=partner_id).first() if partner_id else None
@@ -8283,7 +8281,6 @@ def validate_commission_payload(partner_id, customer_id, items, instance_request
     customer = Account.objects.filter(id=customer_id).first() if customer_id else None
     if not customer:
         raise ValueError("Commission: Customer not found")
-    instance_request = InstanceRequest.objects.filter(id=instance_request_id).first() if instance_request_id else None
 
     if isinstance(items, str):
         items = json.loads(items)          # form-data sends the list as a JSON string
@@ -8300,7 +8297,7 @@ def validate_commission_payload(partner_id, customer_id, items, instance_request
             if not ProductMaster.objects.filter(id=item['Product_Id']).exists():
                 raise ValueError(f"Commission item {index}: Product not found")
 
-    return partner, customer, instance_request, items
+    return partner, customer, items
 
 def mark_invoice_payment_received(invoice):
     # Call from your customer Invoice payment flow when Foyer receives the payment.
@@ -9123,7 +9120,6 @@ class PartnerCommissionCalculate(APIView):
             customer = Account.objects.filter(id=data.get('Customer_Id')).first()
             if not customer:
                 return error_response("Customer not found", status.HTTP_404_NOT_FOUND)
-            instance_request = InstanceRequest.objects.filter(id=data.get('InstanceRequest_Id')).first() if data.get('InstanceRequest_Id') else None
 
             items = data.get('Items') or []
             if not isinstance(items, list) or not items:
@@ -9141,7 +9137,7 @@ class PartnerCommissionCalculate(APIView):
                         return error_response(f"Item {index}: Product not found", status.HTTP_404_NOT_FOUND)
 
             save = data.get('Save', True) not in [False, 'false', 'False', 0, '0']
-            results = calculate_invoice_commissions(invoice, partner, customer, items, instance_request, save=save)
+            results = calculate_invoice_commissions(invoice, partner, customer, items, save=save)
 
             total = sum(Decimal(row['Commission_Amount']) for row in results)
             output = JSONRenderer().render({

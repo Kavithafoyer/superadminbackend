@@ -21,7 +21,7 @@ from CRMSuperAdmin.models import (
     Subscriptions,
     UserActivity,
 )
-from tenant_management.models import Instance_Creation
+from tenant_management.models import TenantLifecycleProfile
 
 
 LIFECYCLE_STATUS_LABELS = {
@@ -425,17 +425,15 @@ def compute_subscription_usage_overview(subscription):
     total_addons = len(addons)
 
     instances = list(
-        Instance_Creation.objects.filter(
-            Subscription_Id=subscription,
-            Is_Deleted=False,
+        TenantLifecycleProfile.objects.filter(
+            application__subscription=subscription,
         )
     )
     if not instances and subscription.Customer_Id_id and subscription.Product_Id_id:
         instances = list(
-            Instance_Creation.objects.filter(
-                Customer_Id_id=subscription.Customer_Id_id,
-                Product_Id_id=subscription.Product_Id_id,
-                Is_Deleted=False,
+            TenantLifecycleProfile.objects.filter(
+                account_id=subscription.Customer_Id_id,
+                product_id=subscription.Product_Id_id,
             )
         )
 
@@ -805,10 +803,9 @@ def build_subscription_detail_payload(subscription):
         .order_by("-Created_Date", "-id")[:50]
     ]
 
-    # Tenant Instance
-    instance = Instance_Creation.objects.filter(
-        Subscription_Id=subscription,
-        Is_Deleted=False,
+    # Tenant Profile
+    instance = TenantLifecycleProfile.objects.filter(
+        application__subscription=subscription,
     ).first()
 
     # Eligible plans for Change Plan modal

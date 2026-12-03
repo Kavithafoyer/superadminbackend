@@ -843,7 +843,6 @@ class PartnerCommission(models.Model):
     Partner_Id = models.ForeignKey(Partner, on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
     Customer_Id = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
     Invoice_Id = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
-    InstanceRequest_Id = models.ForeignKey(InstanceRequest, on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
     Product_Id = models.ForeignKey(ProductMaster, on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
     Rule_Id = models.ForeignKey(PartnerCommissionRule, on_delete=models.SET_NULL, related_name='partner_commissions', blank=True, null=True)
     Commission_Type = models.CharField(max_length=50, choices=COMMISSION_TYPES, blank=True, null=True)

@@ -4,166 +4,6 @@ from django.conf import settings
 
 
 # ==============================================================================
-# 0. EXISTING CORE MODELS (MIGRATED FROM CRMSUPERADMIN)
-# ==============================================================================
-
-class InstanceRequest(models.Model):
-    """
-    Model representing tenant instance creation requests submitted by customers or sales reps.
-    """
-    Organization_Id = models.ForeignKey(
-        'CRMUserAdmin.Userorganizationmaster',
-        on_delete=models.CASCADE,
-        related_name='instance_requests'
-    )
-    Subscription_Id = models.ForeignKey(
-        'CRMSuperAdmin.Subscriptions',
-        on_delete=models.CASCADE,
-        related_name='instance_requests'
-    )
-    Product_Id = models.ForeignKey(
-        'CRMSuperAdmin.ProductMaster',
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-        db_column='Product_Id',
-        related_name='tenant_instance_requests'
-    )
-    Invoice_Id = models.ForeignKey(
-        'CRMSuperAdmin.Invoice',
-        on_delete=models.CASCADE,
-        related_name='instance_requests'
-    )
-    Invoice_No = models.CharField(max_length=1000, null=True, blank=True)
-    RequestId = models.CharField(max_length=20, unique=True)
-    SubscriptionId = models.CharField(max_length=30)
-    PlanName = models.CharField(max_length=50)
-    plan_id = models.ForeignKey(
-        'CRMSuperAdmin.Plan',
-        on_delete=models.CASCADE,
-        related_name='instance_requests'
-    )
-    RequestDate = models.DateField(default=timezone.now)
-    UserId = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name='instance_requests_user'
-    )
-    CustomerName = models.CharField(max_length=50)
-    InstanceName = models.CharField(max_length=50)
-    URLName = models.CharField(max_length=250)
-    Noofusers = models.IntegerField()
-    Paidamount = models.IntegerField()
-    InstanceCreatedFlag = models.BooleanField(default=False)
-    InstCreatedDate = models.DateField(default=timezone.now)
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name='created_Instancerequest_SAi1'
-    )
-    Created_Date = models.DateTimeField(default=timezone.now)
-    Updated_By = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name='updated_Instancerequest_SA1'
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now)
-
-    @property
-    def Product(self):
-        return self.Product_Id
-
-    def __str__(self):
-        return f"{self.RequestId} - {self.CustomerName} ({self.InstanceName})"
-
-    class Meta:
-        db_table = 'InstanceRequest'
-        ordering = ['-id']
-        verbose_name = 'Instance Request'
-        verbose_name_plural = 'Instance Requests'
-
-
-class Instance_Creation(models.Model):
-    """
-    Model representing provisioned multi-tenant instances (databases, subdomains, schema, status).
-    """
-    PRODUCT_CHOICES = (
-        ("education", "Education CRM"),
-        ("retail", "Retail CRM"),
-        ("it", "IT CRM"),
-    )
-    STATUS_CHOICES = (
-        ("active", "Active"),
-        ("inactive", "Inactive"),
-        ("suspended", "Suspended"),
-    )
-
-    Instance_Request_No = models.CharField(max_length=255, unique=True)
-    Customer_Name = models.CharField(max_length=100000)
-    Subscription_Id = models.ForeignKey(
-        'CRMSuperAdmin.Subscriptions',
-        on_delete=models.CASCADE,
-        unique=True,
-        related_name='instance_creation'
-    )
-    Product_Id = models.ForeignKey(
-        'CRMSuperAdmin.ProductMaster',
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-        db_column='Product_Id',
-        related_name='tenant_instance_creations'
-    )
-    Tenent_Id = models.IntegerField(default=0)
-    product_type = models.CharField(max_length=100, blank=True, null=True)
-    Customer_Id = models.ForeignKey(
-        'CRMSuperAdmin.Account',
-        on_delete=models.CASCADE,
-        related_name='instance_creations'
-    )
-    Domain_Name = models.CharField(max_length=1000)
-    Database_Name = models.CharField(max_length=1000)
-    Create_Schema = models.CharField(max_length=100, blank=True, null=True)
-    Customer_Email = models.CharField(max_length=100, blank=True, null=True)
-    Create_Application = models.CharField(max_length=100, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name='Instance_Creation_Created_SAi1'
-    )
-    Created_Date = models.DateTimeField(default=timezone.now)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active")
-    application = models.ForeignKey(
-        'tenant_management.TenantApplication',
-        on_delete=models.SET_NULL,
-        blank=True,
-        null=True,
-        related_name='instance_creations'
-    )
-    Updated_By = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name='Instance_Creation_Updated_SAi1'
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now)
-    Is_Deleted = models.BooleanField(default=False)
-
-    @property
-    def Product(self):
-        return self.Product_Id
-
-    def __str__(self):
-        return f"{self.Instance_Request_No} - {self.Customer_Name} ({self.Domain_Name})"
-
-    class Meta:
-        db_table = "Instance_CreationUserAdmin"
-        ordering = ['-id']
-        verbose_name = 'Tenant Instance'
-        verbose_name_plural = 'Tenant Instances'
-
-
-# ==============================================================================
 # 1. TENANT APPLICATION (Review -> Approve)
 # ==============================================================================
 
@@ -217,15 +57,8 @@ class TenantApplication(models.Model):
         related_name='reviewed_tenant_applications'
     )
     reviewed_at = models.DateTimeField(null=True, blank=True)
-    instance_request = models.ForeignKey(
-        InstanceRequest,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name='tenant_applications'
-    )
 
-    # Billing, Invoice & Sales integration fields (unified from InstanceRequest)
+    # Billing, Invoice & Sales integration fields
     subscription = models.ForeignKey(
         'CRMSuperAdmin.Subscriptions',
         on_delete=models.SET_NULL,
@@ -235,6 +68,13 @@ class TenantApplication(models.Model):
     )
     organization = models.ForeignKey(
         'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tenant_applications'
+    )
+    account = models.ForeignKey(
+        'CRMSuperAdmin.Account',
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -344,19 +184,19 @@ class TenantOnboardingPipeline(models.Model):
         blank=True,
         related_name='onboarding_pipelines'
     )
-    instance_request = models.ForeignKey(
-        InstanceRequest,
+    account = models.ForeignKey(
+        'CRMSuperAdmin.Account',
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name='onboarding_pipelines'
+        related_name='tenant_onboarding_pipelines'
     )
-    instance_creation = models.ForeignKey(
-        Instance_Creation,
+    product = models.ForeignKey(
+        'CRMSuperAdmin.ProductMaster',
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name='onboarding_pipelines'
+        related_name='tenant_onboarding_pipelines'
     )
     current_step = models.CharField(max_length=50, choices=STEP_CHOICES, default='Subdomain Creation')
     step_progress = models.IntegerField(default=25) # Percentage 0-100
@@ -414,13 +254,6 @@ class TenantLifecycleProfile(models.Model):
         ('people', 'People'),
     )
 
-    instance = models.OneToOneField(
-        Instance_Creation,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name='lifecycle_profile'
-    )
     application = models.ForeignKey(
         TenantApplication,
         on_delete=models.SET_NULL,
@@ -434,6 +267,20 @@ class TenantLifecycleProfile(models.Model):
         null=True,
         blank=True,
         related_name='lifecycle_profiles'
+    )
+    account = models.ForeignKey(
+        'CRMSuperAdmin.Account',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tenant_lifecycle_profiles'
+    )
+    product = models.ForeignKey(
+        'CRMSuperAdmin.ProductMaster',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tenant_lifecycle_profiles'
     )
     subdomain = models.CharField(max_length=255, blank=True, null=True)
     database_name = models.CharField(max_length=255, blank=True, null=True)
@@ -489,13 +336,6 @@ class TenantResourceQuota(models.Model):
 
     tenant = models.ForeignKey(
         TenantLifecycleProfile,
-        on_delete=models.CASCADE,
-        related_name='quotas',
-        null=True,
-        blank=True
-    )
-    instance = models.ForeignKey(
-        Instance_Creation,
         on_delete=models.CASCADE,
         related_name='quotas',
         null=True,
