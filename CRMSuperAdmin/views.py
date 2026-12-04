@@ -2571,9 +2571,6 @@ class AddonCRUD(APIView):
 class AddonAdditional(ListAPIView):
     queryset = AddonMaster.objects.all().order_by('-id')
     serializer_class = Addonserializer
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
     # List API
     def get_queryset(self):
         try:
@@ -21204,7 +21201,11 @@ class ProductMasterdropdownlist(APIView):
     permission_classes = []
 
     def get(self, request, *args, **kwargs):
-        module = ProductMaster.objects.filter(Is_Deleted=False).order_by('-id')
+        # This dropdown serializer exposes Product_Code as its product identifier.
+        # Its compatibility Product_Id fields already serialize as null.
+        module = list(ProductMaster.objects.filter(Is_Deleted=False).defer('Product_Id').order_by('-id'))
+        for product in module:
+            product.Product_Id = None
         serialize = ProductMasterdropdownlistSerializer(module, many=True)
         return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
 
@@ -25866,6 +25867,63 @@ class ResourceUsageOverview(APIView):
 
 
 
+class UsageTrend(APIView):
+    def get(self, request, *args, **kwargs):
+        params = request.query_params
+        product_code = params.get("Product_Id")
+        start_value = params.get("start_date")
+        end_value = params.get("end_date")
+        today = timezone.localdate()
+
+        try:
+            if start_value or end_value:
+                if not start_value or not end_value:
+                    raise ValueError("Both start_date and end_date are required.")
+                try:
+                    start = date.fromisoformat(start_value)
+                    end = date.fromisoformat(end_value)
+                except ValueError:
+                    raise ValueError("Use YYYY-MM-DD for the start and end dates.") from None
+            else:
+                preset = params.get("duration", "30d")
+                days = {"7d": 7, "30d": 30, "90d": 90}.get(preset)
+                if days is None:
+                    raise ValueError("Choose a 7d, 30d, or 90d duration.")
+                end = today - timedelta(days=1)
+                start = today - timedelta(days=days)
+
+            day_count = (end - start).days + 1
+            if not 1 <= day_count <= 90 or end >= today:
+                raise ValueError("Choose up to 90 complete days ending before today.")
+
+            days = [start + timedelta(days=offset) for offset in range(day_count)]
+            day_ends = [
+                int(timezone.make_aware(
+                    DT.datetime.combine(day + timedelta(days=1), DT.time.min)
+                ).timestamp()) - 1
+                for day in days
+            ]
+            counts = PrometheusService.get_daily_api_requests(day_ends[0], day_ends[-1], product_code)
+            return Response({
+                "Status": "Success",
+                "Product_Id": product_code,
+                "Start_Date": start.isoformat(),
+                "End_Date": end.isoformat(),
+                "Points": [
+                    {"Date": day.isoformat(), "API_Requests": counts.get(day_end)}
+                    for day, day_end in zip(days, day_ends)
+                ],
+            })
+        except ValueError as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception("Failed to retrieve usage trend")
+            return Response(
+                {"Status": "Failed", "Message": "API request history is unavailable."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+
 class APIUsageOverview(APIView):
 
     # permission_classes = [IsAdminUser]
@@ -25908,6 +25966,8 @@ class APIUsageOverview(APIView):
                 "Successful_API_Requests": summary["Successful_API_Requests"],
 
                 "Failed_API_Requests": summary["Failed_API_Requests"],
+
+                "Other_API_Requests": summary["Other_API_Requests"],
 
                 "Success_Rate": summary["Success_Rate"],
 
@@ -26090,7 +26150,7 @@ class ProductUsageOverview(APIView):
 
             from .usage_helpers import load_usage_tenant_records
 
-            products = list(products)
+            products = list(products.only("Product_Code", "Product_Name", "Is_Active"))
             tenant_records = load_usage_tenant_records()
 
             product_map = {}
@@ -26212,6 +26272,7 @@ class ProductUsageOverview(APIView):
                 )
 
             product_details = list(product_map.values())
+            telemetry_status = "Unavailable"
 
             try:
                 api_metrics = PrometheusService.get_api_usage_metrics(
@@ -26224,19 +26285,29 @@ class ProductUsageOverview(APIView):
                 prom_by_code = {
                     k.lower(): v for k, v in api_metrics.get("products", {}).items()
                 }
+                reporting_products = 0
                 for item in product_details:
                     code = (item.get("Product_Id") or "").strip().lower()
                     matched = prom_by_code.get(code)
-                    if matched:
-                        item["Total_API_Requests"] = matched["Total_API_Requests"]
-                        item["Successful_API_Requests"] = matched["Successful_API_Requests"]
-                        item["Failed_API_Requests"] = matched["Failed_API_Requests"]
-                        item["Success_Rate"] = matched["Success_Rate"]
-                        item["Failure_Rate"] = matched["Failure_Rate"]
-                        item["Error_Rate"] = matched["Error_Rate"]
-                        item["Average_Response_Time_ms"] = matched["Average_Response_Time_ms"]
-                        item["P95_Response_Time_ms"] = matched["P95_Response_Time_ms"]
-                        item["Monitoring_Status"] = "Available"
+                    if not matched or matched["Total_API_Requests"] is None:
+                        item["Monitoring_Status"] = "No_Data"
+                        continue
+                    reporting_products += 1
+                    item["Total_API_Requests"] = matched["Total_API_Requests"]
+                    item["Successful_API_Requests"] = matched["Successful_API_Requests"]
+                    item["Failed_API_Requests"] = matched["Failed_API_Requests"]
+                    item["Success_Rate"] = matched["Success_Rate"]
+                    item["Failure_Rate"] = matched["Failure_Rate"]
+                    item["Error_Rate"] = matched["Error_Rate"]
+                    item["Average_Response_Time_ms"] = matched["Average_Response_Time_ms"]
+                    item["P95_Response_Time_ms"] = matched["P95_Response_Time_ms"]
+                    item["Monitoring_Status"] = "Available"
+                if reporting_products == 0:
+                    telemetry_status = "No_Data"
+                elif reporting_products < len(product_details):
+                    telemetry_status = "Partial_Data"
+                else:
+                    telemetry_status = "Available"
             except ValueError as e:
                 return Response({
                     "Status": "Failed",
@@ -26269,6 +26340,8 @@ class ProductUsageOverview(APIView):
                 "Status": "Success",
 
                 "Duration": duration_label,
+
+                "Telemetry_Status": telemetry_status,
 
                 "Start_Date": start_date,
 
@@ -26465,9 +26538,7 @@ class UserActivityOverview(APIView):
                 })
 
             # Monthly active user trend
-            monthly_records = activities.filter(
-                created_at__date__gte=start_date.replace(day=1)
-            ).annotate(
+            monthly_records = period_activities.annotate(
                 month=TruncMonth("created_at")
             ).values(
                 "month",
@@ -26584,8 +26655,8 @@ class UserActivityOverview(APIView):
                 product_map[product_key]["Total_Actions"] += total_actions
 
             # Recent activities
-            recent_records = activities.order_by(
-                "-created_at"
+            recent_records = period_activities.order_by(
+                "-created_at", "-id"
             ).values(
                 "instance_id",
                 "external_user_id",
@@ -26708,7 +26779,7 @@ class UsageOverview(APIView):
             products = list(
                 ProductMaster.objects.filter(
                     Is_Deleted=False
-                )
+                ).only("Product_Code", "Product_Name", "Is_Active")
             )
 
             total_products = len(products)
@@ -26903,7 +26974,7 @@ class UsageOverview(APIView):
 
                 try:
 
-                    results = PrometheusService.query(query)
+                    results = PrometheusService.query(query, eval_time=current_time.timestamp())
 
                     values = []
 
@@ -27002,18 +27073,21 @@ class UsageOverview(APIView):
                 "Average_Response_Time_ms": None,
             }
             api_breakdown = []
-            api_scope = "CRM"
+            api_scope = "Unavailable"
 
             try:
                 api_metrics = PrometheusService.get_api_usage_metrics(
                     duration=period,
                     include_p95=False,
                     include_routes=False,
+                    eval_time=current_time.timestamp(),
                 )
                 api_summary = api_metrics["summary"]
                 api_breakdown = api_metrics["breakdown"]
                 if any(item.get("Metric_Source") == "app_api_requests_total" for item in api_breakdown):
                     api_scope = "All_Products"
+                elif api_breakdown:
+                    api_scope = "CRM"
                 if api_summary.get("Total_API_Requests") is not None:
                     successful_metrics += 1
                 if api_summary.get("Failed_API_Requests") is not None:
