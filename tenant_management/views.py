@@ -100,8 +100,8 @@ class TenantApplicationListCreateAPIView(APIView):
     def post(self, request, *args, **kwargs):
         data = request.data.copy()
         if not data.get('application_no'):
-            count = TenantApplication.objects.count() + 1
-            data['application_no'] = f"pt-{count}"
+            from CRMSuperAdmin.models import _generate_prefixed_code
+            data['application_no'] = _generate_prefixed_code(TenantApplication, 'application_no', 'APP', 9)
 
         serializer = TenantApplicationSerializer(data=data)
         if serializer.is_valid():
@@ -505,12 +505,8 @@ def _activate_lifecycle_profile(pipeline):
         if email:
             account = Account.objects.filter(Mail__iexact=email).first()
 
-    base_code = f"TEN-{pipeline.id:04d}"
-    tenant_code = base_code
-    suffix = 1
-    while TenantLifecycleProfile.objects.filter(tenant_code=tenant_code).exclude(tenant_name=pipeline.tenant_name).exists():
-        tenant_code = f"{base_code}-{suffix}"
-        suffix += 1
+    from CRMSuperAdmin.models import _generate_prefixed_code
+    tenant_code = _generate_prefixed_code(TenantLifecycleProfile, 'tenant_code', 'TEN', 9)
 
     profile, _ = TenantLifecycleProfile.objects.update_or_create(
         tenant_name=pipeline.tenant_name,
@@ -1169,9 +1165,9 @@ class TenantExportDeletionJobListCreateAPIView(APIView):
     def post(self, request, *args, **kwargs):
         data = request.data.copy()
         if not data.get('job_id'):
-            prefix = 'exp' if data.get('action') == 'Export' else 'del'
-            count = TenantExportDeletionJob.objects.count() + 1
-            data['job_id'] = f"{prefix}-{count}"
+            from CRMSuperAdmin.models import _generate_prefixed_code
+            prefix = 'EXP' if data.get('action') == 'Export' else 'DEL'
+            data['job_id'] = _generate_prefixed_code(TenantExportDeletionJob, 'job_id', prefix, 9)
         if not data.get('file_size') and data.get('action') == 'Export':
             data['file_size'] = f"{random.uniform(0.5, 3.5):.1f} GB"
 

@@ -77,13 +77,21 @@ CSRF_TRUSTED_ORIGINS = [
     "http://127.0.0.1:3003",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "http://*.localhost:3003",
+    "http://*.localhost:3000",
     "https://education.pegatto.com",
+    "https://*.pegatto.com",
+    "https://*.pegattopeople.com",
+    "https://*.qintra.in",
     "https://backend.crmfarm.in",
     "https://*.crmfarm.in",
     "https://*.crmfarm.app",
 ]
 
 CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https?://([a-zA-Z0-9-]+\.)?pegatto\.com$",
+    r"^https?://([a-zA-Z0-9-]+\.)?pegattopeople\.com$",
+    r"^https?://([a-zA-Z0-9-]+\.)?qintra\.in$",
     r"^https?://([a-zA-Z0-9-]+)\.crmfarm\.app$",
     r"^https?://([a-zA-Z0-9-]+)\.crmfarm\.in$",
 ]
@@ -170,9 +178,9 @@ CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
 
 # Middleware
 MIDDLEWARE = [
+    'corsheaders.middleware.CorsMiddleware',
     'django_prometheus.middleware.PrometheusBeforeMiddleware',
     'CRM.prometheus_middleware.ProductPrometheusMiddleware',
-    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
