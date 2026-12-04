@@ -2577,7 +2577,17 @@ class AddonAdditional(ListAPIView):
             val = self.request.GET.get('Is_Deleted')
             qs = AddonMaster.objects.select_related(
                 'Addon_Category', 'Organization_Id', 'Created_By', 'Updated_By'
-            ).prefetch_related('Products', 'Plans')
+            ).prefetch_related(
+                'Products',
+                'Plans__Product',
+                'plan_set__Product',
+                Prefetch('subscriptions_set', queryset=Addonserializer.visible_subscriptions(self.request),
+                         to_attr='allocated_subscriptions'),
+                'ProductCompatibilities__Product',
+                'PricingDetails__Price_Template',
+                'PricingDetails__Tiers',
+                'DiscountCoupons',
+            )
             if val is not None:
                 is_deleted = val.lower() in ('true', '1')
                 return qs.filter(Is_Deleted=is_deleted).order_by('-id')
@@ -2621,8 +2631,10 @@ class AddonAdditional(ListAPIView):
                 filterdata["Started_Date__range"] = [data['fromdate'], data['todate']]
 
             page = data.get('page', 1)
-            return requestget(model=AddonMaster, serializer=Addonserializer, data=filterdata, page=page,
-                              Operator='and')
+            return requestget(
+                model=AddonMaster, serializer=partial(Addonserializer, context={'request': request}),
+                data=filterdata, page=page, Operator='and',
+            )
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
                                 status=status.HTTP_400_BAD_REQUEST)
@@ -2654,7 +2666,10 @@ class AddonAdditional(ListAPIView):
                 d &= q_search
 
             page = data.get('page', 1)
-            return requestget(model=AddonMaster, serializer=Addonserializer, data=d, page=page, Operator='or')
+            return requestget(
+                model=AddonMaster, serializer=partial(Addonserializer, context={'request': request}),
+                data=d, page=page, Operator='or',
+            )
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
                                 status=status.HTTP_400_BAD_REQUEST)
@@ -4320,11 +4335,15 @@ class AddonsFullList(ListAPIView):
         module = (
             AddonMaster.objects.filter(Is_Deleted=False)
             .select_related('Addon_Category', 'Organization_Id', 'Created_By', 'Updated_By')
-            .prefetch_related('Products', 'Plans')
+            .prefetch_related(
+                'Products', 'Plans__Product', 'plan_set__Product',
+                Prefetch('subscriptions_set', queryset=Addonserializer.visible_subscriptions(request),
+                         to_attr='allocated_subscriptions'),
+            )
             .order_by('-id')
         )
         module = filter_by_product(module, request)
-        serilizer=Addonserializer(module,many=True)
+        serilizer=Addonserializer(module, many=True, context={'request': request})
         output=JSONRenderer().render(serilizer.data)
         return HttpResponse(output, content_type='application/json')
 
