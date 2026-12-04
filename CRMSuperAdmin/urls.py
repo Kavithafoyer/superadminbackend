@@ -751,6 +751,7 @@ path('TenantUsageOverview/', TenantUsageOverview.as_view(), name='TenantUsageOve
 path('ProductUsageOverview/', ProductUsageOverview.as_view(), name='ProductUsageOverview'),
 path('UserActivityOverview/', UserActivityOverview.as_view(), name='UserActivityOverview'),
 path('UsageOverview/', UsageOverview.as_view(), name='UsageOverview'),
+path('UsageTrend/', UsageTrend.as_view(), name='UsageTrend'),
 
 
 
