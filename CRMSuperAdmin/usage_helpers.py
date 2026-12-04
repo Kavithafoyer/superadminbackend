@@ -2,9 +2,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from django.db import connection
-from django.db.models import Q
 
-from .models import Account, Instance_Creation, ProductMaster, Subscriptions
+from .models import Account, ProductMaster, Subscriptions
 
 
 @dataclass
@@ -34,11 +33,6 @@ def normalize_tenant_status(raw_status: Optional[str]) -> str:
     if value in ("inactive", "terminated"):
         return "inactive"
     return value or "inactive"
-
-
-def has_legacy_instance_table() -> bool:
-    """Returns True when the legacy Instance_CreationUserAdmin table exists."""
-    return "Instance_CreationUserAdmin" in connection.introspection.table_names()
 
 
 def _select_best_subscription(
@@ -79,60 +73,8 @@ def load_usage_tenant_records(
     search: Optional[str] = None,
     instance_id: Optional[int] = None,
 ) -> List[UsageTenantRecord]:
-    """
-    Loads tenant records from Instance_Creation when present, or falls back cleanly to
-    tenant_lifecycle_profile after migration 0006_remove_instance_creation.
-    """
+    """Loads normalized usage records from the tenant lifecycle profiles."""
     table_names = set(connection.introspection.table_names())
-
-    if "Instance_CreationUserAdmin" in table_names:
-        queryset = Instance_Creation.objects.filter(Is_Deleted=False).select_related(
-            "Customer_Id",
-            "Product_Id",
-        ).only(
-            "Tenent_Id", "Customer_Name", "Domain_Name", "status", "Subscription_Id",
-            "Customer_Id", "Customer_Id__Account_Id",
-            "Product_Id", "Product_Id__Product_Code", "Product_Id__Product_Name",
-        )
-        if instance_id is not None:
-            queryset = queryset.filter(id=instance_id)
-        if product_code:
-            queryset = queryset.filter(
-                Q(Product_Id__Product_Code=product_code)
-                | Q(
-                    Product_Id__isnull=True,
-                    Subscription_Id__Product_Id__Product_Code=product_code,
-                )
-            )
-        if search:
-            queryset = queryset.filter(
-                Q(Customer_Name__icontains=search) | Q(Domain_Name__icontains=search)
-            )
-
-        instances = list(queryset)
-        sub_ids = [inst.Subscription_Id_id for inst in instances if inst.Subscription_Id_id]
-        subs = _usage_subscriptions().filter(id__in=sub_ids)
-        sub_map = {sub.id: sub for sub in subs}
-
-        records: List[UsageTenantRecord] = []
-        for inst in instances:
-            sub = sub_map.get(inst.Subscription_Id_id)
-            prod = inst.Product_Id or (sub.Product_Id if sub else None)
-            records.append(
-                UsageTenantRecord(
-                    id=inst.id,
-                    tenant_id=inst.Tenent_Id,
-                    tenant_name=inst.Customer_Name,
-                    domain_name=inst.Domain_Name,
-                    customer_id=inst.Customer_Id.Account_Id if inst.Customer_Id else None,
-                    status=normalize_tenant_status(inst.status),
-                    product_id_pk=prod.id if prod else None,
-                    product_code=prod.Product_Code if prod else None,
-                    product_name=prod.Product_Name if prod else None,
-                    subscription=sub,
-                )
-            )
-        return records
 
     if "tenant_lifecycle_profile" not in table_names:
         return []

@@ -26462,7 +26462,7 @@ class UserActivityOverview(APIView):
             week_start = today - timedelta(days=6)
             month_start = today.replace(day=1)
 
-            from .usage_helpers import has_legacy_instance_table, load_usage_tenant_records
+            from .usage_helpers import load_usage_tenant_records
 
             tenant_records_list = load_usage_tenant_records(
                 product_code=product_id,
@@ -26491,9 +26491,9 @@ class UserActivityOverview(APIView):
                 else:
                     unavailable_subscriptions += 1
 
-            # Get recorded user activities (also preserve detached activities if legacy table was removed)
+            # Include detached activities in unfiltered results.
             activity_filter = Q(instance_id__in=list(instance_map.keys()))
-            if not has_legacy_instance_table() and not product_id and not instance_id:
+            if not product_id and not instance_id:
                 activity_filter = activity_filter | Q(instance_id__isnull=True)
 
             activities = UserActivity.objects.filter(
@@ -26816,7 +26816,7 @@ class UsageOverview(APIView):
             # 2. TENANT DETAILS
             # =====================================
 
-            from .usage_helpers import has_legacy_instance_table, load_usage_tenant_records
+            from .usage_helpers import load_usage_tenant_records
 
             tenant_records = load_usage_tenant_records()
 
@@ -26937,9 +26937,7 @@ class UsageOverview(APIView):
             # 5. USER ACTIVITY
             # =====================================
 
-            usage_activity_filter = Q(instance_id__in=instance_ids)
-            if not has_legacy_instance_table():
-                usage_activity_filter = usage_activity_filter | Q(instance_id__isnull=True)
+            usage_activity_filter = Q(instance_id__in=instance_ids) | Q(instance_id__isnull=True)
 
             activities = UserActivity.objects.filter(
                 usage_activity_filter,
