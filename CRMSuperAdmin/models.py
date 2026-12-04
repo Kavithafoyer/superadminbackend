@@ -236,7 +236,7 @@ class Account(models.Model):
     Licensed_User_Seats=models.CharField(max_length=1000,blank=True,null=True)
     SLA_Tier=models.CharField(max_length=1000,blank=True,null=True)
     Description=models.CharField(max_length=1000,blank=True,null=True)
-    
+    Cloudflare_File=models.JSONField(max_length=1000,blank=True,null=True)
     
     
     
