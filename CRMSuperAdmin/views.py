@@ -2571,9 +2571,6 @@ class AddonCRUD(APIView):
 class AddonAdditional(ListAPIView):
     queryset = AddonMaster.objects.all().order_by('-id')
     serializer_class = Addonserializer
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
     # List API
     def get_queryset(self):
         try:
