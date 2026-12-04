@@ -19,6 +19,7 @@ from CRMSuperAdmin.models import (
     TicketManagement,
     UserActivity,
 )
+from tenant_management.models import TenantLifecycleProfile
 
 CLOSED_TICKET_STATUSES = ("fixed", "closed", "resolved")
 DEFAULT_LOGINS_PER_SEAT_PER_MONTH = 20
@@ -117,10 +118,11 @@ def _detect_product_categories(account, subscriptions, instances):
             categories.add("it")
 
     for inst in instances:
-        _collect(inst.product_type)
-        if inst.Product_Id:
-            _collect(inst.Product_Id.Product_Code)
-            _collect(inst.Product_Id.Product_Name)
+        _collect(getattr(inst, "product_type", None) or getattr(inst, "product_name", None) or getattr(inst, "product_icon", None))
+        prod = getattr(inst, "product", None) or getattr(inst, "Product_Id", None)
+        if prod:
+            _collect(getattr(prod, "Product_Code", None))
+            _collect(getattr(prod, "Product_Name", None))
 
     for sub in subscriptions:
         if sub.Product_Id:
@@ -254,7 +256,12 @@ def _count_open_critical_tickets(account, instances):
     """Count open P0-Critical tickets tied to the customer's organization or instances."""
     instance_refs = set()
     for inst in instances:
-        for val in (inst.Instance_Request_No, inst.Domain_Name, inst.Database_Name, str(inst.id)):
+        for val in (
+            getattr(inst, "Instance_Request_No", None) or getattr(inst, "tenant_code", None),
+            getattr(inst, "Domain_Name", None) or getattr(inst, "subdomain", None),
+            getattr(inst, "Database_Name", None) or getattr(inst, "database_name", None),
+            str(inst.id),
+        ):
             if val:
                 instance_refs.add(str(val))
 
