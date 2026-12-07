@@ -21627,6 +21627,14 @@ class PurchaseActivationActionAPI(APIView):
             timeline = list(pur.Activation_Timeline or [])
 
             if action == "activate":
+                pur = PurchaseActivation.objects.select_for_update().get(pk=pur.pk)
+                if (pur.Payment_Status or "").lower() in ("unpaid", "partially paid"):
+                    raise ValueError("The purchase must be fully paid before activation.")
+                if pur.purchase_invoices.filter(Is_Deleted=False).exclude(Status__iexact="Cancelled").exists():
+                    if (pur.Payment_Status or "").lower() != "paid":
+                        raise ValueError("The purchase must be fully paid before activation.")
+                    if not pur.queue_requests.filter(Is_Deleted=False, Is_Approved=True).exists():
+                        raise ValueError("Approve the activation request before activating this purchase.")
                 valid_from = pur.License_Valid_From or timezone.localdate()
                 valid_to = pur.License_Valid_To or (valid_from + timedelta(days=365))
                 pur.License_Valid_From = valid_from
@@ -22566,6 +22574,11 @@ class ActivationQueueActionAPI(APIView):
             if q_req is None:
                 raise ActivationQueueRequest.DoesNotExist("ActivationQueueRequest not found")
 
+            if action in ("approve_activate", "approve") and q_req.Purchase_Id_id:
+                from .purchase_billing import lock_funded_purchase
+                lock_funded_purchase(q_req)
+                q_req.refresh_from_db()
+
             now_dt = timezone.now()
             if action == "move_to_review":
                 q_req.Status = "In Review"
@@ -22598,60 +22611,8 @@ class ActivationQueueActionAPI(APIView):
                 if q_req.Requested_On:
                     q_req.Processing_Time_Minutes = int(round(max(0, (now_dt - q_req.Requested_On).total_seconds()) / 60.0))
 
-                # Auto-provision LicenseMaster + ActivationRecord when approving
-                lic = q_req.License_Id
-                if not lic:
-                    valid_from = timezone.localdate()
-                    valid_to = valid_from + timedelta(days=365)
-                    lic = LicenseMaster.objects.create(
-                        Organization_Id=q_req.Organization_Id,
-                        Customer_Id=q_req.Customer_Id,
-                        Customer_Name=q_req.Customer_Name,
-                        Product_Id=q_req.Product_Id,
-                        Product_Name=q_req.Product_Name,
-                        Plan_Id=q_req.Plan_Id,
-                        ProductEdition_id=q_req.Edition_Id,
-                        Plan_Edition_Name=q_req.Plan_Edition_Name,
-                        License_Type=q_req.Request_Type or "Subscription",
-                        Valid_From=valid_from,
-                        Valid_To=valid_to,
-                        Activated_On=valid_from,
-                        Status="Active",
-                        Created_By=q_req.Updated_By or q_req.Created_By,
-                        Updated_By=q_req.Updated_By or q_req.Created_By,
-                    )
-                    q_req.License_Id = lic
-
-                act = q_req.Activation_Id
-                if not act:
-                    act = ActivationRecord.objects.create(
-                        Organization_Id=q_req.Organization_Id,
-                        Purchase_Id=q_req.Purchase_Id,
-                        Customer_Id=q_req.Customer_Id,
-                        Customer_Name=q_req.Customer_Name,
-                        Product_Id=q_req.Product_Id,
-                        Product_Name=q_req.Product_Name,
-                        Plan_Id=q_req.Plan_Id,
-                        Edition_Id=q_req.Edition_Id,
-                        Plan_Edition_Name=q_req.Plan_Edition_Name,
-                        License_Id=lic,
-                        License_Key=getattr(lic, "License_Key", None),
-                        Activated_On=now_dt,
-                        Valid_From=getattr(lic, "Valid_From", timezone.localdate()),
-                        Valid_To=getattr(lic, "Valid_To", None),
-                        Status="Active",
-                        Created_By=q_req.Updated_By or q_req.Created_By,
-                        Updated_By=q_req.Updated_By or q_req.Created_By,
-                    )
-                    q_req.Activation_Id = act
-
-                if q_req.Purchase_Id:
-                    pur = q_req.Purchase_Id
-                    pur.Activation_Status = "Activated"
-                    pur.Activation_Date = now_dt
-                    pur.License_Id = lic
-                    pur.Activation_Timeline = pur.build_default_timeline()
-                    pur.save()
+                from .purchase_billing import provision_approved_request
+                provision_approved_request(q_req, now_dt)
 
                 q_req.Activation_Process = q_req.build_default_process()
                 q_req.save()
@@ -22666,6 +22627,7 @@ class ActivationQueueActionAPI(APIView):
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
+            transaction.set_rollback(True)
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
@@ -22804,7 +22766,7 @@ def _apply_purchase_txn_scope(qs, params):
     return qs
 
 
-_PURCHASE_TXN_SELECT_RELATED = ("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+_PURCHASE_TXN_SELECT_RELATED = ("Invoice_Id", "Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
 _PURCHASE_TXN_PREFETCH_RELATED = ("Purchase_Id__purchase_invoices",)
 
 
@@ -22967,16 +22929,28 @@ class PurchasePaymentTransactionActionAPI(APIView):
             if txn is None:
                 raise PurchasePaymentTransaction.DoesNotExist("PurchasePaymentTransaction not found")
 
+            if txn.Payment_Method == "Razorpay Invoice Checkout":
+                raise ValueError("Manage this online payment through Razorpay.")
+            if txn.Invoice_Id_id:
+                from .purchase_billing import lock_invoice
+                lock_invoice(txn.Invoice_Id_id, txn._state.db)
+                txn.refresh_from_db()
+                if txn.Is_Deleted:
+                    raise ValueError("Payment transaction is unavailable.")
+
             if action == "mark_success":
+                if txn.Invoice_Id_id and (txn.Status or "").lower() == "success":
+                    return HttpResponse(JSONRenderer().render({"data": PurchasePaymentTransactionSerializer(txn).data}), content_type="application/json")
                 txn.Status = "Success"
                 if data.get("payment_ref_no") or data.get("Payment_Ref_No"):
                     txn.Payment_Ref_No = data.get("payment_ref_no") or data.get("Payment_Ref_No")
                 txn.Payment_Timeline = txn.build_default_timeline()
                 txn.save()
-                if txn.Purchase_Id:
+                if txn.Purchase_Id and not txn.Invoice_Id_id:
                     txn.Purchase_Id.Payment_Status = "Paid"
                     txn.Purchase_Id.save(update_fields=["Payment_Status", "Updated_Date"])
-                ensure_activation_queue_for_payment_txn(txn)
+                if not txn.Invoice_Id_id:
+                    ensure_activation_queue_for_payment_txn(txn)
             elif action == "mark_failed":
                 txn.Status = "Failed"
                 txn.Failure_Reason = data.get("reason") or data.get("Failure_Reason") or txn.Failure_Reason
@@ -23002,6 +22976,7 @@ class PurchasePaymentTransactionActionAPI(APIView):
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
+            transaction.set_rollback(True)
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
@@ -23104,7 +23079,7 @@ def _apply_purchase_invoice_scope(qs, params):
 
     status_val = params.get("Status") or params.get("status")
     if status_val and str(status_val).strip().lower() not in ("all", "all invoices", "all status", "all statuses"):
-        qs = qs.filter(Status__icontains=str(status_val).strip())
+        qs = qs.filter(Status__iexact=str(status_val).strip())
 
     is_active = _parse_bool_flag(params.get("Is_Active"))
     if is_active is not None:
@@ -23230,7 +23205,7 @@ class PurchaseInvoiceKPIAPI(APIView):
         qs = _apply_purchase_invoice_scope(PurchaseInvoice.objects.filter(Is_Deleted=False), base_params)
 
         total_invoices = qs.count()
-        paid_count = qs.filter(Status__icontains="Paid").count()
+        paid_count = qs.filter(Status__iexact="Paid").count()
         pending_count = qs.filter(Status__icontains="Pending").count()
         overdue_count = qs.filter(Status__icontains="Overdue").count()
         draft_count = qs.filter(Status__icontains="Draft").count()
@@ -23335,6 +23310,11 @@ class PurchaseInvoiceActionAPI(APIView):
                 raise Exception("action is required (view_pdf, download, send, mark_paid, cancel)")
 
             inv = self._get_invoice(data)
+            if action in ("send", "mark_paid", "cancel"):
+                from .purchase_billing import lock_invoice
+                inv, purchase = lock_invoice(inv.pk, inv._state.db)
+                if inv.Is_Deleted:
+                    raise ValueError("Invoice is unavailable.")
             if action == "view_pdf":
                 return HttpResponse(
                     JSONRenderer().render({"status": True, "action": action, "data": PurchaseInvoiceSerializer(inv).data}),
@@ -23353,13 +23333,38 @@ class PurchaseInvoiceActionAPI(APIView):
                     status=status.HTTP_200_OK,
                 )
             elif action == "send":
-                inv.Sent_To_Email = data.get("email") or data.get("Sent_To_Email") or (getattr(inv.Customer_Id, "Mail", None) if inv.Customer_Id else None)
-                inv.Sent_At = timezone.now()
+                if not request.user.is_authenticated:
+                    return HttpResponse(status=401)
+                if (inv.Status or "").lower() == "cancelled":
+                    raise ValueError("Cancelled invoices cannot be sent.")
                 if (inv.Status or "").lower() == "draft":
                     inv.Status = "Pending"
+                    inv.save(update_fields=["Status"])
+                from .purchase_billing import settle_zero_invoice
+                from .purchase_invoice_delivery import invoice_link_origin, send_invoice_email
+                settle_zero_invoice(inv, purchase)
+                checkout_path = request.path.rsplit("PurchaseInvoiceAction/", 1)[0] + "PurchaseInvoicePay/"
+                try:
+                    recipient, has_payment_link, payment_link_reason = send_invoice_email(inv, checkout_path, invoice_link_origin(request))
+                except (ValueError, ValidationError):
+                    raise
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("Invoice email delivery failed")
+                    transaction.set_rollback(True)
+                    return HttpResponse(JSONRenderer().render({"Error": "Invoice email could not be delivered. Check the mail configuration and retry."}), content_type="application/json", status=502)
+                inv.Sent_To_Email = recipient
+                inv.Sent_At = timezone.now()
                 inv.Invoice_Timeline = inv.build_default_timeline()
-                inv.save()
+                inv.save(update_fields=["Sent_To_Email", "Sent_At", "Invoice_Timeline"])
+                return HttpResponse(
+                    JSONRenderer().render({"status": True, "action": action, "has_payment_link": has_payment_link, "payment_link_unavailable_reason": payment_link_reason, "data": PurchaseInvoiceSerializer(inv).data}),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
             elif action == "mark_paid":
+                if purchase or inv.payment_transactions.filter(Is_Deleted=False).exists():
+                    raise ValueError("Record a successful invoice payment to settle this invoice.")
                 inv.Status = "Paid"
                 inv.Payment_Date = timezone.now()
                 if data.get("payment_method"):
@@ -23369,6 +23374,8 @@ class PurchaseInvoiceActionAPI(APIView):
                 inv.Invoice_Timeline = inv.build_default_timeline()
                 inv.save()
             elif action == "cancel":
+                if (inv.Status or "").lower() == "paid" or inv.payment_transactions.filter(Is_Deleted=False).exists():
+                    raise ValueError("An invoice with payment history cannot be cancelled.")
                 inv.Status = "Cancelled"
                 inv.Is_Active = False
                 inv.Invoice_Timeline = inv.build_default_timeline()
@@ -23383,6 +23390,7 @@ class PurchaseInvoiceActionAPI(APIView):
                 status=status.HTTP_200_OK,
             )
         except Exception as e:
+            transaction.set_rollback(True)
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 

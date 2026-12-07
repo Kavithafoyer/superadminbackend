@@ -4361,6 +4361,7 @@ class ActivationQueueRequestSerializer(_LicenseAuditSerializerMixin):
 # ==========================================
 
 class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
+    Request_Key = serializers.UUIDField(required=False, write_only=True)
     customer_name = serializers.SerializerMethodField(read_only=True)
     product_name = serializers.SerializerMethodField(read_only=True)
     product_code = serializers.SerializerMethodField(read_only=True)
@@ -4426,6 +4427,22 @@ class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
         self._inject_audit_defaults(data, is_partial=self.partial)
         return super().to_internal_value(data)
 
+    def validate(self, attrs):
+        if attrs.get('Payment_Method') == 'Razorpay Invoice Checkout' or (
+            self.instance and self.instance.Payment_Method == 'Razorpay Invoice Checkout'
+        ):
+            raise serializers.ValidationError('Online checkout payments are managed by Razorpay.')
+        if self.instance and self.instance.Invoice_Id_id:
+            for key in ('Invoice_Id', 'Purchase_Id', 'Customer_Id', 'Amount', 'Currency', 'Request_Key', 'Refunded_Amount'):
+                if key in attrs and attrs[key] != getattr(self.instance, key):
+                    raise serializers.ValidationError({key: 'This field cannot be changed after recording a payment.'})
+            if 'Status' in attrs and attrs['Status'] != self.instance.Status:
+                raise serializers.ValidationError({'Status': 'Use a payment action to change status.'})
+        elif not self.instance and attrs.get('Purchase_Id') and not attrs.get('Invoice_Id'):
+            if attrs['Purchase_Id'].purchase_invoices.filter(Is_Deleted=False).exclude(Status__iexact='Cancelled').exists():
+                raise serializers.ValidationError({'Invoice_Id': 'Select an invoice for this purchase.'})
+        return attrs
+
     def get_customer_name(self, obj):
         if obj.Customer_Id:
             return getattr(obj.Customer_Id, 'Organization_Name', None) or getattr(obj.Customer_Id, 'Contact_Name', None)
@@ -4455,6 +4472,8 @@ class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
         return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
 
     def get_invoice_no(self, obj):
+        if obj.Invoice_Id_id:
+            return obj.Invoice_Id.Invoice_No
         pur_inv = _latest_active_related(obj.Purchase_Id, 'purchase_invoices') if obj.Purchase_Id else None
         return pur_inv.Invoice_No if pur_inv else None
 
@@ -4469,6 +4488,9 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
     Invoice_Date = SafeDateField(required=False, allow_null=True)
     Due_Date = SafeDateField(required=False, allow_null=True)
 
+    Billing_Block_Reason = serializers.SerializerMethodField()
+    Paid_Amount = serializers.SerializerMethodField()
+    Outstanding_Amount = serializers.SerializerMethodField()
     customer_name = serializers.SerializerMethodField(read_only=True)
     product_name = serializers.SerializerMethodField(read_only=True)
     product_code = serializers.SerializerMethodField(read_only=True)
@@ -4540,6 +4562,71 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
         self._inject_audit_defaults(data, is_partial=self.partial)
         return super().to_internal_value(data)
 
+    def _paid_amount(self, obj):
+        from .purchase_billing import invoice_paid_amount
+        if (obj.Status or '').lower() == 'paid':
+            return obj.Total_Amount or Decimal('0.00')
+        return invoice_paid_amount(obj)
+
+    def get_Billing_Block_Reason(self, obj):
+        from .purchase_billing import invoice_billing_block_reason
+        if (obj.Status or '').lower() in ('paid', 'cancelled', 'draft'):
+            return None
+        return invoice_billing_block_reason(obj)
+
+    def get_Paid_Amount(self, obj):
+        return str(self._paid_amount(obj))
+
+    def get_Outstanding_Amount(self, obj):
+        return str(max(Decimal('0.00'), (obj.Total_Amount or Decimal('0.00')) - self._paid_amount(obj)))
+
+    @transaction.atomic
+    def create(self, validated_data):
+        purchase = validated_data.get('Purchase_Id')
+        if not purchase:
+            return super().create(validated_data)
+        purchase = PurchaseActivation.objects.select_for_update().get(pk=purchase.pk)
+        if purchase.Is_Deleted or (purchase.Activation_Status or '').lower() == 'cancelled':
+            raise serializers.ValidationError('This purchase cannot be invoiced.')
+        existing = purchase.purchase_invoices.filter(Is_Deleted=False).exclude(Status__iexact='Cancelled').first()
+        if existing:
+            return existing
+        if validated_data.get('Customer_Id') not in (None, purchase.Customer_Id):
+            raise serializers.ValidationError('The purchase belongs to a different customer.')
+        if (validated_data.get('Status') or 'Pending') not in ('Draft', 'Pending'):
+            raise serializers.ValidationError('Record a payment to mark an invoice as paid.')
+        if validated_data.get('Total_Amount') != purchase.Amount:
+            raise serializers.ValidationError('The invoice total must match the purchase amount.')
+        for field in ('Organization_Id', 'Customer_Id', 'Customer_Name', 'Product_Id', 'Product_Name',
+                      'Plan_Id', 'Edition_Id', 'Plan_Edition_Name', 'Currency', 'Currency_Symbol'):
+            validated_data[field] = getattr(purchase, field)
+        invoice = super().create(validated_data)
+        from .purchase_billing import settle_zero_invoice
+        settle_zero_invoice(invoice, purchase)
+        return invoice
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        from .purchase_billing import lock_invoice
+        instance, purchase = lock_invoice(instance.pk, instance._state.db)
+        if 'Purchase_Id' in validated_data and validated_data['Purchase_Id'] != purchase:
+            raise serializers.ValidationError('The purchase on this invoice cannot be changed.')
+        has_payments = instance.payment_transactions.filter(Is_Deleted=False).exists()
+        if purchase or has_payments:
+            if any(key in validated_data and validated_data[key] != getattr(instance, key)
+                   for key in ('Customer_Id', 'Product_Id', 'Plan_Id', 'Edition_Id', 'Currency', 'Total_Amount')):
+                raise serializers.ValidationError('Invoice billing details must match the purchase.')
+            requested_status = validated_data.get('Status', instance.Status)
+            if requested_status != instance.Status and (instance.Status, requested_status) != ('Draft', 'Pending'):
+                raise serializers.ValidationError('Use invoice actions or record a payment to change invoice status.')
+            if validated_data.get('Is_Deleted') and (has_payments or (instance.Status or '').lower() == 'paid'):
+                raise serializers.ValidationError('Invoices with payment history cannot be deleted.')
+        invoice = super().update(instance, validated_data)
+        from .purchase_billing import settle_zero_invoice
+        if not invoice.Is_Deleted:
+            settle_zero_invoice(invoice, purchase)
+        return invoice
+
     def get_customer_name(self, obj):
         if obj.Customer_Id:
             return getattr(obj.Customer_Id, 'Organization_Name', None) or getattr(obj.Customer_Id, 'Contact_Name', None)
@@ -4569,7 +4656,10 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
         return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
 
     def _get_latest_purchase_txn(self, obj):
-        return _latest_active_related(obj.Purchase_Id, 'payment_transactions') if obj.Purchase_Id else None
+        direct = obj.payment_transactions.filter(Is_Deleted=False).order_by('-id').first()
+        if direct or not obj.Purchase_Id_id:
+            return direct
+        return obj.Purchase_Id.payment_transactions.filter(Invoice_Id__isnull=True, Is_Deleted=False).order_by('-id').first()
 
     def get_transaction_code(self, obj):
         txn = self._get_latest_purchase_txn(obj)

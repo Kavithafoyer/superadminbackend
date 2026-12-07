@@ -892,6 +892,14 @@ def sync_activation_queue_approval_decision(sender, approval_request, decision, 
 
     approved = decision == 'APPROVED'
     if isinstance(content_object, ActivationQueueRequest):
+        if approved and content_object.Purchase_Id_id:
+            from .purchase_billing import lock_funded_purchase, provision_approved_request
+            purchase = lock_funded_purchase(content_object)
+            content_object.refresh_from_db()
+            if purchase.purchase_invoices.filter(Is_Deleted=False).exclude(Status__iexact='Cancelled').exists():
+                if actor is not None and getattr(actor, 'pk', None):
+                    content_object.Updated_By = actor
+                provision_approved_request(content_object, timezone.now())
         now_dt = timezone.now()
         content_object.Status = 'Approved' if approved else 'Rejected'
         content_object.Approval_Status = 'Approved' if approved else 'Rejected'

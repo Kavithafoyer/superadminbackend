@@ -1,3 +1,7 @@
+from CRMSuperAdmin.purchase_invoice_delivery import (
+    confirm_local_invoice_test_payment, purchase_invoice_checkout,
+    purchase_invoice_payment_webhook, start_purchase_invoice_checkout,
+)
 
 from django.urls import path
 from CRMSuperAdmin.views import *
@@ -696,6 +700,10 @@ path('PurchaseInvoiceSearch/', PurchaseInvoiceSearch.as_view(), name='purchase-i
 path('PurchaseInvoicelistwithoutpaginaton/', PurchaseInvoicelistwithoutpaginaton.as_view(), name='purchase-invoice-list-without-pagination'),
 path('PurchaseInvoiceFilter/', PurchaseInvoiceFilter.as_view(), name='purchase-invoice-filter'),
 path('PurchaseInvoiceKPI/', PurchaseInvoiceKPIAPI.as_view(), name='purchase-invoice-kpi'),
+path('PurchaseInvoicePay/', purchase_invoice_checkout, name='purchase-invoice-pay'),
+path('PurchaseInvoicePay/test/', confirm_local_invoice_test_payment, name='purchase-invoice-pay-test'),
+path('PurchaseInvoicePay/start/', start_purchase_invoice_checkout, name='purchase-invoice-pay-start'),
+path('PurchaseInvoicePaymentWebhook/', purchase_invoice_payment_webhook, name='purchase-invoice-payment-webhook'),
 path('PurchaseInvoiceAction/', PurchaseInvoiceActionAPI.as_view(), name='purchase-invoice-action'),
 path('PurchaseInvoiceExport/', PurchaseInvoiceExportAPI.as_view(), name='purchase-invoice-export'),
 
