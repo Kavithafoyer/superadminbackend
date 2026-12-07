@@ -1,6 +1,6 @@
 """URL routes for foyertech_cms."""
 
-from django.urls import path
+from django.urls import include, path
 
 from foyertech_cms.views import (
     EmailConfigDetailView,
@@ -52,4 +52,5 @@ urlpatterns = [
         EmailConfigTestView.as_view(),
         name="admin-email-config-test",
     ),
+    path("public/", include("foyertech_cms.public_urls")),
 ]

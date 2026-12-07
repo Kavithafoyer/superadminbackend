@@ -1,6 +1,7 @@
 """Admin API views for foyertech_cms media, SMTP email configs, schemas, and content."""
 
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -15,8 +16,16 @@ from foyertech_cms.models import (
     FoyertechPage,
     FoyertechService,
 )
-from foyertech_cms.permissions import FoyertechCmsAdminPermission
-from foyertech_cms.schemas import get_all_schemas
+from foyertech_cms.permissions import (
+    FoyertechCmsAdminPermission,
+    FoyertechCmsPublicApiKeyPermission,
+)
+from foyertech_cms.schemas import (
+    INDUSTRY_SCHEMA,
+    SERVICE_SCHEMA,
+    get_all_schemas,
+    get_page_schema,
+)
 from foyertech_cms.serializers import (
     FoyertechEmailConfigSerializer,
     FoyertechIndustryDetailSerializer,
@@ -31,7 +40,10 @@ from foyertech_cms.serializers import (
     TestEmailSerializer,
 )
 from foyertech_cms.services.email_tester import verify_and_send_test_email
-from foyertech_cms.services.media_resolver import find_referencing_documents
+from foyertech_cms.services.media_resolver import (
+    expand_content_media,
+    find_referencing_documents,
+)
 from foyertech_cms.services.r2_storage import delete_media_file, upload_media_file
 from foyertech_cms.services.revalidation import trigger_revalidation
 
@@ -303,3 +315,99 @@ class IndustryDetailView(_BaseContentDetailView):
 
     def get_revalidation_tags(self, instance) -> list[str]:
         return ["collection:industries", f"collection:industries:{instance.slug}"]
+
+
+def _serialize_public_collection_item(obj, schema: dict) -> dict:
+    expanded = expand_content_media(schema, obj.content or {})
+    return {
+        **expanded,
+        "id": obj.id,
+        "title": obj.title,
+        "slug": obj.slug,
+        "displayOrder": obj.display_order,
+        "updatedAt": obj.updated_at.isoformat(),
+    }
+
+
+class PublicPageDetailView(APIView):
+    """Public read-only endpoint returning a global page with inline expanded media."""
+
+    authentication_classes = []
+    permission_classes = [FoyertechCmsPublicApiKeyPermission]
+    http_method_names = ["get", "head", "options"]
+
+    def get(self, request, slug, *args, **kwargs):
+        page = get_object_or_404(FoyertechPage, slug=slug)
+        try:
+            schema = get_page_schema(page.slug)
+        except KeyError as exc:
+            raise Http404("Page schema not found.") from exc
+        data = expand_content_media(schema, page.content or {})
+        data["updatedAt"] = page.updated_at.isoformat()
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class _BasePublicCollectionListView(APIView):
+    """Shared unpaginated public list view for ordered CMS collections."""
+
+    http_method_names = ["get", "head", "options"]
+    model = None
+    schema = None
+
+    def get(self, request, *args, **kwargs):
+        queryset = self.model.objects.all().order_by("display_order", "id")
+        payload = [
+            _serialize_public_collection_item(obj, self.schema) for obj in queryset
+        ]
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class _BasePublicCollectionDetailView(APIView):
+    """Shared public detail view by slug for ordered CMS collections."""
+
+    http_method_names = ["get", "head", "options"]
+    model = None
+    schema = None
+
+    def get(self, request, slug, *args, **kwargs):
+        obj = get_object_or_404(self.model, slug=slug)
+        return Response(
+            _serialize_public_collection_item(obj, self.schema),
+            status=status.HTTP_200_OK,
+        )
+
+
+class PublicServiceListView(_BasePublicCollectionListView):
+    """Public read-only list of FoyertechService documents ordered by display_order."""
+
+    authentication_classes = []
+    permission_classes = [FoyertechCmsPublicApiKeyPermission]
+    model = FoyertechService
+    schema = SERVICE_SCHEMA
+
+
+class PublicServiceDetailView(_BasePublicCollectionDetailView):
+    """Public read-only detail of a FoyertechService document by slug."""
+
+    authentication_classes = []
+    permission_classes = [FoyertechCmsPublicApiKeyPermission]
+    model = FoyertechService
+    schema = SERVICE_SCHEMA
+
+
+class PublicIndustryListView(_BasePublicCollectionListView):
+    """Public read-only list of FoyertechIndustry documents ordered by display_order."""
+
+    authentication_classes = []
+    permission_classes = [FoyertechCmsPublicApiKeyPermission]
+    model = FoyertechIndustry
+    schema = INDUSTRY_SCHEMA
+
+
+class PublicIndustryDetailView(_BasePublicCollectionDetailView):
+    """Public read-only detail of a FoyertechIndustry document by slug."""
+
+    authentication_classes = []
+    permission_classes = [FoyertechCmsPublicApiKeyPermission]
+    model = FoyertechIndustry
+    schema = INDUSTRY_SCHEMA
