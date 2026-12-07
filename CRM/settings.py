@@ -120,6 +120,7 @@ INSTALLED_APPS = [
     'tenant_management',
     'channels',
     'sa_notifications',
+    'foyertech_cms',
 ]
 
 AUTH_USER_MODEL = 'authapp.User'
