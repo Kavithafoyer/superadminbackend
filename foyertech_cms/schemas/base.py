@@ -293,7 +293,7 @@ def _validate_field(
         if not isinstance(value, str):
             _add_error(errors, path, "Enter a valid 6-digit hex color (e.g. #2A9DF4).")
             return
-        if not HEX_COLOR_RE.match(value):
+        if not HEX_COLOR_RE.fullmatch(value):
             _add_error(errors, path, "Enter a valid 6-digit hex color (e.g. #2A9DF4).")
         return
 
@@ -322,6 +322,9 @@ def _validate_field(
         if value is None or value == "":
             if required:
                 _add_error(errors, path, "This field is required.")
+            return
+        if not isinstance(value, str):
+            _add_error(errors, path, "Must be a string.")
             return
         options = field.get("options", [])
         valid_values = {

@@ -71,7 +71,7 @@ class SchemasAndValidatorTests(TestCase):
             {
                 "theme": {
                     "accent": "not-a-hex",
-                    "accentHover": "#12345G",
+                    "accentHover": "#A78BFA\n",
                 },
                 "hero": {
                     "headline": "A" * 61,  # maxLength is 60
@@ -205,6 +205,7 @@ class SchemasAndValidatorTests(TestCase):
                             "items": [
                                 {"name": "React", "icon": "react"},
                                 {"name": "Unknown", "icon": "invalid-icon"},
+                                {"name": "Unhashable", "icon": ["react"]},
                             ],
                         }
                     ]
@@ -218,6 +219,7 @@ class SchemasAndValidatorTests(TestCase):
             partial=True,
         )
         self.assertIn("techStack.columns[0].items[1].icon", errors)
+        self.assertIn("techStack.columns[0].items[2].icon", errors)
         self.assertNotIn("techStack.columns[0].items[0].icon", errors)
         self.assertIn("whyFoyer.pillars", errors)
 
