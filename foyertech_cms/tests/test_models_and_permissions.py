@@ -1,4 +1,10 @@
-from django.test import TestCase
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.contrib.auth.models import AnonymousUser
+from django.test import SimpleTestCase, TestCase, override_settings
+from rest_framework.test import APIRequestFactory
 
 from foyertech_cms.constants import (
     EMAIL_PURPOSES,
@@ -16,6 +22,10 @@ from foyertech_cms.models import (
     FoyertechMedia,
     FoyertechPage,
     FoyertechService,
+)
+from foyertech_cms.permissions import (
+    FoyertechCmsAdminPermission,
+    FoyertechCmsPublicApiKeyPermission,
 )
 
 
@@ -111,3 +121,63 @@ class FoyertechModelsTest(TestCase):
         second.refresh_from_db()
         self.assertTrue(first.is_default)
         self.assertFalse(second.is_default)
+
+
+class FoyertechPermissionsTest(SimpleTestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.admin_permission = FoyertechCmsAdminPermission()
+        self.public_permission = FoyertechCmsPublicApiKeyPermission()
+
+    def test_admin_permission_allows_authenticated_non_partner(self):
+        request = self.factory.get("/")
+        request.user = SimpleNamespace(is_authenticated=True, Partner_Id=None)
+        self.assertTrue(self.admin_permission.has_permission(request, None))
+
+        request_no_partner_attr = self.factory.get("/")
+        request_no_partner_attr.user = SimpleNamespace(is_authenticated=True)
+        self.assertTrue(self.admin_permission.has_permission(request_no_partner_attr, None))
+
+    def test_admin_permission_rejects_anonymous_and_partner(self):
+        anon_request = self.factory.get("/")
+        anon_request.user = AnonymousUser()
+        self.assertFalse(self.admin_permission.has_permission(anon_request, None))
+
+        none_user_request = self.factory.get("/")
+        none_user_request.user = None
+        self.assertFalse(self.admin_permission.has_permission(none_user_request, None))
+
+        partner_request = self.factory.get("/")
+        partner_request.user = SimpleNamespace(is_authenticated=True, Partner_Id=object())
+        self.assertFalse(self.admin_permission.has_permission(partner_request, None))
+
+    def test_public_key_matches_or_rejects(self):
+        with patch.dict(os.environ, {"FOYERTECH_CMS_API_KEY": "  secret-key-123  "}, clear=False):
+            valid_request = self.factory.get("/", HTTP_X_FOYERTECH_CMS_KEY="secret-key-123")
+            self.assertTrue(self.public_permission.has_permission(valid_request, None))
+
+            wrong_request = self.factory.get("/", HTTP_X_FOYERTECH_CMS_KEY="wrong-key")
+            self.assertFalse(self.public_permission.has_permission(wrong_request, None))
+
+            missing_request = self.factory.get("/")
+            self.assertFalse(self.public_permission.has_permission(missing_request, None))
+
+    @override_settings(DEBUG=False)
+    def test_public_key_fails_closed_in_production_when_unset(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FOYERTECH_CMS_API_KEY", None)
+            request = self.factory.get("/")
+            self.assertFalse(self.public_permission.has_permission(request, None))
+
+        with patch.dict(os.environ, {"FOYERTECH_CMS_API_KEY": "   "}, clear=False):
+            request = self.factory.get("/", HTTP_X_FOYERTECH_CMS_KEY="anything")
+            self.assertFalse(self.public_permission.has_permission(request, None))
+
+    @override_settings(DEBUG=True)
+    def test_public_key_allows_local_debug_when_unset(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FOYERTECH_CMS_API_KEY", None)
+            request = self.factory.get("/")
+            with self.assertLogs("foyertech_cms.permissions", level="WARNING") as logs:
+                self.assertTrue(self.public_permission.has_permission(request, None))
+            self.assertTrue(any("FOYERTECH_CMS_API_KEY" in msg for msg in logs.output))
