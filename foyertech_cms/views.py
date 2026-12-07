@@ -1,4 +1,4 @@
-"""Admin API views for foyertech_cms media and SMTP email configurations."""
+"""Admin API views for foyertech_cms media, SMTP email configs, schemas, and content."""
 
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
@@ -8,13 +8,26 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from CRM.pagination import FlexiblePageNumberPagination
-from foyertech_cms.models import FoyertechEmailConfig, FoyertechMedia
+from foyertech_cms.models import (
+    FoyertechEmailConfig,
+    FoyertechIndustry,
+    FoyertechMedia,
+    FoyertechPage,
+    FoyertechService,
+)
 from foyertech_cms.permissions import FoyertechCmsAdminPermission
+from foyertech_cms.schemas import get_all_schemas
 from foyertech_cms.serializers import (
     FoyertechEmailConfigSerializer,
+    FoyertechIndustryDetailSerializer,
+    FoyertechIndustryListSerializer,
     FoyertechMediaSerializer,
     FoyertechMediaUpdateSerializer,
     FoyertechMediaUploadSerializer,
+    FoyertechPageDetailSerializer,
+    FoyertechPageListSerializer,
+    FoyertechServiceDetailSerializer,
+    FoyertechServiceListSerializer,
     TestEmailSerializer,
 )
 from foyertech_cms.services.email_tester import verify_and_send_test_email
@@ -188,3 +201,105 @@ class EmailConfigTestView(APIView):
             {"ok": False, "error": result.get("error")},
             status=status.HTTP_400_BAD_REQUEST,
         )
+
+
+class SchemaListView(APIView):
+    """Return all 11 declarative CMS schemas (9 pages, service, industry)."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [FoyertechCmsAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        return Response(get_all_schemas(), status=status.HTTP_200_OK)
+
+
+class _BaseContentDetailView(generics.RetrieveUpdateAPIView):
+    """Shared retrieve/PUT/PATCH view for update-only CMS documents."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [FoyertechCmsAdminPermission]
+    lookup_field = "slug"
+
+    def get_revalidation_tags(self, instance) -> list[str]:
+        raise NotImplementedError
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        updated_instance = serializer.save(updated_by=request.user)
+
+        revalidation = trigger_revalidation(self.get_revalidation_tags(updated_instance))
+        data = self.get_serializer(updated_instance).data
+        data["revalidation"] = revalidation
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class PageListView(generics.ListAPIView):
+    """List the 9 global FoyertechPage documents (update-only, no POST)."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [FoyertechCmsAdminPermission]
+    pagination_class = None
+    serializer_class = FoyertechPageListSerializer
+    queryset = FoyertechPage.objects.all().order_by("id")
+
+
+class PageDetailView(_BaseContentDetailView):
+    """Retrieve or update a FoyertechPage global document by slug (no DELETE)."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [FoyertechCmsAdminPermission]
+    serializer_class = FoyertechPageDetailSerializer
+    queryset = FoyertechPage.objects.all()
+
+    def get_revalidation_tags(self, instance) -> list[str]:
+        tags = [f"global:{instance.slug}"]
+        if instance.slug == "about-page":
+            tags.append("global:careers-page")
+        return tags
+
+
+class ServiceListView(generics.ListAPIView):
+    """List the 6 FoyertechService documents ordered by display_order (no POST)."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [FoyertechCmsAdminPermission]
+    pagination_class = None
+    serializer_class = FoyertechServiceListSerializer
+    queryset = FoyertechService.objects.all().order_by("display_order", "id")
+
+
+class ServiceDetailView(_BaseContentDetailView):
+    """Retrieve or update a FoyertechService document by slug (no DELETE)."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [FoyertechCmsAdminPermission]
+    serializer_class = FoyertechServiceDetailSerializer
+    queryset = FoyertechService.objects.all()
+
+    def get_revalidation_tags(self, instance) -> list[str]:
+        return ["collection:services", f"collection:services:{instance.slug}"]
+
+
+class IndustryListView(generics.ListAPIView):
+    """List the 6 FoyertechIndustry documents ordered by display_order (no POST)."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [FoyertechCmsAdminPermission]
+    pagination_class = None
+    serializer_class = FoyertechIndustryListSerializer
+    queryset = FoyertechIndustry.objects.all().order_by("display_order", "id")
+
+
+class IndustryDetailView(_BaseContentDetailView):
+    """Retrieve or update a FoyertechIndustry document by slug (no DELETE)."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [FoyertechCmsAdminPermission]
+    serializer_class = FoyertechIndustryDetailSerializer
+    queryset = FoyertechIndustry.objects.all()
+
+    def get_revalidation_tags(self, instance) -> list[str]:
+        return ["collection:industries", f"collection:industries:{instance.slug}"]

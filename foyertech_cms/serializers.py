@@ -3,8 +3,20 @@
 from rest_framework import serializers
 
 from foyertech_cms.constants import MAX_UPLOAD_BYTES
-from foyertech_cms.models import FoyertechEmailConfig, FoyertechMedia
+from foyertech_cms.models import (
+    FoyertechEmailConfig,
+    FoyertechIndustry,
+    FoyertechMedia,
+    FoyertechPage,
+    FoyertechService,
+)
+from foyertech_cms.schemas import INDUSTRY_SCHEMA, SERVICE_SCHEMA, get_page_schema
+from foyertech_cms.schemas.base import validate_content
 from foyertech_cms.services.crypto import encrypt_secret
+from foyertech_cms.services.media_resolver import (
+    build_resolved_media_map,
+    collect_media_ids,
+)
 
 
 class FoyertechMediaSerializer(serializers.ModelSerializer):
@@ -114,3 +126,144 @@ class TestEmailSerializer(serializers.Serializer):
     """Validate recipient address for SMTP test-email verification."""
 
     to = serializers.EmailField(required=True)
+
+
+class _BaseCmsDocumentDetailSerializer(serializers.ModelSerializer):
+    """Shared detail and PUT/PATCH validation serializer for CMS documents."""
+
+    content = serializers.JSONField(required=True)
+    resolved_media = serializers.SerializerMethodField(read_only=True)
+
+    def get_schema(self, instance):
+        raise NotImplementedError
+
+    def get_resolved_media(self, obj) -> dict:
+        schema = self.get_schema(obj)
+        media_ids = collect_media_ids(schema, obj.content or {})
+        return build_resolved_media_map(media_ids)
+
+    def validate(self, attrs):
+        if "content" in attrs:
+            schema = self.get_schema(self.instance)
+            errors = validate_content(schema, attrs["content"], partial=self.partial)
+            if errors:
+                raise serializers.ValidationError({"content": errors})
+        return attrs
+
+    def update(self, instance, validated_data):
+        if "content" in validated_data:
+            submitted_content = validated_data.pop("content")
+            if self.partial:
+                validated_data["content"] = {
+                    **(instance.content or {}),
+                    **submitted_content,
+                }
+            else:
+                validated_data["content"] = submitted_content
+        return super().update(instance, validated_data)
+
+
+class FoyertechPageListSerializer(serializers.ModelSerializer):
+    """Summary serializer for listing the 9 global CMS pages."""
+
+    class Meta:
+        model = FoyertechPage
+        fields = ["id", "slug", "title", "updated_at", "updated_by"]
+        read_only_fields = fields
+
+
+class FoyertechPageDetailSerializer(_BaseCmsDocumentDetailSerializer):
+    """Detail and update serializer for a FoyertechPage global document."""
+
+    class Meta:
+        model = FoyertechPage
+        fields = [
+            "id",
+            "slug",
+            "title",
+            "content",
+            "resolved_media",
+            "updated_at",
+            "updated_by",
+        ]
+        read_only_fields = ["id", "slug", "resolved_media", "updated_at", "updated_by"]
+        extra_kwargs = {"title": {"required": False, "allow_blank": False}}
+
+    def get_schema(self, instance):
+        return get_page_schema(instance.slug)
+
+
+class FoyertechServiceListSerializer(serializers.ModelSerializer):
+    """Summary serializer for listing the 6 FoyertechService entries."""
+
+    class Meta:
+        model = FoyertechService
+        fields = ["id", "slug", "title", "display_order", "updated_at", "updated_by"]
+        read_only_fields = fields
+
+
+class FoyertechServiceDetailSerializer(_BaseCmsDocumentDetailSerializer):
+    """Detail and update serializer for a FoyertechService document."""
+
+    class Meta:
+        model = FoyertechService
+        fields = [
+            "id",
+            "slug",
+            "title",
+            "display_order",
+            "content",
+            "resolved_media",
+            "updated_at",
+            "updated_by",
+        ]
+        read_only_fields = [
+            "id",
+            "slug",
+            "display_order",
+            "resolved_media",
+            "updated_at",
+            "updated_by",
+        ]
+        extra_kwargs = {"title": {"required": False, "allow_blank": False}}
+
+    def get_schema(self, instance):
+        return SERVICE_SCHEMA
+
+
+class FoyertechIndustryListSerializer(serializers.ModelSerializer):
+    """Summary serializer for listing the 6 FoyertechIndustry entries."""
+
+    class Meta:
+        model = FoyertechIndustry
+        fields = ["id", "slug", "title", "display_order", "updated_at", "updated_by"]
+        read_only_fields = fields
+
+
+class FoyertechIndustryDetailSerializer(_BaseCmsDocumentDetailSerializer):
+    """Detail and update serializer for a FoyertechIndustry document."""
+
+    class Meta:
+        model = FoyertechIndustry
+        fields = [
+            "id",
+            "slug",
+            "title",
+            "display_order",
+            "content",
+            "resolved_media",
+            "updated_at",
+            "updated_by",
+        ]
+        read_only_fields = [
+            "id",
+            "slug",
+            "display_order",
+            "resolved_media",
+            "updated_at",
+            "updated_by",
+        ]
+        extra_kwargs = {"title": {"required": False, "allow_blank": False}}
+
+    def get_schema(self, instance):
+        return INDUSTRY_SCHEMA

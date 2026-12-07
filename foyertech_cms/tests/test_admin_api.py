@@ -4,6 +4,8 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
+import requests
+
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
@@ -12,8 +14,14 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 from rest_framework_simplejwt.tokens import AccessToken
 
-from foyertech_cms.constants import MAX_UPLOAD_BYTES
-from foyertech_cms.models import FoyertechEmailConfig, FoyertechMedia, FoyertechPage
+from foyertech_cms.constants import MAX_UPLOAD_BYTES, PAGE_SLUGS
+from foyertech_cms.models import (
+    FoyertechEmailConfig,
+    FoyertechIndustry,
+    FoyertechMedia,
+    FoyertechPage,
+    FoyertechService,
+)
 from foyertech_cms.services.crypto import decrypt_secret, is_encrypted_secret
 from partner.models import Partner
 
@@ -365,3 +373,397 @@ class AdminApiTests(APITestCase):
                 )
             self.assertEqual(fail_resp.status_code, status.HTTP_400_BAD_REQUEST)
             self.assertEqual(fail_resp.data, {"ok": False, "error": "535 Authentication failed"})
+
+
+class FoyertechAdminContentApiTest(APITestCase):
+    BASE = "/foyertech/foyertech-cms/admin"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin_user = User.objects.create_user(
+            username="cms_content_admin",
+            email="content-admin@foyertech.com",
+            password="StrongPassword123!",
+            UserType="SuperAdmin",
+        )
+        self.partner = Partner.objects.create(
+            Partner_Code="PARTNER_CONTENT_001",
+            Legal_Name="Content Test Partner LLC",
+            Primary_Email="content-partner@example.com",
+        )
+        self.partner_user = User.objects.create_user(
+            username="content_partner_user",
+            email="content-partneruser@example.com",
+            password="StrongPassword123!",
+            UserType="Admin",
+            Partner_Id=self.partner,
+        )
+        self.admin_token = str(AccessToken.for_user(self.admin_user))
+        self.partner_token = str(AccessToken.for_user(self.partner_user))
+
+    def _auth_admin(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.admin_token}")
+
+    def _auth_partner(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.partner_token}")
+
+    def _create_media(self, suffix: str = "1") -> FoyertechMedia:
+        return FoyertechMedia.objects.create(
+            alt=f"Media {suffix}",
+            filename=f"media-{suffix}.png",
+            r2_key=f"foyertech/media-{suffix}.png",
+            url=f"https://cdn.example.com/foyertech/media-{suffix}.png",
+            mime_type="image/png",
+            filesize=1024,
+            width=640,
+            height=480,
+            created_by=self.admin_user,
+            updated_by=self.admin_user,
+        )
+
+    def test_schemas_endpoint_returns_all_11_definitions(self):
+        url = f"{self.BASE}/schemas/"
+
+        self.client.credentials()
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self._auth_partner()
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+
+        self._auth_admin()
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(set(resp.data.keys()), {"pages", "service", "industry"})
+        self.assertEqual(set(resp.data["pages"].keys()), set(PAGE_SLUGS))
+        self.assertEqual(len(resp.data["pages"]), 9)
+        self.assertEqual(resp.data["service"]["slug"], "service")
+        self.assertEqual(resp.data["industry"]["slug"], "industry")
+
+    def test_page_patch_merges_tabs_and_preserves_untouched_sections(self):
+        poster = self._create_media("poster")
+        page = FoyertechPage.objects.create(
+            slug="home-page",
+            title="Home Page",
+            content={
+                "hero": {
+                    "headline": "Old Headline",
+                    "subtitle": "Old subtitle",
+                },
+                "companyIntro": {
+                    "headline": "Preserved Intro",
+                    "closingLine": "Keep this untouched",
+                },
+            },
+        )
+
+        self._auth_admin()
+
+        # List view omits heavy content and returns expected summary fields
+        list_resp = self.client.get(f"{self.BASE}/pages/")
+        self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(list_resp.data), 1)
+        self.assertEqual(
+            set(list_resp.data[0].keys()),
+            {"id", "slug", "title", "updated_at", "updated_by"},
+        )
+
+        # POST on list and DELETE on detail return 405
+        self.assertEqual(
+            self.client.post(f"{self.BASE}/pages/", {}, format="json").status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+        self.assertEqual(
+            self.client.delete(f"{self.BASE}/pages/home-page/").status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+        # Detail GET returns content + resolved_media
+        detail_resp = self.client.get(f"{self.BASE}/pages/home-page/")
+        self.assertEqual(detail_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_resp.data["resolved_media"], {})
+
+        # PUT with incomplete content runs full validation (partial=False) and returns 400
+        put_invalid = self.client.put(
+            f"{self.BASE}/pages/home-page/",
+            {"content": {"hero": {"headline": "Only Hero"}}},
+            format="json",
+        )
+        self.assertEqual(put_invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("content", put_invalid.data)
+
+        # PATCH with invalid field in submitted tab returns 400 with {"content": errors}
+        patch_invalid = self.client.patch(
+            f"{self.BASE}/pages/home-page/",
+            {"content": {"hero": {"headline": "X" * 66}}},
+            format="json",
+        )
+        self.assertEqual(patch_invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("content", patch_invalid.data)
+        self.assertIn("hero.headline", patch_invalid.data["content"])
+
+        # Valid PATCH merges top-level tabs, preserves companyIntro, resolves media, triggers revalidation
+        with patch(
+            "foyertech_cms.views.trigger_revalidation",
+            return_value={"triggered": True, "tags": ["global:home-page"], "error": None},
+        ) as mock_reval:
+            patch_resp = self.client.patch(
+                f"{self.BASE}/pages/home-page/",
+                {
+                    "slug": "about-page",
+                    "content": {
+                        "hero": {
+                            "headline": "New Hero Headline",
+                            "poster": poster.id,
+                        }
+                    },
+                },
+                format="json",
+            )
+        self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_resp.data["slug"], "home-page")
+        self.assertEqual(patch_resp.data["content"]["hero"]["headline"], "New Hero Headline")
+        self.assertEqual(
+            patch_resp.data["content"]["companyIntro"],
+            {"headline": "Preserved Intro", "closingLine": "Keep this untouched"},
+        )
+        self.assertIn(str(poster.id), patch_resp.data["resolved_media"])
+        self.assertEqual(patch_resp.data["updated_by"], self.admin_user.id)
+        self.assertEqual(patch_resp.data["revalidation"]["triggered"], True)
+        mock_reval.assert_called_once_with(["global:home-page"])
+
+        page.refresh_from_db()
+        self.assertEqual(page.content["companyIntro"]["headline"], "Preserved Intro")
+        self.assertEqual(page.updated_by, self.admin_user)
+
+        # Valid PUT replaces content wholesale and keeps existing title when omitted
+        settings_page = FoyertechPage.objects.create(
+            slug="site-settings",
+            title="Site Settings",
+            content={"brand": {"companyName": "Old Name"}, "social": {"linkedin": "https://old.example.com"}},
+        )
+        with patch(
+            "foyertech_cms.views.trigger_revalidation",
+            return_value={"triggered": True, "tags": ["global:site-settings"], "error": None},
+        ) as mock_put_reval:
+            put_ok = self.client.put(
+                f"{self.BASE}/pages/site-settings/",
+                {"content": {"brand": {"companyName": "FoyerTech", "logo": poster.id}}},
+                format="json",
+            )
+        self.assertEqual(put_ok.status_code, status.HTTP_200_OK)
+        self.assertEqual(put_ok.data["title"], "Site Settings")
+        self.assertEqual(put_ok.data["content"], {"brand": {"companyName": "FoyerTech", "logo": poster.id}})
+        self.assertNotIn("social", put_ok.data["content"])
+        self.assertIn(str(poster.id), put_ok.data["resolved_media"])
+        mock_put_reval.assert_called_once_with(["global:site-settings"])
+        settings_page.refresh_from_db()
+        self.assertEqual(settings_page.content, {"brand": {"companyName": "FoyerTech", "logo": poster.id}})
+
+    def test_about_page_save_revalidates_both_about_and_careers_tags(self):
+        about = FoyertechPage.objects.create(
+            slug="about-page",
+            title="About Us",
+            content={"hero": {"headline": "Original"}},
+        )
+        self._auth_admin()
+
+        with patch(
+            "foyertech_cms.views.trigger_revalidation",
+            return_value={
+                "triggered": True,
+                "tags": ["global:about-page", "global:careers-page"],
+                "error": None,
+            },
+        ) as mock_reval:
+            resp = self.client.patch(
+                f"{self.BASE}/pages/about-page/",
+                {"title": "About FoyerTech", "content": {"hero": {"headline": "Updated"}}},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["title"], "About FoyerTech")
+        mock_reval.assert_called_once_with(["global:about-page", "global:careers-page"])
+        about.refresh_from_db()
+        self.assertEqual(about.title, "About FoyerTech")
+
+    def test_revalidation_failure_does_not_rollback_save(self):
+        contact = FoyertechPage.objects.create(
+            slug="contact-page",
+            title="Contact Us",
+            content={"hero": {"headline": "Get in Touch"}},
+        )
+        self._auth_admin()
+
+        with patch.dict(
+            os.environ,
+            {
+                "FOYERTECH_REVALIDATE_URL": "https://foyertech.example.com/api/revalidate",
+                "FOYERTECH_REVALIDATE_SECRET": "test-secret",
+            },
+            clear=False,
+        ), patch(
+            "foyertech_cms.services.revalidation.requests.post",
+            side_effect=requests.Timeout("Timed out"),
+        ):
+            resp = self.client.patch(
+                f"{self.BASE}/pages/contact-page/",
+                {"content": {"hero": {"headline": "Talk To Our Team"}}},
+                format="json",
+            )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["revalidation"]["triggered"], False)
+        self.assertIn("Timed out", resp.data["revalidation"]["error"])
+        contact.refresh_from_db()
+        self.assertEqual(contact.content["hero"]["headline"], "Talk To Our Team")
+        self.assertEqual(contact.updated_by, self.admin_user)
+
+    def test_services_and_industries_are_update_only(self):
+        hero_img = self._create_media("service-hero")
+        svc_two = FoyertechService.objects.create(
+            slug="custom-software-development",
+            title="Custom Software Development",
+            display_order=2,
+            content={"hero": {"headline": "Custom"}},
+        )
+        svc_one = FoyertechService.objects.create(
+            slug="ai-automation",
+            title="AI & Intelligent Automation",
+            display_order=1,
+            content={"hero": {"headline": "AI", "heroImage": hero_img.id}},
+        )
+        ind_two = FoyertechIndustry.objects.create(
+            slug="manufacturing",
+            title="Manufacturing & Industrial",
+            display_order=2,
+            content={"hero": {"headline": "Mfg"}},
+        )
+        ind_one = FoyertechIndustry.objects.create(
+            slug="education",
+            title="Education",
+            display_order=1,
+            content={"hero": {"headline": "Edu"}},
+        )
+
+        protected_urls = [
+            ("get", f"{self.BASE}/services/"),
+            ("get", f"{self.BASE}/services/{svc_one.slug}/"),
+            ("patch", f"{self.BASE}/services/{svc_one.slug}/"),
+            ("get", f"{self.BASE}/industries/"),
+            ("get", f"{self.BASE}/industries/{ind_one.slug}/"),
+            ("patch", f"{self.BASE}/industries/{ind_one.slug}/"),
+        ]
+        self.client.credentials()
+        for method, url in protected_urls:
+            self.assertEqual(
+                getattr(self.client, method)(url).status_code,
+                status.HTTP_401_UNAUTHORIZED,
+            )
+        self._auth_partner()
+        for method, url in protected_urls:
+            self.assertEqual(
+                getattr(self.client, method)(url).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+        self._auth_admin()
+
+        # Lists ordered by display_order and reject POST
+        svc_list = self.client.get(f"{self.BASE}/services/")
+        self.assertEqual(svc_list.status_code, status.HTTP_200_OK)
+        self.assertEqual([s["slug"] for s in svc_list.data], [svc_one.slug, svc_two.slug])
+        self.assertEqual(
+            self.client.post(f"{self.BASE}/services/", {}, format="json").status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+        ind_list = self.client.get(f"{self.BASE}/industries/")
+        self.assertEqual(ind_list.status_code, status.HTTP_200_OK)
+        self.assertEqual([i["slug"] for i in ind_list.data], [ind_one.slug, ind_two.slug])
+        self.assertEqual(
+            self.client.post(f"{self.BASE}/industries/", {}, format="json").status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+        # Detail DELETE -> 405
+        self.assertEqual(
+            self.client.delete(f"{self.BASE}/services/{svc_one.slug}/").status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+        self.assertEqual(
+            self.client.delete(f"{self.BASE}/industries/{ind_one.slug}/").status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+        # Detail GET includes resolved_media
+        svc_detail = self.client.get(f"{self.BASE}/services/{svc_one.slug}/")
+        self.assertEqual(svc_detail.status_code, status.HTTP_200_OK)
+        self.assertIn(str(hero_img.id), svc_detail.data["resolved_media"])
+
+        # PUT invalid fails full validation with 400 {"content": ...}
+        svc_put_bad = self.client.put(
+            f"{self.BASE}/services/{svc_one.slug}/",
+            {"content": {"theme": {"accent": "bad"}}},
+            format="json",
+        )
+        self.assertEqual(svc_put_bad.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("content", svc_put_bad.data)
+
+        # PATCH service updates title & merges content, keeps slug & display_order read-only, revalidates tags
+        with patch(
+            "foyertech_cms.views.trigger_revalidation",
+            return_value={
+                "triggered": True,
+                "tags": ["collection:services", f"collection:services:{svc_one.slug}"],
+                "error": None,
+            },
+        ) as mock_svc_reval:
+            svc_patch = self.client.patch(
+                f"{self.BASE}/services/{svc_one.slug}/",
+                {
+                    "title": "AI Automation Studio",
+                    "slug": "hacked-slug",
+                    "display_order": 99,
+                    "content": {"theme": {"accent": "#2A9DF4"}},
+                },
+                format="json",
+            )
+        self.assertEqual(svc_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(svc_patch.data["title"], "AI Automation Studio")
+        self.assertEqual(svc_patch.data["slug"], svc_one.slug)
+        self.assertEqual(svc_patch.data["display_order"], 1)
+        self.assertEqual(svc_patch.data["content"]["hero"]["headline"], "AI")
+        self.assertEqual(svc_patch.data["content"]["theme"]["accent"], "#2A9DF4")
+        mock_svc_reval.assert_called_once_with(
+            ["collection:services", f"collection:services:{svc_one.slug}"]
+        )
+
+        # PATCH industry updates title & merges content, keeps slug & display_order read-only, revalidates tags
+        with patch(
+            "foyertech_cms.views.trigger_revalidation",
+            return_value={
+                "triggered": True,
+                "tags": ["collection:industries", f"collection:industries:{ind_one.slug}"],
+                "error": None,
+            },
+        ) as mock_ind_reval:
+            ind_patch = self.client.patch(
+                f"{self.BASE}/industries/{ind_one.slug}/",
+                {
+                    "title": "Education & EdTech",
+                    "slug": "hacked-ind",
+                    "display_order": 50,
+                    "content": {"theme": {"accentColor": "#10B981"}},
+                },
+                format="json",
+            )
+        self.assertEqual(ind_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(ind_patch.data["title"], "Education & EdTech")
+        self.assertEqual(ind_patch.data["slug"], ind_one.slug)
+        self.assertEqual(ind_patch.data["display_order"], 1)
+        self.assertEqual(ind_patch.data["content"]["hero"]["headline"], "Edu")
+        self.assertEqual(ind_patch.data["content"]["theme"]["accentColor"], "#10B981")
+        mock_ind_reval.assert_called_once_with(
+            ["collection:industries", f"collection:industries:{ind_one.slug}"]
+        )
