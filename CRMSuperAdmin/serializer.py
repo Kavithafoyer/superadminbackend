@@ -91,10 +91,18 @@ class Addonserializer(serializers.ModelSerializer):
     Started_Date = serializers.DateField(required=False, default=date.today)
     product_name = serializers.SerializerMethodField(read_only=True)
     product_code = serializers.SerializerMethodField(read_only=True)
+    organization_details = serializers.SerializerMethodField(read_only=True)
+    addon_category_details = serializers.SerializerMethodField(read_only=True)
     products_details = serializers.SerializerMethodField(read_only=True)
     plans_details = serializers.SerializerMethodField(read_only=True)
+    subscription_details = serializers.SerializerMethodField()
+    product_compatibilities = serializers.SerializerMethodField(read_only=True)
+    pricing_details = serializers.SerializerMethodField(read_only=True)
+    discount_coupons = serializers.SerializerMethodField(read_only=True)
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
+    created_by_details = serializers.SerializerMethodField(read_only=True)
+    updated_by_details = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = AddonMaster
@@ -246,6 +254,41 @@ class Addonserializer(serializers.ModelSerializer):
         except Exception:
             return None
 
+    def get_organization_details(self, obj):
+        try:
+            org = obj.Organization_Id
+            if not org or getattr(org, 'Is_Deleted', False):
+                return None
+            return {
+                "id": org.id,
+                "Organization_Id": org.Organization_Id,
+                "Organization_Name": org.Organization_Name,
+                "Organization_Mail": org.Organization_Mail,
+                "Organization_GST": org.Organization_GST,
+                "Currencies": org.Currencies,
+            }
+        except Exception:
+            return None
+
+    def get_addon_category_details(self, obj):
+        try:
+            cat = obj.Addon_Category
+            if not cat or getattr(cat, 'Is_Deleted', False):
+                return None
+            return {
+                "id": cat.id,
+                "AddonCategory_Id": cat.AddonCategory_Id,
+                "Category_Code": cat.Category_Code,
+                "Category_Name": cat.Category_Name,
+                "Description": cat.Description,
+                "Display_Order": cat.Display_Order,
+                "Show_In_Marketplace": cat.Show_In_Marketplace,
+                "Status": cat.Status,
+                "Category_Icon": cat.Category_Icon,
+            }
+        except Exception:
+            return None
+
     def get_products_details(self, obj):
         try:
             return [
@@ -254,46 +297,215 @@ class Addonserializer(serializers.ModelSerializer):
                     "Product_Id": p.Product_Id,
                     "Product_Code": p.Product_Code,
                     "Product_Name": p.Product_Name,
+                    "Is_Active": p.Is_Active,
                 }
                 for p in obj.Products.all()
+                if not getattr(p, 'Is_Deleted', False)
             ]
         except Exception:
             return []
 
     def get_plans_details(self, obj):
+        plans = {p.pk: p for p in obj.Plans.all()}
+        plans.update((p.pk, p) for p in obj.plan_set.all())
+        return [
+            {
+                "id": p.id,
+                "Plan_Id": p.Plan_Id,
+                "Plan_Name": p.Plan_Name or p.Plan_Id,
+                "Product_id": p.Product_id,
+                "Product_Name": getattr(p.Product, 'Product_Name', None) if p.Product_id else None,
+                "Product_Code": getattr(p.Product, 'Product_Code', None) if p.Product_id else None,
+                "Plantype": p.Plantype,
+                "billing_cycle": p.billing_cycle,
+                "UnitPrice": p.UnitPrice,
+                "TotalAmount": p.TotalAmount,
+                "Currency_Type": p.Currency_Type,
+                "ProductEdition_Name": p.ProductEdition_Name,
+                "Is_Active_Flg": p.Is_Active_Flg,
+            }
+            for p in sorted(plans.values(), key=lambda plan: plan.pk, reverse=True)
+            if not p.Is_Deleted
+        ]
+
+    @staticmethod
+    def visible_subscriptions(request):
+        user = getattr(request, 'user', None)
+        if not getattr(user, 'is_authenticated', False):
+            return Subscriptions.objects.none()
+        subscriptions = Subscriptions.objects.filter(Is_Deleted=False).select_related('Plan_Id', 'Customer_Id')
+        if user.is_superuser:
+            return subscriptions
+        return subscriptions.filter(
+            Q(Organization_Id_id=user.Organization_Id)
+            | Q(Organization_Id__isnull=True, Customer_Id__Organization_Id_id=user.Organization_Id)
+        )
+
+    def get_subscription_details(self, obj):
+        subscriptions = getattr(obj, 'allocated_subscriptions', None)
+        if subscriptions is None:
+            subscriptions = self.visible_subscriptions(self.context.get('request')).filter(AllocatedAddons=obj)
+        details = []
+        for subscription in subscriptions:
+            plan = subscription.Plan_Id
+            customer = subscription.Customer_Id
+            customer_name = subscription.Customer_Name
+            if customer and not customer_name:
+                customer_name = customer.Organization_Name or customer.Contact_Name or customer.Account_Owner
+            details.append({
+                'id': subscription.pk,
+                'Subscription_Id': subscription.Subscription_Id,
+                'plan_id': subscription.Plan_Id_id,
+                'Plan_Id': plan.Plan_Id if plan else None,
+                'Customer_Id': subscription.Customer_Id_id,
+                'Account_Id': customer.Account_Id if customer else None,
+                'Customer_Name': customer_name,
+            })
+        return details
+
+    def get_product_compatibilities(self, obj):
         try:
+            rules = obj.ProductCompatibilities.filter(Is_Deleted=False).select_related('Product').order_by('id')
             return [
                 {
-                    "id": p.id,
-                    "Plan_Id": p.Plan_Id,
-                    "Plan_Name": p.Plan_Name or p.Plan_Id,
+                    "id": rule.id,
+                    "AddonProductCompatibility_Id": rule.AddonProductCompatibility_Id,
+                    "Product": rule.Product_id,
+                    "Product_Code": getattr(rule.Product, 'Product_Code', None) if rule.Product_id else None,
+                    "Product_Name": rule.Product_Name or (getattr(rule.Product, 'Product_Name', None) if rule.Product_id else None),
+                    "Is_Compatible": rule.Is_Compatible,
+                    "Compatibility_Type": rule.Compatibility_Type,
+                    "Dependencies": rule.Dependencies or [],
+                    "Version_Constraint": rule.Version_Constraint,
+                    "Minimum_Version": rule.Minimum_Version,
+                    "Maximum_Version": rule.Maximum_Version,
+                    "Rule_Description": rule.Rule_Description,
+                    "Is_Active": rule.Is_Active,
                 }
-                for p in obj.Plans.all()
+                for rule in rules
             ]
         except Exception:
             return []
 
+    def get_pricing_details(self, obj):
+        try:
+            pricings = (
+                obj.PricingDetails.filter(Is_Deleted=False)
+                .select_related('Price_Template')
+                .prefetch_related('Tiers')
+                .order_by('-id')
+            )
+            results = []
+            for pricing in pricings:
+                tpl = pricing.Price_Template
+                tiers = [
+                    {
+                        "id": tier.id,
+                        "AddonTieredPricing_Id": tier.AddonTieredPricing_Id,
+                        "Name": tier.Name,
+                        "Min_Employees": tier.Min_Employees,
+                        "Max_Employees": tier.Max_Employees,
+                        "Tier_Price": float(tier.Tier_Price) if tier.Tier_Price is not None else None,
+                        "Rate_Details": tier.Rate_Details or {},
+                        "Is_Active": tier.Is_Active,
+                    }
+                    for tier in sorted(
+                        (t for t in pricing.Tiers.all() if not getattr(t, 'Is_Deleted', False)),
+                        key=lambda t: (t.Min_Employees, t.id),
+                    )
+                ]
+                results.append({
+                    "id": pricing.id,
+                    "AddonPricing_Id": pricing.AddonPricing_Id,
+                    "Price_Template": pricing.Price_Template_id,
+                    "Price_Template_Name": pricing.Price_Template_Name or (getattr(tpl, 'Template_Name', None) if tpl else None),
+                    "Template_Code": getattr(tpl, 'Template_Code', None) if tpl else None,
+                    "Billing_Type": getattr(tpl, 'Billing_Type', None) if tpl else None,
+                    "Billing_Cycle": getattr(tpl, 'Billing_Cycle', None) if tpl else None,
+                    "Currency": getattr(tpl, 'Currency', None) if tpl else None,
+                    "Base_Price": float(pricing.Base_Price) if pricing.Base_Price is not None else None,
+                    "Pricing_Options": pricing.Pricing_Options or {},
+                    "Tier_Schedule": pricing.Tier_Schedule or {},
+                    "Effective_From": pricing.Effective_From,
+                    "Effective_To": pricing.Effective_To,
+                    "Is_Active": pricing.Is_Active,
+                    "tiers": tiers,
+                })
+            return results
+        except Exception:
+            return []
+
+    def get_discount_coupons(self, obj):
+        try:
+            coupons = obj.DiscountCoupons.filter(Is_Deleted=False).order_by('-id')
+            return [
+                {
+                    "id": c.id,
+                    "AddonDiscountCoupon_Id": c.AddonDiscountCoupon_Id,
+                    "Name": c.Name,
+                    "Kind": c.Kind,
+                    "Coupon_Code": c.Coupon_Code,
+                    "Discount_Type": c.Discount_Type,
+                    "Discount_Value": float(c.Discount_Value) if c.Discount_Value is not None else None,
+                    "Applicability": c.Applicability,
+                    "Scope": c.Scope,
+                    "Valid_From": c.Valid_From,
+                    "Valid_To": c.Valid_To,
+                    "Is_Active": c.Is_Active,
+                }
+                for c in coupons
+            ]
+        except Exception:
+            return []
+
+    @staticmethod
+    def _user_display_name(user):
+        if not user:
+            return None
+        first = getattr(user, 'first_name', '') or getattr(user, 'First_Name', '') or ''
+        last = getattr(user, 'last_name', '') or getattr(user, 'Last_Name', '') or ''
+        full = f"{first} {last}".strip()
+        return full or getattr(user, 'username', None)
+
+    @classmethod
+    def _serialize_user_details(cls, user):
+        if not user:
+            return None
+        return {
+            "id": user.id,
+            "UserId": getattr(user, 'UserId', None),
+            "username": getattr(user, 'username', None),
+            "first_name": getattr(user, 'first_name', None),
+            "last_name": getattr(user, 'last_name', None),
+            "full_name": cls._user_display_name(user),
+            "email": getattr(user, 'email', None),
+            "UserType": getattr(user, 'UserType', None),
+            "Designation": getattr(user, 'Designation', None),
+        }
+
     def get_created_by_name(self, obj):
         try:
-            if obj.Created_By:
-                first = getattr(obj.Created_By, 'First_Name', '') or ''
-                last = getattr(obj.Created_By, 'Last_Name', '') or ''
-                full = f"{first} {last}".strip()
-                return full or getattr(obj.Created_By, 'username', '')
+            return self._user_display_name(obj.Created_By)
         except Exception:
-            pass
-        return None
+            return None
 
     def get_updated_by_name(self, obj):
         try:
-            if obj.Updated_By:
-                first = getattr(obj.Updated_By, 'First_Name', '') or ''
-                last = getattr(obj.Updated_By, 'Last_Name', '') or ''
-                full = f"{first} {last}".strip()
-                return full or getattr(obj.Updated_By, 'username', '')
+            return self._user_display_name(obj.Updated_By)
         except Exception:
-            pass
-        return None
+            return None
+
+    def get_created_by_details(self, obj):
+        try:
+            return self._serialize_user_details(obj.Created_By)
+        except Exception:
+            return None
+
+    def get_updated_by_details(self, obj):
+        try:
+            return self._serialize_user_details(obj.Updated_By)
+        except Exception:
+            return None
 
 
 class ProductCategorySerializer(serializers.ModelSerializer):
