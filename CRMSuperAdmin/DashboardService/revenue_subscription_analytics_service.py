@@ -160,52 +160,20 @@ def _build_plan_customer_distribution(
 ):
     """Group distinct active tenants by Plan PK from tenant_management (with legacy subs_qs fallback)."""
     if active_instances_qs is not None:
-        active_instances = list(active_instances_qs.filter(Created_Date__lte=end_dt))
-        missing_sub_ids = set()
-        for inst in active_instances:
-            sid = getattr(inst, "Subscription_Id_id", None)
-            if sid is not None:
-                cached_sub = getattr(getattr(inst, "_state", None), "fields_cache", {}).get(
-                    "Subscription_Id"
-                )
-                if cached_sub is None and "Subscription_Id" not in getattr(inst, "__dict__", {}):
-                    missing_sub_ids.add(sid)
-
-        subs_by_id = (
-            {
-                sub.id: sub
-                for sub in Subscriptions.objects.filter(
-                    id__in=missing_sub_ids, Is_Deleted=False
-                ).select_related("Plan_Id")
-            }
-            if missing_sub_ids
-            else {}
+        end_date = end_dt.date() if hasattr(end_dt, "date") else end_dt
+        active_instances = list(
+            active_instances_qs.filter(since_date__lte=end_date).select_related(
+                "application__subscription__Plan_Id"
+            )
         )
-
-        missing_prof_inst_ids = set()
-        for inst in active_instances:
-            sid = getattr(inst, "Subscription_Id_id", None)
-            sub_obj = subs_by_id.get(sid) or getattr(inst, "__dict__", {}).get("Subscription_Id")
-            if sub_obj is None and getattr(inst, "id", None) is not None:
-                if "lifecycle_profile" not in getattr(inst, "__dict__", {}):
-                    missing_prof_inst_ids.add(inst.id)
-
-        profiles_by_inst = {}
-        if missing_prof_inst_ids and tenant_profiles_qs is not None:
-            for prof in tenant_profiles_qs.filter(instance_id__in=missing_prof_inst_ids):
-                profiles_by_inst[prof.instance_id] = prof
 
         by_plan = {}
         all_tenants = set()
         for idx, inst in enumerate(active_instances):
             tid = getattr(inst, "id", None) or f"inst-{idx}"
             all_tenants.add(tid)
-            sub = subs_by_id.get(getattr(inst, "Subscription_Id_id", None)) or getattr(
-                inst, "__dict__", {}
-            ).get("Subscription_Id")
-            prof = profiles_by_inst.get(getattr(inst, "id", None)) or getattr(
-                inst, "__dict__", {}
-            ).get("lifecycle_profile")
+            app = getattr(inst, "application", None)
+            sub = getattr(app, "subscription", None) if app else None
 
             if sub is not None:
                 pid = getattr(sub, "Plan_Id_id", None)
@@ -217,12 +185,12 @@ def _build_plan_customer_distribution(
                         else None
                     )
                     or getattr(sub, "Plan_Name", None)
-                    or (getattr(prof, "plan_name", None) if prof else None)
+                    or getattr(inst, "plan_name", None)
                     or "Unassigned"
                 )
             else:
                 pid = None
-                pname = (getattr(prof, "plan_name", None) if prof else None) or "Unassigned"
+                pname = getattr(inst, "plan_name", None) or "Unassigned"
 
             key = pid if pid is not None else pname
             if key not in by_plan:
