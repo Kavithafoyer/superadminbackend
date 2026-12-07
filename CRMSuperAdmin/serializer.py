@@ -91,10 +91,18 @@ class Addonserializer(serializers.ModelSerializer):
     Started_Date = serializers.DateField(required=False, default=date.today)
     product_name = serializers.SerializerMethodField(read_only=True)
     product_code = serializers.SerializerMethodField(read_only=True)
+    organization_details = serializers.SerializerMethodField(read_only=True)
+    addon_category_details = serializers.SerializerMethodField(read_only=True)
     products_details = serializers.SerializerMethodField(read_only=True)
     plans_details = serializers.SerializerMethodField(read_only=True)
+    subscription_details = serializers.SerializerMethodField()
+    product_compatibilities = serializers.SerializerMethodField(read_only=True)
+    pricing_details = serializers.SerializerMethodField(read_only=True)
+    discount_coupons = serializers.SerializerMethodField(read_only=True)
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
+    created_by_details = serializers.SerializerMethodField(read_only=True)
+    updated_by_details = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = AddonMaster
@@ -246,6 +254,41 @@ class Addonserializer(serializers.ModelSerializer):
         except Exception:
             return None
 
+    def get_organization_details(self, obj):
+        try:
+            org = obj.Organization_Id
+            if not org or getattr(org, 'Is_Deleted', False):
+                return None
+            return {
+                "id": org.id,
+                "Organization_Id": org.Organization_Id,
+                "Organization_Name": org.Organization_Name,
+                "Organization_Mail": org.Organization_Mail,
+                "Organization_GST": org.Organization_GST,
+                "Currencies": org.Currencies,
+            }
+        except Exception:
+            return None
+
+    def get_addon_category_details(self, obj):
+        try:
+            cat = obj.Addon_Category
+            if not cat or getattr(cat, 'Is_Deleted', False):
+                return None
+            return {
+                "id": cat.id,
+                "AddonCategory_Id": cat.AddonCategory_Id,
+                "Category_Code": cat.Category_Code,
+                "Category_Name": cat.Category_Name,
+                "Description": cat.Description,
+                "Display_Order": cat.Display_Order,
+                "Show_In_Marketplace": cat.Show_In_Marketplace,
+                "Status": cat.Status,
+                "Category_Icon": cat.Category_Icon,
+            }
+        except Exception:
+            return None
+
     def get_products_details(self, obj):
         try:
             return [
@@ -254,46 +297,215 @@ class Addonserializer(serializers.ModelSerializer):
                     "Product_Id": p.Product_Id,
                     "Product_Code": p.Product_Code,
                     "Product_Name": p.Product_Name,
+                    "Is_Active": p.Is_Active,
                 }
                 for p in obj.Products.all()
+                if not getattr(p, 'Is_Deleted', False)
             ]
         except Exception:
             return []
 
     def get_plans_details(self, obj):
+        plans = {p.pk: p for p in obj.Plans.all()}
+        plans.update((p.pk, p) for p in obj.plan_set.all())
+        return [
+            {
+                "id": p.id,
+                "Plan_Id": p.Plan_Id,
+                "Plan_Name": p.Plan_Name or p.Plan_Id,
+                "Product_id": p.Product_id,
+                "Product_Name": getattr(p.Product, 'Product_Name', None) if p.Product_id else None,
+                "Product_Code": getattr(p.Product, 'Product_Code', None) if p.Product_id else None,
+                "Plantype": p.Plantype,
+                "billing_cycle": p.billing_cycle,
+                "UnitPrice": p.UnitPrice,
+                "TotalAmount": p.TotalAmount,
+                "Currency_Type": p.Currency_Type,
+                "ProductEdition_Name": p.ProductEdition_Name,
+                "Is_Active_Flg": p.Is_Active_Flg,
+            }
+            for p in sorted(plans.values(), key=lambda plan: plan.pk, reverse=True)
+            if not p.Is_Deleted
+        ]
+
+    @staticmethod
+    def visible_subscriptions(request):
+        user = getattr(request, 'user', None)
+        if not getattr(user, 'is_authenticated', False):
+            return Subscriptions.objects.none()
+        subscriptions = Subscriptions.objects.filter(Is_Deleted=False).select_related('Plan_Id', 'Customer_Id')
+        if user.is_superuser:
+            return subscriptions
+        return subscriptions.filter(
+            Q(Organization_Id_id=user.Organization_Id)
+            | Q(Organization_Id__isnull=True, Customer_Id__Organization_Id_id=user.Organization_Id)
+        )
+
+    def get_subscription_details(self, obj):
+        subscriptions = getattr(obj, 'allocated_subscriptions', None)
+        if subscriptions is None:
+            subscriptions = self.visible_subscriptions(self.context.get('request')).filter(AllocatedAddons=obj)
+        details = []
+        for subscription in subscriptions:
+            plan = subscription.Plan_Id
+            customer = subscription.Customer_Id
+            customer_name = subscription.Customer_Name
+            if customer and not customer_name:
+                customer_name = customer.Organization_Name or customer.Contact_Name or customer.Account_Owner
+            details.append({
+                'id': subscription.pk,
+                'Subscription_Id': subscription.Subscription_Id,
+                'plan_id': subscription.Plan_Id_id,
+                'Plan_Id': plan.Plan_Id if plan else None,
+                'Customer_Id': subscription.Customer_Id_id,
+                'Account_Id': customer.Account_Id if customer else None,
+                'Customer_Name': customer_name,
+            })
+        return details
+
+    def get_product_compatibilities(self, obj):
         try:
+            rules = obj.ProductCompatibilities.filter(Is_Deleted=False).select_related('Product').order_by('id')
             return [
                 {
-                    "id": p.id,
-                    "Plan_Id": p.Plan_Id,
-                    "Plan_Name": p.Plan_Name or p.Plan_Id,
+                    "id": rule.id,
+                    "AddonProductCompatibility_Id": rule.AddonProductCompatibility_Id,
+                    "Product": rule.Product_id,
+                    "Product_Code": getattr(rule.Product, 'Product_Code', None) if rule.Product_id else None,
+                    "Product_Name": rule.Product_Name or (getattr(rule.Product, 'Product_Name', None) if rule.Product_id else None),
+                    "Is_Compatible": rule.Is_Compatible,
+                    "Compatibility_Type": rule.Compatibility_Type,
+                    "Dependencies": rule.Dependencies or [],
+                    "Version_Constraint": rule.Version_Constraint,
+                    "Minimum_Version": rule.Minimum_Version,
+                    "Maximum_Version": rule.Maximum_Version,
+                    "Rule_Description": rule.Rule_Description,
+                    "Is_Active": rule.Is_Active,
                 }
-                for p in obj.Plans.all()
+                for rule in rules
             ]
         except Exception:
             return []
 
+    def get_pricing_details(self, obj):
+        try:
+            pricings = (
+                obj.PricingDetails.filter(Is_Deleted=False)
+                .select_related('Price_Template')
+                .prefetch_related('Tiers')
+                .order_by('-id')
+            )
+            results = []
+            for pricing in pricings:
+                tpl = pricing.Price_Template
+                tiers = [
+                    {
+                        "id": tier.id,
+                        "AddonTieredPricing_Id": tier.AddonTieredPricing_Id,
+                        "Name": tier.Name,
+                        "Min_Employees": tier.Min_Employees,
+                        "Max_Employees": tier.Max_Employees,
+                        "Tier_Price": float(tier.Tier_Price) if tier.Tier_Price is not None else None,
+                        "Rate_Details": tier.Rate_Details or {},
+                        "Is_Active": tier.Is_Active,
+                    }
+                    for tier in sorted(
+                        (t for t in pricing.Tiers.all() if not getattr(t, 'Is_Deleted', False)),
+                        key=lambda t: (t.Min_Employees, t.id),
+                    )
+                ]
+                results.append({
+                    "id": pricing.id,
+                    "AddonPricing_Id": pricing.AddonPricing_Id,
+                    "Price_Template": pricing.Price_Template_id,
+                    "Price_Template_Name": pricing.Price_Template_Name or (getattr(tpl, 'Template_Name', None) if tpl else None),
+                    "Template_Code": getattr(tpl, 'Template_Code', None) if tpl else None,
+                    "Billing_Type": getattr(tpl, 'Billing_Type', None) if tpl else None,
+                    "Billing_Cycle": getattr(tpl, 'Billing_Cycle', None) if tpl else None,
+                    "Currency": getattr(tpl, 'Currency', None) if tpl else None,
+                    "Base_Price": float(pricing.Base_Price) if pricing.Base_Price is not None else None,
+                    "Pricing_Options": pricing.Pricing_Options or {},
+                    "Tier_Schedule": pricing.Tier_Schedule or {},
+                    "Effective_From": pricing.Effective_From,
+                    "Effective_To": pricing.Effective_To,
+                    "Is_Active": pricing.Is_Active,
+                    "tiers": tiers,
+                })
+            return results
+        except Exception:
+            return []
+
+    def get_discount_coupons(self, obj):
+        try:
+            coupons = obj.DiscountCoupons.filter(Is_Deleted=False).order_by('-id')
+            return [
+                {
+                    "id": c.id,
+                    "AddonDiscountCoupon_Id": c.AddonDiscountCoupon_Id,
+                    "Name": c.Name,
+                    "Kind": c.Kind,
+                    "Coupon_Code": c.Coupon_Code,
+                    "Discount_Type": c.Discount_Type,
+                    "Discount_Value": float(c.Discount_Value) if c.Discount_Value is not None else None,
+                    "Applicability": c.Applicability,
+                    "Scope": c.Scope,
+                    "Valid_From": c.Valid_From,
+                    "Valid_To": c.Valid_To,
+                    "Is_Active": c.Is_Active,
+                }
+                for c in coupons
+            ]
+        except Exception:
+            return []
+
+    @staticmethod
+    def _user_display_name(user):
+        if not user:
+            return None
+        first = getattr(user, 'first_name', '') or getattr(user, 'First_Name', '') or ''
+        last = getattr(user, 'last_name', '') or getattr(user, 'Last_Name', '') or ''
+        full = f"{first} {last}".strip()
+        return full or getattr(user, 'username', None)
+
+    @classmethod
+    def _serialize_user_details(cls, user):
+        if not user:
+            return None
+        return {
+            "id": user.id,
+            "UserId": getattr(user, 'UserId', None),
+            "username": getattr(user, 'username', None),
+            "first_name": getattr(user, 'first_name', None),
+            "last_name": getattr(user, 'last_name', None),
+            "full_name": cls._user_display_name(user),
+            "email": getattr(user, 'email', None),
+            "UserType": getattr(user, 'UserType', None),
+            "Designation": getattr(user, 'Designation', None),
+        }
+
     def get_created_by_name(self, obj):
         try:
-            if obj.Created_By:
-                first = getattr(obj.Created_By, 'First_Name', '') or ''
-                last = getattr(obj.Created_By, 'Last_Name', '') or ''
-                full = f"{first} {last}".strip()
-                return full or getattr(obj.Created_By, 'username', '')
+            return self._user_display_name(obj.Created_By)
         except Exception:
-            pass
-        return None
+            return None
 
     def get_updated_by_name(self, obj):
         try:
-            if obj.Updated_By:
-                first = getattr(obj.Updated_By, 'First_Name', '') or ''
-                last = getattr(obj.Updated_By, 'Last_Name', '') or ''
-                full = f"{first} {last}".strip()
-                return full or getattr(obj.Updated_By, 'username', '')
+            return self._user_display_name(obj.Updated_By)
         except Exception:
-            pass
-        return None
+            return None
+
+    def get_created_by_details(self, obj):
+        try:
+            return self._serialize_user_details(obj.Created_By)
+        except Exception:
+            return None
+
+    def get_updated_by_details(self, obj):
+        try:
+            return self._serialize_user_details(obj.Updated_By)
+        except Exception:
+            return None
 
 
 class ProductCategorySerializer(serializers.ModelSerializer):
@@ -428,7 +640,7 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'Module_Id': 'Select a saved module for an available product.'})
             if product and product.pk != module.Product_Id_id:
                 raise serializers.ValidationError({'Product_Id': 'This module belongs to another product.'})
-            attrs['Product_Id'] = module.Product_Id
+            product = attrs['Product_Id'] = module.Product_Id
         if not attrs.get('Is_Deleted'):
             if product and product.Is_Deleted:
                 raise serializers.ValidationError({'Product_Id': 'Select an available product.'})
@@ -437,6 +649,14 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
         if any(edition.Is_Deleted or edition.Product_Id_id != getattr(product, 'pk', None)
                for edition in attrs.get('Edition_Ids', [])):
             raise serializers.ValidationError({'Edition_Ids': 'Select editions belonging to this product.'})
+        if not attrs.get('Is_Deleted') and not attrs.get('ProductCategory_id'):
+            category = (
+                getattr(self.instance, 'ProductCategory_id', None)
+                or getattr(module, 'ProductCategory_id', None)
+                or getattr(product, 'Category_id', None)
+            )
+            if category:
+                attrs['ProductCategory_id'] = category
         return attrs
 
     def to_representation(self, instance):
@@ -445,6 +665,13 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
         ret['Feature_Id'] = feat_id
         if not ret.get('Feature_Code'):
             ret['Feature_Code'] = feat_id
+        if ret['ProductCategory_id'] is None:
+            module = instance.Module_Id
+            product = instance.Product_Id or getattr(module, 'Product_Id', None)
+            ret['ProductCategory_id'] = (
+                getattr(module, 'ProductCategory_id_id', None)
+                or getattr(product, 'Category_id_id', None)
+            )
         return ret
 
     def get_created_by_name(self, obj):
@@ -696,6 +923,21 @@ class PlanLimitSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+
+class ProductConfigurationWriteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProductConfiguration
+        fields = (
+            'General_Settings',
+            'Module_Configuration',
+            'Feature_Controls',
+            'Integrations',
+            'Branding',
+            'Advanced_Settings',
+            'Configuration_Status',
+            'Is_Active',
+        )
 
 
 class ProductConfigurationSerializer(serializers.ModelSerializer):
@@ -1853,31 +2095,6 @@ class CancelplansSerializers(ProductMasterSerializerMixin, serializers.ModelSeri
         fields = '__all__'
         depth = 2
 
-class InstanceRequestserializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = InstanceRequest
-        fields = '__all__'
-
-class InstanceRequestserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = InstanceRequest
-        fields = '__all__'
-        depth = 1
-
-class Instance_CreationSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
-
-    class Meta:
-        model = Instance_Creation
-        fields = '__all__'
-
-class Instance_CreationSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
-
-    class Meta:
-        model = Instance_Creation
-        fields = '__all__'
-        depth = 1
-
-
 class WebsiteVistorsserializer(serializers.ModelSerializer):
     class Meta:
         model = WebsiteVistors
@@ -2082,17 +2299,12 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
     submodules = serializers.SerializerMethodField(read_only=True)
 
     feature_count = serializers.SerializerMethodField()
-    edition_count = serializers.SerializerMethodField()
+    edition_count = serializers.IntegerField(read_only=True, default=0)
 
     def get_feature_count(self, obj):
         if hasattr(obj, 'catalog_feature_count'):
             return obj.catalog_feature_count
         return obj.owned_features.filter(Is_Deleted=False, Product_Id_id=obj.Product_Id_id).count()
-
-    def get_edition_count(self, obj):
-        if hasattr(obj, 'catalog_edition_count'):
-            return obj.catalog_edition_count
-        return obj.Product_Edition_id.filter(Is_Deleted=False, Product_Id_id=obj.Product_Id_id).count()
 
     class Meta:
         model = ModuleMaster
@@ -2145,16 +2357,47 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
     def validate(self, attrs):
+        product = attrs.get('Product_Id', getattr(self.instance, 'Product_Id', None))
         if 'Product_Id' in attrs:
-            product = attrs['Product_Id']
             if not product or product.Is_Deleted:
                 raise serializers.ValidationError({'Product_Id': 'Select an available product.'})
             if self.instance and self.instance.Product_Id_id not in (None, product.pk):
                 raise serializers.ValidationError({'Product_Id': 'A module cannot be moved to another product.'})
+        if not attrs.get('Is_Deleted'):
+            category = (
+                attrs.get('ProductCategory_id')
+                or getattr(self.instance, 'ProductCategory_id', None)
+                or getattr(product, 'Category_id', None)
+            )
+            if category:
+                attrs['ProductCategory_id'] = category
+        if any(edition.Is_Deleted or edition.Product_Id_id != getattr(product, 'pk', None)
+               for edition in attrs.get('Product_Edition_id', [])):
+            raise serializers.ValidationError({'Product_Edition_id': 'Select editions belonging to this product.'})
         return attrs
 
     def to_representation(self, instance):
         ret = super().to_representation(instance)
+        editions = {
+            edition.pk for edition in instance.Product_Edition_id.all()
+            if instance.Product_Id_id is None
+            or (not edition.Is_Deleted and edition.Product_Id_id == instance.Product_Id_id)
+        }
+        if instance.Product_Id_id is not None:
+            features = getattr(instance, 'active_catalog_features', None)
+            if features is None:
+                features = instance.owned_features.filter(
+                    Is_Deleted=False, Product_Id_id=instance.Product_Id_id,
+                ).prefetch_related('Edition_Ids')
+            editions.update(
+                edition.pk
+                for feature in features if feature.Product_Id_id == instance.Product_Id_id
+                for edition in feature.Edition_Ids.all()
+                if not edition.Is_Deleted and edition.Product_Id_id == instance.Product_Id_id
+            )
+        if not getattr(self.Meta, 'depth', 0):
+            ret['Product_Edition_id'] = sorted(editions)
+        ret['edition_count'] = len(editions)
         mod_id = getattr(instance, 'ModuleMasterId', None)
         ret['ModuleMasterId'] = mod_id
         if not ret.get('Module_Code'):
@@ -2163,6 +2406,11 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
             ret['Module_Name'] = getattr(instance, 'Module_name', None) or ''
         if not ret.get('Status'):
             ret['Status'] = 'Active' if getattr(instance, 'Is_active', True) else 'Inactive'
+        if ret['ProductCategory_id'] is None or not ret.get('ProductCategory'):
+            category = instance.ProductCategory_id or getattr(instance.Product_Id, 'Category_id', None)
+            if category:
+                ret['ProductCategory_id'] = category.pk
+                ret['ProductCategory'] = ret.get('ProductCategory') or category.Category_Name
         return ret
 
     def get_created_by_name(self, obj):
@@ -2713,7 +2961,8 @@ class AddonDiscountCouponSerializer(serializers.ModelSerializer):
         if applicability == 'Add-on' and attrs.get('Applicable_Products'):
             errors['Applicable_Products'] = 'Select products only for Subscription or All.'
         for key in ('Applicable_Products', 'Applicable_Addons', 'Applicable_Plans'):
-            if any(item.Is_Deleted for item in attrs.get(key, [])):
+            existing_ids = set(getattr(self.instance, key).values_list('pk', flat=True)) if self.instance else set()
+            if any(item.Is_Deleted and item.pk not in existing_ids for item in attrs.get(key, [])):
                 errors[key] = 'Select records that are available.'
         products = {item.pk for item in field('Applicable_Products', [])} if 'Applicable_Products' in attrs else (
             set(self.instance.Applicable_Products.values_list('pk', flat=True)) if self.instance else set()
@@ -2750,7 +2999,6 @@ class AddonDiscountCouponSerializer(serializers.ModelSerializer):
                 ret['Formatted_Value'] = f"₹{int(val_num) if val_num.is_integer() else val_num:,.2f}"
             ret['Applicable_Addon_Names'] = [a.Addon_Name for a in instance.Applicable_Addons.all()]
             ret['Addon_Count'] = instance.Applicable_Addons.count()
-            ret['Status'] = 'Active' if instance.Is_Active else 'Inactive'
         except Exception:
             pass
         return ret
@@ -3039,6 +3287,20 @@ class _LicenseAuditSerializerMixin(serializers.ModelSerializer):
         return dict(data)
 
     @staticmethod
+    def _sync_code_pair(data, primary_field, alias_field):
+        """Strip blank code fields so model defaults auto-generate IDs cleanly, or mirror non-empty values."""
+        primary_val = data.get(primary_field)
+        alias_val = data.get(alias_field)
+        if primary_val in (None, ''):
+            data.pop(primary_field, None)
+        if alias_val in (None, ''):
+            data.pop(alias_field, None)
+        if primary_field in data and alias_field not in data:
+            data[alias_field] = data[primary_field]
+        elif alias_field in data and primary_field not in data:
+            data[primary_field] = data[alias_field]
+
+    @staticmethod
     def _inject_audit_defaults(data, is_partial=False):
         if is_partial:
             return
@@ -3229,6 +3491,8 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
     subscription_code = serializers.SerializerMethodField(read_only=True)
     entitlements_count = serializers.SerializerMethodField(read_only=True)
     entitlements = serializers.SerializerMethodField(read_only=True)
+    assignments_count = serializers.SerializerMethodField(read_only=True)
+    assignments = serializers.SerializerMethodField(read_only=True)
     is_expiring_soon = serializers.SerializerMethodField(read_only=True)
     days_to_expiry = serializers.SerializerMethodField(read_only=True)
 
@@ -3352,6 +3616,13 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
     def get_entitlements(self, obj):
         qs = obj.entitlements.filter(Is_Deleted=False).order_by('id')
         return LicenseEntitlementSerializer(qs, many=True).data
+
+    def get_assignments_count(self, obj):
+        return obj.assignments.filter(Is_Deleted=False).count()
+
+    def get_assignments(self, obj):
+        qs = obj.assignments.filter(Is_Deleted=False).order_by('id')
+        return LicenseAssignmentSerializer(qs, many=True).data
 
     def get_days_to_expiry(self, obj):
         if not obj.Valid_To:
@@ -3533,3 +3804,835 @@ class ProductMasterdropdownlistSerializer(ProductMasterSerializerMixin, serializ
         fields = '__all__'
 
 
+# ==========================================
+# Purchase & Activation Serializer
+# ==========================================
+
+def _format_inr_amount(value, symbol='₹'):
+    """Format decimal/numeric value using Indian comma grouping (e.g. ₹4,86,400)."""
+    try:
+        num = Decimal(str(value or 0))
+    except Exception:
+        return f"{symbol}0"
+    neg = num < 0
+    num = abs(num)
+    if num == num.to_integral():
+        int_part = str(int(num))
+        dec_part = ''
+    else:
+        int_str, dec_part = f"{num:.2f}".split('.')
+        int_part = int_str
+        dec_part = '' if dec_part == '00' else f".{dec_part}"
+    if len(int_part) > 3:
+        last3 = int_part[-3:]
+        rest = int_part[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.append(rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.append(rest)
+        grouped = ','.join(reversed(groups)) + ',' + last3
+    else:
+        grouped = int_part
+    prefix = f"-{symbol}" if neg else symbol
+    return f"{prefix}{grouped}{dec_part}"
+
+
+def _latest_active_related(obj, attr_name):
+    """Return latest non-deleted object from a reverse relation, using prefetch cache when present."""
+    if not getattr(obj, 'pk', None):
+        return None
+    manager = getattr(obj, attr_name, None)
+    if manager is None:
+        return None
+    items = [item for item in manager.all() if not getattr(item, 'Is_Deleted', False)]
+    return max(items, key=lambda item: item.id or 0) if items else None
+
+
+class PurchaseActivationSerializer(_LicenseAuditSerializerMixin):
+    Purchase_Date = SafeDateField(required=False, allow_null=True)
+    License_Valid_From = SafeDateField(required=False, allow_null=True)
+    License_Valid_To = SafeDateField(required=False, allow_null=True)
+
+    customer_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    product_code = serializers.SerializerMethodField(read_only=True)
+    plan_name = serializers.SerializerMethodField(read_only=True)
+    edition_name = serializers.SerializerMethodField(read_only=True)
+    plan_edition_display = serializers.SerializerMethodField(read_only=True)
+    partner_name = serializers.SerializerMethodField(read_only=True)
+    license_key = serializers.SerializerMethodField(read_only=True)
+    subscription_code = serializers.SerializerMethodField(read_only=True)
+    payment_code = serializers.SerializerMethodField(read_only=True)
+    invoice_code = serializers.SerializerMethodField(read_only=True)
+    amount_formatted = serializers.SerializerMethodField(read_only=True)
+    license_validity_label = serializers.SerializerMethodField(read_only=True)
+    allocated_addons_details = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = PurchaseActivation
+        fields = '__all__'
+
+    def _resolve_addons_list(self, raw_addons):
+        if raw_addons in (None, ''):
+            return []
+        if isinstance(raw_addons, str):
+            raw_txt = raw_addons.strip()
+            if raw_txt.startswith('['):
+                try:
+                    raw_addons = json.loads(raw_txt)
+                except Exception:
+                    raw_addons = [x.strip() for x in raw_txt.split(',') if x.strip()]
+            else:
+                raw_addons = [x.strip() for x in raw_txt.split(',') if x.strip()]
+        if not isinstance(raw_addons, list):
+            raw_addons = [raw_addons]
+        resolved = []
+        for item in raw_addons:
+            pk = self._resolve_fk_pk(AddonMaster, item, 'Addon_Code', 'Addon_Name')
+            if isinstance(pk, int) and pk not in resolved:
+                resolved.append(pk)
+        return resolved
+
+    def to_internal_value(self, data):
+        data = self._normalize_data(data)
+        self._sync_code_pair(data, 'Purchase_Id', 'Purchase_Code')
+
+        alias_map = {
+            'customer_id': 'Customer_Id',
+            'tenant_id': 'Customer_Id',
+            'product_id': 'Product_Id',
+            'product': 'Product_Id',
+            'plan_id': 'Plan_Id',
+            'edition_id': 'Edition_Id',
+            'product_edition_id': 'Edition_Id',
+            'plan_edition_name': 'Plan_Edition_Name',
+            'purchase_channel': 'Purchase_Channel',
+            'channel': 'Purchase_Channel',
+            'partner_id': 'Partner_Id',
+            'purchase_date': 'Purchase_Date',
+            'amount': 'Amount',
+            'payment_status': 'Payment_Status',
+            'activation_status': 'Activation_Status',
+            'activation_date': 'Activation_Date',
+            'license_id': 'License_Id',
+            'subscription_id': 'Subscription_Id',
+            'license_valid_from': 'License_Valid_From',
+            'license_valid_to': 'License_Valid_To',
+            'valid_from': 'License_Valid_From',
+            'valid_to': 'License_Valid_To',
+            'entitled_users': 'Entitled_Users',
+            'users': 'Entitled_Users',
+            'assigned_users': 'Assigned_Users',
+            'allocated_addons': 'Allocated_Addons',
+            'addons': 'Allocated_Addons',
+            'activation_timeline': 'Activation_Timeline',
+            'failure_reason': 'Failure_Reason',
+            'notes': 'Notes',
+        }
+        for src_key, dst_key in alias_map.items():
+            if src_key in data and dst_key not in data:
+                data[dst_key] = data.pop(src_key)
+
+        if 'Customer_Id' in data:
+            data['Customer_Id'] = self._resolve_fk_pk(
+                Account, data.get('Customer_Id'), 'Account_Id', 'Organization_Name', 'Contact_Name'
+            )
+        if 'Product_Id' in data:
+            data['Product_Id'] = self._resolve_fk_pk(
+                ProductMaster, data.get('Product_Id'), 'Product_Code', 'Product_Name'
+            )
+        if 'Plan_Id' in data:
+            data['Plan_Id'] = self._resolve_fk_pk(
+                Plan, data.get('Plan_Id'), 'Plan_Id', 'Plan_Name'
+            )
+        if 'Edition_Id' in data:
+            data['Edition_Id'] = self._resolve_fk_pk(
+                ProductEdition, data.get('Edition_Id'), 'Edition_Id', 'Edition_Code', 'Edition_Name'
+            )
+        if 'License_Id' in data:
+            data['License_Id'] = self._resolve_fk_pk(
+                LicenseMaster, data.get('License_Id'), 'License_Id', 'License_Key'
+            )
+        if 'Subscription_Id' in data:
+            data['Subscription_Id'] = self._resolve_fk_pk(
+                Subscriptions, data.get('Subscription_Id'), 'Subscription_Id', 'Subscription_Name'
+            )
+        if 'Allocated_Addons' in data:
+            data['Allocated_Addons'] = self._resolve_addons_list(data.get('Allocated_Addons'))
+
+        self._inject_audit_defaults(data, is_partial=self.partial)
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        valid_from = attrs.get('License_Valid_From', getattr(self.instance, 'License_Valid_From', None))
+        valid_to = attrs.get('License_Valid_To', getattr(self.instance, 'License_Valid_To', None))
+        if valid_from and valid_to and valid_to < valid_from:
+            raise serializers.ValidationError({'License_Valid_To': 'License_Valid_To must be on or after License_Valid_From.'})
+        return attrs
+
+    def create(self, validated_data):
+        instance = super().create(validated_data)
+        addons_count = instance.Allocated_Addons.count()
+        if addons_count and not instance.Addons_Count:
+            instance.Addons_Count = addons_count
+            instance.Activation_Timeline = instance.build_default_timeline()
+            instance.save(update_fields=['Addons_Count', 'Activation_Timeline'])
+        return instance
+
+    def update(self, instance, validated_data):
+        instance = super().update(instance, validated_data)
+        addons_count = instance.Allocated_Addons.count()
+        if addons_count != (instance.Addons_Count or 0) and 'Allocated_Addons' in validated_data:
+            instance.Addons_Count = addons_count
+            instance.save(update_fields=['Addons_Count'])
+        return instance
+
+    def get_customer_name(self, obj):
+        if obj.Customer_Id:
+            return getattr(obj.Customer_Id, 'Organization_Name', None) or getattr(obj.Customer_Id, 'Contact_Name', None)
+        return obj.Customer_Name
+
+    def get_product_name(self, obj):
+        if obj.Product_Id:
+            return getattr(obj.Product_Id, 'Product_Name', None)
+        return obj.Product_Name
+
+    def get_product_code(self, obj):
+        return getattr(obj.Product_Id, 'Product_Code', None) if obj.Product_Id else None
+
+    def get_plan_name(self, obj):
+        return getattr(obj.Plan_Id, 'Plan_Name', None) if obj.Plan_Id else None
+
+    def get_edition_name(self, obj):
+        return getattr(obj.Edition_Id, 'Edition_Name', None) if obj.Edition_Id else None
+
+    def get_plan_edition_display(self, obj):
+        return obj.Plan_Edition_Name or self.get_edition_name(obj) or self.get_plan_name(obj) or ''
+
+    def get_partner_name(self, obj):
+        if not obj.Partner_Id:
+            return None
+        return getattr(obj.Partner_Id, 'Company_Name', None) or getattr(obj.Partner_Id, 'Name', None) or str(obj.Partner_Id)
+
+    def get_license_key(self, obj):
+        return getattr(obj.License_Id, 'License_Key', None) if obj.License_Id else None
+
+    def get_subscription_code(self, obj):
+        return getattr(obj.Subscription_Id, 'Subscription_Id', None) if obj.Subscription_Id else None
+
+    def get_payment_code(self, obj):
+        txn = _latest_active_related(obj, 'payment_transactions')
+        return getattr(txn, 'Transaction_Id', None) if txn else None
+
+    def get_invoice_code(self, obj):
+        inv = _latest_active_related(obj, 'purchase_invoices')
+        if not inv:
+            return None
+        return getattr(inv, 'Invoice_Code', None) or getattr(inv, 'Invoice_No', None)
+
+    def get_amount_formatted(self, obj):
+        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or '₹')
+
+    def get_license_validity_label(self, obj):
+        if obj.License_Valid_From and obj.License_Valid_To:
+            return f"{obj.License_Valid_From.strftime('%d %b %Y')} - {obj.License_Valid_To.strftime('%d %b %Y')}"
+        return None
+
+    def get_allocated_addons_details(self, obj):
+        return [
+            {
+                'id': addon.id,
+                'Addon_Code': addon.Addon_Code,
+                'Addon_Name': addon.Addon_Name,
+            }
+            for addon in obj.Allocated_Addons.filter(Is_Deleted=False).order_by('id')
+        ]
+
+
+# ==========================================
+# Activations & Activation Queue Serializers
+# ==========================================
+
+class ActivationRecordSerializer(_LicenseAuditSerializerMixin):
+    Valid_From = SafeDateField(required=False, allow_null=True)
+    Valid_To = SafeDateField(required=False, allow_null=True)
+
+    customer_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    product_code = serializers.SerializerMethodField(read_only=True)
+    plan_name = serializers.SerializerMethodField(read_only=True)
+    edition_name = serializers.SerializerMethodField(read_only=True)
+    plan_edition_display = serializers.SerializerMethodField(read_only=True)
+    purchase_code = serializers.SerializerMethodField(read_only=True)
+    license_key_display = serializers.SerializerMethodField(read_only=True)
+    validity_label = serializers.SerializerMethodField(read_only=True)
+    entitlements_active = serializers.SerializerMethodField(read_only=True)
+    allocated_addons_details = serializers.SerializerMethodField(read_only=True)
+    is_expiring_soon = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = ActivationRecord
+        fields = '__all__'
+
+    def _resolve_addons_list(self, raw_addons):
+        if raw_addons in (None, ''):
+            return []
+        if isinstance(raw_addons, str):
+            raw_txt = raw_addons.strip()
+            if raw_txt.startswith('['):
+                try:
+                    raw_addons = json.loads(raw_txt)
+                except Exception:
+                    raw_addons = [x.strip() for x in raw_txt.split(',') if x.strip()]
+            else:
+                raw_addons = [x.strip() for x in raw_txt.split(',') if x.strip()]
+        if not isinstance(raw_addons, list):
+            raw_addons = [raw_addons]
+        resolved = []
+        for item in raw_addons:
+            pk = self._resolve_fk_pk(AddonMaster, item, 'Addon_Code', 'Addon_Name')
+            if isinstance(pk, int) and pk not in resolved:
+                resolved.append(pk)
+        return resolved
+
+    def to_internal_value(self, data):
+        data = self._normalize_data(data)
+        self._sync_code_pair(data, 'Activation_Id', 'Activation_Code')
+
+        alias_map = {
+            'purchase_id': 'Purchase_Id',
+            'customer_id': 'Customer_Id',
+            'tenant_id': 'Customer_Id',
+            'product_id': 'Product_Id',
+            'product': 'Product_Id',
+            'plan_id': 'Plan_Id',
+            'edition_id': 'Edition_Id',
+            'product_edition_id': 'Edition_Id',
+            'license_id': 'License_Id',
+            'license_key': 'License_Key',
+            'subscription_id': 'Subscription_Id',
+            'activated_on': 'Activated_On',
+            'valid_from': 'Valid_From',
+            'valid_to': 'Valid_To',
+            'entitled_users': 'Entitled_Users',
+            'assigned_users': 'Assigned_Users',
+            'storage_limit_gb': 'Storage_Limit_GB',
+            'core_modules': 'Core_Modules',
+            'addons': 'Allocated_Addons',
+            'allocated_addons': 'Allocated_Addons',
+            'status': 'Status',
+        }
+        for src_key, dst_key in alias_map.items():
+            if src_key in data and dst_key not in data:
+                data[dst_key] = data.pop(src_key)
+
+        if 'Purchase_Id' in data:
+            data['Purchase_Id'] = self._resolve_fk_pk(
+                PurchaseActivation, data.get('Purchase_Id'), 'Purchase_Id', 'Purchase_Code'
+            )
+        if 'Customer_Id' in data:
+            data['Customer_Id'] = self._resolve_fk_pk(
+                Account, data.get('Customer_Id'), 'Account_Id', 'Organization_Name', 'Contact_Name'
+            )
+        if 'Product_Id' in data:
+            data['Product_Id'] = self._resolve_fk_pk(
+                ProductMaster, data.get('Product_Id'), 'Product_Code', 'Product_Name'
+            )
+        if 'Plan_Id' in data:
+            data['Plan_Id'] = self._resolve_fk_pk(Plan, data.get('Plan_Id'), 'Plan_Id', 'Plan_Name')
+        if 'Edition_Id' in data:
+            data['Edition_Id'] = self._resolve_fk_pk(
+                ProductEdition, data.get('Edition_Id'), 'Edition_Id', 'Edition_Code', 'Edition_Name'
+            )
+        if 'License_Id' in data:
+            data['License_Id'] = self._resolve_fk_pk(
+                LicenseMaster, data.get('License_Id'), 'License_Id', 'License_Key'
+            )
+        if 'Subscription_Id' in data:
+            data['Subscription_Id'] = self._resolve_fk_pk(
+                Subscriptions, data.get('Subscription_Id'), 'Subscription_Id', 'Subscription_Name'
+            )
+        if 'Allocated_Addons' in data:
+            data['Allocated_Addons'] = self._resolve_addons_list(data.get('Allocated_Addons'))
+
+        self._inject_audit_defaults(data, is_partial=self.partial)
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        valid_from = attrs.get('Valid_From', getattr(self.instance, 'Valid_From', None))
+        valid_to = attrs.get('Valid_To', getattr(self.instance, 'Valid_To', None))
+        if valid_from and valid_to and valid_to < valid_from:
+            raise serializers.ValidationError({'Valid_To': 'Valid_To must be on or after Valid_From.'})
+        return attrs
+
+    def create(self, validated_data):
+        instance = super().create(validated_data)
+        addons = list(instance.Allocated_Addons.filter(Is_Deleted=False))
+        if addons:
+            instance.Addons_Count = len(addons)
+            if not instance.Addons_Names:
+                instance.Addons_Names = ', '.join(a.Addon_Name for a in addons if a.Addon_Name)
+            instance.Activation_Timeline = instance.build_default_timeline()
+            instance.save(update_fields=['Addons_Count', 'Addons_Names', 'Activation_Timeline'])
+        return instance
+
+    def get_customer_name(self, obj):
+        if obj.Customer_Id:
+            return getattr(obj.Customer_Id, 'Organization_Name', None) or getattr(obj.Customer_Id, 'Contact_Name', None)
+        return obj.Customer_Name
+
+    def get_product_name(self, obj):
+        return getattr(obj.Product_Id, 'Product_Name', None) if obj.Product_Id else obj.Product_Name
+
+    def get_product_code(self, obj):
+        return getattr(obj.Product_Id, 'Product_Code', None) if obj.Product_Id else None
+
+    def get_plan_name(self, obj):
+        return getattr(obj.Plan_Id, 'Plan_Name', None) if obj.Plan_Id else None
+
+    def get_edition_name(self, obj):
+        return getattr(obj.Edition_Id, 'Edition_Name', None) if obj.Edition_Id else None
+
+    def get_plan_edition_display(self, obj):
+        return obj.Plan_Edition_Name or self.get_edition_name(obj) or self.get_plan_name(obj) or ''
+
+    def get_purchase_code(self, obj):
+        return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
+
+    def get_license_key_display(self, obj):
+        return obj.License_Key or (getattr(obj.License_Id, 'License_Key', None) if obj.License_Id else None)
+
+    def get_validity_label(self, obj):
+        if obj.Valid_From and obj.Valid_To:
+            return f"{obj.Valid_From.strftime('%d %b %Y')} - {obj.Valid_To.strftime('%d %b %Y')}"
+        return None
+
+    def get_entitlements_active(self, obj):
+        if obj.Entitlements_Summary:
+            return obj.Entitlements_Summary
+        storage_val = float(obj.Storage_Limit_GB) if obj.Storage_Limit_GB is not None else 0
+        storage_str = f"{int(storage_val) if storage_val.is_integer() else storage_val} GB" if storage_val else "0 GB"
+        return {
+            'users': f"{obj.Assigned_Users or 0} / {obj.Entitled_Users or 0}",
+            'assigned_users': obj.Assigned_Users or 0,
+            'entitled_users': obj.Entitled_Users or 0,
+            'storage': storage_str,
+            'core_modules': obj.Core_Modules or '',
+            'addons': obj.Addons_Names or ', '.join(a.Addon_Name for a in obj.Allocated_Addons.filter(Is_Deleted=False) if a.Addon_Name),
+        }
+
+    def get_allocated_addons_details(self, obj):
+        return [
+            {'id': a.id, 'Addon_Code': a.Addon_Code, 'Addon_Name': a.Addon_Name}
+            for a in obj.Allocated_Addons.filter(Is_Deleted=False).order_by('id')
+        ]
+
+    def get_is_expiring_soon(self, obj):
+        if not obj.Valid_To:
+            return False
+        days = (obj.Valid_To - timezone.localdate()).days
+        return 0 <= days <= 30 and (obj.Status or '').lower() == 'active'
+
+
+class ActivationQueueRequestSerializer(_LicenseAuditSerializerMixin):
+    customer_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    product_code = serializers.SerializerMethodField(read_only=True)
+    plan_name = serializers.SerializerMethodField(read_only=True)
+    edition_name = serializers.SerializerMethodField(read_only=True)
+    plan_edition_display = serializers.SerializerMethodField(read_only=True)
+    purchase_code = serializers.SerializerMethodField(read_only=True)
+    activation_code = serializers.SerializerMethodField(read_only=True)
+    license_key = serializers.SerializerMethodField(read_only=True)
+    reviewer_name = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = ActivationQueueRequest
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        data = self._normalize_data(data)
+        self._sync_code_pair(data, 'Request_Id', 'Request_Code')
+        if 'Requested_On' in data and data.get('Requested_On') in (None, ''):
+            data.pop('Requested_On', None)
+        for dt_key in ('Reviewed_At', 'Processed_At'):
+            if dt_key in data and data.get(dt_key) == '':
+                data[dt_key] = None
+
+        alias_map = {
+            'purchase_id': 'Purchase_Id',
+            'activation_id': 'Activation_Id',
+            'customer_id': 'Customer_Id',
+            'tenant_id': 'Customer_Id',
+            'product_id': 'Product_Id',
+            'product': 'Product_Id',
+            'plan_id': 'Plan_Id',
+            'edition_id': 'Edition_Id',
+            'product_edition_id': 'Edition_Id',
+            'license_id': 'License_Id',
+            'request_type': 'Request_Type',
+            'requested_on': 'Requested_On',
+            'requested_by': 'Requested_By',
+            'priority': 'Priority',
+            'status': 'Status',
+            'approval_status': 'Approval_Status',
+            'is_approved': 'Is_Approved',
+            'approved': 'Is_Approved',
+            'rejection_reason': 'Rejection_Reason',
+            'notes': 'Notes',
+        }
+        for src_key, dst_key in alias_map.items():
+            if src_key in data and dst_key not in data:
+                data[dst_key] = data.pop(src_key)
+
+        if 'Purchase_Id' in data:
+            data['Purchase_Id'] = self._resolve_fk_pk(
+                PurchaseActivation, data.get('Purchase_Id'), 'Purchase_Id', 'Purchase_Code'
+            )
+        if 'Activation_Id' in data:
+            data['Activation_Id'] = self._resolve_fk_pk(
+                ActivationRecord, data.get('Activation_Id'), 'Activation_Id', 'Activation_Code'
+            )
+        if 'Customer_Id' in data:
+            data['Customer_Id'] = self._resolve_fk_pk(
+                Account, data.get('Customer_Id'), 'Account_Id', 'Organization_Name', 'Contact_Name'
+            )
+        if 'Product_Id' in data:
+            data['Product_Id'] = self._resolve_fk_pk(
+                ProductMaster, data.get('Product_Id'), 'Product_Code', 'Product_Name'
+            )
+        if 'Plan_Id' in data:
+            data['Plan_Id'] = self._resolve_fk_pk(Plan, data.get('Plan_Id'), 'Plan_Id', 'Plan_Name')
+        if 'Edition_Id' in data:
+            data['Edition_Id'] = self._resolve_fk_pk(
+                ProductEdition, data.get('Edition_Id'), 'Edition_Id', 'Edition_Code', 'Edition_Name'
+            )
+        if 'License_Id' in data:
+            data['License_Id'] = self._resolve_fk_pk(
+                LicenseMaster, data.get('License_Id'), 'License_Id', 'License_Key'
+            )
+        if 'Assigned_Reviewer' in data:
+            data['Assigned_Reviewer'] = self._resolve_fk_pk(
+                UserAdmin, data.get('Assigned_Reviewer'), 'username', 'email'
+            )
+
+        self._inject_audit_defaults(data, is_partial=self.partial)
+        return super().to_internal_value(data)
+
+    def get_customer_name(self, obj):
+        if obj.Customer_Id:
+            return getattr(obj.Customer_Id, 'Organization_Name', None) or getattr(obj.Customer_Id, 'Contact_Name', None)
+        return obj.Customer_Name
+
+    def get_product_name(self, obj):
+        return getattr(obj.Product_Id, 'Product_Name', None) if obj.Product_Id else obj.Product_Name
+
+    def get_product_code(self, obj):
+        return getattr(obj.Product_Id, 'Product_Code', None) if obj.Product_Id else None
+
+    def get_plan_name(self, obj):
+        return getattr(obj.Plan_Id, 'Plan_Name', None) if obj.Plan_Id else None
+
+    def get_edition_name(self, obj):
+        return getattr(obj.Edition_Id, 'Edition_Name', None) if obj.Edition_Id else None
+
+    def get_plan_edition_display(self, obj):
+        return obj.Plan_Edition_Name or self.get_edition_name(obj) or self.get_plan_name(obj) or ''
+
+    def get_purchase_code(self, obj):
+        return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
+
+    def get_activation_code(self, obj):
+        return getattr(obj.Activation_Id, 'Activation_Id', None) if obj.Activation_Id else None
+
+    def get_license_key(self, obj):
+        return getattr(obj.License_Id, 'License_Key', None) if obj.License_Id else None
+
+    def get_reviewer_name(self, obj):
+        return self._format_user_display(getattr(obj, 'Assigned_Reviewer', None))
+
+
+# ==========================================
+# Purchase Payment Transactions & Invoices Serializers
+# ==========================================
+
+class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
+    customer_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    product_code = serializers.SerializerMethodField(read_only=True)
+    plan_name = serializers.SerializerMethodField(read_only=True)
+    edition_name = serializers.SerializerMethodField(read_only=True)
+    plan_edition_display = serializers.SerializerMethodField(read_only=True)
+    product_plan_display = serializers.SerializerMethodField(read_only=True)
+    purchase_code = serializers.SerializerMethodField(read_only=True)
+    invoice_no = serializers.SerializerMethodField(read_only=True)
+    amount_formatted = serializers.SerializerMethodField(read_only=True)
+    refunded_amount_formatted = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = PurchasePaymentTransaction
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        data = self._normalize_data(data)
+        self._sync_code_pair(data, 'Transaction_Id', 'Transaction_Code')
+
+        alias_map = {
+            'order_id': 'Order_Id',
+            'purchase_id': 'Purchase_Id',
+            'customer_id': 'Customer_Id',
+            'tenant_id': 'Customer_Id',
+            'product_id': 'Product_Id',
+            'product': 'Product_Id',
+            'plan_id': 'Plan_Id',
+            'edition_id': 'Edition_Id',
+            'transaction_type': 'Transaction_Type',
+            'payment_method': 'Payment_Method',
+            'payment_ref_no': 'Payment_Ref_No',
+            'amount': 'Amount',
+            'refunded_amount': 'Refunded_Amount',
+            'transaction_date': 'Transaction_Date',
+            'status': 'Status',
+            'failure_reason': 'Failure_Reason',
+            'notes': 'Notes',
+        }
+        for src_key, dst_key in alias_map.items():
+            if src_key in data and dst_key not in data:
+                data[dst_key] = data.pop(src_key)
+
+        if 'Purchase_Id' in data:
+            data['Purchase_Id'] = self._resolve_fk_pk(
+                PurchaseActivation, data.get('Purchase_Id'), 'Purchase_Id', 'Purchase_Code'
+            )
+        if 'Customer_Id' in data:
+            data['Customer_Id'] = self._resolve_fk_pk(
+                Account, data.get('Customer_Id'), 'Account_Id', 'Organization_Name', 'Contact_Name'
+            )
+        if 'Product_Id' in data:
+            data['Product_Id'] = self._resolve_fk_pk(
+                ProductMaster, data.get('Product_Id'), 'Product_Code', 'Product_Name'
+            )
+        if 'Plan_Id' in data:
+            data['Plan_Id'] = self._resolve_fk_pk(Plan, data.get('Plan_Id'), 'Plan_Id', 'Plan_Name')
+        if 'Edition_Id' in data:
+            data['Edition_Id'] = self._resolve_fk_pk(
+                ProductEdition, data.get('Edition_Id'), 'Edition_Id', 'Edition_Code', 'Edition_Name'
+            )
+
+        self._inject_audit_defaults(data, is_partial=self.partial)
+        return super().to_internal_value(data)
+
+    def get_customer_name(self, obj):
+        if obj.Customer_Id:
+            return getattr(obj.Customer_Id, 'Organization_Name', None) or getattr(obj.Customer_Id, 'Contact_Name', None)
+        return obj.Customer_Name
+
+    def get_product_name(self, obj):
+        return getattr(obj.Product_Id, 'Product_Name', None) if obj.Product_Id else obj.Product_Name
+
+    def get_product_code(self, obj):
+        return getattr(obj.Product_Id, 'Product_Code', None) if obj.Product_Id else None
+
+    def get_plan_name(self, obj):
+        return getattr(obj.Plan_Id, 'Plan_Name', None) if obj.Plan_Id else None
+
+    def get_edition_name(self, obj):
+        return getattr(obj.Edition_Id, 'Edition_Name', None) if obj.Edition_Id else None
+
+    def get_plan_edition_display(self, obj):
+        return obj.Plan_Edition_Name or self.get_edition_name(obj) or self.get_plan_name(obj) or ''
+
+    def get_product_plan_display(self, obj):
+        prod = self.get_product_name(obj) or ''
+        pe = self.get_plan_edition_display(obj)
+        return f"{prod} – {pe}" if prod and pe else (prod or pe)
+
+    def get_purchase_code(self, obj):
+        return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
+
+    def get_invoice_no(self, obj):
+        pur_inv = _latest_active_related(obj.Purchase_Id, 'purchase_invoices') if obj.Purchase_Id else None
+        return pur_inv.Invoice_No if pur_inv else None
+
+    def get_amount_formatted(self, obj):
+        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or '₹')
+
+    def get_refunded_amount_formatted(self, obj):
+        return _format_inr_amount(obj.Refunded_Amount, obj.Currency_Symbol or '₹')
+
+
+class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
+    Invoice_Date = SafeDateField(required=False, allow_null=True)
+    Due_Date = SafeDateField(required=False, allow_null=True)
+
+    customer_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    product_code = serializers.SerializerMethodField(read_only=True)
+    plan_name = serializers.SerializerMethodField(read_only=True)
+    edition_name = serializers.SerializerMethodField(read_only=True)
+    plan_edition_display = serializers.SerializerMethodField(read_only=True)
+    product_plan_display = serializers.SerializerMethodField(read_only=True)
+    purchase_code = serializers.SerializerMethodField(read_only=True)
+    transaction_code = serializers.SerializerMethodField(read_only=True)
+    transaction_ref_no = serializers.SerializerMethodField(read_only=True)
+    amount_excl_tax_formatted = serializers.SerializerMethodField(read_only=True)
+    tax_amount_formatted = serializers.SerializerMethodField(read_only=True)
+    total_amount_formatted = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = PurchaseInvoice
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        data = self._normalize_data(data)
+        self._sync_code_pair(data, 'Invoice_No', 'Invoice_Code')
+
+        alias_map = {
+            'invoice_no': 'Invoice_No',
+            'purchase_id': 'Purchase_Id',
+            'customer_id': 'Customer_Id',
+            'tenant_id': 'Customer_Id',
+            'product_id': 'Product_Id',
+            'product': 'Product_Id',
+            'plan_id': 'Plan_Id',
+            'edition_id': 'Edition_Id',
+            'invoice_date': 'Invoice_Date',
+            'due_date': 'Due_Date',
+            'amount_excl_tax': 'Amount_Excl_Tax',
+            'tax_percentage': 'Tax_Percentage',
+            'tax_amount': 'Tax_Amount',
+            'total_amount': 'Total_Amount',
+            'amount': 'Total_Amount',
+            'status': 'Status',
+            'payment_method': 'Payment_Method',
+            'payment_date': 'Payment_Date',
+            'payment_ref_no': 'Payment_Ref_No',
+            'sent_to_email': 'Sent_To_Email',
+            'notes': 'Notes',
+        }
+        for src_key, dst_key in alias_map.items():
+            if src_key in data and dst_key not in data:
+                data[dst_key] = data.pop(src_key)
+
+        if 'Purchase_Id' in data:
+            data['Purchase_Id'] = self._resolve_fk_pk(
+                PurchaseActivation, data.get('Purchase_Id'), 'Purchase_Id', 'Purchase_Code'
+            )
+        if 'Customer_Id' in data:
+            data['Customer_Id'] = self._resolve_fk_pk(
+                Account, data.get('Customer_Id'), 'Account_Id', 'Organization_Name', 'Contact_Name'
+            )
+        if 'Product_Id' in data:
+            data['Product_Id'] = self._resolve_fk_pk(
+                ProductMaster, data.get('Product_Id'), 'Product_Code', 'Product_Name'
+            )
+        if 'Plan_Id' in data:
+            data['Plan_Id'] = self._resolve_fk_pk(Plan, data.get('Plan_Id'), 'Plan_Id', 'Plan_Name')
+        if 'Edition_Id' in data:
+            data['Edition_Id'] = self._resolve_fk_pk(
+                ProductEdition, data.get('Edition_Id'), 'Edition_Id', 'Edition_Code', 'Edition_Name'
+            )
+
+        self._inject_audit_defaults(data, is_partial=self.partial)
+        return super().to_internal_value(data)
+
+    def get_customer_name(self, obj):
+        if obj.Customer_Id:
+            return getattr(obj.Customer_Id, 'Organization_Name', None) or getattr(obj.Customer_Id, 'Contact_Name', None)
+        return obj.Customer_Name
+
+    def get_product_name(self, obj):
+        return getattr(obj.Product_Id, 'Product_Name', None) if obj.Product_Id else obj.Product_Name
+
+    def get_product_code(self, obj):
+        return getattr(obj.Product_Id, 'Product_Code', None) if obj.Product_Id else None
+
+    def get_plan_name(self, obj):
+        return getattr(obj.Plan_Id, 'Plan_Name', None) if obj.Plan_Id else None
+
+    def get_edition_name(self, obj):
+        return getattr(obj.Edition_Id, 'Edition_Name', None) if obj.Edition_Id else None
+
+    def get_plan_edition_display(self, obj):
+        return obj.Plan_Edition_Name or self.get_edition_name(obj) or self.get_plan_name(obj) or ''
+
+    def get_product_plan_display(self, obj):
+        prod = self.get_product_name(obj) or ''
+        pe = self.get_plan_edition_display(obj)
+        return f"{prod} – {pe}" if prod and pe else (prod or pe)
+
+    def get_purchase_code(self, obj):
+        return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
+
+    def _get_latest_purchase_txn(self, obj):
+        return _latest_active_related(obj.Purchase_Id, 'payment_transactions') if obj.Purchase_Id else None
+
+    def get_transaction_code(self, obj):
+        txn = self._get_latest_purchase_txn(obj)
+        return getattr(txn, 'Transaction_Id', None) if txn else None
+
+    def get_transaction_ref_no(self, obj):
+        if obj.Payment_Ref_No:
+            return obj.Payment_Ref_No
+        txn = self._get_latest_purchase_txn(obj)
+        return getattr(txn, 'Payment_Ref_No', None) if txn else None
+
+    def get_amount_excl_tax_formatted(self, obj):
+        return _format_inr_amount(obj.Amount_Excl_Tax, obj.Currency_Symbol or '₹')
+
+    def get_tax_amount_formatted(self, obj):
+        return _format_inr_amount(obj.Tax_Amount, obj.Currency_Symbol or '₹')
+
+    def get_total_amount_formatted(self, obj):
+        return _format_inr_amount(obj.Total_Amount, obj.Currency_Symbol or '₹')
+
+
+
+
+
+
+class SubscriptionCouponSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =SubscriptionCoupon
+        fields = '__all__'
+
+class SubscriptionCouponSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =SubscriptionCoupon
+        fields = '__all__'
+        depth = 1
+
+
+
+class SubscriptionCouponRedemptionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SubscriptionCouponRedemption
+        fields = '__all__'
+
+class SubscriptionCouponRedemptionSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SubscriptionCouponRedemption
+        fields = '__all__'
+        depth = 1
+
+
+class SubscriptionHistorySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =SubscriptionHistory
+        fields = '__all__'
+
+class SubscriptionHistorySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =SubscriptionHistory
+        fields = '__all__'
+        depth = 1

@@ -1,7 +1,6 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DEFAULT_DB_ALIAS, connections, transaction
 
-from CRMSuperAdmin.SW_DB_Middleware_User import TenantMiddleware
 from CRMSuperAdmin.models import ModuleMaster, ProductEdition, ProductFeature
 
 
@@ -9,12 +8,7 @@ class Command(BaseCommand):
     help = "Install the module and feature ownership fields and missing catalog relationship tables."
 
     def add_arguments(self, parser):
-        target = parser.add_mutually_exclusive_group()
-        target.add_argument("--database", default=DEFAULT_DB_ALIAS)
-        target.add_argument(
-            "--tenant", choices=sorted(TenantMiddleware.FIXED_TENANT_DB_MAPPING),
-            help="Use the same database as requests with this fixed tenant URL prefix.",
-        )
+        parser.add_argument("--database", default=DEFAULT_DB_ALIAS)
         parser.add_argument(
             "--require-edition", nargs=2, type=int, metavar=("PRODUCT_ID", "EDITION_ID"),
             help="Verify this product and edition before making any schema changes.",
@@ -24,13 +18,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         alias = options["database"]
         connection = connections[alias]
-        tenant = options["tenant"]
-        if tenant:
-            database = TenantMiddleware.FIXED_TENANT_DB_MAPPING[tenant]
-            if database != DEFAULT_DB_ALIAS:
-                connection.close()
-                connection.settings_dict["NAME"] = database
-        label = f"tenant {tenant} (alias {alias})" if tenant else f"alias {alias}"
+        label = f"alias {alias}"
         if options["require_edition"]:
             product_id, edition_id = options["require_edition"]
             if not ProductEdition.objects.using(alias).filter(

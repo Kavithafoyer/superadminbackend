@@ -5,26 +5,6 @@ from partner.views import PartnerMailConfigurationCRUD
 
 urlpatterns=[
 
-path('InstanceCreationtCRUD/',InstanceCreationtCRUD.as_view()),
-
-path('InstanceCreationList/',InstanceCreationList.as_view()),
-
-path('InstanceCreationSearch/',InstanceCreationSearch.as_view()),
-
-path('InstanceCreationFilter/',InstanceCreationFilter.as_view()),
-
-path('Gettenent/',Gettenent.as_view()),
-
-path('InstanceRequest/',InstanceRequestCRUD.as_view()),
-
-path('InstanceRequestlist/',InstanceRequestlist.as_view()),
-
-path('InstanceRequestfilter/',InstanceRequestfilter.as_view()),
-
-path('InstanceRequestsearch/',InstanceRequestsearch.as_view()),
-
-path('InstanceRequestmylist/',InstanceRequestmylist.as_view()),
-
 path('CancelPlanPost/',CancelPlanPost.as_view()),
 
 path('CancelPlanCRUD/',CancelPlanCRUD.as_view()),
@@ -96,9 +76,9 @@ path('subscriptionfilter/', subscriptionfilter.as_view()),
 path('subscriptionsearch/', subscriptionsearch.as_view()),
 
 
-path('planmylist/', planmylist.as_view()),
+    path('planmylist/', planmylist.as_view()),
 
-path('planfilter/', planfilter.as_view()),
+    path('planfilter/', planfilter.as_view()),
 
 path('Paymentmylist/', Paymentmylist.as_view()),
 
@@ -148,10 +128,6 @@ path('renewalCRUD/',renewalCRUD.as_view()),
 path('renewallistwithoutpagination/',renewallistwithoutpagination.as_view()),
 
 path('AddsubscriptionrequestCRUDPost/',AddsubscriptionrequestCRUDPost.as_view()),
-
-path('InstanceRequestpendingList/',InstanceRequestpendingList.as_view()),
-
-path('InstanceRequestFullList/',InstanceRequestFullList.as_view()),
 
 path('renewallist/',renewallist.as_view()),
 
@@ -420,13 +396,13 @@ path('GeneratePaymentBill/',GeneratePaymentBill.as_view()),
 path('PlanModuleFeatures/',PlanModuleFeatures.as_view()),
 
 path('PlanMenuTreeAPIView/',PlanMenuTreeAPIView.as_view()),
-path('InstanceProductTypeGetApi/', InstanceProductTypeGetApi.as_view()),
 path('CreatePegattoSubdomainAPIView/',CreatePegattoSubdomainAPIView.as_view()),
 
 # Product Master
 path('ProductMasterCRUD/', ProductMasterCRUD.as_view()),
 path('ProductMasterList/', ProductMasterListAPI.as_view()),
 path('ProductMasterLookups/', ProductMasterLookupsAPIView.as_view()),
+path('StatusLookup/', StatusLookupAPIView.as_view(), name='status-lookup'),
 path('ModuleMasterLookups/', ModuleMasterLookupsAPIView.as_view(), name='module-master-lookups'),
 path('ProductEditionLookups/', ProductEditionLookupsAPIView.as_view(), name='product-edition-lookups'),
 path('PlanLookups/', PlanLookupsAPIView.as_view(), name='plan-lookups'),
@@ -577,6 +553,7 @@ path('ProductFeatureListwithPagination/', ProductFeatureListwithPagination.as_vi
 path('ProductFeatureSearch/', ProductFeatureSearch.as_view(), name='product-feature-search'),
 path('ProductFeaturelistwithoutpaginaton/', ProductFeaturelistwithoutpaginaton.as_view(), name='product-feature-list-without-pagination'),
 path('ProductFeatureFilter/', ProductFeatureFilter.as_view(), name='product-feature-filter'),
+path('ProductFeatureExport/', ProductFeatureExportAPI.as_view(), name='product-feature-export'),
 
 # Plan Feature
 path('PlanFeatureCRUD/', PlanFeatureCRUD.as_view(), name='plan-feature-crud'),
@@ -667,6 +644,117 @@ path('TrialConfigurationFilter/', TrialConfigurationFilter.as_view(), name='tria
 path('TrialConfigurationKPI/', TrialConfigurationKPIAPI.as_view(), name='trial-configuration-kpi'),
 
 
+
+
+
+# Purchase & Activation (ProductCategory pattern + KPI + Tabs + Actions)
+path('PurchaseActivationCRUD/', PurchaseActivationCRUD.as_view(), name='purchase-activation-crud'),
+path('PurchaseActivationListwithPagination/', PurchaseActivationListwithPagination.as_view(), name='purchase-activation-list-paginated'),
+path('PurchaseActivationSearch/', PurchaseActivationSearch.as_view(), name='purchase-activation-search'),
+path('PurchaseActivationlistwithoutpaginaton/', PurchaseActivationlistwithoutpaginaton.as_view(), name='purchase-activation-list-without-pagination'),
+path('PurchaseActivationFilter/', PurchaseActivationFilter.as_view(), name='purchase-activation-filter'),
+path('PurchaseActivationKPI/', PurchaseActivationKPIAPI.as_view(), name='purchase-activation-kpi'),
+path('PurchaseActivationAction/', PurchaseActivationActionAPI.as_view(), name='purchase-activation-action'),
+path('PurchaseActivationTabs/', PurchaseActivationTabAPI.as_view(), name='purchase-activation-tabs'),
+path('PurchaseActivationLookups/', PurchaseActivationLookupsAPI.as_view(), name='purchase-activation-lookups'),
+path('PurchaseActivationExport/', PurchaseActivationExportAPI.as_view(), name='purchase-activation-export'),
+
+# Activations Screen (ProductCategory pattern + KPI + Actions + Export)
+path('ActivationRecordCRUD/', ActivationRecordCRUD.as_view(), name='activation-record-crud'),
+path('ActivationRecordListwithPagination/', ActivationRecordListwithPagination.as_view(), name='activation-record-list-paginated'),
+path('ActivationRecordSearch/', ActivationRecordSearch.as_view(), name='activation-record-search'),
+path('ActivationRecordlistwithoutpaginaton/', ActivationRecordlistwithoutpaginaton.as_view(), name='activation-record-list-without-pagination'),
+path('ActivationRecordFilter/', ActivationRecordFilter.as_view(), name='activation-record-filter'),
+path('ActivationRecordKPI/', ActivationRecordKPIAPI.as_view(), name='activation-record-kpi'),
+path('ActivationRecordAction/', ActivationRecordActionAPI.as_view(), name='activation-record-action'),
+path('ActivationRecordExport/', ActivationRecordExportAPI.as_view(), name='activation-record-export'),
+
+# Activation Queue Screen (ProductCategory pattern + KPI + Actions + Export)
+path('ActivationQueueRequestCRUD/', ActivationQueueRequestCRUD.as_view(), name='activation-queue-crud'),
+path('ActivationQueueRequestListwithPagination/', ActivationQueueRequestListwithPagination.as_view(), name='activation-queue-list-paginated'),
+path('ActivationQueueRequestSearch/', ActivationQueueRequestSearch.as_view(), name='activation-queue-search'),
+path('ActivationQueueRequestlistwithoutpaginaton/', ActivationQueueRequestlistwithoutpaginaton.as_view(), name='activation-queue-list-without-pagination'),
+path('ActivationQueueRequestFilter/', ActivationQueueRequestFilter.as_view(), name='activation-queue-filter'),
+path('ActivationQueueRequestKPI/', ActivationQueueRequestKPIAPI.as_view(), name='activation-queue-kpi'),
+path('ActivationQueueAction/', ActivationQueueActionAPI.as_view(), name='activation-queue-action'),
+path('ActivationQueueExport/', ActivationQueueExportAPI.as_view(), name='activation-queue-export'),
+
+# Payment Transactions Screen (ProductCategory pattern + KPI + Actions + Export)
+path('PurchasePaymentTransactionCRUD/', PurchasePaymentTransactionCRUD.as_view(), name='purchase-payment-transaction-crud'),
+path('PurchasePaymentTransactionListwithPagination/', PurchasePaymentTransactionListwithPagination.as_view(), name='purchase-payment-transaction-list-paginated'),
+path('PurchasePaymentTransactionSearch/', PurchasePaymentTransactionSearch.as_view(), name='purchase-payment-transaction-search'),
+path('PurchasePaymentTransactionlistwithoutpaginaton/', PurchasePaymentTransactionlistwithoutpaginaton.as_view(), name='purchase-payment-transaction-list-without-pagination'),
+path('PurchasePaymentTransactionFilter/', PurchasePaymentTransactionFilter.as_view(), name='purchase-payment-transaction-filter'),
+path('PurchasePaymentTransactionKPI/', PurchasePaymentTransactionKPIAPI.as_view(), name='purchase-payment-transaction-kpi'),
+path('PurchasePaymentTransactionAction/', PurchasePaymentTransactionActionAPI.as_view(), name='purchase-payment-transaction-action'),
+path('PurchasePaymentTransactionExport/', PurchasePaymentTransactionExportAPI.as_view(), name='purchase-payment-transaction-export'),
+
+# Invoices Screen (ProductCategory pattern + KPI + Actions + Export)
+path('PurchaseInvoiceCRUD/', PurchaseInvoiceCRUD.as_view(), name='purchase-invoice-crud'),
+path('PurchaseInvoiceListwithPagination/', PurchaseInvoiceListwithPagination.as_view(), name='purchase-invoice-list-paginated'),
+path('PurchaseInvoiceSearch/', PurchaseInvoiceSearch.as_view(), name='purchase-invoice-search'),
+path('PurchaseInvoicelistwithoutpaginaton/', PurchaseInvoicelistwithoutpaginaton.as_view(), name='purchase-invoice-list-without-pagination'),
+path('PurchaseInvoiceFilter/', PurchaseInvoiceFilter.as_view(), name='purchase-invoice-filter'),
+path('PurchaseInvoiceKPI/', PurchaseInvoiceKPIAPI.as_view(), name='purchase-invoice-kpi'),
+path('PurchaseInvoiceAction/', PurchaseInvoiceActionAPI.as_view(), name='purchase-invoice-action'),
+path('PurchaseInvoiceExport/', PurchaseInvoiceExportAPI.as_view(), name='purchase-invoice-export'),
+
+# 6-Step Purchase -> Payment -> Invoice -> Queue -> Activation -> Usage Orchestrator
+path('PurchaseActivationFlow/', PurchaseActivationFlowAPI.as_view(), name='purchase-activation-flow'),
+
+
 path('ProductMasterdropdownlist/', ProductMasterdropdownlist.as_view(), name='product-master-dropdown-list'),
+
+path('SubscriptionCouponCRUD/',SubscriptionCouponCRUD.as_view()),
+path('SubscriptionCouponListwithPagination/',SubscriptionCouponListwithPagination.as_view()),
+path('SubscriptionCouponSearch/',SubscriptionCouponSearch.as_view()),
+path('SubscriptionCouponlistwithoutpaginaton/',SubscriptionCouponlistwithoutpaginaton.as_view()),
+path('SubscriptionCouponFilter/',SubscriptionCouponFilter.as_view()),
+path('SubscriptionCouponKPI/',SubscriptionCouponKPIAPI.as_view(), name='subscription-coupon-kpi'),
+path('SubscriptionCouponExport/',SubscriptionCouponExportAPI.as_view(), name='subscription-coupon-export'),
+
+path('SubscriptionCouponRedemptionCRUD/',SubscriptionCouponRedemptionCRUD.as_view()),
+path('SubscriptionCouponRedemptionListwithPagination/',SubscriptionCouponRedemptionListwithPagination.as_view()),
+path('SubscriptionCouponRedemptionSearch/',SubscriptionCouponRedemptionSearch.as_view()),
+path('SubscriptionCouponRedemptionlistwithoutpagination/',SubscriptionCouponRedemptionlistwithoutpagination.as_view()),
+path('SubscriptionCouponRedemptionFilter/',SubscriptionCouponRedemptionFilter.as_view()),
+
+path('SubscriptionHistoryCRUD/',SubscriptionHistoryCRUD.as_view()),
+path('SubscriptionHistoryListwithPagination/',SubscriptionHistoryListwithPagination.as_view()),
+path('SubscriptionHistorySearch/',SubscriptionHistorySearch.as_view()),
+path('SubscriptionHistorylistwithoutpaginaton/',SubscriptionHistorylistwithoutpaginaton.as_view()),
+path('SubscriptionHistoryFilter/',SubscriptionHistoryFilter.as_view()),
+
+
+ path('SubscriptionActivate/', SubscriptionActivate.as_view(), name='SubscriptionActivate'),
+ path('SubscriptionChangePlan/', SubscriptionChangePlan.as_view(), name='SubscriptionChangePlan'),
+ path('SubscriptionCancel/', SubscriptionCancel.as_view(), name='SubscriptionCancel'),
+ path('SubscriptionSuspend/', SubscriptionSuspend.as_view(), name='SubscriptionSuspend'),
+ path('SubscriptionReactivate/', SubscriptionReactivate.as_view(), name='SubscriptionReactivate'),
+ path('SubscriptionAutoRenewalUpdate/', SubscriptionAutoRenewalUpdate.as_view(), name='SubscriptionAutoRenewalUpdate'),
+
+path('TenantTrialStart/', TenantTrialStart.as_view(), name='TenantTrialStart'),
+path('TenantTrialExtend/', TenantTrialExtend.as_view(), name='TenantTrialExtend'),
+path('TenantTrialConvert/', TenantTrialConvert.as_view(), name='TenantTrialConvert'),
+path('SubscriptionUsageOverview/', SubscriptionUsageOverview.as_view(), name='SubscriptionUsageOverview'),
+path('SubscriptionLifecycleFilter/', SubscriptionLifecycleFilterAPI.as_view(), name='subscription-lifecycle-filter'),
+path('SubscriptionLifecycleKPI/', SubscriptionLifecycleKPIAPI.as_view(), name='subscription-lifecycle-kpi'),
+path('SubscriptionLifecycleExport/', SubscriptionLifecycleExportAPI.as_view(), name='subscription-lifecycle-export'),
+path('SubscriptionLifecycleDetail/', SubscriptionLifecycleDetailAPI.as_view(), name='subscription-lifecycle-detail'),
+path('SubscriptionLifecycleDetail/<int:pk>/', SubscriptionLifecycleDetailAPI.as_view(), name='subscription-lifecycle-detail-pk'),
+
+
+
+path('ResourceUsageOverview/', ResourceUsageOverview.as_view(), name='ResourceUsageOverview'),
+path('APIUsageOverview/', APIUsageOverview.as_view(), name='APIUsageOverview'),
+path('TenantUsageOverview/', TenantUsageOverview.as_view(), name='TenantUsageOverview'),
+path('ProductUsageOverview/', ProductUsageOverview.as_view(), name='ProductUsageOverview'),
+path('UserActivityOverview/', UserActivityOverview.as_view(), name='UserActivityOverview'),
+path('UsageOverview/', UsageOverview.as_view(), name='UsageOverview'),
+path('UsageTrend/', UsageTrend.as_view(), name='UsageTrend'),
+
+
+
+
 
 ]

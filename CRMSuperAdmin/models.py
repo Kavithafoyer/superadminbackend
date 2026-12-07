@@ -27,7 +27,7 @@ from django.dispatch import receiver
 # =========================
 # 3. Project-Specific Imports
 # =========================
-from CRMSuperAdmin.Tenant_DB_Creation import create_tenant_database
+from tenant_management.Tenant_DB_Creation import create_tenant_database
 from CRMUserAdmin.models import *
 
 
@@ -225,6 +225,22 @@ def Account_ID_I():
 
 
 class Account(models.Model):
+    
+    #for customer
+    Account_Status=models.CharField(max_length=1000,blank=True,null=True)
+    Account_Classification=models.CharField(max_length=1000,blank=True,null=True)
+    Primary_Product=models.CharField(max_length=1000,blank=True,null=True)
+    Subscribed_Plan=models.CharField(max_length=1000,blank=True,null=True)
+    Annual_Contract_ARR=models.CharField(max_length=1000,blank=True,null=True)
+    Next_Renewal=models.CharField(max_length=1000,blank=True,null=True)
+    Licensed_User_Seats=models.CharField(max_length=1000,blank=True,null=True)
+    SLA_Tier=models.CharField(max_length=1000,blank=True,null=True)
+    Description=models.CharField(max_length=1000,blank=True,null=True)
+    Cloudflare_File=models.JSONField(max_length=1000,blank=True,null=True)
+    
+    
+    
+    
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
     Account_Id = models.CharField(unique=True, max_length=20, default=Account_ID_I, blank=True, null=True)
     File = models.FileField(blank=True, null=True)
@@ -745,11 +761,28 @@ def Product_Id_I():
         return "P_ID" + "000000001"
 
 
+def Product_Code_I():
+    import re
+    max_num = 0
+    for code in ProductMaster.objects.values_list('Product_Code', flat=True):
+        if code:
+            match = re.match(r'^PRD(\d+)$', str(code).strip(), re.IGNORECASE)
+            if match:
+                max_num = max(max_num, int(match.group(1)))
+    if max_num == 0:
+        last_item = ProductMaster.objects.all().order_by('id').last()
+        max_num = last_item.id if last_item else 0
+    candidate = f"PRD{str(max_num + 1).zfill(4)}"
+    while ProductMaster.objects.filter(Product_Code__iexact=candidate).exists():
+        max_num += 1
+        candidate = f"PRD{str(max_num + 1).zfill(4)}"
+    return candidate
+
 
 class ProductMaster(models.Model):
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
     Product_Id=models.CharField(max_length=1000,unique=True,default=Product_Id_I)
-    Product_Code = models.CharField(max_length=100, blank=True, null=True, unique=True)
+    Product_Code = models.CharField(max_length=100, blank=True, null=True, unique=True, default=Product_Code_I)
     Product_Name = models.CharField(max_length=250, blank=True, null=True)
     Description = models.TextField(blank=True, null=True)
     Detailed_Description = models.TextField(blank=True, null=True)
@@ -773,6 +806,13 @@ class ProductMaster(models.Model):
     class Meta:
         db_table = 'ProductMaster'
         ordering = ['-id']
+
+    def save(self, *args, **kwargs):
+        if not self.Product_Id:
+            self.Product_Id = Product_Id_I()
+        if not self.Product_Code or str(self.Product_Code).strip().lower() in ('automatic', 'auto'):
+            self.Product_Code = Product_Code_I()
+        super().save(*args, **kwargs)
 
 
 
@@ -1611,8 +1651,11 @@ class Storagemaster(models.Model):
 
 class Subscriptions(models.Model):
     STATUS_CHOICES = (
+        ("pending_payment", "Pending Payment"),
         ("trial", "Trial"),
         ("active", "Active"),
+        ("grace_period", "Grace Period"),
+        ("suspended", "Suspended"),
         ("expired", "Expired"),
         ("cancelled", "Cancelled"),
     )
@@ -1662,6 +1705,26 @@ class Subscriptions(models.Model):
     Auto_Renewal_Flag = models.BooleanField(default=False,blank=True,null=True)
     Subscription_History = models.CharField(max_length=1000,blank=True,null=True)
 
+
+    # Subscription Billing Configuration
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Grace_Period_Days = models.PositiveIntegerField(default=0)
+
+    # Trial Management
+    Trial_Start_Date = models.DateField(blank=True, null=True)
+    Trial_End_Date = models.DateField(blank=True, null=True)
+    Trial_Converted_Date = models.DateTimeField(blank=True, null=True)
+
+    # Cancellation Management
+    Cancelled_Date = models.DateTimeField(blank=True, null=True)
+    Cancellation_Reason = models.TextField(blank=True, null=True)
+
+    # Suspension Management
+    Suspended_Date = models.DateTimeField(blank=True, null=True)
+    Suspension_Reason = models.TextField(blank=True, null=True)
+
+
+
     @property
     def Product(self):
         return self.Product_Id
@@ -1669,6 +1732,97 @@ class Subscriptions(models.Model):
     class Meta:
         db_table = 'Subscriptions'
         ordering = ['-id']
+
+
+class SubscriptionCoupon(models.Model):
+
+    # Coupon Details
+    Coupon_Code = models.CharField(max_length=50, unique=True)
+    Coupon_Name = models.CharField(max_length=150)
+
+    # Discount Configuration
+    Discount_Type = models.CharField(max_length=20, blank=True, null=True)
+    Discount_Value = models.DecimalField(max_digits=12, decimal_places=2)
+    Currency_Code = models.CharField(max_length=10, blank=True, null=True)
+
+    # Applicability Configuration
+    Applicable_Products = models.ManyToManyField(ProductMaster, blank=True, related_name='Subscription_Coupons')
+    Applicable_Plans = models.ManyToManyField(Plan, blank=True, related_name='Subscription_Coupons')
+    Applicable_Type = models.CharField(max_length=20, blank=True, null=True)
+
+    # Validity Configuration
+    Valid_From = models.DateField()
+    Valid_To = models.DateField()
+
+    # Redemption Configuration
+    Maximum_Redemptions = models.PositiveIntegerField(blank=True, null=True)
+    Redemptions_Per_Tenant = models.PositiveIntegerField(default=1)
+
+    # Status Management
+    Status = models.CharField(max_length=20, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='Created_SubscriptionCoupon', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='Updated_SubscriptionCoupon', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'SubscriptionCoupon'
+        ordering = ['-id']
+
+
+class SubscriptionCouponRedemption(models.Model):
+    # Coupon and Subscription Details
+    Coupon_Id = models.ForeignKey(SubscriptionCoupon, on_delete=models.CASCADE, related_name='Redemptions',blank=True,null=True)
+    Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE, related_name='Coupon_Redemptions',blank=True,null=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE,blank=True,null=True)
+
+    # Amount Details
+    Original_Amount = models.DecimalField(max_digits=12, decimal_places=2)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2)
+    Final_Amount = models.DecimalField(max_digits=12, decimal_places=2)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+
+    # Billing and Redemption Details
+    Billing_Reference = models.CharField(max_length=100, unique=True)
+    Redeemed_Date = models.DateTimeField(default=timezone.now)
+
+    Is_Deleted = models.BooleanField(default=False,blank=True,null=True)
+    Created_By = models.ForeignKey(UserAdmin,on_delete=models.CASCADE,related_name='created_coupon_Redemption',blank=True,null=True)
+    Created_Date = models.DateTimeField(default=timezone.now,blank=True,null=True)
+    Updated_By = models.ForeignKey(UserAdmin,on_delete=models.CASCADE,related_name='updated_coupon_Redemption',blank=True,null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now,blank=True,null=True)
+
+
+    class Meta:
+        db_table = 'SubscriptionCouponRedemption'
+        ordering = ['-id']
+
+
+class SubscriptionHistory(models.Model):
+
+    # Subscription and Action Details
+    Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE, related_name='Lifecycle_History')
+    Action = models.CharField(max_length=30, blank=True,null=True)
+
+    # History Details
+    Old_Data = models.JSONField(default=dict, blank=True,null=True)
+    New_Data = models.JSONField(default=dict, blank=True,null=True)
+    Remarks = models.TextField(blank=True, null=True)
+
+    # Audit Fields
+    Is_Deleted = models.BooleanField(default=False,blank=True,null=True)
+    Created_By = models.ForeignKey(UserAdmin,on_delete=models.CASCADE,related_name='created_Subscription_History',blank=True,null=True)
+    Created_Date = models.DateTimeField(default=timezone.now,blank=True,null=True)
+    Updated_By = models.ForeignKey(UserAdmin,on_delete=models.CASCADE,related_name='updated_Subscription_History',blank=True,null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now,blank=True,null=True)
+
+    class Meta:
+        db_table = 'SubscriptionHistory'
+        ordering = ['-id']
+
 
 
 
@@ -1799,9 +1953,21 @@ class Payments(models.Model):
     def Product(self):
         return self.Product_Id
 
+    def save(self, *args, **kwargs):
+        is_new = self.pk is None
+        super().save(*args, **kwargs)
+        if (
+            is_new
+            and self.pk is not None
+            and not self.Is_Deleted
+            and (self.status or '').strip().lower() not in ('failed', 'refunded', 'cancelled')
+        ):
+            ensure_activation_queue_for_legacy_payment(self)
+
     class Meta:
         db_table = 'Payments'
         ordering = ['-id']
+
 
 
 
@@ -1992,78 +2158,8 @@ class Cancelplans(models.Model):
         db_table = 'Cancelplans'
         ordering = ['-id']
 
-class InstanceRequest(models.Model):
-
-    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE)
-    Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE)
-    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='instance_requests')
-    Invoice_Id = models.ForeignKey(Invoice, on_delete=models.CASCADE)
-    Invoice_No=models.CharField(max_length=1000,null=True)
-    RequestId = models.CharField(max_length=20,unique=True)
-    SubscriptionId = models.CharField(max_length=30)
-    PlanName = models.CharField(max_length=50)
-    plan_id=models.ForeignKey(Plan,on_delete=models.CASCADE)
-    RequestDate = models.DateField(default=timezone.now)
-    UserId = models.ForeignKey(UserAdmin, on_delete=models.CASCADE)
-    CustomerName = models.CharField(max_length=50)
-    InstanceName = models.CharField(max_length=50)
-    URLName = models.CharField(max_length=250)
-    Noofusers = models.IntegerField()
-    Paidamount = models.IntegerField()
-    InstanceCreatedFlag = models.BooleanField(default=False)
-    InstCreatedDate = models.DateField(default=timezone.now)
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_Instancerequest_SAi1')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_Instancerequest_SA1')
-    Updated_Date = models.DateTimeField(default=timezone.now)
-
-    @property
-    def Product(self):
-        return self.Product_Id
-
-    class Meta:
-        db_table = 'InstanceRequest'
-        ordering = ['-id']
-
-class Instance_Creation(models.Model):
-    PRODUCT_CHOICES = (
-        ("education", "Education CRM"),
-        ("retail", "Retail CRM"),
-        ("it", "IT CRM"),
-    )
-    STATUS_CHOICES = (
-        ("active", "Active"),
-        ("inactive", "Inactive"),
-        ("suspended", "Suspended"),
-    )
-
-    Instance_Request_No = models.CharField(max_length=255, unique=True)
-    Customer_Name = models.CharField(max_length=100000)
-    Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE,unique=True)
-    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='instance_creations')
-    Tenent_Id=models.IntegerField(default=0)
-    product_type = models.CharField(max_length=100, blank=True, null=True)
-    Customer_Id = models.ForeignKey(Account, on_delete=models.CASCADE)
-    Domain_Name = models.CharField(max_length=1000)  # Increase the max_length value
-    Database_Name = models.CharField(max_length=1000)
-    Create_Schema = models.CharField(max_length=100,blank=True,null=True)
-    Customer_Email= models.CharField(max_length=100,blank=True,null=True)
-    Create_Application = models.CharField(max_length=100,blank=True,null=True)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE,related_name='Instance_Creation_Created_SAi1')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    status = models.CharField(max_length=20,choices=STATUS_CHOICES,default="active")
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='Instance_Creation_Updated_SAi1')
-    Updated_Date = models.DateTimeField(default=timezone.now)
-    Is_Deleted = models.BooleanField(default=False)
-
-    @property
-    def Product(self):
-        return self.Product_Id
-
-    class Meta:
-        db_table="Instance_CreationUserAdmin"
-        ordering = ['-id']
+# Re-exported from tenant_management app
+from tenant_management.models import TenantLifecycleProfile
 
 
 class WebsiteVistors(models.Model):
@@ -2089,7 +2185,7 @@ class UserActivity(models.Model):
 
     # 🔥 IMPORTANT CHANGE
     external_user_id = models.CharField(max_length=100)
-    instance = models.ForeignKey(Instance_Creation, on_delete=models.CASCADE,blank=True, null=True)
+    instance = models.ForeignKey(TenantLifecycleProfile, on_delete=models.SET_NULL, blank=True, null=True)
     action = models.CharField(max_length=50, choices=ACTION_CHOICES)
     metadata = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -2652,15 +2748,22 @@ class ProductPriceHistory(models.Model):
 # ==========================================
 
 def _generate_prefixed_code(model_cls, field_name, prefix, width=9):
-    """Generate sequential prefixed code like LIC000000001."""
-    import re
-    last_obj = model_cls.objects.order_by('-id').first()
-    if not last_obj:
-        return f"{prefix}{1:0{width}d}"
-    raw_val = getattr(last_obj, field_name, None) or ''
-    digits = re.findall(r'\d+', str(raw_val))
-    next_num = (int(digits[-1]) + 1) if digits else (last_obj.id + 1)
-    return f"{prefix}{next_num:0{width}d}"
+    """Generate sequential prefixed code without hyphen like PUR000000001."""
+    values = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).values_list(field_name, flat=True)
+    max_num = 0
+    prefix_len = len(prefix)
+    for raw_val in values:
+        suffix = str(raw_val or '')[prefix_len:]
+        if suffix.isdigit():
+            num = int(suffix)
+            if num > max_num:
+                max_num = num
+    next_num = max_num + 1
+    candidate = f"{prefix}{str(next_num).zfill(width)}"
+    while model_cls.objects.filter(**{field_name: candidate}).exists():
+        next_num += 1
+        candidate = f"{prefix}{str(next_num).zfill(width)}"
+    return candidate
 
 
 def LicenseMaster_I():
@@ -2770,6 +2873,7 @@ class LicenseEntitlement(models.Model):
     Used_Value = models.IntegerField(default=0, blank=True, null=True)
     Unit = models.CharField(max_length=50, blank=True, null=True)
     Status = models.CharField(max_length=50, default='Enabled', blank=True, null=True)
+    Scope = models.CharField(max_length=50, blank=True, null=True)
     Description = models.TextField(blank=True, null=True)
     Is_Active = models.BooleanField(default=True, blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
@@ -2931,6 +3035,700 @@ class TrialConfiguration(models.Model):
 
     def __str__(self):
         return self.Trial_Plan_Name or self.Trial_Id or ''
+
+
+# ==========================================
+# Purchase & Activation Models
+# ==========================================
+
+def PurchaseActivation_I():
+    return _generate_prefixed_code(PurchaseActivation, 'Purchase_Id', 'PUR', 9)
+
+
+class PurchaseActivation(models.Model):
+    Purchase_Id = models.CharField(max_length=50, unique=True, default=PurchaseActivation_I)
+    Purchase_Code = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Customer_Id = models.ForeignKey('Account', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_activations')
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_activations')
+    Product_Name = models.CharField(max_length=250, blank=True, null=True)
+    Plan_Id = models.ForeignKey('Plan', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_activations')
+    Edition_Id = models.ForeignKey('ProductEdition', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_activations')
+    Plan_Edition_Name = models.CharField(max_length=150, blank=True, null=True)
+    Purchase_Channel = models.CharField(max_length=100, default='Direct', blank=True, null=True)
+    Partner_Id = models.ForeignKey('partner.Partner', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_activations')
+    Purchase_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
+    Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Currency = models.CharField(max_length=10, default='INR', blank=True, null=True)
+    Currency_Symbol = models.CharField(max_length=10, default='₹', blank=True, null=True)
+    Payment_Status = models.CharField(max_length=50, default='Pending', blank=True, null=True)
+    Activation_Status = models.CharField(max_length=50, default='Pending', blank=True, null=True)
+    Activation_Date = models.DateTimeField(blank=True, null=True)
+    License_Id = models.ForeignKey('LicenseMaster', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_activations')
+    Subscription_Id = models.ForeignKey('Subscriptions', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_activations')
+    # Payment_Id = models.ForeignKey('Payments', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_activations')
+    # Invoice_Id = models.ForeignKey('Invoice', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_activations')
+    License_Valid_From = models.DateField(blank=True, null=True)
+    License_Valid_To = models.DateField(blank=True, null=True)
+    Entitled_Users = models.IntegerField(default=0, blank=True, null=True)
+    Assigned_Users = models.IntegerField(default=0, blank=True, null=True)
+    Addons_Count = models.IntegerField(default=0, blank=True, null=True)
+    Allocated_Addons = models.ManyToManyField('AddonMaster', blank=True, related_name='purchase_activations')
+    Activation_Timeline = models.JSONField(default=list, blank=True, null=True)
+    Failure_Reason = models.TextField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_purchase_activation_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_purchase_activation_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'PurchaseActivation'
+        ordering = ['-id']
+
+    def build_default_timeline(self):
+        now_iso = timezone.now().isoformat()
+        act_ts = self.Activation_Date.isoformat() if self.Activation_Date else now_iso
+        pay_lower = (self.Payment_Status or '').lower()
+        act_lower = (self.Activation_Status or '').lower()
+        timeline = [
+            {
+                'step': 'Purchase Received',
+                'status': 'completed',
+                'timestamp': (self.Created_Date.isoformat() if self.Created_Date else now_iso),
+            }
+        ]
+        if pay_lower == 'paid':
+            timeline.append({'step': 'Payment Confirmed', 'status': 'completed', 'timestamp': now_iso})
+        elif pay_lower == 'failed':
+            timeline.append({'step': 'Payment Failed', 'status': 'failed', 'timestamp': now_iso})
+        else:
+            timeline.append({'step': 'Payment Pending', 'status': 'pending', 'timestamp': now_iso})
+
+        if act_lower == 'activated':
+            timeline.append({'step': 'License Provisioned', 'status': 'completed', 'timestamp': act_ts})
+            if self.Addons_Count:
+                timeline.append({'step': f'Add-ons Activated ({self.Addons_Count})', 'status': 'completed', 'timestamp': act_ts})
+            timeline.append({'step': 'Activation Completed', 'status': 'completed', 'timestamp': act_ts})
+        elif act_lower == 'failed':
+            timeline.append({'step': 'Activation Failed', 'status': 'failed', 'timestamp': now_iso})
+        else:
+            timeline.append({'step': 'Awaiting Activation', 'status': 'pending', 'timestamp': now_iso})
+        return timeline
+
+    def save(self, *args, **kwargs):
+        if not self.Purchase_Id:
+            self.Purchase_Id = PurchaseActivation_I()
+        if not self.Purchase_Code:
+            self.Purchase_Code = self.Purchase_Id
+        if self.Customer_Id and not self.Customer_Name:
+            self.Customer_Name = (
+                getattr(self.Customer_Id, 'Organization_Name', None)
+                or getattr(self.Customer_Id, 'Contact_Name', None)
+            )
+        if self.Product_Id and not self.Product_Name:
+            self.Product_Name = getattr(self.Product_Id, 'Product_Name', None)
+        if not self.Plan_Edition_Name:
+            if self.Edition_Id and getattr(self.Edition_Id, 'Edition_Name', None):
+                self.Plan_Edition_Name = self.Edition_Id.Edition_Name
+            elif self.Plan_Id and getattr(self.Plan_Id, 'Plan_Name', None):
+                self.Plan_Edition_Name = self.Plan_Id.Plan_Name
+        if (self.Activation_Status or '').lower() == 'activated' and not self.Activation_Date:
+            self.Activation_Date = timezone.now()
+        if (self.Activation_Status or '').lower() in ('failed', 'cancelled'):
+            self.Is_Active = False
+        elif (self.Activation_Status or '').lower() in ('activated', 'pending', 'in progress'):
+            self.Is_Active = True
+        if not self.Activation_Timeline:
+            self.Activation_Timeline = self.build_default_timeline()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.Purchase_Id or ''
+
+
+# ==========================================
+# Activations & Activation Queue Models
+# ==========================================
+
+def ActivationRecord_I():
+    return _generate_prefixed_code(ActivationRecord, 'Activation_Id', 'ACT', 9)
+
+
+def ActivationQueueRequest_I():
+    return _generate_prefixed_code(ActivationQueueRequest, 'Request_Id', 'AQ', 9)
+
+
+class ActivationRecord(models.Model):
+    Activation_Id = models.CharField(max_length=50, unique=True, default=ActivationRecord_I)
+    Activation_Code = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Purchase_Id = models.ForeignKey(PurchaseActivation, on_delete=models.SET_NULL, blank=True, null=True, related_name='activation_records')
+    Customer_Id = models.ForeignKey('Account', on_delete=models.CASCADE, blank=True, null=True, related_name='activation_records')
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, related_name='activation_records')
+    Product_Name = models.CharField(max_length=250, blank=True, null=True)
+    Plan_Id = models.ForeignKey('Plan', on_delete=models.SET_NULL, blank=True, null=True, related_name='activation_records')
+    Edition_Id = models.ForeignKey('ProductEdition', on_delete=models.SET_NULL, blank=True, null=True, related_name='activation_records')
+    Plan_Edition_Name = models.CharField(max_length=150, blank=True, null=True)
+    License_Id = models.ForeignKey('LicenseMaster', on_delete=models.SET_NULL, blank=True, null=True, related_name='activation_records')
+    License_Key = models.CharField(max_length=120, blank=True, null=True)
+    Subscription_Id = models.ForeignKey('Subscriptions', on_delete=models.SET_NULL, blank=True, null=True, related_name='activation_records')
+    Activated_On = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Valid_From = models.DateField(default=timezone.localdate, blank=True, null=True)
+    Valid_To = models.DateField(blank=True, null=True)
+    Renewal_Count = models.IntegerField(default=0, blank=True, null=True)
+    Entitled_Users = models.IntegerField(default=0, blank=True, null=True)
+    Assigned_Users = models.IntegerField(default=0, blank=True, null=True)
+    Storage_Limit_GB = models.DecimalField(max_digits=10, decimal_places=2, default=0, blank=True, null=True)
+    Core_Modules = models.CharField(max_length=500, blank=True, null=True)
+    Addons_Names = models.CharField(max_length=500, blank=True, null=True)
+    Addons_Count = models.IntegerField(default=0, blank=True, null=True)
+    Allocated_Addons = models.ManyToManyField('AddonMaster', blank=True, related_name='activation_records')
+    Entitlements_Summary = models.JSONField(default=dict, blank=True, null=True)
+    Activation_Timeline = models.JSONField(default=list, blank=True, null=True)
+    Status = models.CharField(max_length=50, default='Active', blank=True, null=True)
+    Failure_Reason = models.TextField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_activation_record_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_activation_record_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ActivationRecord'
+        ordering = ['-id']
+
+    def build_default_timeline(self):
+        act_ts = self.Activated_On.isoformat() if self.Activated_On else timezone.now().isoformat()
+        status_lower = (self.Status or '').lower()
+        if status_lower == 'failed':
+            return [
+                {'step': 'Purchase Completed', 'status': 'completed', 'timestamp': act_ts},
+                {'step': 'Activation Failed', 'status': 'failed', 'timestamp': act_ts},
+            ]
+        if status_lower == 'pending':
+            return [
+                {'step': 'Purchase Completed', 'status': 'completed', 'timestamp': act_ts},
+                {'step': 'Awaiting Activation', 'status': 'pending', 'timestamp': act_ts},
+            ]
+        steps = [
+            {'step': 'Purchase Completed', 'status': 'completed', 'timestamp': act_ts},
+            {'step': 'License Provisioned', 'status': 'completed', 'timestamp': act_ts},
+        ]
+        if self.Addons_Count:
+            steps.append({'step': f'Add-ons Activated ({self.Addons_Count})', 'status': 'completed', 'timestamp': act_ts})
+        steps.append({'step': 'Activation Completed', 'status': 'completed', 'timestamp': act_ts})
+        return steps
+
+    def save(self, *args, **kwargs):
+        if not self.Activation_Id:
+            self.Activation_Id = ActivationRecord_I()
+        if not self.Activation_Code:
+            self.Activation_Code = self.Activation_Id
+        if self.Customer_Id and not self.Customer_Name:
+            self.Customer_Name = (
+                getattr(self.Customer_Id, 'Organization_Name', None)
+                or getattr(self.Customer_Id, 'Contact_Name', None)
+            )
+        if self.Product_Id and not self.Product_Name:
+            self.Product_Name = getattr(self.Product_Id, 'Product_Name', None)
+        if not self.Plan_Edition_Name:
+            if self.Edition_Id and getattr(self.Edition_Id, 'Edition_Name', None):
+                self.Plan_Edition_Name = self.Edition_Id.Edition_Name
+            elif self.Plan_Id and getattr(self.Plan_Id, 'Plan_Name', None):
+                self.Plan_Edition_Name = self.Plan_Id.Plan_Name
+        if self.License_Id and not self.License_Key:
+            self.License_Key = getattr(self.License_Id, 'License_Key', None)
+        if (self.Status or '').lower() in ('deactivated', 'revoked', 'failed', 'expired'):
+            self.Is_Active = False
+        elif (self.Status or '').lower() in ('active', 'pending'):
+            self.Is_Active = True
+        if not self.Activation_Timeline:
+            self.Activation_Timeline = self.build_default_timeline()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.Activation_Id or ''
+
+
+class ActivationQueueRequest(models.Model):
+    Request_Id = models.CharField(max_length=50, unique=True, default=ActivationQueueRequest_I)
+    Request_Code = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Purchase_Id = models.ForeignKey(PurchaseActivation, on_delete=models.SET_NULL, blank=True, null=True, related_name='queue_requests')
+    Activation_Id = models.ForeignKey(ActivationRecord, on_delete=models.SET_NULL, blank=True, null=True, related_name='queue_requests')
+    Customer_Id = models.ForeignKey('Account', on_delete=models.CASCADE, blank=True, null=True, related_name='activation_queue_requests')
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, related_name='activation_queue_requests')
+    Product_Name = models.CharField(max_length=250, blank=True, null=True)
+    Plan_Id = models.ForeignKey('Plan', on_delete=models.SET_NULL, blank=True, null=True, related_name='activation_queue_requests')
+    Edition_Id = models.ForeignKey('ProductEdition', on_delete=models.SET_NULL, blank=True, null=True, related_name='activation_queue_requests')
+    Plan_Edition_Name = models.CharField(max_length=150, blank=True, null=True)
+    License_Id = models.ForeignKey('LicenseMaster', on_delete=models.SET_NULL, blank=True, null=True, related_name='activation_queue_requests')
+    Request_Type = models.CharField(max_length=50, default='Activation', blank=True, null=True)
+    Requested_On = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Requested_By = models.CharField(max_length=250, blank=True, null=True)
+    Priority = models.CharField(max_length=30, default='Medium', blank=True, null=True)
+    Status = models.CharField(max_length=50, default='Pending', blank=True, null=True)
+    Approval_Status = models.CharField(max_length=50, default='Pending', blank=True, null=True)
+    Is_Approved = models.BooleanField(default=False, blank=True, null=True)
+    Assigned_Reviewer = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='assigned_queue_requests')
+    Reviewed_At = models.DateTimeField(blank=True, null=True)
+    Processed_At = models.DateTimeField(blank=True, null=True)
+    Processing_Time_Minutes = models.IntegerField(blank=True, null=True)
+    Rejection_Reason = models.TextField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Activation_Process = models.JSONField(default=list, blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_activation_queue_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_activation_queue_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ActivationQueueRequest'
+        ordering = ['-id']
+
+    def build_default_process(self):
+        req_ts = self.Requested_On.isoformat() if self.Requested_On else timezone.now().isoformat()
+        rev_ts = self.Reviewed_At.isoformat() if self.Reviewed_At else None
+        proc_ts = self.Processed_At.isoformat() if self.Processed_At else None
+        st = (self.Status or 'Pending').lower()
+        return [
+            {'step': 'Request Received', 'status': 'completed', 'timestamp': req_ts},
+            {
+                'step': 'Under Review',
+                'status': 'completed' if st in ('approved', 'rejected') else ('in_progress' if st == 'in review' else 'pending'),
+                'timestamp': rev_ts,
+            },
+            {
+                'step': 'Approval & Provisioning',
+                'status': 'completed' if st == 'approved' else ('rejected' if st == 'rejected' else 'pending'),
+                'timestamp': proc_ts,
+            },
+            {
+                'step': 'Activation & Notification',
+                'status': 'completed' if st == 'approved' else 'pending',
+                'timestamp': proc_ts,
+            },
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.Request_Id:
+            self.Request_Id = ActivationQueueRequest_I()
+        if not self.Request_Code:
+            self.Request_Code = self.Request_Id
+        if self.Customer_Id and not self.Customer_Name:
+            self.Customer_Name = (
+                getattr(self.Customer_Id, 'Organization_Name', None)
+                or getattr(self.Customer_Id, 'Contact_Name', None)
+            )
+        if self.Product_Id and not self.Product_Name:
+            self.Product_Name = getattr(self.Product_Id, 'Product_Name', None)
+        if not self.Plan_Edition_Name:
+            if self.Edition_Id and getattr(self.Edition_Id, 'Edition_Name', None):
+                self.Plan_Edition_Name = self.Edition_Id.Edition_Name
+            elif self.Plan_Id and getattr(self.Plan_Id, 'Plan_Name', None):
+                self.Plan_Edition_Name = self.Plan_Id.Plan_Name
+        if self.Processed_At and self.Requested_On and self.Processing_Time_Minutes is None:
+            delta_secs = max(0, (self.Processed_At - self.Requested_On).total_seconds())
+            self.Processing_Time_Minutes = int(round(delta_secs / 60.0))
+        if (self.Status or '').lower() == 'rejected':
+            self.Is_Active = False
+        else:
+            self.Is_Active = True
+        status_lower = (self.Status or '').strip().lower()
+        approval_lower = (self.Approval_Status or '').strip().lower()
+        if status_lower == 'rejected' or approval_lower == 'rejected':
+            self.Approval_Status = 'Rejected'
+            self.Is_Approved = False
+        elif status_lower == 'approved' or approval_lower == 'approved' or self.Is_Approved is True:
+            self.Approval_Status = 'Approved'
+            self.Is_Approved = True
+        else:
+            if not self.Approval_Status:
+                self.Approval_Status = 'Pending'
+            if self.Is_Approved is None:
+                self.Is_Approved = False
+        if not self.Activation_Process:
+            self.Activation_Process = self.build_default_process()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.Request_Id or ''
+
+
+# ==========================================
+# Purchase Payment Transactions & Invoices
+# ==========================================
+
+def PurchasePaymentTransaction_I():
+    return _generate_prefixed_code(PurchasePaymentTransaction, 'Transaction_Id', 'TXN', 9)
+
+
+def _generate_order_id():
+    return _generate_prefixed_code(PurchasePaymentTransaction, 'Order_Id', 'ORD', 9)
+
+
+def PurchaseInvoice_I():
+    return _generate_prefixed_code(PurchaseInvoice, 'Invoice_No', 'INV', 9)
+
+
+class PurchasePaymentTransaction(models.Model):
+    Transaction_Id = models.CharField(max_length=50, unique=True, default=PurchasePaymentTransaction_I)
+    Transaction_Code = models.CharField(max_length=100, blank=True, null=True)
+    Order_Id = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Purchase_Id = models.ForeignKey(PurchaseActivation, on_delete=models.SET_NULL, blank=True, null=True, related_name='payment_transactions')
+    Legacy_Payment_Id = models.ForeignKey('Payments', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_transactions')
+    Customer_Id = models.ForeignKey('Account', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_payment_transactions')
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_payment_transactions')
+    Product_Name = models.CharField(max_length=250, blank=True, null=True)
+    Plan_Id = models.ForeignKey('Plan', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_payment_transactions')
+    Edition_Id = models.ForeignKey('ProductEdition', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_payment_transactions')
+    Plan_Edition_Name = models.CharField(max_length=150, blank=True, null=True)
+    Transaction_Type = models.CharField(max_length=50, default='Purchase', blank=True, null=True)
+    Payment_Method = models.CharField(max_length=100, default='Razorpay (UPI)', blank=True, null=True)
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Refunded_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Currency = models.CharField(max_length=10, default='INR', blank=True, null=True)
+    Currency_Symbol = models.CharField(max_length=10, default='₹', blank=True, null=True)
+    Transaction_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Status = models.CharField(max_length=50, default='Success', blank=True, null=True)
+    Payment_Timeline = models.JSONField(default=list, blank=True, null=True)
+    Failure_Reason = models.TextField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_purchase_txn_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_purchase_txn_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'PurchasePaymentTransaction'
+        ordering = ['-id']
+
+    def build_default_timeline(self):
+        txn_ts = self.Transaction_Date.isoformat() if self.Transaction_Date else timezone.now().isoformat()
+        st = (self.Status or 'Pending').lower()
+        steps = [{'step': 'Payment Initiated', 'status': 'completed', 'timestamp': txn_ts}]
+        if st in ('success', 'paid'):
+            steps.append({'step': 'Payment Successful', 'status': 'completed', 'timestamp': txn_ts})
+            if self.Purchase_Id and (self.Purchase_Id.Activation_Status or '').lower() == 'activated':
+                steps.append({'step': 'License Activated', 'status': 'completed', 'timestamp': txn_ts})
+        elif st == 'refunded':
+            steps.append({'step': 'Payment Successful', 'status': 'completed', 'timestamp': txn_ts})
+            steps.append({'step': 'Payment Refunded', 'status': 'completed', 'timestamp': txn_ts})
+        elif st == 'failed':
+            steps.append({'step': 'Payment Failed', 'status': 'failed', 'timestamp': txn_ts})
+        else:
+            steps.append({'step': 'Payment Pending', 'status': 'pending', 'timestamp': txn_ts})
+        return steps
+
+    def save(self, *args, **kwargs):
+        is_new = self.pk is None
+        if not self.Transaction_Id:
+            self.Transaction_Id = PurchasePaymentTransaction_I()
+        if not self.Transaction_Code:
+            self.Transaction_Code = self.Transaction_Id
+        if not self.Order_Id:
+            self.Order_Id = _generate_order_id()
+        if self.Customer_Id and not self.Customer_Name:
+            self.Customer_Name = (
+                getattr(self.Customer_Id, 'Organization_Name', None)
+                or getattr(self.Customer_Id, 'Contact_Name', None)
+            )
+        if self.Product_Id and not self.Product_Name:
+            self.Product_Name = getattr(self.Product_Id, 'Product_Name', None)
+        if not self.Plan_Edition_Name:
+            if self.Edition_Id and getattr(self.Edition_Id, 'Edition_Name', None):
+                self.Plan_Edition_Name = self.Edition_Id.Edition_Name
+            elif self.Plan_Id and getattr(self.Plan_Id, 'Plan_Name', None):
+                self.Plan_Edition_Name = self.Plan_Id.Plan_Name
+        if (self.Status or '').lower() in ('failed', 'refunded'):
+            self.Is_Active = False
+        else:
+            self.Is_Active = True
+        if not self.Payment_Timeline:
+            self.Payment_Timeline = self.build_default_timeline()
+        super().save(*args, **kwargs)
+        if (
+            is_new
+            and self.pk is not None
+            and not self.Is_Deleted
+            and (self.Status or 'Success').strip().lower() not in ('failed', 'refunded', 'cancelled')
+        ):
+            ensure_activation_queue_for_payment_txn(self)
+
+    def __str__(self):
+        return self.Transaction_Id or ''
+
+
+def _resolve_queue_requester(user_obj, fallback_name=None):
+    """Return display label for Requested_By from user or customer name."""
+    if user_obj:
+        full_name = getattr(user_obj, 'get_full_name', lambda: '')()
+        if full_name:
+            return full_name
+        for attr in ('username', 'email'):
+            val = getattr(user_obj, attr, None)
+            if val:
+                return val
+    return fallback_name or ''
+
+
+def _ensure_activation_queue_request(
+    *,
+    organization=None,
+    purchase=None,
+    customer=None,
+    customer_name=None,
+    product=None,
+    product_name=None,
+    plan=None,
+    edition=None,
+    plan_edition_name=None,
+    license_obj=None,
+    request_type='Activation',
+    requested_on=None,
+    requested_by='',
+    source_ref=None,
+    legacy_ref=None,
+    created_by=None,
+    updated_by=None,
+):
+    """Create a pending ActivationQueueRequest idempotently for a newly created payment."""
+    if purchase is not None:
+        existing = ActivationQueueRequest.objects.filter(Purchase_Id=purchase, Is_Deleted=False).order_by('-id').first()
+        if existing:
+            return existing
+    for ref in (source_ref, legacy_ref):
+        if ref:
+            existing = ActivationQueueRequest.objects.filter(Notes__icontains=ref, Is_Deleted=False).order_by('-id').first()
+            if existing:
+                return existing
+
+    note_ref = source_ref or legacy_ref or ''
+    return ActivationQueueRequest.objects.create(
+        Organization_Id=organization,
+        Purchase_Id=purchase,
+        Customer_Id=customer,
+        Customer_Name=customer_name,
+        Product_Id=product,
+        Product_Name=product_name,
+        Plan_Id=plan,
+        Edition_Id=edition,
+        Plan_Edition_Name=plan_edition_name,
+        License_Id=license_obj,
+        Request_Type=request_type or 'Activation',
+        Requested_On=requested_on or timezone.now(),
+        Requested_By=requested_by or '',
+        Priority='Medium',
+        Status='Pending',
+        Approval_Status='Pending',
+        Is_Approved=False,
+        Notes=f"Auto-generated from payment {note_ref}".strip(),
+        Created_By=created_by,
+        Updated_By=updated_by or created_by,
+    )
+
+
+def ensure_activation_queue_for_payment_txn(txn):
+    """Ensure a Pending ActivationQueueRequest exists for a PurchasePaymentTransaction."""
+    pur = getattr(txn, 'Purchase_Id', None)
+    tx_type = (getattr(txn, 'Transaction_Type', None) or '').strip()
+    req_type = 'Activation' if not tx_type or tx_type.lower() == 'purchase' else tx_type
+    customer = getattr(txn, 'Customer_Id', None) or (getattr(pur, 'Customer_Id', None) if pur else None)
+    customer_name = getattr(txn, 'Customer_Name', None) or (getattr(pur, 'Customer_Name', None) if pur else None)
+    created_by = getattr(txn, 'Created_By', None) or (getattr(pur, 'Created_By', None) if pur else None)
+    legacy_payment = getattr(txn, 'Legacy_Payment_Id', None)
+    legacy_ref = getattr(legacy_payment, 'Payment_Id', None) or (f"PAY#{legacy_payment.pk}" if legacy_payment and legacy_payment.pk else None)
+    return _ensure_activation_queue_request(
+        organization=getattr(txn, 'Organization_Id', None) or (getattr(pur, 'Organization_Id', None) if pur else None),
+        purchase=pur,
+        customer=customer,
+        customer_name=customer_name,
+        product=getattr(txn, 'Product_Id', None) or (getattr(pur, 'Product_Id', None) if pur else None),
+        product_name=getattr(txn, 'Product_Name', None) or (getattr(pur, 'Product_Name', None) if pur else None),
+        plan=getattr(txn, 'Plan_Id', None) or (getattr(pur, 'Plan_Id', None) if pur else None),
+        edition=getattr(txn, 'Edition_Id', None) or (getattr(pur, 'Edition_Id', None) if pur else None),
+        plan_edition_name=getattr(txn, 'Plan_Edition_Name', None) or (getattr(pur, 'Plan_Edition_Name', None) if pur else None),
+        license_obj=getattr(pur, 'License_Id', None) if pur else None,
+        request_type=req_type,
+        requested_on=getattr(txn, 'Transaction_Date', None),
+        requested_by=_resolve_queue_requester(created_by, customer_name),
+        source_ref=getattr(txn, 'Transaction_Id', None) or f"TXN#{txn.pk}",
+        legacy_ref=legacy_ref,
+        created_by=created_by,
+        updated_by=getattr(txn, 'Updated_By', None) or created_by,
+    )
+
+
+def ensure_activation_queue_for_legacy_payment(payment):
+    """Ensure a Pending ActivationQueueRequest exists for a Payments record."""
+    linked_txn = PurchasePaymentTransaction.objects.filter(Legacy_Payment_Id=payment, Is_Deleted=False).order_by('-id').first()
+    if linked_txn:
+        return ensure_activation_queue_for_payment_txn(linked_txn)
+
+    sub = getattr(payment, 'Subscription_Id', None)
+    pur = PurchaseActivation.objects.filter(Subscription_Id=sub, Is_Deleted=False).order_by('-id').first() if sub else None
+    plan = getattr(sub, 'Plan_Id', None) if sub else None
+    product = getattr(payment, 'Product_Id', None) or (getattr(sub, 'Product_Id', None) if sub else None)
+    customer = getattr(payment, 'Customer_Id', None)
+    customer_name = getattr(payment, 'Customer_Name', None) or (
+        getattr(customer, 'Organization_Name', None) or getattr(customer, 'Contact_Name', None) if customer else None
+    )
+    plan_edition_name = (getattr(sub, 'Plan_Name', None) if sub else None) or (getattr(plan, 'Plan_Name', None) if plan else None)
+    pay_ref = getattr(payment, 'Payment_Id', None) or f"PAY#{payment.pk}"
+    req_type = 'Renewal' if 'renew' in (getattr(payment, 'InvoiceFor', None) or '').lower() else 'Activation'
+    return _ensure_activation_queue_request(
+        organization=getattr(payment, 'Organization_Id', None),
+        purchase=pur,
+        customer=customer,
+        customer_name=customer_name,
+        product=product,
+        product_name=getattr(product, 'Product_Name', None) if product else None,
+        plan=plan,
+        edition=getattr(pur, 'Edition_Id', None) if pur else None,
+        plan_edition_name=plan_edition_name,
+        license_obj=getattr(pur, 'License_Id', None) if pur else None,
+        request_type=req_type,
+        requested_on=getattr(payment, 'Created_Date', None),
+        requested_by=_resolve_queue_requester(getattr(payment, 'Created_By', None), customer_name),
+        source_ref=pay_ref,
+        created_by=getattr(payment, 'Created_By', None),
+        updated_by=getattr(payment, 'Updated_By', None) or getattr(payment, 'Created_By', None),
+    )
+
+
+class PurchaseInvoice(models.Model):
+    Invoice_No = models.CharField(max_length=50, unique=True, default=PurchaseInvoice_I)
+    Invoice_Code = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Purchase_Id = models.ForeignKey(PurchaseActivation, on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_invoices')
+    Customer_Id = models.ForeignKey('Account', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_invoices')
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_invoices')
+    Product_Name = models.CharField(max_length=250, blank=True, null=True)
+    Plan_Id = models.ForeignKey('Plan', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_invoices')
+    Edition_Id = models.ForeignKey('ProductEdition', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_invoices')
+    Plan_Edition_Name = models.CharField(max_length=150, blank=True, null=True)
+    Invoice_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
+    Due_Date = models.DateField(blank=True, null=True)
+    Amount_Excl_Tax = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18, blank=True, null=True)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Currency = models.CharField(max_length=10, default='INR', blank=True, null=True)
+    Currency_Symbol = models.CharField(max_length=10, default='₹', blank=True, null=True)
+    Status = models.CharField(max_length=50, default='Pending', blank=True, null=True)
+    Payment_Method = models.CharField(max_length=100, blank=True, null=True)
+    Payment_Date = models.DateTimeField(blank=True, null=True)
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Invoice_Timeline = models.JSONField(default=list, blank=True, null=True)
+    Sent_To_Email = models.EmailField(blank=True, null=True)
+    Sent_At = models.DateTimeField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_purchase_invoice_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_purchase_invoice_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'PurchaseInvoice'
+        ordering = ['-id']
+
+    def build_default_timeline(self):
+        from datetime import datetime as dt_cls, time as time_cls
+        inv_ts = dt_cls.combine(self.Invoice_Date, time_cls(10, 18)).isoformat() if self.Invoice_Date else timezone.now().isoformat()
+        pay_ts = self.Payment_Date.isoformat() if self.Payment_Date else timezone.now().isoformat()
+        st = (self.Status or 'Pending').lower()
+        steps = [{'step': 'Invoice Created', 'status': 'completed', 'timestamp': inv_ts}]
+        if st == 'paid':
+            steps.append({'step': 'Payment Received', 'status': 'completed', 'timestamp': pay_ts})
+            steps.append({'step': 'Invoice Closed', 'status': 'completed', 'timestamp': pay_ts})
+        elif st == 'overdue':
+            steps.append({'step': 'Payment Overdue', 'status': 'failed', 'timestamp': pay_ts})
+        elif st == 'cancelled':
+            steps.append({'step': 'Invoice Cancelled', 'status': 'cancelled', 'timestamp': pay_ts})
+        elif st == 'draft':
+            steps.append({'step': 'Awaiting Issue', 'status': 'pending', 'timestamp': inv_ts})
+        else:
+            steps.append({'step': 'Awaiting Payment', 'status': 'pending', 'timestamp': inv_ts})
+        return steps
+
+    def save(self, *args, **kwargs):
+        from datetime import timedelta as td
+        from decimal import Decimal, ROUND_HALF_UP
+        if not self.Invoice_No:
+            self.Invoice_No = PurchaseInvoice_I()
+        if not self.Invoice_Code:
+            self.Invoice_Code = self.Invoice_No
+        if not self.Due_Date and self.Invoice_Date:
+            self.Due_Date = self.Invoice_Date + td(days=15)
+        if self.Customer_Id and not self.Customer_Name:
+            self.Customer_Name = (
+                getattr(self.Customer_Id, 'Organization_Name', None)
+                or getattr(self.Customer_Id, 'Contact_Name', None)
+            )
+        if self.Product_Id and not self.Product_Name:
+            self.Product_Name = getattr(self.Product_Id, 'Product_Name', None)
+        if not self.Plan_Edition_Name:
+            if self.Edition_Id and getattr(self.Edition_Id, 'Edition_Name', None):
+                self.Plan_Edition_Name = self.Edition_Id.Edition_Name
+            elif self.Plan_Id and getattr(self.Plan_Id, 'Plan_Name', None):
+                self.Plan_Edition_Name = self.Plan_Id.Plan_Name
+
+        tax_pct = Decimal(str(self.Tax_Percentage if self.Tax_Percentage is not None else 18))
+        total_dec = Decimal(str(self.Total_Amount or 0))
+        excl_dec = Decimal(str(self.Amount_Excl_Tax or 0))
+        tax_dec = Decimal(str(self.Tax_Amount or 0))
+        factor = Decimal('1') + (tax_pct / Decimal('100'))
+        if total_dec > 0 and excl_dec == 0 and tax_dec == 0 and factor > 0:
+            excl_calc = (total_dec / factor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            self.Amount_Excl_Tax = excl_calc
+            self.Tax_Amount = (total_dec - excl_calc).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        elif excl_dec > 0 and total_dec == 0:
+            tax_calc = (excl_dec * (tax_pct / Decimal('100'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            self.Tax_Amount = tax_calc
+            self.Total_Amount = (excl_dec + tax_calc).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        if self.Purchase_Id_id and self.Purchase_Id:
+            latest_txn = self.Purchase_Id.payment_transactions.filter(Is_Deleted=False).order_by('-id').first()
+            if latest_txn:
+                if not self.Payment_Method:
+                    self.Payment_Method = latest_txn.Payment_Method
+                if not self.Payment_Ref_No:
+                    self.Payment_Ref_No = latest_txn.Payment_Ref_No
+                if not self.Payment_Date:
+                    self.Payment_Date = latest_txn.Transaction_Date
+        if (self.Status or '').lower() == 'paid' and not self.Payment_Date:
+            self.Payment_Date = timezone.now()
+        if (self.Status or '').lower() == 'cancelled':
+            self.Is_Active = False
+        else:
+            self.Is_Active = True
+        if not self.Invoice_Timeline:
+            self.Invoice_Timeline = self.build_default_timeline()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.Invoice_No or ''
+
+
+
 
 
 

@@ -1,0 +1,52 @@
+{
+  "crm_education": {
+    "slug": "crm_education",
+    "product_id": 3,
+    "product_name": "CRM education",
+    "original_filename": "Cbdfilebackup.sql",
+    "stored_filename": "crm_education.sql",
+    "file_path": "D:\\superadmin_new\\superadminbackend\\tenant_management\\sql_backups\\crm_education.sql",
+    "size_bytes": 40750453,
+    "updated_at": "2026-12-02T09:58:31.484397+00:00"
+  },
+  "crm_realestate": {
+    "slug": "crm_realestate",
+    "product_id": 4,
+    "product_name": "CRM Realestate",
+    "original_filename": "Cbdfilebackup.sql",
+    "stored_filename": "crm_realestate.sql",
+    "file_path": "D:\\superadmin_new\\superadminbackend\\tenant_management\\sql_backups\\crm_realestate.sql",
+    "size_bytes": 40750453,
+    "updated_at": "2026-12-02T09:59:07.854023+00:00"
+  },
+  "crm_it": {
+    "slug": "crm_it",
+    "product_id": 6,
+    "product_name": "CRM IT",
+    "original_filename": "Cbdfilebackup.sql",
+    "stored_filename": "crm_it.sql",
+    "file_path": "D:\\superadmin_new\\superadminbackend\\tenant_management\\sql_backups\\crm_it.sql",
+    "size_bytes": 40750453,
+    "updated_at": "2026-12-02T09:59:42.626316+00:00"
+  },
+  "crm_retails": {
+    "slug": "crm_retails",
+    "product_id": 8,
+    "product_name": "CRM Retails",
+    "original_filename": "Cbdfilebackup.sql",
+    "stored_filename": "crm_retails.sql",
+    "file_path": "D:\\superadmin_new\\superadminbackend\\tenant_management\\sql_backups\\crm_retails.sql",
+    "size_bytes": 40750453,
+    "updated_at": "2026-12-02T10:02:04.382820+00:00"
+  },
+  "hrm": {
+    "slug": "hrm",
+    "product_id": 2,
+    "product_name": "HRM",
+    "original_filename": "pegattosa.sql",
+    "stored_filename": "hrm.sql",
+    "file_path": "D:\\superadmin_new\\superadminbackend\\tenant_management\\sql_backups\\hrm.sql",
+    "size_bytes": 1008108,
+    "updated_at": "2026-12-02T11:25:25.385424+00:00"
+  }
+}

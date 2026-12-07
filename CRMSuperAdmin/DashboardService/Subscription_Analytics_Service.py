@@ -2,6 +2,8 @@
 from django.db.models import Count
 from django.db.models.functions import TruncMonth
 from django.core.cache import cache
+from tenant_management.models import TenantLifecycleProfile
+from CRMSuperAdmin.DashboardService.Instance_Analytics import get_fleet_tenant_details
 from ..models import Subscriptions
 
 
@@ -64,7 +66,7 @@ def get_subscription_growth():
 def get_cached_subscription_analytics():
     data = cache.get("subscription_dashboard")
 
-    if not data:
+    if not data or "tenant_details" not in data:
         data = {
             "active": get_active_subscriptions(),
             "trial": get_trial_users(),
@@ -73,6 +75,9 @@ def get_cached_subscription_analytics():
             # "churn_rate": get_churn_rate(),
             "renewal_rate": get_renewal_rate(),
             "subscription_growth": get_subscription_growth(),
+            "total_tenants": TenantLifecycleProfile.objects.count(),
+            "active_tenants": TenantLifecycleProfile.objects.filter(status__iexact="active").count(),
+            "tenant_details": get_fleet_tenant_details(),
         }
         cache.set("subscription_dashboard", data, timeout=300)
 

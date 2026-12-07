@@ -8,6 +8,7 @@ from django.db.models.functions import Coalesce, TruncMonth
 from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
     _build_free_to_paid_conversion,
     _build_month_slots,
+    _build_tenant_details_list,
     _calc_growth,
     _compute_core_metrics,
     _filtered_addon_line_items_qs,
@@ -16,7 +17,8 @@ from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
     _sub_monthly_amount,
     _to_aware_datetime,
 )
-from CRMSuperAdmin.models import InvoiceLineItem, Payments, ProductMaster, Renewal
+from CRMSuperAdmin.models import InvoiceLineItem, Payments, ProductMaster, Renewal, Subscriptions
+from tenant_management.models import TenantLifecycleProfile
 
 
 def _compute_subscription_revenue(filters, start_dt, end_dt, arr_fallback=0.0):
@@ -153,8 +155,97 @@ def _build_revenue_by_plan(subs_qs, end_dt):
     }
 
 
-def _build_plan_customer_distribution(subs_qs, end_dt):
-    """Group distinct active customers by Plan PK for Plan-wise Customer Distribution donut."""
+def _build_plan_customer_distribution(
+    subs_qs, end_dt, active_instances_qs=None, tenant_profiles_qs=None
+):
+    """Group distinct active tenants by Plan PK from tenant_management (with legacy subs_qs fallback)."""
+    if active_instances_qs is not None:
+        active_instances = list(active_instances_qs.filter(Created_Date__lte=end_dt))
+        missing_sub_ids = set()
+        for inst in active_instances:
+            sid = getattr(inst, "Subscription_Id_id", None)
+            if sid is not None:
+                cached_sub = getattr(getattr(inst, "_state", None), "fields_cache", {}).get(
+                    "Subscription_Id"
+                )
+                if cached_sub is None and "Subscription_Id" not in getattr(inst, "__dict__", {}):
+                    missing_sub_ids.add(sid)
+
+        subs_by_id = (
+            {
+                sub.id: sub
+                for sub in Subscriptions.objects.filter(
+                    id__in=missing_sub_ids, Is_Deleted=False
+                ).select_related("Plan_Id")
+            }
+            if missing_sub_ids
+            else {}
+        )
+
+        missing_prof_inst_ids = set()
+        for inst in active_instances:
+            sid = getattr(inst, "Subscription_Id_id", None)
+            sub_obj = subs_by_id.get(sid) or getattr(inst, "__dict__", {}).get("Subscription_Id")
+            if sub_obj is None and getattr(inst, "id", None) is not None:
+                if "lifecycle_profile" not in getattr(inst, "__dict__", {}):
+                    missing_prof_inst_ids.add(inst.id)
+
+        profiles_by_inst = {}
+        if missing_prof_inst_ids and tenant_profiles_qs is not None:
+            for prof in tenant_profiles_qs.filter(instance_id__in=missing_prof_inst_ids):
+                profiles_by_inst[prof.instance_id] = prof
+
+        by_plan = {}
+        all_tenants = set()
+        for idx, inst in enumerate(active_instances):
+            tid = getattr(inst, "id", None) or f"inst-{idx}"
+            all_tenants.add(tid)
+            sub = subs_by_id.get(getattr(inst, "Subscription_Id_id", None)) or getattr(
+                inst, "__dict__", {}
+            ).get("Subscription_Id")
+            prof = profiles_by_inst.get(getattr(inst, "id", None)) or getattr(
+                inst, "__dict__", {}
+            ).get("lifecycle_profile")
+
+            if sub is not None:
+                pid = getattr(sub, "Plan_Id_id", None)
+                plan_obj = getattr(sub, "Plan_Id", None)
+                pname = (
+                    (
+                        plan_obj.Plan_Name
+                        if plan_obj and getattr(plan_obj, "Plan_Name", None)
+                        else None
+                    )
+                    or getattr(sub, "Plan_Name", None)
+                    or (getattr(prof, "plan_name", None) if prof else None)
+                    or "Unassigned"
+                )
+            else:
+                pid = None
+                pname = (getattr(prof, "plan_name", None) if prof else None) or "Unassigned"
+
+            key = pid if pid is not None else pname
+            if key not in by_plan:
+                by_plan[key] = {"plan_id": pid, "plan_name": pname, "customers": set()}
+            by_plan[key]["customers"].add(tid)
+
+        total_customers = len(all_tenants)
+        segments = []
+        for item in sorted(by_plan.values(), key=lambda x: len(x["customers"]), reverse=True):
+            cnt = len(item["customers"])
+            segments.append(
+                {
+                    "plan_id": item["plan_id"],
+                    "plan_name": item["plan_name"],
+                    "customers_count": cnt,
+                    "pct": round((cnt / total_customers) * 100, 1) if total_customers > 0 else 0.0,
+                }
+            )
+        return {
+            "total_active_tenants": total_customers,
+            "segments": segments,
+        }
+
     active_subs = list(
         subs_qs.filter(Q(status__icontains="active") | Q(status__icontains="trial"))
         .exclude(status__icontains="inactive")
@@ -450,6 +541,7 @@ def build_revenue_subscription_analytics_dashboard(filters):
                 "pp_change": round(churn_rate - prev_churn_rate, 1),
             },
         },
+        "tenant_details": _build_tenant_details_list(core, filters),
         "charts": {
             "subscription_revenue_trend": {
                 "latest_mrr_lakhs": rev_trend[-1]["mrr_lakhs"] if rev_trend else 0.0,
@@ -479,7 +571,12 @@ def build_revenue_subscription_analytics_dashboard(filters):
             },
             "product_wise_revenue_arr": _build_product_revenue_arr(subs_qs, filters),
             "subscription_conversion_funnel": funnel,
-            "plan_wise_customer_distribution": _build_plan_customer_distribution(subs_qs, end_dt),
+            "plan_wise_customer_distribution": _build_plan_customer_distribution(
+                subs_qs,
+                end_dt,
+                active_instances_qs=core["active_instances_qs"],
+                tenant_profiles_qs=core["tenant_profiles_qs"],
+            ),
             "addon_revenue_trend": {
                 "latest_addon_cr": round(addon_rev / 10_000_000, 2),
                 "monthly_data": addon_trend,

@@ -1185,5 +1185,1309 @@ class EditionAndPlanLookupsAPITests(SimpleTestCase):
         self.assertNotIn("iexact", filter_text)
 
 
+class PurchaseActivationTests(SimpleTestCase):
+    """Tests for PurchaseActivation models, serializer, CRUD/Filter/Action/Tab/KPI APIs."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = SimpleNamespace(is_authenticated=True, pk=1, id=1)
+
+    def test_purchase_activation_urls_resolve(self):
+        from CRMSuperAdmin.views import (
+            PurchaseActivationActionAPI,
+            PurchaseActivationCRUD,
+            PurchaseActivationExportAPI,
+            PurchaseActivationFilter,
+            PurchaseActivationKPIAPI,
+            PurchaseActivationListwithPagination,
+            PurchaseActivationLookupsAPI,
+            PurchaseActivationSearch,
+            PurchaseActivationTabAPI,
+            PurchaseActivationlistwithoutpaginaton,
+        )
+
+        cases = [
+            ("purchase-activation-crud", PurchaseActivationCRUD),
+            ("purchase-activation-list-paginated", PurchaseActivationListwithPagination),
+            ("purchase-activation-search", PurchaseActivationSearch),
+            ("purchase-activation-list-without-pagination", PurchaseActivationlistwithoutpaginaton),
+            ("purchase-activation-filter", PurchaseActivationFilter),
+            ("purchase-activation-kpi", PurchaseActivationKPIAPI),
+            ("purchase-activation-action", PurchaseActivationActionAPI),
+            ("purchase-activation-tabs", PurchaseActivationTabAPI),
+            ("purchase-activation-lookups", PurchaseActivationLookupsAPI),
+            ("purchase-activation-export", PurchaseActivationExportAPI),
+        ]
+        for name, view_cls in cases:
+            url = reverse(name, kwargs={"tenant_name": "default"})
+            self.assertEqual(resolve(url).func.view_class, view_cls)
+
+    def test_apply_purchase_activation_scope_uses_icontains(self):
+        from CRMSuperAdmin.views import _apply_purchase_activation_scope
+
+        qs = MagicMock()
+        qs.filter.return_value = qs
+
+        _apply_purchase_activation_scope(
+            qs,
+            {
+                "Purchase_Id": "PUR-100458",
+                "Product": "CRM",
+                "Plan_Edition": "Professional",
+                "Purchase_Channel": "Direct",
+                "Activation_Status": "Activated",
+                "Payment_Status": "Paid",
+                "Tenant": "Euro",
+                "From_Date": "2026-10-01",
+                "To_Date": "2026-11-19",
+                "search": "Euro",
+            },
+        )
+        filter_text = " ".join(str(c) for c in qs.filter.call_args_list)
+        self.assertIn("icontains", filter_text)
+        self.assertNotIn("iexact", filter_text)
+
+    @patch("CRMSuperAdmin.views.PurchaseActivation")
+    def test_purchase_activation_kpi_returns_5_cards_and_inr(self, mock_pa):
+        import json
+        from CRMSuperAdmin.views import PurchaseActivationKPIAPI
+
+        base_qs = MagicMock()
+        base_qs.filter.return_value = base_qs
+        base_qs.count.side_effect = [1248, 1156, 42, 14]
+        base_qs.filter.return_value.aggregate.return_value = {"total": 486400}
+        ann_qs = MagicMock()
+        ann_qs.__iter__.return_value = iter([])
+        ann_qs.order_by.return_value = []
+        base_qs.values.return_value.annotate.return_value = ann_qs
+        mock_pa.objects.filter.return_value = base_qs
+
+        req = self.factory.get("/default/superadmin/PurchaseActivationKPI/")
+        force_authenticate(req, user=self.user)
+        resp = PurchaseActivationKPIAPI.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertEqual(body["total_purchases"], 1248)
+        self.assertEqual(body["activated_count"], 1156)
+        self.assertEqual(body["pending_activation_count"], 42)
+        self.assertEqual(body["failed_count"], 14)
+        self.assertEqual(body["total_revenue"], 486400.0)
+        self.assertEqual(body["total_revenue_formatted"], "₹4,86,400")
+        self.assertEqual(len(body["cards"]), 5)
+
+
+class ActivationAndQueueTests(SimpleTestCase):
+    """Tests for ActivationRecord and ActivationQueueRequest CRUD, Filter, Search, Action & KPI APIs."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = SimpleNamespace(is_authenticated=True, pk=1, id=1)
+
+    def test_activation_and_queue_urls_resolve(self):
+        from CRMSuperAdmin.views import (
+            ActivationQueueActionAPI,
+            ActivationQueueExportAPI,
+            ActivationQueueRequestCRUD,
+            ActivationQueueRequestFilter,
+            ActivationQueueRequestKPIAPI,
+            ActivationQueueRequestListwithPagination,
+            ActivationQueueRequestSearch,
+            ActivationQueueRequestlistwithoutpaginaton,
+            ActivationRecordActionAPI,
+            ActivationRecordCRUD,
+            ActivationRecordExportAPI,
+            ActivationRecordFilter,
+            ActivationRecordKPIAPI,
+            ActivationRecordListwithPagination,
+            ActivationRecordSearch,
+            ActivationRecordlistwithoutpaginaton,
+        )
+
+        cases = [
+            ("activation-record-crud", ActivationRecordCRUD),
+            ("activation-record-list-paginated", ActivationRecordListwithPagination),
+            ("activation-record-search", ActivationRecordSearch),
+            ("activation-record-list-without-pagination", ActivationRecordlistwithoutpaginaton),
+            ("activation-record-filter", ActivationRecordFilter),
+            ("activation-record-kpi", ActivationRecordKPIAPI),
+            ("activation-record-action", ActivationRecordActionAPI),
+            ("activation-record-export", ActivationRecordExportAPI),
+            ("activation-queue-crud", ActivationQueueRequestCRUD),
+            ("activation-queue-list-paginated", ActivationQueueRequestListwithPagination),
+            ("activation-queue-search", ActivationQueueRequestSearch),
+            ("activation-queue-list-without-pagination", ActivationQueueRequestlistwithoutpaginaton),
+            ("activation-queue-filter", ActivationQueueRequestFilter),
+            ("activation-queue-kpi", ActivationQueueRequestKPIAPI),
+            ("activation-queue-action", ActivationQueueActionAPI),
+            ("activation-queue-export", ActivationQueueExportAPI),
+        ]
+        for name, view_cls in cases:
+            url = reverse(name, kwargs={"tenant_name": "default"})
+            self.assertEqual(resolve(url).func.view_class, view_cls)
+
+    def test_scopes_use_icontains_not_iexact(self):
+        from CRMSuperAdmin.views import _apply_activation_queue_scope, _apply_activation_record_scope
+
+        qs1 = MagicMock()
+        qs1.filter.return_value = qs1
+        _apply_activation_record_scope(
+            qs1,
+            {
+                "Activation_Id": "ACT-100458",
+                "Product": "CRM",
+                "Plan_Edition": "Professional",
+                "Tenant": "Euro",
+                "Status": "Active",
+                "License_Key": "PGT-CRM",
+                "search": "Euro",
+            },
+        )
+        t1 = " ".join(str(c) for c in qs1.filter.call_args_list)
+        self.assertIn("icontains", t1)
+        self.assertNotIn("iexact", t1)
+
+        qs2 = MagicMock()
+        qs2.filter.return_value = qs2
+        _apply_activation_queue_scope(
+            qs2,
+            {
+                "Request_Id": "AQ-100458",
+                "Product": "CRM",
+                "Request_Type": "Activation",
+                "Tenant": "Euro",
+                "Plan_Edition": "Professional",
+                "Status": "Pending",
+                "Priority": "High",
+                "search": "Euro",
+            },
+        )
+        t2 = " ".join(str(c) for c in qs2.filter.call_args_list)
+        self.assertIn("icontains", t2)
+        self.assertNotIn("iexact", t2)
+
+    @patch("CRMSuperAdmin.views.ActivationRecord")
+    def test_activation_record_kpi_returns_6_cards(self, mock_act):
+        import json
+        from CRMSuperAdmin.views import ActivationRecordKPIAPI
+
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        qs.count.side_effect = [1156, 1072, 42, 14, 268, 36]
+        qs.values.return_value.annotate.return_value = []
+        mock_act.objects.filter.return_value = qs
+
+        req = self.factory.get("/default/superadmin/ActivationRecordKPI/")
+        force_authenticate(req, user=self.user)
+        resp = ActivationRecordKPIAPI.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertEqual(body["total_activations"], 1156)
+        self.assertEqual(body["active_count"], 1072)
+        self.assertEqual(body["pending_count"], 42)
+        self.assertEqual(body["failed_count"], 14)
+        self.assertEqual(body["renewed_count"], 268)
+        self.assertEqual(body["expiring_30_days_count"], 36)
+        self.assertEqual(len(body["cards"]), 6)
+
+    @patch("CRMSuperAdmin.views.ActivationQueueRequest")
+    def test_activation_queue_kpi_returns_5_cards_and_tab_counts(self, mock_aq):
+        import json
+        from CRMSuperAdmin.views import ActivationQueueRequestKPIAPI
+
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        qs.count.side_effect = [42, 12, 6, 18, 20, 20, 3]
+        qs.filter.return_value.aggregate.return_value = {"avg_m": 12.0}
+        mock_aq.objects.filter.return_value = qs
+
+        req = self.factory.get("/default/superadmin/ActivationQueueRequestKPI/")
+        force_authenticate(req, user=self.user)
+        resp = ActivationQueueRequestKPIAPI.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertEqual(body["total_requests"], 42)
+        self.assertEqual(body["pending_review_count"], 18)
+        self.assertEqual(body["approved_today_count"], 20)
+        self.assertEqual(body["rejected_count"], 3)
+        self.assertEqual(body["avg_processing_time_mins"], 12)
+        self.assertEqual(body["avg_processing_time_label"], "12 mins")
+        self.assertEqual(body["tab_counts"]["in_review"], 6)
+        self.assertEqual(len(body["cards"]), 5)
+
+    def test_activation_queue_approval_fields_default_and_sync(self):
+        from CRMSuperAdmin.models import ActivationQueueRequest
+
+        q_pending = ActivationQueueRequest(Request_Id="AQ-TEST-1", Customer_Name="Acme")
+        with patch("django.db.models.Model.save"):
+            q_pending.save()
+        self.assertEqual(q_pending.Approval_Status, "Pending")
+        self.assertFalse(q_pending.Is_Approved)
+
+        q_approved = ActivationQueueRequest(Request_Id="AQ-TEST-2", Status="Approved")
+        with patch("django.db.models.Model.save"):
+            q_approved.save()
+        self.assertEqual(q_approved.Approval_Status, "Approved")
+        self.assertTrue(q_approved.Is_Approved)
+
+        q_rejected = ActivationQueueRequest(Request_Id="AQ-TEST-3", Status="Rejected", Is_Approved=True)
+        with patch("django.db.models.Model.save"):
+            q_rejected.save()
+        self.assertEqual(q_rejected.Approval_Status, "Rejected")
+        self.assertFalse(q_rejected.Is_Approved)
+
+    def test_activation_queue_scope_filters_approval_fields(self):
+        from CRMSuperAdmin.views import _apply_activation_queue_scope
+
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        _apply_activation_queue_scope(qs, {"Approval_Status": "Pending", "Is_Approved": "false"})
+        calls = " ".join(str(c) for c in qs.filter.call_args_list)
+        self.assertIn("Approval_Status__icontains", calls)
+        self.assertIn("Is_Approved=False", calls)
+
+    @patch("CRMSuperAdmin.models.ensure_activation_queue_for_payment_txn")
+    def test_purchase_payment_txn_triggers_auto_queue_on_new_success(self, mock_ensure):
+        from CRMSuperAdmin.models import PurchasePaymentTransaction
+
+        def fake_save(instance, *args, **kwargs):
+            if instance.pk is None:
+                instance.pk = 101
+
+        txn = PurchasePaymentTransaction(Transaction_Id="TXN-9001", Order_Id="ORD-9001", Status="Success")
+        with patch("django.db.models.Model.save", autospec=True, side_effect=fake_save):
+            txn.save()
+        mock_ensure.assert_called_once_with(txn)
+
+        mock_ensure.reset_mock()
+        with patch("django.db.models.Model.save", autospec=True, side_effect=fake_save):
+            txn.save()
+        mock_ensure.assert_not_called()
+
+    @patch("CRMSuperAdmin.models.ensure_activation_queue_for_payment_txn")
+    def test_purchase_payment_txn_skips_auto_queue_when_failed(self, mock_ensure):
+        from CRMSuperAdmin.models import PurchasePaymentTransaction
+
+        def fake_save(instance, *args, **kwargs):
+            if instance.pk is None:
+                instance.pk = 102
+
+        txn = PurchasePaymentTransaction(Transaction_Id="TXN-9002", Order_Id="ORD-9002", Status="Failed")
+        with patch("django.db.models.Model.save", autospec=True, side_effect=fake_save):
+            txn.save()
+        mock_ensure.assert_not_called()
+
+    @patch("CRMSuperAdmin.models.ensure_activation_queue_for_legacy_payment")
+    def test_legacy_payment_triggers_auto_queue_on_new_paid(self, mock_ensure):
+        from CRMSuperAdmin.models import Payments
+
+        def fake_save(instance, *args, **kwargs):
+            if instance.pk is None:
+                instance.pk = 201
+
+        pay = Payments(Payment_Id="PAY9001", InvoiceFor="Subscription", status="Paid")
+        with patch("django.db.models.Model.save", autospec=True, side_effect=fake_save):
+            pay.save()
+        mock_ensure.assert_called_once_with(pay)
+
+    @patch("CRMSuperAdmin.models.ActivationQueueRequest.objects")
+    def test_ensure_activation_queue_creates_pending_record(self, mock_aq_objects):
+        from CRMSuperAdmin.models import PurchasePaymentTransaction, ensure_activation_queue_for_payment_txn
+
+        mock_aq_objects.filter.return_value.order_by.return_value.first.return_value = None
+        txn = PurchasePaymentTransaction(
+            id=55,
+            Transaction_Id="TXN-5501",
+            Customer_Name="Test Corp",
+            Product_Name="Pegatto CRM",
+            Plan_Edition_Name="Pro",
+            Transaction_Type="Purchase",
+            Status="Success",
+        )
+        ensure_activation_queue_for_payment_txn(txn)
+        mock_aq_objects.create.assert_called_once()
+        kwargs = mock_aq_objects.create.call_args.kwargs
+        self.assertEqual(kwargs["Status"], "Pending")
+        self.assertEqual(kwargs["Approval_Status"], "Pending")
+        self.assertFalse(kwargs["Is_Approved"])
+        self.assertEqual(kwargs["Customer_Name"], "Test Corp")
+
+
+class PaymentTransactionInvoiceAndFlowTests(SimpleTestCase):
+    """Tests for Payment Transactions, Invoices, and 6-step PurchaseActivationFlowAPI."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = SimpleNamespace(is_authenticated=True, pk=1, id=1)
+
+    def test_payment_invoice_and_flow_urls_resolve(self):
+        from CRMSuperAdmin.views import (
+            PurchaseActivationFlowAPI,
+            PurchaseInvoiceActionAPI,
+            PurchaseInvoiceCRUD,
+            PurchaseInvoiceExportAPI,
+            PurchaseInvoiceFilter,
+            PurchaseInvoiceKPIAPI,
+            PurchaseInvoiceListwithPagination,
+            PurchaseInvoiceSearch,
+            PurchaseInvoicelistwithoutpaginaton,
+            PurchasePaymentTransactionActionAPI,
+            PurchasePaymentTransactionCRUD,
+            PurchasePaymentTransactionExportAPI,
+            PurchasePaymentTransactionFilter,
+            PurchasePaymentTransactionKPIAPI,
+            PurchasePaymentTransactionListwithPagination,
+            PurchasePaymentTransactionSearch,
+            PurchasePaymentTransactionlistwithoutpaginaton,
+        )
+
+        cases = [
+            ("purchase-payment-transaction-crud", PurchasePaymentTransactionCRUD),
+            ("purchase-payment-transaction-list-paginated", PurchasePaymentTransactionListwithPagination),
+            ("purchase-payment-transaction-search", PurchasePaymentTransactionSearch),
+            ("purchase-payment-transaction-list-without-pagination", PurchasePaymentTransactionlistwithoutpaginaton),
+            ("purchase-payment-transaction-filter", PurchasePaymentTransactionFilter),
+            ("purchase-payment-transaction-kpi", PurchasePaymentTransactionKPIAPI),
+            ("purchase-payment-transaction-action", PurchasePaymentTransactionActionAPI),
+            ("purchase-payment-transaction-export", PurchasePaymentTransactionExportAPI),
+            ("purchase-invoice-crud", PurchaseInvoiceCRUD),
+            ("purchase-invoice-list-paginated", PurchaseInvoiceListwithPagination),
+            ("purchase-invoice-search", PurchaseInvoiceSearch),
+            ("purchase-invoice-list-without-pagination", PurchaseInvoicelistwithoutpaginaton),
+            ("purchase-invoice-filter", PurchaseInvoiceFilter),
+            ("purchase-invoice-kpi", PurchaseInvoiceKPIAPI),
+            ("purchase-invoice-action", PurchaseInvoiceActionAPI),
+            ("purchase-invoice-export", PurchaseInvoiceExportAPI),
+            ("purchase-activation-flow", PurchaseActivationFlowAPI),
+        ]
+        for name, view_cls in cases:
+            url = reverse(name, kwargs={"tenant_name": "default"})
+            self.assertEqual(resolve(url).func.view_class, view_cls)
+
+    def test_txn_and_invoice_scopes_use_icontains(self):
+        from CRMSuperAdmin.views import _apply_purchase_invoice_scope, _apply_purchase_txn_scope
+
+        qs1 = MagicMock()
+        qs1.filter.return_value = qs1
+        _apply_purchase_txn_scope(
+            qs1,
+            {
+                "Transaction_Id": "TXN-100458",
+                "Order_Id": "ORD-78421",
+                "Product": "CRM",
+                "Transaction_Type": "Purchase",
+                "Payment_Method": "UPI",
+                "Tenant": "Euro",
+                "Status": "Success",
+                "search": "Euro",
+            },
+        )
+        t1 = " ".join(str(c) for c in qs1.filter.call_args_list)
+        self.assertIn("icontains", t1)
+        self.assertNotIn("iexact", t1)
+
+        qs2 = MagicMock()
+        qs2.filter.return_value = qs2
+        _apply_purchase_invoice_scope(
+            qs2,
+            {
+                "Invoice_No": "INV-100458",
+                "Product": "CRM",
+                "Plan_Edition": "Professional",
+                "Tenant": "Euro",
+                "Status": "Paid",
+                "search": "Euro",
+            },
+        )
+        t2 = " ".join(str(c) for c in qs2.filter.call_args_list)
+        self.assertIn("icontains", t2)
+        self.assertNotIn("iexact", t2)
+
+    @patch("CRMSuperAdmin.views.PurchasePaymentTransaction")
+    def test_payment_txn_kpi_returns_5_cards_and_net_revenue(self, mock_txn):
+        import json
+        from CRMSuperAdmin.views import PurchasePaymentTransactionKPIAPI
+
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        qs.count.side_effect = [1248, 1186, 14, 32, 16]
+        qs.aggregate.side_effect = [
+            {"total": 486400},
+            {"total": 12900, "fallback_amt": 12900},
+        ]
+        mock_txn.objects.filter.return_value = qs
+
+        req = self.factory.get("/default/superadmin/PurchasePaymentTransactionKPI/")
+        force_authenticate(req, user=self.user)
+        resp = PurchasePaymentTransactionKPIAPI.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertEqual(body["total_transactions"], 1248)
+        self.assertEqual(body["total_received_formatted"], "₹4,86,400")
+        self.assertEqual(body["refunded_amount_formatted"], "₹12,900")
+        self.assertEqual(body["net_revenue"], 473500.0)
+        self.assertEqual(body["net_revenue_formatted"], "₹4,73,500")
+        self.assertEqual(body["tab_counts"]["successful"], 1186)
+        self.assertEqual(len(body["cards"]), 5)
+
+    @patch("CRMSuperAdmin.views.PurchaseInvoice")
+    def test_purchase_invoice_kpi_returns_5_cards_and_6_tabs(self, mock_inv):
+        import json
+        from CRMSuperAdmin.views import PurchaseInvoiceKPIAPI
+
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        qs.exclude.return_value = qs
+        qs.count.side_effect = [1248, 1186, 32, 14, 6, 10]
+        qs.aggregate.return_value = {"total": 486400}
+        mock_inv.objects.filter.return_value = qs
+
+        req = self.factory.get("/default/superadmin/PurchaseInvoiceKPI/")
+        force_authenticate(req, user=self.user)
+        resp = PurchaseInvoiceKPIAPI.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertEqual(body["total_invoices"], 1248)
+        self.assertEqual(body["paid_count"], 1186)
+        self.assertEqual(body["pending_count"], 32)
+        self.assertEqual(body["overdue_count"], 14)
+        self.assertEqual(body["total_invoiced_amount_formatted"], "₹4,86,400")
+        self.assertEqual(body["tab_counts"]["draft"], 6)
+        self.assertEqual(body["tab_counts"]["cancelled"], 10)
+        self.assertEqual(len(body["cards"]), 5)
+
+    def test_purchase_invoice_gst_backcalculation_49900(self):
+        from decimal import Decimal
+        from CRMSuperAdmin.models import PurchaseInvoice
+
+        inv = PurchaseInvoice(
+            Invoice_No="INV-100458",
+            Customer_Name="Euro Textiles",
+            Total_Amount=Decimal("49900"),
+            Tax_Percentage=Decimal("18"),
+            Status="Paid",
+        )
+        with patch("django.db.models.Model.save"):
+            inv.save()
+        self.assertEqual(inv.Amount_Excl_Tax, Decimal("42288.14"))
+        self.assertEqual(inv.Tax_Amount, Decimal("7611.86"))
+        self.assertEqual(len(inv.Invoice_Timeline), 3)
+
+    def test_purchase_querysets_and_serializers_without_removed_fk_fields(self):
+        from rest_framework.request import Request
+        from CRMSuperAdmin.models import (
+            PurchaseActivation,
+            PurchaseInvoice,
+            PurchasePaymentTransaction,
+        )
+        from CRMSuperAdmin.serializer import (
+            PurchaseActivationSerializer,
+            PurchaseInvoiceSerializer,
+            PurchasePaymentTransactionSerializer,
+        )
+        from CRMSuperAdmin.views import (
+            PurchaseActivationListwithPagination,
+            PurchaseInvoiceListwithPagination,
+            PurchasePaymentTransactionListwithPagination,
+            _apply_purchase_activation_scope,
+        )
+
+        pur_view = PurchaseActivationListwithPagination()
+        pur_view.request = Request(self.factory.get("/default/superadmin/PurchaseActivationListwithPagination/?search=PUR"))
+        pur_qs = pur_view.get_queryset()
+        self.assertNotIn("Payment_Id", pur_qs.query.select_related)
+        self.assertNotIn("Invoice_Id", pur_qs.query.select_related)
+        str(pur_qs.query)  # Compiles ORM query without FieldError
+
+        scoped_qs = _apply_purchase_activation_scope(
+            PurchaseActivation.objects.filter(Is_Deleted=False),
+            {"search": "INV-1001"},
+        )
+        str(scoped_qs.query)
+
+        txn_view = PurchasePaymentTransactionListwithPagination()
+        txn_view.request = Request(self.factory.get("/default/superadmin/PurchasePaymentTransactionListwithPagination/"))
+        txn_qs = txn_view.get_queryset()
+        self.assertNotIn("invoices", txn_qs._prefetch_related_lookups)
+        str(txn_qs.query)
+
+        inv_view = PurchaseInvoiceListwithPagination()
+        inv_view.request = Request(self.factory.get("/default/superadmin/PurchaseInvoiceListwithPagination/"))
+        inv_qs = inv_view.get_queryset()
+        self.assertNotIn("Transaction_Id", inv_qs.query.select_related)
+        str(inv_qs.query)
+
+        pur = PurchaseActivation(Purchase_Id="PUR-901", Customer_Name="Acme")
+        txn = PurchasePaymentTransaction(Transaction_Id="TXN-901", Purchase_Id=pur)
+        inv = PurchaseInvoice(Invoice_No="INV-901", Purchase_Id=pur)
+        self.assertIsNone(PurchaseActivationSerializer().get_payment_code(pur))
+        self.assertIsNone(PurchaseActivationSerializer().get_invoice_code(pur))
+        self.assertIsNone(PurchasePaymentTransactionSerializer().get_invoice_no(txn))
+        self.assertIsNone(PurchaseInvoiceSerializer().get_transaction_code(inv))
+        self.assertIsNone(PurchaseInvoiceSerializer().get_transaction_ref_no(inv))
+
+    def test_autogenerated_purchase_codes_have_no_hyphen_and_queue_crud_strips_blank_code(self):
+        from CRMSuperAdmin.models import (
+            ActivationQueueRequest,
+            ActivationQueueRequest_I,
+            ActivationRecord,
+            ActivationRecord_I,
+            PurchaseActivation,
+            PurchaseActivation_I,
+            PurchaseInvoice,
+            PurchaseInvoice_I,
+            PurchasePaymentTransaction,
+            PurchasePaymentTransaction_I,
+            _generate_order_id,
+        )
+        from CRMSuperAdmin.serializer import ActivationQueueRequestSerializer
+
+        cases = [
+            (PurchaseActivation, PurchaseActivation_I, "PUR"),
+            (ActivationRecord, ActivationRecord_I, "ACT"),
+            (ActivationQueueRequest, ActivationQueueRequest_I, "AQ"),
+            (PurchasePaymentTransaction, PurchasePaymentTransaction_I, "TXN"),
+            (PurchasePaymentTransaction, _generate_order_id, "ORD"),
+            (PurchaseInvoice, PurchaseInvoice_I, "INV"),
+        ]
+        for model_cls, fn, prefix in cases:
+            with patch.object(model_cls.objects, "filter") as mock_filter:
+                mock_filter.return_value.values_list.return_value = [f"{prefix}-100005"]
+                mock_filter.return_value.exists.return_value = False
+                self.assertEqual(fn(), f"{prefix}000000001")
+
+                mock_filter.return_value.values_list.return_value = [f"{prefix}-100005", f"{prefix}000000001"]
+                mock_filter.return_value.exists.return_value = False
+                self.assertEqual(fn(), f"{prefix}000000002")
+
+        with (
+            patch("CRMSuperAdmin.serializer.Userorganizationmaster.objects") as mock_org,
+            patch("CRMSuperAdmin.serializer.UserAdmin.objects") as mock_user,
+            patch("CRMSuperAdmin.models.ActivationQueueRequest.objects") as mock_aq_qs,
+        ):
+            mock_org.first.return_value = None
+            mock_user.first.return_value = None
+            mock_aq_qs.filter.return_value.values_list.return_value = []
+            mock_aq_qs.filter.return_value.exists.return_value = False
+            ser = ActivationQueueRequestSerializer(
+                data={
+                    "Request_Id": "",
+                    "Request_Code": "",
+                    "Requested_On": "",
+                    "Customer_Name": "Acme Corp",
+                    "Product_Name": "Pegatto CRM",
+                }
+            )
+            self.assertTrue(ser.is_valid(), ser.errors)
+            self.assertNotIn("Request_Id", ser.validated_data)
+            self.assertEqual(ActivationQueueRequest_I(), "AQ000000001")
+
+    def test_product_configuration_crud_get_accepts_product_code(self):
+        from CRMSuperAdmin.views import ProductConfigurationCRUD
+
+        fake_product = SimpleNamespace(id=7, Product_Code="IT", Is_Deleted=False)
+        with (
+            patch("CRMSuperAdmin.views.ProductMaster.objects") as mock_pm_qs,
+            patch("CRMSuperAdmin.views.ProductConfiguration.objects") as mock_cfg_qs,
+        ):
+            filtered = MagicMock()
+            filtered.filter.return_value.first.return_value = fake_product
+            mock_pm_qs.filter.return_value = filtered
+            mock_cfg_qs.filter.return_value.order_by.return_value.first.return_value = None
+
+            req = self.factory.get("/pegatto_superadmin/superadmin/ProductConfigurationCRUD/?Product_Code=IT")
+            resp = ProductConfigurationCRUD.as_view()(req, tenant_name="pegatto_superadmin")
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.data, {})
+
+            filtered.filter.return_value.first.return_value = None
+            filtered.filter.return_value.order_by.return_value.first.return_value = None
+            req_missing = self.factory.get("/pegatto_superadmin/superadmin/ProductConfigurationCRUD/?Product_Code=MISSING")
+            resp_missing = ProductConfigurationCRUD.as_view()(req_missing, tenant_name="pegatto_superadmin")
+            self.assertEqual(resp_missing.status_code, 404)
+
+class MultiProductPrometheusTests(SimpleTestCase):
+    """Tests for ProductPrometheusMiddleware and multi-product Prometheus usage APIs."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.admin_user = SimpleNamespace(
+            is_authenticated=True,
+            is_staff=True,
+            is_superuser=True,
+            pk=1,
+            id=1,
+        )
+
+    def test_middleware_records_counter_and_histogram(self):
+        from django.http import HttpResponse
+        from django.test import override_settings
+        from CRM.prometheus_middleware import (
+            API_REQUESTS_TOTAL,
+            ProductPrometheusMiddleware,
+            metrics_view,
+        )
+
+        def fake_view(request):
+            request.resolver_match = SimpleNamespace(
+                route="<str:tenant_name>/api/courses/<int:id>/",
+                kwargs={"tenant_name": "educationtest", "id": 42},
+            )
+            return HttpResponse("ok", status=201)
+
+        mw = ProductPrometheusMiddleware(fake_view)
+        before = API_REQUESTS_TOTAL.labels(
+            product="Education",
+            method="POST",
+            route="educationtest/api/courses/<int:id>/",
+            status="201",
+        )._value.get()
+
+        with override_settings(PROMETHEUS_PRODUCT_CODE="Education"):
+            req = self.factory.post("/educationtest/api/courses/42/")
+            resp = mw(req)
+            self.assertEqual(resp.status_code, 201)
+
+            # Skip paths like /metrics and /prometheus/metrics
+            metrics_req = self.factory.get("/metrics")
+            metrics_resp = ProductPrometheusMiddleware(metrics_view)(metrics_req)
+            self.assertEqual(metrics_resp.status_code, 200)
+            self.assertIn(b"app_api_requests_total", metrics_resp.content)
+
+        after = API_REQUESTS_TOTAL.labels(
+            product="Education",
+            method="POST",
+            route="educationtest/api/courses/<int:id>/",
+            status="201",
+        )._value.get()
+        self.assertEqual(after, before + 1.0)
+
+    def test_get_api_usage_metrics_multi_product_and_crm_fallback(self):
+        from CRM.prometheus_service import PrometheusService
+
+        def fake_query(promql):
+            if "app_api_requests_total" in promql and "by (product)" in promql:
+                if 'status=~"2.."' in promql:
+                    return [
+                        {"metric": {"product": "Education"}, "value": [0, "95"]},
+                        {"metric": {"product": "boltMM"}, "value": [0, "40"]},
+                    ]
+                if 'status=~"4..|5.."' in promql:
+                    return [
+                        {"metric": {"product": "Education"}, "value": [0, "5"]},
+                    ]
+                return [
+                    {"metric": {"product": "Education"}, "value": [0, "100"]},
+                    {"metric": {"product": "boltMM"}, "value": [0, "50"]},
+                ]
+            if "app_api_request_duration_seconds_sum" in promql and "by (product)" in promql:
+                return [
+                    {"metric": {"product": "Education"}, "value": [0, "0.12"]},
+                    {"metric": {"product": "boltMM"}, "value": [0, "0.25"]},
+                ]
+            if "histogram_quantile" in promql and "app_api_request_duration_seconds_bucket" in promql:
+                return [
+                    {"metric": {"product": "Education"}, "value": [0, "0.35"]},
+                    {"metric": {"product": "boltMM"}, "value": [0, "0.60"]},
+                ]
+            if "count by (job) (app_api_requests_total)" in promql:
+                return [
+                    {"metric": {"job": "pegatto-local"}, "value": [0, "2"]},
+                ]
+            if "sum by (job) (increase(crm_api_requests_total" in promql:
+                return [
+                    {"metric": {"job": "pegatto-local"}, "value": [0, "20"]},
+                ]
+            if "crm_api_requests_total" in promql:
+                if 'status=~"2.."' in promql:
+                    return [{"metric": {}, "value": [0, "18"]}]
+                if 'status=~"4..|5.."' in promql:
+                    return [{"metric": {}, "value": [0, "2"]}]
+                if "by (route)" in promql:
+                    return [{"metric": {"route": "user/List/"}, "value": [0, "20"]}]
+                return [{"metric": {}, "value": [0, "20"]}]
+            if "crm_api_request_duration_seconds_sum" in promql:
+                return [{"metric": {}, "value": [0, "0.10"]}]
+            if "crm_api_request_duration_seconds_bucket" in promql:
+                return [{"metric": {}, "value": [0, "0.20"]}]
+            if "by (route)" in promql:
+                return [{"metric": {"route": "courses/list/"}, "value": [0, "80"]}]
+            return []
+
+        with patch.object(PrometheusService, "query", side_effect=fake_query):
+            result = PrometheusService.get_api_usage_metrics(duration="24h")
+
+        # pegatto-local already emits app_api_requests_total, so crm_api_requests_total is skipped dynamically
+        self.assertNotIn("CRM", result["products"])
+        self.assertEqual(result["summary"]["Total_API_Requests"], 150)
+        self.assertEqual(result["summary"]["Successful_API_Requests"], 135)
+        self.assertEqual(result["summary"]["Failed_API_Requests"], 5)
+        self.assertEqual(result["summary"]["Success_Rate"], 90.0)
+        self.assertEqual(result["summary"]["Failure_Rate"], 3.33)
+
+        edu = result["products"]["Education"]
+        self.assertEqual(edu["Success_Rate"], 95.0)
+        self.assertEqual(edu["Failure_Rate"], 5.0)
+        self.assertEqual(edu["Average_Response_Time_ms"], 120.0)
+
+        bolt = result["products"]["boltMM"]
+        self.assertEqual(bolt["Failed_API_Requests"], 0)
+        self.assertEqual(bolt["Success_Rate"], 80.0)
+        self.assertEqual(bolt["Failure_Rate"], 0.0)
+
+        # When legacy job (crm-api) has NOT migrated to app_api_requests_total yet, fallback triggers
+        def fake_legacy_only(promql):
+            if "count by (job) (app_api_requests_total)" in promql:
+                return [{"metric": {"job": "bolt-api"}, "value": [0, "1"]}]
+            if "sum by (job) (increase(crm_api_requests_total" in promql:
+                return [{"metric": {"job": "crm-api"}, "value": [0, "20"]}]
+            if "app_api_requests_total" in promql and "by (product)" in promql:
+                if 'status=~"2.."' in promql:
+                    return [{"metric": {"product": "boltMM"}, "value": [0, "40"]}]
+                if 'status=~"4..|5.."' in promql:
+                    return []
+                return [{"metric": {"product": "boltMM"}, "value": [0, "50"]}]
+            return fake_query(promql)
+
+        with patch.object(PrometheusService, "query", side_effect=fake_legacy_only):
+            legacy_res = PrometheusService.get_api_usage_metrics(duration="24h")
+
+        crm = legacy_res["products"]["CRM"]
+        self.assertEqual(crm["Metric_Source"], "crm_api_requests_total")
+        self.assertEqual(crm["Success_Rate"], 90.0)
+        self.assertEqual(crm["Failure_Rate"], 10.0)
+
+    def test_api_usage_overview_product_filter_and_validation(self):
+        from CRMSuperAdmin.views import APIUsageOverview
+
+        view = APIUsageOverview.as_view()
+        req = self.factory.get("/pegatto_superadmin/superadmin/APIUsageOverview/?duration=24h&Product_Id=bad;query")
+        force_authenticate(req, user=self.admin_user)
+        resp = view(req)
+        self.assertEqual(resp.status_code, 400)
+
+        mock_payload = {
+            "summary": {
+                "Total_API_Requests": 100,
+                "Successful_API_Requests": 95,
+                "Failed_API_Requests": 5,
+                "Success_Rate": 95.0,
+                "Failure_Rate": 5.0,
+                "Error_Rate": 5.0,
+                "Average_Response_Time_ms": 120.0,
+                "P95_Response_Time_ms": 350.0,
+            },
+            "products": {},
+            "breakdown": [
+                {
+                    "Product_Id": "Education",
+                    "Metric_Source": "app_api_requests_total",
+                    "Total_API_Requests": 100,
+                    "Successful_API_Requests": 95,
+                    "Failed_API_Requests": 5,
+                    "Success_Rate": 95.0,
+                    "Failure_Rate": 5.0,
+                    "Error_Rate": 5.0,
+                    "Average_Response_Time_ms": 120.0,
+                    "P95_Response_Time_ms": 350.0,
+                }
+            ],
+            "top_routes": [{"Route": "courses/list/", "Total_Requests": 80}],
+        }
+        with patch("CRMSuperAdmin.views.PrometheusService.get_api_usage_metrics", return_value=mock_payload):
+            req2 = self.factory.get("/pegatto_superadmin/superadmin/APIUsageOverview/?duration=24h&Product_Id=Education")
+            force_authenticate(req2, user=self.admin_user)
+            resp2 = view(req2)
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.data["Product_Id"], "Education")
+        self.assertEqual(resp2.data["Success_Rate"], 95.0)
+        self.assertEqual(resp2.data["Failure_Rate"], 5.0)
+        self.assertEqual(len(resp2.data["Product_Breakdown"]), 1)
+
+        with patch("CRMSuperAdmin.views.PrometheusService.get_api_usage_metrics", return_value=mock_payload) as mock_prom:
+            req_custom = self.factory.get(
+                "/pegatto_superadmin/superadmin/APIUsageOverview/?duration=custom&start_date=2026-12-01&end_date=2026-12-03"
+            )
+            force_authenticate(req_custom, user=self.admin_user)
+            resp_custom = view(req_custom)
+        self.assertEqual(resp_custom.status_code, 200)
+        self.assertEqual(resp_custom.data["Start_Date"], "2026-12-01")
+        self.assertEqual(resp_custom.data["End_Date"], "2026-12-03")
+        self.assertIsNotNone(mock_prom.call_args.kwargs.get("eval_time"))
+
+        req_bad_range = self.factory.get(
+            "/pegatto_superadmin/superadmin/APIUsageOverview/?duration=custom&start_date=2026-12-03&end_date=2026-12-01"
+        )
+        force_authenticate(req_bad_range, user=self.admin_user)
+        resp_bad = view(req_bad_range)
+        self.assertEqual(resp_bad.status_code, 400)
+
+
+
+
+class SubscriptionLifecycleManagementTests(SimpleTestCase):
+    """Tests for Subscription Lifecycle filters, KPI, detail, actions, and Celery tasks."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.admin_user = SimpleNamespace(
+            is_authenticated=True,
+            is_staff=True,
+            is_superuser=True,
+            pk=1,
+            id=1,
+            username="superadmin",
+            email="superadmin@pegatto.local",
+        )
+
+    def test_lifecycle_urls_and_permissions(self):
+        from CRMSuperAdmin.views import (
+            SubscriptionAutoRenewalUpdate,
+            SubscriptionLifecycleDetailAPI,
+            SubscriptionLifecycleExportAPI,
+            SubscriptionLifecycleFilterAPI,
+            SubscriptionLifecycleKPIAPI,
+        )
+
+        filter_url = reverse("subscription-lifecycle-filter", kwargs={"tenant_name": "default"})
+        kpi_url = reverse("subscription-lifecycle-kpi", kwargs={"tenant_name": "default"})
+        export_url = reverse("subscription-lifecycle-export", kwargs={"tenant_name": "default"})
+        detail_url = reverse("subscription-lifecycle-detail", kwargs={"tenant_name": "default"})
+        detail_pk_url = reverse("subscription-lifecycle-detail-pk", kwargs={"tenant_name": "default", "pk": 42})
+
+        self.assertEqual(resolve(filter_url).func.view_class, SubscriptionLifecycleFilterAPI)
+        self.assertEqual(resolve(kpi_url).func.view_class, SubscriptionLifecycleKPIAPI)
+        self.assertEqual(resolve(export_url).func.view_class, SubscriptionLifecycleExportAPI)
+        self.assertEqual(resolve(detail_url).func.view_class, SubscriptionLifecycleDetailAPI)
+        self.assertEqual(resolve(detail_pk_url).func.view_class, SubscriptionLifecycleDetailAPI)
+
+        for view_cls, method in [
+            (SubscriptionLifecycleFilterAPI, "post"),
+            (SubscriptionLifecycleKPIAPI, "get"),
+            (SubscriptionLifecycleExportAPI, "get"),
+            (SubscriptionLifecycleDetailAPI, "get"),
+            (SubscriptionAutoRenewalUpdate, "post"),
+            (SubscriptionAutoRenewalUpdate, "patch"),
+        ]:
+            req = getattr(self.factory, method)("/default/superadmin/test/")
+            resp = view_cls.as_view()(req, tenant_name="default")
+            self.assertIn(resp.status_code, (401, 403))
+
+    def test_filter_queryset_compiles_all_statuses_and_sorts(self):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            filter_subscription_lifecycle_qs,
+        )
+
+        for st in (
+            "all",
+            "active",
+            "trial",
+            "expiring",
+            "renewal_due",
+            "grace_period",
+            "pending_payment",
+            "suspended",
+            "expired",
+            "cancelled",
+        ):
+            qs = filter_subscription_lifecycle_qs({
+                "Status": st,
+                "Product": "CRM",
+                "Plan": "Pro",
+                "Billing_Cycle": "Annual",
+                "search": "ACME",
+                "period_date": "2026-12-02",
+                "sort_by": "end_date",
+                "sort_dir": "asc",
+            })
+            self.assertTrue(len(str(qs.query)) > 0)
+
+    def test_status_normalization_and_row_serialization(self):
+        from datetime import date, timedelta
+        from django.utils import timezone
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            build_lifecycle_stepper,
+            normalize_lifecycle_status,
+            serialize_subscription_lifecycle_row,
+        )
+
+        today = date(2026, 12, 2)
+        active_sub = SimpleNamespace(
+            id=11,
+            Subscription_Id="SUB-011",
+            Subscription_Name="Acme CRM",
+            Organization_Id_id=5,
+            Organization_Id=SimpleNamespace(Organization_Name="Acme Org"),
+            Customer_Id_id=8,
+            Customer_Id=SimpleNamespace(Account_Id="ACC-008", Organization_Name="Acme Corp", Contact_Name="Alice"),
+            Customer_Name="Acme Corp",
+            Product_Id_id=2,
+            Product_Id=SimpleNamespace(Product_Name="CRM Pro"),
+            Plan_Id_id=3,
+            Plan_Id=SimpleNamespace(Plan_Name="Enterprise"),
+            Plan_Name="Enterprise",
+            SubscriptionPeriod="yearly",
+            Base_Users=25,
+            Additional_users=5,
+            Basestorage_Size=100,
+            Additional_storage=50,
+            UnitPrice=12000,
+            SuscriptionAmount=14160,
+            TaxPercentage=18,
+            TaxAmount=2160,
+            discount=0,
+            Currency_Code="INR",
+            start_date=today - timedelta(days=20),
+            SubscriptionDate=today - timedelta(days=20),
+            end_date=today + timedelta(days=60),
+            Renewal_Date=None,
+            Next_Renewal_Date=today + timedelta(days=60),
+            Trial_Start_Date=None,
+            Trial_End_Date=None,
+            Trial_Converted_Date=None,
+            Grace_Period_Days=7,
+            Cancelled_Date=None,
+            Cancellation_Reason=None,
+            Suspended_Date=None,
+            Suspension_Reason=None,
+            status="active",
+            is_trial=False,
+            Auto_Renewal_Flag=True,
+            Last_Payment_Status="paid",
+        )
+        self.assertEqual(normalize_lifecycle_status(active_sub, today=today), ("active", "Active"))
+        row = serialize_subscription_lifecycle_row(active_sub)
+        self.assertEqual(row["Tenant_Code"], "ACC-008")
+        self.assertEqual(row["Total_Licensed_Users"], 30)
+        self.assertEqual(row["Total_Storage_GB"], 150)
+        self.assertEqual(row["Last_Payment_Status"], "Paid")
+        self.assertTrue(row["SubInvoicePaidFlag"])
+
+        suspended_sub = SimpleNamespace(**{**active_sub.__dict__, "status": "suspended", "Suspended_Date": timezone.now(), "Suspension_Reason": "Overdue invoice"})
+        self.assertEqual(normalize_lifecycle_status(suspended_sub, today=today), ("suspended", "Suspended"))
+        steps = build_lifecycle_stepper(suspended_sub)
+        self.assertEqual(steps[-1]["label"], "Suspended")
+        self.assertEqual(steps[-1]["status"], "suspended")
+
+    def test_auto_renewal_post_and_suspend_updates_fields(self):
+        from datetime import date, timedelta
+        from CRMSuperAdmin.views import SubscriptionAutoRenewalUpdate, SubscriptionSuspend
+
+        today = date(2026, 12, 2)
+        sub_obj = SimpleNamespace(
+            id=21,
+            Subscription_Id="SUB-021",
+            Plan_Id=SimpleNamespace(id=3, Plantype="paid"),
+            Plan_Id_id=3,
+            Plan_Name="Growth",
+            Product_Id_id=1,
+            status="active",
+            SubscriptionPeriod="monthly",
+            UnitPrice=1000,
+            SuscriptionAmount=1000,
+            Currency_Code="INR",
+            Base_Users=10,
+            Basestorage_Size=20,
+            start_date=today - timedelta(days=5),
+            end_date=today + timedelta(days=25),
+            Next_Renewal_Date=today + timedelta(days=25),
+            Trial_Start_Date=None,
+            Trial_End_Date=None,
+            Trial_Converted_Date=None,
+            Suspended_Date=None,
+            Suspension_Reason=None,
+            Cancelled_Date=None,
+            Cancellation_Reason=None,
+            Auto_Renewal_Flag=False,
+            Last_Payment_Status="paid",
+            is_trial=False,
+            Updated_By=None,
+            Updated_Date=None,
+            save=MagicMock(),
+        )
+
+        with (
+            patch("CRMSuperAdmin.views.get_admin_user", return_value=self.admin_user),
+            patch("CRMSuperAdmin.views.get_subscription", return_value=sub_obj),
+            patch("CRMSuperAdmin.views.create_subscription_history") as hist_mock,
+            patch("django.db.transaction.Atomic.__enter__", return_value=None),
+            patch("django.db.transaction.Atomic.__exit__", return_value=None),
+        ):
+            req = self.factory.post(
+                "/default/superadmin/SubscriptionAutoRenewalUpdate/",
+                {"Subscription_Id": 21, "Auto_Renewal_Flag": True},
+                format="json",
+            )
+            force_authenticate(req, user=self.admin_user)
+            resp = SubscriptionAutoRenewalUpdate.as_view()(req, tenant_name="default")
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(sub_obj.Auto_Renewal_Flag)
+            hist_mock.assert_called_once()
+
+            req_susp = self.factory.post(
+                "/default/superadmin/SubscriptionSuspend/",
+                {"Subscription_Id": 21, "Remarks": "Non-payment"},
+                format="json",
+            )
+            force_authenticate(req_susp, user=self.admin_user)
+            resp_susp = SubscriptionSuspend.as_view()(req_susp, tenant_name="default")
+            self.assertEqual(resp_susp.status_code, 200)
+            self.assertEqual(sub_obj.status, "suspended")
+            self.assertEqual(sub_obj.Suspension_Reason, "Non-payment")
+            self.assertIsNotNone(sub_obj.Suspended_Date)
+            self.assertFalse(sub_obj.Auto_Renewal_Flag)
+
+    def test_celery_lifecycle_transition_task_registered(self):
+        from CRMSuperAdmin.tasks import process_subscription_lifecycle_transitions
+
+        self.assertEqual(
+            process_subscription_lifecycle_transitions.name,
+            "CRMSuperAdmin.tasks.process_subscription_lifecycle_transitions",
+        )
+
+
+class DashboardTenantManagementSourceTests(SimpleTestCase):
+    """Verify dashboard APIs read tenant metrics directly from tenant_management models."""
+
+    def test_dashboard_services_import_tenant_management_models(self):
+        from tenant_management.models import (
+            TenantApplication,
+            TenantLifecycleProfile,
+        )
+        from CRMSuperAdmin.DashboardService import (
+            Analytics_Dashboard,
+            Instance_Analytics,
+            revenue_subscription_analytics_service,
+            superadmin_dashboard_service,
+        )
+
+        self.assertIs(superadmin_dashboard_service.TenantLifecycleProfile, TenantLifecycleProfile)
+        self.assertIs(superadmin_dashboard_service.TenantApplication, TenantApplication)
+        self.assertIs(revenue_subscription_analytics_service.TenantLifecycleProfile, TenantLifecycleProfile)
+        self.assertIs(Instance_Analytics.TenantLifecycleProfile, TenantLifecycleProfile)
+        self.assertIs(Analytics_Dashboard.TenantApplication, TenantApplication)
+
+    def test_filtered_tenant_querysets_compile_sql(self):
+        from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
+            _filtered_instances_qs,
+            _filtered_tenant_profiles_qs,
+        )
+
+        filters = parse_dashboard_filters(
+            {"product_id": "2", "partner_id": "3", "country": "India", "customer_type": "partner"}
+        )
+        profiles_sql = str(_filtered_tenant_profiles_qs(filters).query)
+        instances_sql = str(_filtered_instances_qs(filters).query)
+        self.assertIn("tenant_lifecycle_profile", profiles_sql)
+        self.assertIn("tenant_lifecycle_profile", instances_sql)
+
+    def test_product_adoption_donut_supports_subscription_product_fallback(self):
+        from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
+            _build_product_adoption_donut,
+        )
+
+        prod = SimpleNamespace(id=5, Product_Name="Education CRM", Product_Code="EDU")
+        inst1 = SimpleNamespace(id=1, Product_Id=prod, Product_Id_id=5, Subscription_Id_id=None, Subscription_Id=None, product_type="education")
+        inst2 = SimpleNamespace(id=2, Product_Id=None, Product_Id_id=None, Subscription_Id_id=10, Subscription_Id=SimpleNamespace(Product_Id=prod), product_type=None)
+
+        qs = MagicMock()
+        qs.select_related.return_value = [inst1, inst2]
+        res = _build_product_adoption_donut(qs, 2)
+        self.assertEqual(res["total_active_tenants"], 2)
+        self.assertEqual(len(res["segments"]), 1)
+        self.assertEqual(res["segments"][0]["active_tenants"], 2)
+        self.assertEqual(res["segments"][0]["pct"], 100.0)
+
+    def test_build_tenant_details_list_reads_from_tenant_management(self):
+        from datetime import date, datetime, timezone as dt_tz
+        from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
+            _build_tenant_details_list,
+        )
+
+        prod = SimpleNamespace(id=5, Product_Name="Education CRM", Product_Code="EDU")
+        inst1 = SimpleNamespace(
+            id=11,
+            Product_Id=prod,
+            Product_Id_id=5,
+            status="active",
+            Domain_Name="alpha.pegatto.com",
+            Database_Name="alpha_db",
+            Customer_Name="Alpha School",
+            Customer_Email="alpha@alpha.edu",
+            Created_Date=datetime(2026, 5, 1, 10, 0, 0, tzinfo=dt_tz.utc),
+            Tenent_Id=101,
+            product_type="education",
+        )
+        inst2 = SimpleNamespace(
+            id=12,
+            Product_Id=None,
+            Product_Id_id=None,
+            status="active",
+            Domain_Name="beta.pegatto.com",
+            Database_Name="beta_db",
+            Customer_Name="Beta Academy",
+            Customer_Email="beta@beta.edu",
+            Created_Date=datetime(2026, 6, 1, 10, 0, 0, tzinfo=dt_tz.utc),
+            Tenent_Id=102,
+            product_type="Pegatto CRM",
+        )
+        prof1 = SimpleNamespace(
+            id=1,
+            tenant_code="TEN-101",
+            tenant_name="Alpha School",
+            product_name="Education CRM",
+            plan_name="Base plan",
+            status="Active",
+            instance=inst1,
+            application=None,
+            subdomain=None,
+            database_name=None,
+            since_date=date(2026, 5, 1),
+            next_renewal_date=date(2027, 5, 1),
+            primary_contact_name="Alice",
+            primary_contact_email="alice@alpha.edu",
+            primary_contact_phone="9999999999",
+        )
+
+        profiles_qs = MagicMock()
+        profiles_filtered = MagicMock()
+        profiles_filtered.order_by.return_value = [prof1]
+        profiles_qs.filter.return_value = profiles_filtered
+
+        instances_qs = MagicMock()
+        instances_qs.filter.return_value = [inst1, inst2]
+
+        core = {
+            "tenant_profiles_qs": profiles_qs,
+            "instances_qs": instances_qs,
+        }
+        filters = {
+            "end_date": date(2026, 12, 2),
+            "end_dt": datetime(2026, 12, 2, 23, 59, 59, tzinfo=dt_tz.utc),
+        }
+
+        details = _build_tenant_details_list(core, filters)
+        self.assertEqual(len(details), 2)
+        self.assertEqual(details[0]["source"], "tenant_management")
+        self.assertEqual(details[0]["tenant_code"], "TEN-101")
+        self.assertEqual(details[0]["tenant_name"], "Alpha School")
+        self.assertEqual(details[0]["subdomain"], "alpha.pegatto.com")
+        self.assertEqual(details[1]["source"], "tenant_management")
+        self.assertEqual(details[1]["tenant_code"], "TEN-102")
+        self.assertEqual(details[1]["tenant_name"], "Beta Academy")
+        self.assertEqual(details[1]["product_name"], "Pegatto CRM")
+
+    def test_plan_customer_distribution_reads_from_tenant_management(self):
+        from datetime import datetime, timezone as dt_tz
+        from CRMSuperAdmin.DashboardService.revenue_subscription_analytics_service import (
+            _build_plan_customer_distribution,
+        )
+
+        plan_prem = SimpleNamespace(Plan_Name="Premium Plan")
+        sub1 = SimpleNamespace(id=10, Plan_Id_id=2, Plan_Id=plan_prem, Plan_Name="Premium Plan")
+        inst1 = SimpleNamespace(id=1, Subscription_Id_id=10, Subscription_Id=sub1)
+        inst2 = SimpleNamespace(id=2, Subscription_Id_id=10, Subscription_Id=sub1)
+        inst3 = SimpleNamespace(
+            id=3,
+            Subscription_Id_id=None,
+            Subscription_Id=None,
+            lifecycle_profile=SimpleNamespace(plan_name="Standard"),
+        )
+
+        active_instances_qs = MagicMock()
+        active_instances_qs.filter.return_value = [inst1, inst2, inst3]
+        end_dt = datetime(2026, 12, 2, 23, 59, 59, tzinfo=dt_tz.utc)
+
+        dist = _build_plan_customer_distribution(
+            MagicMock(),
+            end_dt,
+            active_instances_qs=active_instances_qs,
+            tenant_profiles_qs=MagicMock(),
+        )
+        self.assertEqual(dist["total_active_tenants"], 3)
+        by_name = {s["plan_name"]: s for s in dist["segments"]}
+        self.assertEqual(by_name["Premium Plan"]["customers_count"], 2)
+        self.assertEqual(by_name["Standard"]["customers_count"], 1)
+
+    @patch("CRMSuperAdmin.DashboardService.Instance_Analytics.Subscriptions")
+    @patch("CRMSuperAdmin.DashboardService.Instance_Analytics.Instance_Creation")
+    @patch("CRMSuperAdmin.DashboardService.Instance_Analytics.TenantLifecycleProfile")
+    def test_instance_analytics_fleet_tenant_details_reads_from_tenant_management(
+        self, mock_tlp, mock_ic, mock_subs
+    ):
+        from datetime import date, datetime, timezone as dt_tz
+        from CRMSuperAdmin.DashboardService.Instance_Analytics import (
+            get_fleet_tenant_details,
+        )
+
+        prod = SimpleNamespace(id=3, Product_Name="Education CRM", Product_Code="EDU")
+        plan = SimpleNamespace(Plan_Name="Enterprise", billing_cycle="monthly")
+        sub = SimpleNamespace(
+            id=50,
+            Plan_Id=plan,
+            Plan_Name="Enterprise",
+            No_Of_Users=25,
+            SuscriptionAmount=5000,
+            SubscriptionPeriod="monthly",
+            is_trial=False,
+            Customer_Id_id=9,
+            end_date=date(2027, 1, 15),
+        )
+        inst = SimpleNamespace(
+            id=7,
+            Product_Id=prod,
+            Product_Id_id=3,
+            Subscription_Id_id=50,
+            Customer_Id_id=9,
+            status="active",
+            Domain_Name="school.pegatto.com",
+            Database_Name="tenant_school",
+            Customer_Name="Sunrise School",
+            Customer_Email="admin@sunrise.edu",
+            Created_Date=datetime(2026, 6, 1, tzinfo=dt_tz.utc),
+            Tenent_Id=77,
+            product_type="education",
+        )
+        prof = SimpleNamespace(
+            id=1,
+            tenant_code="TEN-77",
+            tenant_name="Sunrise School",
+            product_name="Education CRM",
+            plan_name="Standard",
+            status="Active",
+            instance=inst,
+            instance_id=7,
+            application=None,
+            application_id=None,
+            subdomain="school",
+            database_name="tenant_school",
+            since_date=date(2026, 6, 1),
+            next_renewal_date=date(2027, 1, 15),
+            primary_contact_name="Principal",
+            primary_contact_email="admin@sunrise.edu",
+            primary_contact_phone="9999999999",
+        )
+
+        mock_tlp.objects.select_related.return_value.order_by.return_value = [prof]
+        mock_ic.objects.filter.return_value.select_related.return_value.order_by.return_value = [inst]
+        mock_subs.objects.filter.return_value.select_related.return_value = [sub]
+
+        details = get_fleet_tenant_details()
+        self.assertEqual(len(details), 1)
+        self.assertEqual(details[0]["source"], "tenant_management")
+        self.assertEqual(details[0]["tenant_name"], "Sunrise School")
+        self.assertEqual(details[0]["plan_name"], "Enterprise")
+        self.assertEqual(details[0]["seats"], 25)
+        self.assertEqual(details[0]["account_id"], 9)
+        self.assertEqual(details[0]["mrr"], 5000.0)
 
 

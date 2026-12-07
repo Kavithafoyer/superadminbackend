@@ -56,4 +56,8 @@ Thumbs.db
 # Django migration files (keep __init__.py)
 */migrations/*.py
 !*/migrations/__init__.py
+!CRMSuperAdmin/migrations/0054_subscription_lifecycle.py
+!CRMSuperAdmin/migrations/0055_activationqueuerequest_approval_fields.py
+!sa_notifications/migrations/*.py
 __pycache__/
+prometheus/local/

@@ -98,13 +98,6 @@ from decimal import Decimal
 import uuid
 from django.utils import timezone
 from utils.threadlocal import get_current_tenant
-from utils.cloudinary_service import (
-    upload_image_to_cloudinary,
-    upload_multiple_images_to_cloudinary,
-    delete_image_from_cloudinary,
-    delete_multiple_from_cloudinary,
-    is_cloudinary_configured
-)
 import pandas as pd
 import numpy as np
 from psycopg2 import sql
@@ -406,6 +399,27 @@ class ProductCategoryFilter(ListAPIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
+class StatusLookupAPIView(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            lookup = Userlookup.objects.filter(Lookupname__iexact="Status", Is_Deleted=False).first()
+            if lookup and isinstance(lookup.Values, list) and len(lookup.Values) > 0:
+                statuses = [
+                    v for v in lookup.Values
+                    if str((v.get("value") if isinstance(v, dict) else v) or "").strip().lower() in ("active", "inactive")
+                ]
+            else:
+                statuses = []
+            if not statuses:
+                statuses = [
+                    {"label": "Active", "value": "Active"},
+                    {"label": "Inactive", "value": "Inactive"},
+                ]
+            return Response({"status": True, "statuses": statuses}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 # ========================================== ProductFeature =========================================== #
 
 class ProductFeatureCRUD(APIView):
@@ -637,6 +651,50 @@ class ProductFeatureFilter(ListAPIView):
             return requestget(model=ProductFeature, serializer=ProductFeatureSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class ProductFeatureExportAPI(APIView):
+    """Exports filtered ProductFeature rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = ProductFeature.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
+        product_val = params.get("Product_Id") or params.get("product")
+        if product_val and str(product_val).strip().lower() not in ("all", "all products"):
+            p_txt = str(product_val).strip()
+            if p_txt.isdigit():
+                qs = qs.filter(Product_Id_id=int(p_txt))
+            else:
+                qs = qs.filter(Q(Product_Id__Product_Code__iexact=p_txt) | Q(Product_Id__Product_Name__icontains=p_txt))
+        if params.get("Feature_Name"):
+            qs = qs.filter(Feature_Name__icontains=str(params.get("Feature_Name")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Feature_Name__icontains=term)
+                | Q(Feature_Code__icontains=term)
+                | Q(Description__icontains=term)
+                | Q(Product_Id__Product_Name__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="product_features_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Feature Code", "Feature Name", "Product", "Description", "Status"])
+        for f in qs:
+            writer.writerow([
+                f.Feature_Code or f.Feature_Id or "",
+                f.Feature_Name or "",
+                f.Product_Id.Product_Name if f.Product_Id else "",
+                f.Description or "",
+                "Active" if f.Is_Active else "Inactive",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
 
 
 # ========================================== PlanFeature =========================================== #
@@ -1028,39 +1086,68 @@ class PlanLimitFilter(ListAPIView):
 # ========================================== ProductConfiguration =========================================== #
 
 class ProductConfigurationCRUD(APIView):
-    def selected_product(self, code, *, lock=False):
+    @staticmethod
+    def _has_product_selector(data):
+        return (
+            data.get('Product_Id__id') not in (None, '')
+            or data.get('Product_Code') not in (None, '')
+        )
+
+    def selected_product(self, data, *, lock=False):
         products = ProductMaster.objects.filter(Is_Deleted=False)
         if lock:
             products = products.select_for_update()
-        return products.get(Product_Code=code)
+        if data.get('Product_Id__id') not in (None, ''):
+            product_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(data['Product_Id__id'])
+            return products.get(pk=product_id)
+        code = str(data.get('Product_Code') or '').strip()
+        if not code:
+            raise ProductMaster.DoesNotExist()
+        exact = products.filter(Product_Code=code).first()
+        if exact is not None:
+            return exact
+        obj = products.filter(Product_Code__iexact=code).order_by('-id').first()
+        if obj is None:
+            raise ProductMaster.DoesNotExist()
+        return obj
 
     def product_configuration(self, product):
         return ProductConfiguration.objects.filter(Product_Id=product, Is_Deleted=False).order_by('-Version', '-id').first()
 
     def save_for_product(self, request, *, create):
-        data = request.data.copy()
         try:
             with transaction.atomic():
-                product = self.selected_product(data['Product_Code'], lock=True)
+                product = self.selected_product(request.data, lock=True)
                 current = self.product_configuration(product)
                 if create and current is not None:
                     return Response({'detail': 'This product already has a configuration. Reload it before saving.'}, status=status.HTTP_409_CONFLICT)
                 if not create and current is None:
                     return Response({'code': 'configuration_not_found', 'detail': 'No configuration exists for this product.'}, status=status.HTTP_404_NOT_FOUND)
-                data['Product_Id'] = product.pk
-                if create:
-                    data['Configuration_Id'] = 'PCF-' + uuid.uuid4().hex
-                else:
-                    data['Configuration_Id'] = current.Configuration_Id
-                serializer = ProductConfigurationSerializer(instance=None if create else current, data=data)
+                serializer = ProductConfigurationWriteSerializer(current, data=request.data, partial=not create)
                 serializer.is_valid(raise_exception=True)
-                serializer.save()
-                return Response(serializer.data)
+                actor = request.user if isinstance(request.user, UserAdmin) else None
+                if create:
+                    configuration = serializer.save(
+                        Product_Id=product,
+                        Configuration_Id='PCF-' + uuid.uuid4().hex,
+                        Organization_Id=product.Organization_Id,
+                        Created_By=actor,
+                        Updated_By=actor,
+                    )
+                else:
+                    configuration = serializer.save(
+                        Updated_By=actor or current.Updated_By,
+                        Updated_Date=timezone.now(),
+                    )
+                return Response(
+                    ProductConfigurationSerializer(configuration).data,
+                    status=status.HTTP_201_CREATED if create else status.HTTP_200_OK,
+                )
         except ProductMaster.DoesNotExist:
             return Response({'detail': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     def post(self, request, *args, **kwargs):
-        if 'Product_Code' in request.data:
+        if self._has_product_selector(request.data):
             return self.save_for_product(request, create=True)
         try:
             data = request.data
@@ -1076,14 +1163,14 @@ class ProductConfigurationCRUD(APIView):
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def get(self, request, *args, **kwargs):
-        if 'Product_Code' in request.query_params:
+        if self._has_product_selector(request.query_params):
             try:
-                product = self.selected_product(request.query_params['Product_Code'])
+                product = self.selected_product(request.query_params)
             except ProductMaster.DoesNotExist:
                 return Response({'detail': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
             configuration = self.product_configuration(product)
             if configuration is None:
-                return Response({'code': 'configuration_not_found', 'detail': 'No configuration exists for this product.'}, status=status.HTTP_404_NOT_FOUND)
+                return Response({})
             return Response(ProductConfigurationSerializer(configuration).data)
 
         try:
@@ -1094,7 +1181,7 @@ class ProductConfigurationCRUD(APIView):
             elif data.get('Configuration_Id'):
                 module = ProductConfiguration.objects.get(Configuration_Id=data.get('Configuration_Id'))
             else:
-                raise Exception("id or Configuration_Id parameter is required")
+                raise Exception("Product_Id__id, Product_Code, id or Configuration_Id parameter is required")
             serialize = ProductConfigurationSerializer(module)
             output = JSONRenderer().render(serialize.data)
             return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
@@ -1103,7 +1190,7 @@ class ProductConfigurationCRUD(APIView):
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def put(self, request, *args, **kwargs):
-        if 'Product_Code' in request.data:
+        if self._has_product_selector(request.data):
             return self.save_for_product(request, create=False)
         try:
             data = request.data
@@ -1126,6 +1213,8 @@ class ProductConfigurationCRUD(APIView):
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def patch(self, request, *args, **kwargs):
+        if self._has_product_selector(request.data):
+            return self.save_for_product(request, create=False)
         try:
             data = request.data
             config_id = data.get('id')
@@ -1529,9 +1618,7 @@ class ProductEditionFilter(ListAPIView):
 #========================================== Addon Model===========================================#
 
 def generate_product_code():
-    last_item = ProductMaster.objects.all().order_by('id').last()
-    next_num = (last_item.id + 1) if last_item else 1
-    return f"PRD{str(next_num).zfill(4)}"
+    return Product_Code_I()
 
 
 class ProductMasterCRUD(APIView):
@@ -1617,10 +1704,10 @@ class ProductMasterCRUD(APIView):
                     if first_org:
                         data['Organization_Id'] = first_org.id
 
-            # Auto-generate Product_Code if missing or "Automatic"
-            prod_code = data.get('Product_Code')
-            if not prod_code or prod_code == 'Automatic':
-                data['Product_Code'] = generate_product_code()
+            # Always auto-generate Product_Code when omitted or set to Automatic/Auto
+            prod_code = str(data.get('Product_Code') or '').strip()
+            if not prod_code or prod_code.lower() in ('automatic', 'auto', 'null', 'none'):
+                data['Product_Code'] = Product_Code_I()
             else:
                 data['Product_Code'] = prod_code
 
@@ -2123,7 +2210,7 @@ class PlanLookupsAPIView(APIView):
     def get(self, request, *args, **kwargs):
         try:
             plans = (
-                Plan.objects.select_related('Product', 'ProductEdition_id', 'ProductEdition_id__Product_Id')
+                Plan.objects.select_related('Product')
                 .filter(Is_Deleted=False, Is_Active_Flg=True)
                 .order_by('id')
             )
@@ -2150,7 +2237,15 @@ class PlanLookupsAPIView(APIView):
             if edition_id:
                 e_txt = str(edition_id).strip()
                 if e_txt.isdigit():
-                    plans = plans.filter(ProductEdition_id_id=int(e_txt))
+                    e_pk = int(e_txt)
+                    ed_obj = ProductEdition.objects.filter(id=e_pk).first()
+                    if ed_obj and ed_obj.Product_Id_id:
+                        plans = plans.filter(
+                            Q(ProductEdition_id_id=e_pk)
+                            | (Q(ProductEdition_id__isnull=True) & Q(Product_id=ed_obj.Product_Id_id))
+                        )
+                    else:
+                        plans = plans.filter(ProductEdition_id_id=e_pk)
                 else:
                     plans = plans.filter(
                         Q(ProductEdition_id__Edition_Id__icontains=e_txt)
@@ -2175,15 +2270,17 @@ class PlanLookupsAPIView(APIView):
                 p_txt = str(product_id).strip()
                 if p_txt.isdigit():
                     p_pk = int(p_txt)
+                    ed_ids = ProductEdition.objects.filter(Product_Id_id=p_pk).values('id')
                     plans = plans.filter(
-                        Q(Product_id=p_pk) | Q(ProductEdition_id__Product_Id_id=p_pk)
+                        Q(Product_id=p_pk) | Q(ProductEdition_id_id__in=ed_ids)
                     )
                 else:
+                    prod_ids = ProductMaster.objects.filter(
+                        Q(Product_Code__icontains=p_txt) | Q(Product_Name__icontains=p_txt)
+                    ).values('id')
+                    ed_ids = ProductEdition.objects.filter(Product_Id_id__in=prod_ids).values('id')
                     plans = plans.filter(
-                        Q(Product__Product_Code__icontains=p_txt)
-                        | Q(Product__Product_Name__icontains=p_txt)
-                        | Q(ProductEdition_id__Product_Id__Product_Code__icontains=p_txt)
-                        | Q(ProductEdition_id__Product_Id__Product_Name__icontains=p_txt)
+                        Q(Product_id__in=prod_ids) | Q(ProductEdition_id_id__in=ed_ids)
                     )
 
             if search:
@@ -2474,16 +2571,23 @@ class AddonCRUD(APIView):
 class AddonAdditional(ListAPIView):
     queryset = AddonMaster.objects.all().order_by('-id')
     serializer_class = Addonserializer
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
     # List API
     def get_queryset(self):
         try:
             val = self.request.GET.get('Is_Deleted')
             qs = AddonMaster.objects.select_related(
                 'Addon_Category', 'Organization_Id', 'Created_By', 'Updated_By'
-            ).prefetch_related('Products', 'Plans')
+            ).prefetch_related(
+                'Products',
+                'Plans__Product',
+                'plan_set__Product',
+                Prefetch('subscriptions_set', queryset=Addonserializer.visible_subscriptions(self.request),
+                         to_attr='allocated_subscriptions'),
+                'ProductCompatibilities__Product',
+                'PricingDetails__Price_Template',
+                'PricingDetails__Tiers',
+                'DiscountCoupons',
+            )
             if val is not None:
                 is_deleted = val.lower() in ('true', '1')
                 return qs.filter(Is_Deleted=is_deleted).order_by('-id')
@@ -2527,8 +2631,10 @@ class AddonAdditional(ListAPIView):
                 filterdata["Started_Date__range"] = [data['fromdate'], data['todate']]
 
             page = data.get('page', 1)
-            return requestget(model=AddonMaster, serializer=Addonserializer, data=filterdata, page=page,
-                              Operator='and')
+            return requestget(
+                model=AddonMaster, serializer=partial(Addonserializer, context={'request': request}),
+                data=filterdata, page=page, Operator='and',
+            )
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
                                 status=status.HTTP_400_BAD_REQUEST)
@@ -2560,7 +2666,10 @@ class AddonAdditional(ListAPIView):
                 d &= q_search
 
             page = data.get('page', 1)
-            return requestget(model=AddonMaster, serializer=Addonserializer, data=d, page=page, Operator='or')
+            return requestget(
+                model=AddonMaster, serializer=partial(Addonserializer, context={'request': request}),
+                data=d, page=page, Operator='or',
+            )
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
                                 status=status.HTTP_400_BAD_REQUEST)
@@ -2653,6 +2762,8 @@ def sync_minimal(subscription, payload):
 
     except Exception as e:
         print("❌ Sync error:", str(e))
+
+
 class subscriptionCRUD(APIView):
     queryset = Subscriptions.objects.all()
     # authentication_classes = [JWTAuthentication]
@@ -3071,15 +3182,16 @@ class InvoiceCRUD(APIView):
             data['Invoice_Id'] = 'INV' + str(ID(Invoice,Invoiceserializer,'Invoice_Id'))
 
             # ---------- Partner Commission: check BEFORE saving the invoice ----------
-            # Extra payload keys (only when this invoice has a partner):
-            #   Commission_Partner_Id, Commission_Items, Commission_InstanceRequest_Id (optional)
+            # Payload keys (only when this invoice has a partner):
+            #   Commission_Partner_Id, Commission_Customer_Id,
+            #   Commission_Items = [{"Commission_Type": "Implementation", "Amount": 100000},
+            #                       {"Commission_Type": "Product", "Product_Id": 3, "Amount": 50000}]
             commission = None
             if data.get('Commission_Items'):
                 commission = validate_commission_payload(
                     data.get('Commission_Partner_Id'),
                     data.get('Commission_Customer_Id') or data.get('Customer_Id'),
                     data.get('Commission_Items'),
-                    data.get('Commission_InstanceRequest_Id'),
                 )
 
             # ---------- Save invoice + commission together ----------
@@ -3089,8 +3201,8 @@ class InvoiceCRUD(APIView):
                 if commission and response.status_code in [200, 201]:
                     invoice_data = json.loads(response.content)
                     invoice = Invoice.objects.get(id=invoice_data['id'])
-                    partner, customer, instance_request, items = commission
-                    calculate_invoice_commissions(invoice, partner, customer, items, instance_request, save=True)
+                    partner, customer, items = commission
+                    calculate_invoice_commissions(invoice, partner, customer, items, save=True)
 
                     # MAIL: customer invoice created -> Partner (from Created_By's UserMailConfiguration)
                     invoice_id, partner_id, user_id = invoice.id, partner.id, data.get('Created_By')
@@ -4031,369 +4143,62 @@ class CancelPlansesearch(ListAPIView):
         data=self.request.query_params
         model=Cancelplans.objects.filter(Q(Plan_Name__icontains=data['search'])|(Q(Cancelplan_Id__icontains=data['search']))|(Q(Domain_Name__icontains=data['search'])),Is_Deleted=False).order_by('-id')
         return model
-#========================================== InstanceRequest Model APIs===========================================#
-
-class InstanceRequestCRUD(APIView):
-    queryset = InstanceRequest.objects.all()
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def post(self, request, *args, **kwargs):
-        try:
-            if request == {}:
-                raise TypeError
-            data=request.data
-            data['RequestId'] = 'INR' + str(ID(InstanceRequest,InstanceRequestserializer,"RequestId"))
-            # data['RequestId']=Transaction_Series(data['Organization_Id'],InstanceRequest,"InstanceRequest","RequestId",data['RequestId'])
-            serializer = InstanceRequestserializer(data=request.data)
-            # serializer = Renewalserializer(data=request)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
-            output = JSONRenderer().render(serializer.errors)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def get(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            # data = request
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializers(module)
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def put(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            # data = request
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializer(instance=module, data=data)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
-            output = JSONRenderer().render(serializer.errors)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def patch(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            if data == '':
-                raise TypeError
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializer(instance=module, data=data, partial=True)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output, content_type='application/json')
-            output = JSONRenderer().render(serializer.errors)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
-                                status=status.HTTP_417_EXPECTATION_FAILED)
-
-    def delete(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            # data = request
-            id = data['id']
-            module = InstanceRequest.objects.get(id=id)
-            serializer = InstanceRequestserializer(module, {"Is_Deleted": True}, partial=True)
-            if serializer.is_valid():
-                serializer.save()
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-class InstanceRequestlist(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        module=InstanceRequest.objects.filter(Is_Deleted=False).order_by('-id')
-        return module
-
-class InstanceRequestmylist(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data=self.request.query_params
-        module=InstanceRequest.objects.filter(Q(Is_Deleted=False)&Q(Created_By=data['Created_By'])).order_by('-id')
-        return module
-
-class InstanceRequestpendingList(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data=self.request.query_params
-        module=InstanceRequest.objects.filter(Q(Is_Deleted=False)&Q(InstanceCreatedFlag=False)&Q(Created_By=data['Created_By'])).order_by('-id')
-        return module
-
-class InstanceRequestfilter(ListAPIView):
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
+#========================================== Tenant Management APIs ===========================================#
+from tenant_management.views import InstanceAnalyticsAPI
+from types import SimpleNamespace
 
 
-    def post(self,request,*args,**kwargs):
-        data=request.data
-        Created_Date=[data['fromdate'],data['todate']]
-        data1 = {"PlanName__icontains":data['PlanName'],'CustomerName__icontains':data['CustomerName'],'InstanceName__icontains':data['InstanceName'],'Created_Date__range':Created_Date,"Is_Deleted":False}
-        return requestget(model=InstanceRequest,serializer=InstanceRequestserializer,data=data1,page=data['page'],Operator='and')
-
-class InstanceRequestsearch(ListAPIView):
-
-    queryset = InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializer
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-
-    def get_queryset(self):
-        data=self.request.query_params
-        model=InstanceRequest.objects.filter(Q(PlanName__icontains=data['search']) | Q(CustomerName__icontains=data['search']) | Q(InstanceName__icontains=data['search']),Is_Deleted=False).order_by('-id')
-        return model
-
-#========================================== InstanceCreation Model APIs===========================================#
+def _resolve_tenant_domain_for_subscription(subscription):
+    from tenant_management.models import TenantLifecycleProfile
+    profile = TenantLifecycleProfile.objects.filter(
+        Q(application__subscription=subscription) |
+        Q(account=getattr(subscription, 'Customer_Id', None))
+    ).first()
+    if not profile:
+        return None
+    if profile.onboarding_id and isinstance(profile.onboarding.checklist_data, dict):
+        gd = profile.onboarding.checklist_data.get('godaddy_domain')
+        if gd:
+            return gd
+    return profile.subdomain
 
 
+def _load_lifecycle_instances(product_code=None, search=None, tenant_status=None, instance_id=None):
+    from tenant_management.models import TenantLifecycleProfile
+    qs = TenantLifecycleProfile.objects.select_related(
+        "account", "product", "application", "application__subscription", "onboarding"
+    ).all()
+    if product_code:
+        qs = qs.filter(
+            Q(product__Product_Code=product_code) |
+            Q(product__isnull=True, application__subscription__Product_Id__Product_Code=product_code)
+        )
+    if search:
+        qs = qs.filter(Q(tenant_name__icontains=search) | Q(subdomain__icontains=search))
+    if tenant_status:
+        qs = qs.filter(status__iexact=tenant_status)
+    if instance_id:
+        qs = qs.filter(id=instance_id)
+    out = []
+    for p in qs:
+        sub_id = p.application.subscription_id if p.application_id else None
+        out.append(SimpleNamespace(
+            id=p.id,
+            Tenent_Id=p.tenant_code,
+            Customer_Name=p.tenant_name,
+            Domain_Name=p.subdomain or '',
+            Database_Name=p.database_name or '',
+            Product_Id=p.product,
+            Product_Id_id=p.product_id,
+            Customer_Id=p.account,
+            Customer_Id_id=p.account_id,
+            Subscription_Id_id=sub_id,
+            status=(p.status or 'active').lower(),
+            Created_Date=p.created_at,
+        ))
+    return out
 
-# def create_tenant_database(database_name): #,User_Name,SU_Password,SU_Email_ID
-#     try:
-#         Tenant = get_current_tenant()
-#         Product_DB = ''
-#         if Tenant == 'bolt':
-#             Product_DB='Product_Bolt'
-#         elif Tenant == 'felix':
-#              Product_DB='Product_FelixHR'
-#         else:
-#             Product_DB='Product_CRM'
-
-#         # Attempt to create the database using the custom database configuration
-#         with connections[Product_DB].cursor() as cursor:
-#             create_db_query = sql.SQL('CREATE DATABASE {}').format(sql.Identifier('demo'))
-#             cursor.execute(create_db_query)
-#     except ProgrammingError as e:
-#         import traceback
-#         traceback.print_exc()
-#         print("Error creating tenant database:", e)
-#     finally:
-#         # Reset the current tenant to the default after migrations
-#         # set_current_tenant(None)
-#         print('set_current_tenant')
-
-
-class InstanceCreationtCRUD(ListAPIView):
-    queryset = Instance_Creation.objects.all().order_by('-id')
-
-    def post(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            if hasattr(data, 'dict'):
-                data = data.dict()
-            elif hasattr(data, 'copy'):
-                data = data.copy()
-
-            data['Tenent_Id'] = str(random.randint(100000, 999999))
-            data['Instance_Request_No'] = 'INC' + str(ID(Instance_Creation,Instance_CreationSerializer,"Instance_Request_No"))
-
-            # Dynamic Product Resolution
-            product_id = data.get('Product_Id') or data.get('product_id')
-            if not product_id and data.get('Subscription_Id'):
-                try:
-                    sub = Subscriptions.objects.get(id=data.get('Subscription_Id'))
-                    if sub.Product_Id:
-                        product_id = sub.Product_Id.id
-                        data['Product_Id'] = product_id
-                except Exception:
-                    pass
-
-            product_obj = ProductMaster.objects.filter(id=product_id).first() if product_id else None
-
-            # Subdomain Resolution per Product (e.g. <tenant>.crm.pegatto.com, <tenant>.hrm.pegatto.com, <tenant>.bolt.pegatto.com)
-            raw_domain = data.get('Domain_Name') or data.get('Customer_Name') or 'tenant'
-            resolved_domain = resolve_product_subdomain(raw_domain, product=product_obj or product_id)
-            data['Domain_Name'] = resolved_domain
-
-            # Database Name Resolution & Sanitization
-            raw_db_name = data.get('Database_Name')
-            if not raw_db_name:
-                prod_slug = PRODUCT_SUBDOMAIN_MAP.get(normalize_product_code(product_obj or product_id), 'app')
-                cust_slug = re.sub(r'[^a-zA-Z0-9]', '_', str(data.get('Customer_Name', 'tenant'))).lower()
-                db_name = f"{prod_slug}_{cust_slug}_{data['Tenent_Id']}"
-                data['Database_Name'] = db_name
-            else:
-                db_name = sanitize_database_name(raw_db_name)
-                data['Database_Name'] = db_name
-
-            # Set product_type string for backward compatibility
-            if not data.get('product_type') and product_obj:
-                data['product_type'] = product_obj.Product_Code
-
-            serializer = Instance_CreationSerializer(data=data)
-
-            if serializer.is_valid():
-                # Step 1: Create the database on the appropriate product server dynamically
-                try:
-                    create_tenant_database(db_name, product=product_obj or product_id)
-                except Exception as db_err:
-                    return HttpResponse(
-                        JSONRenderer().render({"Error": f"Database creation failed: {str(db_err)}"}),
-                        content_type='application/json',
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-
-                # Step 2: Save the record inside a transaction
-                with transaction.atomic():
-                    instance = serializer.save()
-
-                return HttpResponse(
-                    JSONRenderer().render(serializer.data),
-                    content_type='application/json',
-                    status=status.HTTP_201_CREATED
-                )
-            else:
-                return HttpResponse(
-                    JSONRenderer().render(serializer.errors),
-                    content_type='application/json',
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-        except Exception as e:
-            return HttpResponse(
-                JSONRenderer().render({"Error": str(e)}),
-                content_type='application/json',
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-
-    def get(self, request, *args, **kwargs):
-        try:
-            data=request.query_params
-            id=data['id']
-            module = Instance_Creation.objects.get(Domain_Name=id)
-            serializer = Instance_CreationSerializers(module)
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-    def put(self, request, *args, **kwargs):
-        try:
-            data = request.data
-            db=request.headers
-            data['Created_By'] =UserAdmin.objects.get(id=data['Created_By'])
-            data['Updated_By'] =UserAdmin.objects.get(id=data['Updated_By'])
-            id = data['id']
-            module = Instance_Creation.objects.filter(id=id).update(**data)
-            output = JSONRenderer().render("Updated sucessfully")
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-    def delete(self, request, *args, **kwargs):
-        try:
-            data=request.headers
-            id = data['id']
-            module = Instance_Creation.objects.filter(id=id).update(Is_Deleted=True)
-            output = JSONRenderer().render("Deleted Successfully")
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-#InstanceCreation List OperationF
-class InstanceCreationList(ListAPIView):
-    queryset=Instance_Creation.objects.all().order_by('-id')
-    serializer_class=Instance_CreationSerializers
-    authentication_classes=[JWTAuthentication]
-    permission_classes=[DjangoModelPermissions]
-    def get_queryset(self):
-        Created_By=self.request.GET.get("Created_By")
-        module=Instance_Creation.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-        return filter_by_product(module, self.request)
-
-class InstanceCreationmyList(ListAPIView):
-    queryset=Instance_Creation.objects.all().order_by('-id')
-    serializer_class=Instance_CreationSerializers
-    authentication_classes=[JWTAuthentication]
-    permission_classes=[DjangoModelPermissions]
-    def get_queryset(self):
-        Created_By=self.request.GET.get("Created_By")
-        module=Instance_Creation.objects.filter(Q(Is_Deleted=False)&Q(Created_By=Created_By)).order_by('-id')
-        return filter_by_product(module, self.request)
-
-# InstanceCreation search Operation
-class InstanceCreationSearch(ListAPIView):
-    queryset=Instance_Creation.objects.all().order_by('-id')
-    serializer_class=Instance_CreationSerializers
-    authentication_classes=[JWTAuthentication]
-    permission_classes=[DjangoModelPermissions]
-
-    def get_queryset(self):
-        try:
-            data=self.request.query_params
-            module=Instance_Creation.objects.filter((Q(Instance_Request_No__icontains=data['search']) |
-                                                            Q(Customer_Name__icontains=data['search']) |Q(Domain_Name__icontains=data['search']) |
-                                                            Q(Database_Name__icontains=data['search']))&Q(Is_Deleted=False)).order_by('-id')
-
-            return filter_by_product(module, self.request)
-
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-# InstanceCreation Filter Operation
-class InstanceCreationFilter(ListAPIView):
-    queryset=Instance_Creation.objects.all().order_by('-id')
-    serializer_class=Instance_CreationSerializers
-    authentication_classes=[JWTAuthentication]
-    permission_classes=[DjangoModelPermissions]
-    def get_queryset(self):
-        try:
-            data=self.request.query_params
-            Created_Date=[data['fromdate'],data['todate']]
-            module=Instance_Creation.objects.filter(Q(Instance_Request_No__icontains=data['Request_No'])&Q(Domain_Name__icontains=data['Domain_Name'])&Q(Customer_Name__icontains=data['Customer_Name'])&Q(Database_Name__icontains=data['Database_Name'])&Q(Is_Deleted__exact=False)&Q(Created_Date__range=Created_Date)).order_by('-id')
-            return module
-        except:
-            return Instance_Creation.objects.none()
 #========================================== WebsiteVistors Model APIs===========================================#
-
-
-class Gettenent(APIView):
-    def get(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=Instance_Creation.objects.get(Tenent_Id=data['Tenent_Id'])
-            serialize=Instance_CreationSerializer(module)
-            output = JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 class WebsiteVistorsCRUD(ListAPIView):
 
@@ -4546,28 +4351,20 @@ class AddonsFullList(ListAPIView):
         module = (
             AddonMaster.objects.filter(Is_Deleted=False)
             .select_related('Addon_Category', 'Organization_Id', 'Created_By', 'Updated_By')
-            .prefetch_related('Products', 'Plans')
+            .prefetch_related(
+                'Products', 'Plans__Product', 'plan_set__Product',
+                Prefetch('subscriptions_set', queryset=Addonserializer.visible_subscriptions(request),
+                         to_attr='allocated_subscriptions'),
+            )
             .order_by('-id')
         )
         module = filter_by_product(module, request)
-        serilizer=Addonserializer(module,many=True)
+        serilizer=Addonserializer(module, many=True, context={'request': request})
         output=JSONRenderer().render(serilizer.data)
         return HttpResponse(output, content_type='application/json')
 
 
-class InstanceRequestFullList(ListAPIView):
-
-    queryset =InstanceRequest.objects.all().order_by('-id')
-    serializer_class = InstanceRequestserializers
-
-    def get(self, request, *args, **kwargs):
-        data=request.query_params
-        db=self.request.headers
-        module = InstanceRequest.objects.filter(Is_Deleted=False).order_by('-id')
-        module = filter_by_product(module, request)
-        serilizer=InstanceRequestserializers(module,many=True)
-        output=JSONRenderer().render(serilizer.data)
-        return HttpResponse(output, content_type='application/json')
+# InstanceRequestFullList is imported from tenant_management.views
 
 class StorageFullList(ListAPIView):
 
@@ -6926,20 +6723,54 @@ class AddonListAPI(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 class ProductDropdownAPI(APIView):
+    PRODUCT_SERVER_IP_MAP = {
+        "hrm": "69.197.176.205",
+        "boltmm": "209.209.40.238",
+        "qintrasa": "163.123.181.180",
+        "qintra": "163.123.181.180",
+        "education": "69.30.247.77",
+        "realestate": "69.30.247.77",
+        "retail": "69.30.247.77",
+        "it": "69.30.247.77",
+        "crm": "69.30.247.77",
+    }
+
     def get(self, request, *args, **kwargs):
         products = ProductMaster.objects.filter(Is_Deleted=False, Is_Active=True).order_by('id')
-        data = [
-            {
+        data = []
+        for p in products:
+            norm_code = normalize_product_code(p)
+            code_lower = (p.Product_Code or '').strip().lower()
+            name_lower = (p.Product_Name or '').strip().lower()
+            if 'hrm' in code_lower or 'hrm' in name_lower or 'people' in name_lower:
+                server_ip = "69.197.176.205"
+                dns_zone = "pegattopeople.com"
+                db_alias = "Product_FelixHR"
+            elif 'bolt' in code_lower or 'bolt' in name_lower or (p.Category or '').strip().upper() == 'MM':
+                server_ip = "209.209.40.238"
+                dns_zone = "pegatto.com"
+                db_alias = "Product_Bolt"
+            elif 'qintra' in code_lower or 'qintra' in name_lower or 'qualiy' in (p.Category or '').lower():
+                server_ip = "163.123.181.180"
+                dns_zone = "qintra.in"
+                db_alias = "Product_Qintra"
+            else:
+                server_ip = self.PRODUCT_SERVER_IP_MAP.get(norm_code, self.PRODUCT_SERVER_IP_MAP.get(code_lower, "69.30.247.77"))
+                dns_zone = "pegatto.com"
+                db_alias = PRODUCT_DB_ALIAS_MAP.get(norm_code, 'Product_CRM')
+
+            data.append({
                 "id": p.id,
                 "name": p.Product_Code or p.Product_Name,
                 "product_name": p.Product_Name,
                 "product_code": p.Product_Code,
-                "subdomain": PRODUCT_SUBDOMAIN_MAP.get(normalize_product_code(p), (p.Product_Code or '').lower()),
-                "db_alias": PRODUCT_DB_ALIAS_MAP.get(normalize_product_code(p), 'Product_CRM'),
+                "category": p.Category,
+                "server_ip": server_ip,
+                "dns_zone": dns_zone,
+                "subdomain": PRODUCT_SUBDOMAIN_MAP.get(norm_code, code_lower),
+                "db_alias": db_alias,
                 "is_active": p.Is_Active
-            }
-            for p in products
-        ]
+            })
         return Response(data, status=status.HTTP_200_OK)
 
 def _next_plan_id():
@@ -7825,21 +7656,25 @@ class ModuleMasterlistwithoutpaginaton(APIView):
                 if not edition_product.isdigit():
                     return Response({'detail': 'A numeric product ID is required.'}, status=400)
                 qs = qs.filter(
-                    Product_Edition_id__Product_Id_id=edition_product,
-                    Product_Edition_id__Is_Deleted=False,
+                    Q(Product_Edition_id__Product_Id_id=edition_product, Product_Edition_id__Is_Deleted=False)
+                    | Q(
+                        owned_features__Product_Id_id=edition_product,
+                        owned_features__Is_Deleted=False,
+                        owned_features__Edition_Ids__Product_Id_id=edition_product,
+                        owned_features__Edition_Ids__Is_Deleted=False,
+                    ),
                 ).distinct()
             elif product:
                 qs = qs.filter(Product__icontains=product)
-            module = qs.select_related('Created_By', 'Updated_By', 'Organization_Id').prefetch_related(
+            module = qs.select_related('Created_By', 'Updated_By', 'Organization_Id', 'ProductCategory_id', 'Product_Id__Category_id').prefetch_related(
                 'Product_Edition_id', 'ProductFeature_id',
+                Prefetch('owned_features', queryset=ProductFeature.objects.filter(Is_Deleted=False).prefetch_related('Edition_Ids'),
+                         to_attr='active_catalog_features'),
                 Prefetch('submodules', queryset=ModuleMaster.objects.filter(Is_Deleted=False, Is_active=True).order_by('id'),
                          to_attr='active_catalog_submodules'),
             ).annotate(
                 catalog_feature_count=Count('owned_features', filter=Q(
                     owned_features__Is_Deleted=False, owned_features__Product_Id_id=F('Product_Id_id'),
-                ), distinct=True),
-                catalog_edition_count=Count('Product_Edition_id', filter=Q(
-                    Product_Edition_id__Is_Deleted=False, Product_Edition_id__Product_Id_id=F('Product_Id_id'),
                 ), distinct=True),
             ).order_by('-id')
             serialize = ModuleMasterSerializer(module, many=True)
@@ -8433,11 +8268,9 @@ class AdditionalUserupdate(APIView):
             # ---------------------------------
             # 4. GET TENANT INFO
             # ---------------------------------
-            instance = Instance_Creation.objects.filter(
-                Subscription_Id=subscription).first()
-            if not instance:
+            tenant = _resolve_tenant_domain_for_subscription(subscription)
+            if not tenant:
                 return Response({"error": "Instance not found"}, status=404)
-            tenant = instance.Domain_Name
             # ---------------------------------
             # 5. UPDATE SUPERADMIN REQUEST TABLE
             # ---------------------------------
@@ -8538,10 +8371,9 @@ class AdditionalStorageUpdate(APIView):
             # ---------------------------------
             # 4. GET TENANT
             # ---------------------------------
-            instance = Instance_Creation.objects.filter(Subscription_Id=subscription).first()
-            if not instance:
+            tenant = _resolve_tenant_domain_for_subscription(subscription)
+            if not tenant:
                 return Response({"error": "Instance not found"}, status=404)
-            tenant = instance.Domain_Name
             # ---------------------------------
             # 5. UPDATE STORAGE REQUEST (SUPERADMIN)
             # ---------------------------------
@@ -8654,14 +8486,11 @@ class AdditionalAddonUpdate(APIView):
             # -----------------------------
             # 5. GET TENANT DOMAIN
             # -----------------------------
-            instance = Instance_Creation.objects.filter(
-                Subscription_Id=subscription
-            ).first()
-            if not instance:
+            tenant = _resolve_tenant_domain_for_subscription(subscription)
+            if not tenant:
                 return Response(
                     {"error": "Instance not found"},
                     status=status.HTTP_404_NOT_FOUND)
-            tenant = instance.Domain_Name
             # -----------------------------
             # 6. TENANT SYNC
             # -----------------------------
@@ -9917,17 +9746,13 @@ def SubscriptionRenewalTask(self, **kwargs):
         subscription = Subscriptions.objects.get(id=subscription_id,Is_Deleted=False)
         print("subscription :", subscription)
         # GET TENANT
-        instance = Instance_Creation.objects.filter(
-            Subscription_Id=subscription
-        ).first()
+        tenant = _resolve_tenant_domain_for_subscription(subscription)
 
-        if not instance:
+        if not tenant:
 
             print("INSTANCE NOT FOUND")
 
             return
-
-        tenant = instance.Domain_Name
         def RenewalId():
 
             now = DT.datetime.now()
@@ -13116,21 +12941,7 @@ class PlanMenuTreeAPIView(APIView):
 # done by shajitha
 # 22-09-2026
 
-class InstanceProductTypeGetApi(ListAPIView):
-    queryset = Instance_Creation.objects.all()
-    serializer_class = Instance_CreationSerializers
-
-    def get_queryset(self):
-        data = self.request.query_params
-        domain_name = data.get('Domain_Name') or data.get('domain')
-
-        qs = Instance_Creation.objects.filter(Is_Deleted=False)
-
-        if domain_name:
-            domain_name = str(domain_name).strip().lower()
-            qs = qs.filter(Q(Domain_Name__iexact=domain_name) | Q(Domain_Name__icontains=domain_name))
-
-        return filter_by_product(qs, self.request).order_by('-id')
+# InstanceProductTypeGetApi is imported from tenant_management.views
 
 
 
@@ -13421,12 +13232,16 @@ class CreatePegattoSubdomainAPIView(APIView):
 
     ZONE = "pegatto.com"
     HR_ZONE = "pegattopeople.com"
+    QINTRA_ZONE = "qintra.in"
 
     GODADDY_API = "https://api.godaddy.com/v3/domains/zones"
 
     FRONTEND_SERVERS = {
-        "209.209.40.238": "root@209.209.40.238",  # MMandSuper
-        "69.197.178.115": "root@69.197.178.115",  # Website
+        "69.30.247.77": "root@69.30.247.77",       # CRM (Education, Realestate, Retails, IT)
+        "69.197.176.205": "root@69.197.176.205",   # HRM
+        "209.209.40.238": "root@209.209.40.238",   # BoltMM
+        "163.123.181.180": "root@163.123.181.180", # Qintra
+        "69.197.178.115": "root@69.197.178.115",   # Website
     }
 
     def post(self, request, *args, **kwargs):
@@ -13440,7 +13255,9 @@ class CreatePegattoSubdomainAPIView(APIView):
             request.data.get("product_type", "")
         ).strip().upper()
 
-        if product_type == "HR":
+        if "QINTRA" in product_type or "QUALI" in product_type:
+            selected_zone = self.QINTRA_ZONE
+        elif product_type == "HR" or "HRM" in product_type or "PEOPLE" in product_type:
             selected_zone = self.HR_ZONE
         else:
             selected_zone = self.ZONE
@@ -14520,41 +14337,100 @@ class CustomerOverviewAnalyticsAPI(APIView):
             org_name = getattr(acc, 'Organization_Name', None) or (acc.Organization_Id.Organization_Name if getattr(acc, 'Organization_Id', None) else None) or acc.Contact_Name or "Customer"
             industry_name = getattr(acc, 'Industry', None) or "IT Services"
 
-            # Raw ARR & formatting
-            raw_arr = acc.Annual_Contract_ARR or '0'
-            cleaned_arr = ''.join(c for c in str(raw_arr) if c.isdigit() or c == '.')
-            arr_val = float(cleaned_arr) if cleaned_arr else 0.0
+            subs = Subscriptions.objects.filter(Customer_Id=acc, Is_Deleted=False).select_related("Product_Id", "Plan_Id")
+            renewals_qs = Renewal.objects.filter(Customer_Id=acc, Is_Deleted=False).order_by("-id")
+            renewal_obj = renewals_qs.first()
+            purchases_qs = PurchaseActivation.objects.filter(Customer_Id=acc, Is_Deleted=False).exclude(
+                Activation_Status__icontains="Cancelled"
+            )
+
+            company_json = acc.Company_Json if isinstance(getattr(acc, "Company_Json", None), dict) else {}
+            acc_status = getattr(acc, "Account_Status", None) or getattr(acc, "Client_Status", None) or "Active"
+            acc_primary_product = (
+                getattr(acc, "Primary_Product", None)
+                or company_json.get("Primary_Product")
+                or (acc.Product_Id.Product_Name if getattr(acc, "Product_Id", None) else None)
+            )
+            acc_subscribed_plan = getattr(acc, "Subscribed_Plan", None) or company_json.get("Subscribed_Plan")
+
+            # Raw ARR & formatting (Subscriptions -> Renewals -> PurchaseActivation -> Company_Json/Turn_Over)
+            subs_arr = sum(float(getattr(s, "NetAmount", None) or getattr(s, "Total_Amount", None) or 0) for s in subs)
+            renewals_arr = sum(float(getattr(r, "RenewalAmount", None) or getattr(r, "PlanNetAmount", None) or 0) for r in renewals_qs)
+            purchases_arr = sum(float(getattr(p, "Amount", None) or 0) for p in purchases_qs)
+            raw_arr = (
+                getattr(acc, "Annual_Contract_ARR", None)
+                or company_json.get("Annual_Contract_ARR")
+                or getattr(acc, "Turn_Over", None)
+                or "0"
+            )
+            cleaned_arr = "".join(c for c in str(raw_arr) if c.isdigit() or c == ".")
+            fallback_acc_arr = float(cleaned_arr) if cleaned_arr else 0.0
+            arr_val = subs_arr if subs_arr > 0 else (renewals_arr if renewals_arr > 0 else (purchases_arr if purchases_arr > 0 else fallback_acc_arr))
 
             if arr_val >= 10000000:
                 arr_display = f"₹{arr_val / 10000000:.2f} Cr"
             elif arr_val >= 100000:
                 arr_display = f"₹{arr_val / 100000:.1f} L"
             else:
-                arr_display = f"₹{int(arr_val):,}"
+                arr_display = f"₹{int(round(arr_val)):,}"
 
-            licensed_seats = int(acc.Licensed_User_Seats or 50)
-            active_users = max(1, int(round(licensed_seats * 0.84)))
+            # Licensed seats from Subscriptions / PurchaseActivation / Company_Json / Employees
+            sub_seats = 0
+            for s in subs:
+                base_u = getattr(s, "Base_Users", 0) or (s.Plan_Id.No_Of_Users if getattr(s, "Plan_Id", None) and getattr(s.Plan_Id, "No_Of_Users", None) else 0)
+                add_u = getattr(s, "Additional_users", 0) or 0
+                sub_seats += int(base_u or 0) + int(add_u or 0)
+            pur_seats = sum(int(getattr(p, "Entitled_Users", 0) or 0) for p in purchases_qs)
+            raw_acc_seats = (
+                getattr(acc, "Licensed_User_Seats", None)
+                or company_json.get("Licensed_User_Seats")
+                or getattr(acc, "Employees", None)
+                or 0
+            )
+            try:
+                acc_seats = int(float(str(raw_acc_seats).strip() or 0))
+            except Exception:
+                acc_seats = 0
+            licensed_seats = sub_seats if sub_seats > 0 else (pur_seats if pur_seats > 0 else acc_seats)
+            active_users = max(0, int(round(licensed_seats * 0.84))) if licensed_seats > 0 else 0
 
             today = timezone.now().date()
-            renewal_date = acc.Next_Renewal
-            days_left = (renewal_date - today).days if renewal_date else None
+            first_sub = subs.first()
+            first_pur = purchases_qs.first()
+            renewal_date = (
+                getattr(acc, "Next_Renewal", None)
+                or company_json.get("Next_Renewal")
+                or (getattr(renewal_obj, "RenewalDate", None) if renewal_obj else None)
+                or (getattr(first_sub, "end_date", None) if first_sub else None)
+                or (getattr(first_pur, "License_Valid_To", None) if first_pur else None)
+            )
+            days_left = None
+            if renewal_date:
+                if isinstance(renewal_date, str):
+                    try:
+                        renewal_date_obj = datetime.strptime(renewal_date[:10], "%Y-%m-%d").date()
+                        days_left = (renewal_date_obj - today).days
+                    except Exception:
+                        days_left = None
+                else:
+                    days_left = (renewal_date - today).days
 
-            renewal_obj = Renewal.objects.filter(Customer_Id=acc, Is_Deleted=False).first()
-            renewal_status = renewal_obj.Renewal_Status if renewal_obj else (acc.Account_Status or 'Active')
-            payment_status = renewal_obj.Payment_Status if renewal_obj else ('Paid' if str(renewal_status).lower() == 'active' else 'Pending')
+            renewal_status = (getattr(renewal_obj, "Renewal_Status", None) if renewal_obj else None) or acc_status
+            payment_status = (getattr(renewal_obj, "Payment_Status", None) if renewal_obj else None) or (
+                "Paid" if str(renewal_status).lower() == "active" else "Pending"
+            )
 
             invoices = Invoice.objects.filter(Customer_Id=acc, Is_Deleted=False)
             total_invoices = invoices.count()
             total_invoiced_amt = sum(float(inv.NetAmount or 0.0) for inv in invoices)
 
-            subs = Subscriptions.objects.filter(Customer_Id=acc, Is_Deleted=False)
             subscribed_products = []
             addon_names = []
             if subs.exists():
                 for s in subs:
-                    prod_name = s.Product_Id.Product_Name if getattr(s, 'Product_Id', None) else (acc.Primary_Product or "Product Suite")
-                    plan_name = s.Plan_Name or (s.Plan_Id.Plan_Name if getattr(s, 'Plan_Id', None) else None) or acc.Subscribed_Plan or "Professional"
-                    sub_status = (s.status or acc.Account_Status or "Active").capitalize()
+                    prod_name = s.Product_Id.Product_Name if getattr(s, 'Product_Id', None) else (acc_primary_product or "Product Suite")
+                    plan_name = getattr(s, 'Plan_Name', None) or (s.Plan_Id.Plan_Name if getattr(s, 'Plan_Id', None) else None) or acc_subscribed_plan or "Professional"
+                    sub_status = str(getattr(s, 'status', None) or acc_status or "Active").capitalize()
                     subscribed_products.append({
                         "name": prod_name,
                         "edition": plan_name,
@@ -14564,16 +14440,23 @@ class CustomerOverviewAnalyticsAPI(APIView):
                         for a in s.AllocatedAddons.all():
                             if getattr(a, 'Addon_Name', None):
                                 addon_names.append(a.Addon_Name)
+            elif purchases_qs.exists():
+                for p in purchases_qs:
+                    subscribed_products.append({
+                        "name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else "Product Suite"),
+                        "edition": p.Plan_Edition_Name or (p.Plan_Id.Plan_Name if p.Plan_Id else "Standard"),
+                        "status": p.Activation_Status or "Active",
+                    })
+                    for a in p.Allocated_Addons.all():
+                        if getattr(a, 'Addon_Name', None) and a.Addon_Name not in addon_names:
+                            addon_names.append(a.Addon_Name)
 
             if not subscribed_products:
                 subscribed_products.append({
-                    "name": acc.Primary_Product or "IT",
-                    "edition": acc.Subscribed_Plan or "Professional",
-                    "status": acc.Account_Status or "Active"
+                    "name": acc_primary_product or "IT",
+                    "edition": acc_subscribed_plan or "Professional",
+                    "status": str(acc_status),
                 })
-
-            if not addon_names:
-                addon_names = ["AI Lead Scoring", "WhatsApp CRM", "Analytics Pro"]
 
             daily_active = max(1, int(round(active_users * 0.90)))
             modules_used = 6
@@ -14636,8 +14519,8 @@ class CustomerOverviewAnalyticsAPI(APIView):
                     "days_until_renewal": days_left,
                     "renewal_status": renewal_status,
                     "payment_status": payment_status,
-                    "plan": acc.Subscribed_Plan or "Professional",
-                    "product": acc.Primary_Product or "Pegatto CRM",
+                    "plan": acc_subscribed_plan or (subscribed_products[0]["edition"] if subscribed_products else "Professional"),
+                    "product": acc_primary_product or (subscribed_products[0]["name"] if subscribed_products else "Pegatto CRM"),
                     "tenants_count": 1,
                 },
                 "subscribed_products": subscribed_products,
@@ -14671,7 +14554,7 @@ class CustomerOverviewAnalyticsAPI(APIView):
                     "max_val": max(licensed_seats, max(m["active_users"] for m in monthly_trend) if monthly_trend else 50),
                 },
                 "subscription_summary": {
-                    "plan": acc.Subscribed_Plan or "Professional",
+                    "plan": acc_subscribed_plan or (subscribed_products[0]["edition"] if subscribed_products else "Professional"),
                     "arr": arr_val,
                     "arr_formatted": f"₹{int(arr_val):,}",
                     "next_renewal": str(renewal_date) if renewal_date else "Confirmed",
@@ -21068,8 +20951,6 @@ class LicenseMasterExportAPI(APIView):
 
     def post(self, request, *args, **kwargs):
         return self._export_csv(request.data or {})
-
-
 # ========================================== TrialConfiguration (Single Table) =========================================== #
 
 def _apply_trial_configuration_scope(qs, params):
@@ -21355,7 +21236,11 @@ class ProductMasterdropdownlist(APIView):
     permission_classes = []
 
     def get(self, request, *args, **kwargs):
-        module = ProductMaster.objects.filter(Is_Deleted=False).order_by('-id')
+        # This dropdown serializer exposes Product_Code as its product identifier.
+        # Its compatibility Product_Id fields already serialize as null.
+        module = list(ProductMaster.objects.filter(Is_Deleted=False).defer('Product_Id').order_by('-id'))
+        for product in module:
+            product.Product_Id = None
         serialize = ProductMasterdropdownlistSerializer(module, many=True)
         return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
 
@@ -21399,4 +21284,5986 @@ class AddonDiscountCouponFilter(ListAPIView):
 
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+# ========================================== Purchase & Activation =========================================== #
+
+def _format_inr_total(value, symbol="₹"):
+    try:
+        num = Decimal(str(value or 0))
+    except Exception:
+        return f"{symbol}0"
+    neg = num < 0
+    num = abs(num)
+    if num == num.to_integral():
+        int_part = str(int(num))
+        dec_part = ""
+    else:
+        int_part, dec_part = f"{num:.2f}".split(".")
+        dec_part = "" if dec_part == "00" else f".{dec_part}"
+    if len(int_part) > 3:
+        last3 = int_part[-3:]
+        rest = int_part[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.append(rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.append(rest)
+        grouped = ",".join(reversed(groups)) + "," + last3
+    else:
+        grouped = int_part
+    return f"{'-' if neg else ''}{symbol}{grouped}{dec_part}"
+
+
+def _apply_purchase_activation_scope(qs, params):
+    """Apply ProductCategory-style ORM filtering (all strings via icontains) on PurchaseActivation."""
+    if not params:
+        return qs
+
+    if params.get("Purchase_Id"):
+        qs = qs.filter(Purchase_Id__icontains=str(params.get("Purchase_Id")).strip())
+
+    if params.get("Purchase_Code"):
+        qs = qs.filter(Purchase_Code__icontains=str(params.get("Purchase_Code")).strip())
+
+    product_val = params.get("Product_Id") or params.get("Product") or params.get("product_id")
+    if product_val and str(product_val).strip().lower() not in ("all", "all products"):
+        p_txt = str(product_val).strip()
+        if p_txt.isdigit():
+            qs = qs.filter(Product_Id_id=int(p_txt))
+        else:
+            qs = qs.filter(
+                Q(Product_Id__Product_Code__icontains=p_txt)
+                | Q(Product_Id__Product_Name__icontains=p_txt)
+                | Q(Product_Name__icontains=p_txt)
+            )
+
+    plan_edition_val = (
+        params.get("Plan_Edition")
+        or params.get("Plan_Id")
+        or params.get("Edition_Id")
+        or params.get("plan_id")
+    )
+    if plan_edition_val and str(plan_edition_val).strip().lower() not in ("all", "all plans", "all editions"):
+        pe_txt = str(plan_edition_val).strip()
+        if pe_txt.isdigit():
+            qs = qs.filter(Q(Plan_Id_id=int(pe_txt)) | Q(Edition_Id_id=int(pe_txt)))
+        else:
+            qs = qs.filter(
+                Q(Plan_Edition_Name__icontains=pe_txt)
+                | Q(Plan_Id__Plan_Name__icontains=pe_txt)
+                | Q(Plan_Id__Plan_Id__icontains=pe_txt)
+                | Q(Edition_Id__Edition_Name__icontains=pe_txt)
+                | Q(Edition_Id__Edition_Code__icontains=pe_txt)
+            )
+
+    channel_val = params.get("Purchase_Channel") or params.get("Channel") or params.get("purchase_channel")
+    if channel_val and str(channel_val).strip().lower() not in ("all", "all channels"):
+        qs = qs.filter(Purchase_Channel__icontains=str(channel_val).strip())
+
+    act_status = params.get("Activation_Status") or params.get("Status") or params.get("activation_status")
+    if act_status and str(act_status).strip().lower() not in ("all", "all status", "all statuses"):
+        qs = qs.filter(Activation_Status__icontains=str(act_status).strip())
+
+    pay_status = params.get("Payment_Status") or params.get("payment_status")
+    if pay_status and str(pay_status).strip().lower() not in ("all", "all status", "all statuses"):
+        qs = qs.filter(Payment_Status__icontains=str(pay_status).strip())
+
+    customer_val = params.get("Customer_Id") or params.get("Tenant") or params.get("customer_id")
+    if customer_val and str(customer_val).strip().lower() not in ("all", "all tenants", "all customers"):
+        c_txt = str(customer_val).strip()
+        if c_txt.isdigit():
+            qs = qs.filter(Customer_Id_id=int(c_txt))
+        else:
+            qs = qs.filter(
+                Q(Customer_Id__Organization_Name__icontains=c_txt)
+                | Q(Customer_Id__Contact_Name__icontains=c_txt)
+                | Q(Customer_Id__Account_Id__icontains=c_txt)
+                | Q(Customer_Name__icontains=c_txt)
+            )
+
+    if params.get("Partner_Id") and str(params.get("Partner_Id")).isdigit():
+        qs = qs.filter(Partner_Id_id=int(params.get("Partner_Id")))
+
+    is_active = _parse_bool_flag(params.get("Is_Active"))
+    if is_active is not None:
+        qs = qs.filter(Is_Active=is_active)
+
+    if params.get("Organization_Id") and str(params.get("Organization_Id")).isdigit():
+        qs = qs.filter(Organization_Id_id=int(params.get("Organization_Id")))
+
+    if params.get("Created_By") and str(params.get("Created_By")).isdigit():
+        qs = qs.filter(Created_By_id=int(params.get("Created_By")))
+
+    from_date = params.get("fromdate") or params.get("from_date") or params.get("From_Date")
+    to_date = params.get("todate") or params.get("to_date") or params.get("To_Date")
+    if from_date and to_date:
+        qs = qs.filter(Purchase_Date__range=[str(from_date).split("T")[0], str(to_date).split("T")[0]])
+    elif from_date:
+        qs = qs.filter(Purchase_Date__gte=str(from_date).split("T")[0])
+    elif to_date:
+        qs = qs.filter(Purchase_Date__lte=str(to_date).split("T")[0])
+
+    search = params.get("search")
+    if search:
+        term = str(search).strip()
+        qs = qs.filter(
+            Q(Purchase_Id__icontains=term)
+            | Q(Purchase_Code__icontains=term)
+            | Q(Customer_Name__icontains=term)
+            | Q(Customer_Id__Organization_Name__icontains=term)
+            | Q(Customer_Id__Contact_Name__icontains=term)
+            | Q(Product_Name__icontains=term)
+            | Q(Product_Id__Product_Name__icontains=term)
+            | Q(Product_Id__Product_Code__icontains=term)
+            | Q(Plan_Edition_Name__icontains=term)
+            | Q(Purchase_Channel__icontains=term)
+            | Q(Payment_Status__icontains=term)
+            | Q(Activation_Status__icontains=term)
+            | Q(purchase_invoices__Invoice_No__icontains=term)
+            | Q(purchase_invoices__Invoice_Code__icontains=term)
+            | Q(payment_transactions__Transaction_Id__icontains=term)
+            | Q(payment_transactions__Payment_Ref_No__icontains=term)
+            | Q(License_Id__License_Key__icontains=term)
+        ).distinct()
+
+    return qs
+
+
+_PURCHASE_ACTIVATION_SELECT_RELATED = (
+    "Customer_Id",
+    "Product_Id",
+    "Plan_Id",
+    "Edition_Id",
+    "Partner_Id",
+    "License_Id",
+    "Subscription_Id",
+)
+_PURCHASE_ACTIVATION_PREFETCH_RELATED = (
+    "Allocated_Addons",
+    "payment_transactions",
+    "purchase_invoices",
+)
+
+
+def _latest_active_related_obj(obj, attr_name):
+    """Return latest non-deleted related row from reverse manager using prefetch cache if loaded."""
+    if not getattr(obj, "pk", None):
+        return None
+    manager = getattr(obj, attr_name, None)
+    if manager is None:
+        return None
+    items = [item for item in manager.all() if not getattr(item, "Is_Deleted", False)]
+    return max(items, key=lambda item: item.id or 0) if items else None
+
+
+class PurchaseActivationCRUD(_ProductCategoryStyleCRUDView):
+    model_cls = PurchaseActivation
+    serializer_cls = PurchaseActivationSerializer
+    code_fields = ("Purchase_Id", "Purchase_Code")
+    entity_label = "PurchaseActivation"
+    select_related_fields = _PURCHASE_ACTIVATION_SELECT_RELATED
+    prefetch_related_fields = _PURCHASE_ACTIVATION_PREFETCH_RELATED
+
+
+class PurchaseActivationListwithPagination(ListAPIView):
+    queryset = PurchaseActivation.objects.all()
+    serializer_class = PurchaseActivationSerializer
+
+    def get_queryset(self):
+        try:
+            qs = (
+                PurchaseActivation.objects.filter(Q(Is_Deleted=False))
+                .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
+                .order_by("-id")
+            )
+            return _apply_purchase_activation_scope(qs, self.request.query_params)
+        except Exception as e:
+            raise Exception(f"Error while fetching PurchaseActivation: {str(e)}")
+
+
+class PurchaseActivationSearch(ListAPIView):
+    queryset = PurchaseActivation.objects.all()
+    serializer_class = PurchaseActivationSerializer
+
+    def get_queryset(self):
+        try:
+            qs = (
+                PurchaseActivation.objects.filter(Is_Deleted=False)
+                .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
+                .order_by("-id")
+            )
+            return _apply_purchase_activation_scope(qs, self.request.GET)
+        except Exception as e:
+            raise Exception(f"Error while searching PurchaseActivation: {str(e)}")
+
+
+class PurchaseActivationlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = (
+                PurchaseActivation.objects.filter(Is_Deleted=False)
+                .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
+                .order_by("-id")
+            )
+            qs = _apply_purchase_activation_scope(qs, request.query_params)
+            serialize = PurchaseActivationSerializer(qs, many=True)
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchaseActivationFilter(ListAPIView):
+    queryset = PurchaseActivation.objects.all()
+    serializer_class = PurchaseActivationSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            qs = (
+                PurchaseActivation.objects.filter(Is_Deleted=False)
+                .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
+                .order_by("-id")
+            )
+            qs = _apply_purchase_activation_scope(qs, data)
+            return _paginate_queryset(qs, PurchaseActivationSerializer, page=data.get("page", 1), page_size=data.get("page_size"))
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchaseActivationKPIAPI(APIView):
+    """Returns 5 KPI cards & breakdowns for Purchase & Activation."""
+
+    def _build_kpi_response(self, params):
+        qs = _apply_purchase_activation_scope(
+            PurchaseActivation.objects.filter(Is_Deleted=False), params
+        )
+        total_purchases = qs.count()
+        activated_count = qs.filter(Activation_Status__icontains="Activated").count()
+        pending_activation_count = qs.filter(
+            Q(Activation_Status__icontains="Pending") | Q(Activation_Status__icontains="In Progress")
+        ).count()
+        failed_count = qs.filter(
+            Q(Activation_Status__icontains="Failed") | Q(Payment_Status__icontains="Failed")
+        ).count()
+
+        rev_agg = qs.filter(Payment_Status__icontains="Paid").aggregate(total=Sum("Amount"))
+        if rev_agg.get("total") is None:
+            rev_agg = qs.exclude(Payment_Status__icontains="Failed").aggregate(total=Sum("Amount"))
+        total_revenue = float(rev_agg.get("total") or 0)
+        total_revenue_formatted = _format_inr_total(total_revenue)
+
+        channel_breakdown = {
+            (row["Purchase_Channel"] or "Direct"): row["count"]
+            for row in qs.values("Purchase_Channel").annotate(count=Count("id"))
+        }
+        activation_status_breakdown = {
+            (row["Activation_Status"] or "Pending"): row["count"]
+            for row in qs.values("Activation_Status").annotate(count=Count("id"))
+        }
+        payment_status_breakdown = {
+            (row["Payment_Status"] or "Pending"): row["count"]
+            for row in qs.values("Payment_Status").annotate(count=Count("id"))
+        }
+        product_breakdown = [
+            {
+                "product_id": row["Product_Id_id"],
+                "product_name": row["Product_Id__Product_Name"] or row["Product_Name"] or "Unassigned",
+                "count": row["count"],
+            }
+            for row in qs.values("Product_Id_id", "Product_Id__Product_Name", "Product_Name").annotate(count=Count("id")).order_by("-count")
+        ]
+
+        payload = {
+            "status": True,
+            "total_purchases": total_purchases,
+            "activated_count": activated_count,
+            "pending_activation_count": pending_activation_count,
+            "failed_count": failed_count,
+            "total_revenue": round(total_revenue, 2),
+            "total_revenue_formatted": total_revenue_formatted,
+            "channel_breakdown": channel_breakdown,
+            "activation_status_breakdown": activation_status_breakdown,
+            "payment_status_breakdown": payment_status_breakdown,
+            "product_breakdown": product_breakdown,
+            "cards": [
+                {"key": "total_purchases", "label": "Total Purchases", "value": total_purchases},
+                {"key": "activated_count", "label": "Activated", "value": activated_count},
+                {"key": "pending_activation_count", "label": "Pending Activation", "value": pending_activation_count},
+                {"key": "failed_count", "label": "Failed", "value": failed_count},
+                {"key": "total_revenue", "label": "Total Revenue", "value": total_revenue_formatted, "raw_value": round(total_revenue, 2)},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchaseActivationActionAPI(APIView):
+    """Handles Activate / Provision License, Retry, Mark Paid, Mark Failed, and Cancel actions."""
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            action = str(data.get("action") or "").strip().lower()
+            if not action:
+                raise Exception("action is required (activate, retry, mark_paid, mark_failed, cancel)")
+
+            qs = PurchaseActivation.objects.filter(Is_Deleted=False)
+            if data.get("id"):
+                pur = qs.get(id=data.get("id"))
+            elif data.get("Purchase_Id"):
+                pur = qs.filter(Purchase_Id__icontains=str(data.get("Purchase_Id")).strip()).order_by("id").first()
+            elif data.get("Purchase_Code"):
+                pur = qs.filter(Purchase_Code__icontains=str(data.get("Purchase_Code")).strip()).order_by("id").first()
+            else:
+                raise Exception("id, Purchase_Id, or Purchase_Code is required")
+
+            if pur is None:
+                raise PurchaseActivation.DoesNotExist("PurchaseActivation not found")
+
+            now_dt = timezone.now()
+            now_iso = now_dt.isoformat()
+            timeline = list(pur.Activation_Timeline or [])
+
+            if action == "activate":
+                valid_from = pur.License_Valid_From or timezone.localdate()
+                valid_to = pur.License_Valid_To or (valid_from + timedelta(days=365))
+                pur.License_Valid_From = valid_from
+                pur.License_Valid_To = valid_to
+                pur.Payment_Status = data.get("payment_status") or "Paid"
+                pur.Activation_Status = "Activated"
+                pur.Activation_Date = now_dt
+                pur.Is_Active = True
+
+                # Provision LicenseMaster automatically if not yet attached
+                if not pur.License_Id:
+                    lic = LicenseMaster.objects.create(
+                        Organization_Id=pur.Organization_Id,
+                        Customer_Id=pur.Customer_Id,
+                        Customer_Name=pur.Customer_Name,
+                        Product_Id=pur.Product_Id,
+                        Product_Name=pur.Product_Name,
+                        Plan_Id=pur.Plan_Id,
+                        ProductEdition_id=pur.Edition_Id,
+                        Plan_Edition_Name=pur.Plan_Edition_Name,
+                        Subscription_Id=pur.Subscription_Id,
+                        License_Type="Subscription",
+                        Entitled_Users=pur.Entitled_Users or 0,
+                        Assigned_Users=pur.Assigned_Users or 0,
+                        Valid_From=valid_from,
+                        Valid_To=valid_to,
+                        Activated_On=valid_from,
+                        Status="Active",
+                        Created_By=pur.Updated_By or pur.Created_By,
+                        Updated_By=pur.Updated_By or pur.Created_By,
+                    )
+                    pur.License_Id = lic
+
+                addons_cnt = pur.Allocated_Addons.count() or int(pur.Addons_Count or 0)
+                pur.Addons_Count = addons_cnt
+                timeline = pur.build_default_timeline()
+                pur.Activation_Timeline = timeline
+                pur.save()
+
+            elif action == "mark_paid":
+                pur.Payment_Status = "Paid"
+                timeline.append({"step": "Payment Confirmed", "status": "completed", "timestamp": now_iso})
+                pur.Activation_Timeline = timeline
+                pur.save()
+
+            elif action == "mark_failed":
+                pur.Activation_Status = "Failed"
+                if data.get("payment_failed"):
+                    pur.Payment_Status = "Failed"
+                if data.get("reason") or data.get("Failure_Reason"):
+                    pur.Failure_Reason = data.get("reason") or data.get("Failure_Reason")
+                timeline.append({"step": "Activation Failed", "status": "failed", "timestamp": now_iso})
+                pur.Activation_Timeline = timeline
+                pur.save()
+
+            elif action == "retry":
+                pur.Activation_Status = "Pending"
+                pur.Failure_Reason = ""
+                pur.Is_Active = True
+                timeline.append({"step": "Retry Queued", "status": "pending", "timestamp": now_iso})
+                pur.Activation_Timeline = timeline
+                pur.save()
+
+            elif action == "cancel":
+                pur.Activation_Status = "Cancelled"
+                pur.Is_Active = False
+                timeline.append({"step": "Purchase Cancelled", "status": "cancelled", "timestamp": now_iso})
+                pur.Activation_Timeline = timeline
+                pur.save()
+
+            else:
+                raise Exception(f"Unsupported action: {action}")
+
+            pur.refresh_from_db()
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "action": action, "data": PurchaseActivationSerializer(pur).data}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type="application/json",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class PurchaseActivationTabAPI(APIView):
+    """Unified tab endpoint for Activations, Activation Queue, Payment Transactions, Invoices, and Usage."""
+
+    def _handle(self, params):
+        tab = str(params.get("tab") or "purchases").strip().lower()
+        page_num = max(1, int(params.get("page") or 1))
+        page_size = int(params.get("page_size") or REST_FRAMEWORK.get("PAGE_SIZE", 10) or 10)
+
+        qs = (
+            PurchaseActivation.objects.filter(Is_Deleted=False)
+            .select_related(*_PURCHASE_ACTIVATION_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_ACTIVATION_PREFETCH_RELATED)
+        )
+        qs = _apply_purchase_activation_scope(qs, params)
+
+        if tab == "activations":
+            qs = qs.filter(Activation_Status__icontains="Activated").order_by("-Activation_Date", "-id")
+            return _paginate_queryset(qs, PurchaseActivationSerializer, page=page_num, page_size=page_size)
+
+        if tab in ("activation_queue", "queue"):
+            qs = qs.filter(
+                Q(Activation_Status__icontains="Pending") | Q(Activation_Status__icontains="In Progress")
+            ).order_by("Purchase_Date", "id")
+            return _paginate_queryset(qs, PurchaseActivationSerializer, page=page_num, page_size=page_size)
+
+        if tab in ("payment_transactions", "payments"):
+            qs = qs.order_by("-id")
+            total = qs.count()
+            start = (page_num - 1) * page_size
+            items = qs[start:start + page_size]
+            results = []
+            for p in items:
+                txn = _latest_active_related_obj(p, "payment_transactions")
+                results.append(
+                    {
+                        "id": p.id,
+                        "Purchase_Id": p.Purchase_Id,
+                        "Payment_Id": txn.Transaction_Id if txn else None,
+                        "Transaction_No": txn.Payment_Ref_No if txn else None,
+                        "Payment_Mode": txn.Payment_Method if txn else None,
+                        "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
+                        "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
+                        "Amount": float(p.Amount or 0),
+                        "Amount_Formatted": _format_inr_total(p.Amount, p.Currency_Symbol or "₹"),
+                        "Payment_Date": txn.Transaction_Date.isoformat() if (txn and txn.Transaction_Date) else (p.Purchase_Date.isoformat() if p.Purchase_Date else None),
+                        "Payment_Status": p.Payment_Status,
+                    }
+                )
+            return HttpResponse(
+                JSONRenderer().render({"count": total, "page": page_num, "results": results}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+
+        if tab == "invoices":
+            qs = qs.order_by("-id")
+            total = qs.count()
+            start = (page_num - 1) * page_size
+            items = qs[start:start + page_size]
+            results = []
+            for p in items:
+                inv = _latest_active_related_obj(p, "purchase_invoices")
+                results.append(
+                    {
+                        "id": p.id,
+                        "Purchase_Id": p.Purchase_Id,
+                        "Invoice_Id": inv.Invoice_No if inv else None,
+                        "Invoice_Code": inv.Invoice_Code if inv else None,
+                        "Invoice_Date": inv.Invoice_Date.isoformat() if (inv and inv.Invoice_Date) else (p.Purchase_Date.isoformat() if p.Purchase_Date else None),
+                        "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
+                        "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
+                        "NetAmount": float(inv.Total_Amount) if inv else float(p.Amount or 0),
+                        "Amount_Formatted": _format_inr_total(inv.Total_Amount if inv else p.Amount, p.Currency_Symbol or "₹"),
+                        "Payment_Status": p.Payment_Status,
+                    }
+                )
+            return HttpResponse(
+                JSONRenderer().render({"count": total, "page": page_num, "results": results}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+
+        if tab == "usage":
+            qs = qs.order_by("-id")
+            total = qs.count()
+            start = (page_num - 1) * page_size
+            items = qs[start:start + page_size]
+            results = []
+            for p in items:
+                lic = p.License_Id
+                entitled = int((lic.Entitled_Users if lic else p.Entitled_Users) or 0)
+                assigned = int((lic.Assigned_Users if lic else p.Assigned_Users) or 0)
+                pct = round((assigned / entitled) * 100, 1) if entitled > 0 else 0.0
+                results.append(
+                    {
+                        "id": p.id,
+                        "Purchase_Id": p.Purchase_Id,
+                        "License_Key": lic.License_Key if lic else None,
+                        "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
+                        "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
+                        "Plan_Edition_Name": p.Plan_Edition_Name or "",
+                        "Entitled_Users": entitled,
+                        "Assigned_Users": assigned,
+                        "Utilization_Pct": pct,
+                        "Addons_Count": p.Addons_Count or 0,
+                        "Activation_Status": p.Activation_Status,
+                    }
+                )
+            return HttpResponse(
+                JSONRenderer().render({"count": total, "page": page_num, "results": results}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+
+        return _paginate_queryset(qs.order_by("-id"), PurchaseActivationSerializer, page=page_num, page_size=page_size)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchaseActivationLookupsAPI(APIView):
+    """Returns dropdown options for Purchase & Activation filters and Register Purchase modal."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            products = list(
+                ProductMaster.objects.filter(Is_Deleted=False, Is_Active=True)
+                .values("id", "Product_Code", "Product_Name")
+                .order_by("id")
+            )
+            plans = list(
+                Plan.objects.filter(Is_Deleted=False, Is_Active_Flg=True)
+                .values("id", "Plan_Id", "Plan_Name", "Product_id", "ProductEdition_id_id", "ProductEdition_Name")
+                .order_by("id")
+            )
+            editions = list(
+                ProductEdition.objects.filter(Is_Deleted=False, Is_Active=True)
+                .values("id", "Edition_Id", "Edition_Code", "Edition_Name", "Product_Id_id")
+                .order_by("id")
+            )
+            customers = list(
+                Account.objects.filter(Is_Deleted=False)
+                .values("id", "Account_Id", "Organization_Name", "Contact_Name")
+                .order_by("-id")[:200]
+            )
+            addons = list(
+                AddonMaster.objects.filter(Is_Deleted=False, Is_Active=True)
+                .values("id", "Addon_Code", "Addon_Name")
+                .order_by("id")
+            )
+            return HttpResponse(
+                JSONRenderer().render(
+                    {
+                        "status": True,
+                        "products": products,
+                        "plans": plans,
+                        "editions": editions,
+                        "customers": customers,
+                        "addons": addons,
+                        "purchase_channels": ["Direct", "Partner", "Online", "Sales Team", "Marketplace"],
+                        "payment_statuses": ["Paid", "Pending", "Failed", "Refunded"],
+                        "activation_statuses": ["Activated", "Pending", "In Progress", "Failed", "Cancelled"],
+                    }
+                ),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchaseActivationExportAPI(APIView):
+    """Exports filtered PurchaseActivation rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = (
+            PurchaseActivation.objects.filter(Is_Deleted=False)
+            .select_related("Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id")
+            .order_by("-id")
+        )
+        qs = _apply_purchase_activation_scope(qs, params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="purchases_activations_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Purchase ID", "Customer / Tenant", "Product", "Plan / Edition",
+            "Purchase Channel", "Purchase Date", "Amount", "Payment Status",
+            "Activation Status", "Activation Date", "License Key",
+        ])
+        for p in qs:
+            writer.writerow([
+                p.Purchase_Id,
+                p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
+                p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
+                p.Plan_Edition_Name or "",
+                p.Purchase_Channel or "",
+                p.Purchase_Date.isoformat() if p.Purchase_Date else "",
+                str(p.Amount or 0),
+                p.Payment_Status or "",
+                p.Activation_Status or "",
+                p.Activation_Date.isoformat() if p.Activation_Date else "",
+                p.License_Id.License_Key if p.License_Id else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ========================================== Activations Screen =========================================== #
+
+def _apply_activation_record_scope(qs, params):
+    """Apply ProductCategory-style ORM filtering (all strings via icontains) on ActivationRecord."""
+    if not params:
+        return qs
+
+    if params.get("Activation_Id"):
+        qs = qs.filter(Activation_Id__icontains=str(params.get("Activation_Id")).strip())
+
+    if params.get("Activation_Code"):
+        qs = qs.filter(Activation_Code__icontains=str(params.get("Activation_Code")).strip())
+
+    product_val = params.get("Product_Id") or params.get("Product") or params.get("product_id")
+    if product_val and str(product_val).strip().lower() not in ("all", "all products"):
+        p_txt = str(product_val).strip()
+        if p_txt.isdigit():
+            qs = qs.filter(Product_Id_id=int(p_txt))
+        else:
+            qs = qs.filter(
+                Q(Product_Id__Product_Code__icontains=p_txt)
+                | Q(Product_Id__Product_Name__icontains=p_txt)
+                | Q(Product_Name__icontains=p_txt)
+            )
+
+    plan_edition_val = (
+        params.get("Plan_Edition")
+        or params.get("Plan_Id")
+        or params.get("Edition_Id")
+        or params.get("plan_id")
+    )
+    if plan_edition_val and str(plan_edition_val).strip().lower() not in ("all", "all plans", "all editions"):
+        pe_txt = str(plan_edition_val).strip()
+        if pe_txt.isdigit():
+            qs = qs.filter(Q(Plan_Id_id=int(pe_txt)) | Q(Edition_Id_id=int(pe_txt)))
+        else:
+            qs = qs.filter(
+                Q(Plan_Edition_Name__icontains=pe_txt)
+                | Q(Plan_Id__Plan_Name__icontains=pe_txt)
+                | Q(Plan_Id__Plan_Id__icontains=pe_txt)
+                | Q(Edition_Id__Edition_Name__icontains=pe_txt)
+                | Q(Edition_Id__Edition_Code__icontains=pe_txt)
+            )
+
+    customer_val = params.get("Customer_Id") or params.get("Tenant") or params.get("customer_id")
+    if customer_val and str(customer_val).strip().lower() not in ("all", "all tenants", "all customers"):
+        c_txt = str(customer_val).strip()
+        if c_txt.isdigit():
+            qs = qs.filter(Customer_Id_id=int(c_txt))
+        else:
+            qs = qs.filter(
+                Q(Customer_Id__Organization_Name__icontains=c_txt)
+                | Q(Customer_Id__Contact_Name__icontains=c_txt)
+                | Q(Customer_Id__Account_Id__icontains=c_txt)
+                | Q(Customer_Name__icontains=c_txt)
+            )
+
+    status_val = params.get("Activation_Status") or params.get("Status") or params.get("status")
+    if status_val and str(status_val).strip().lower() not in ("all", "all status", "all statuses"):
+        s_txt = str(status_val).strip()
+        if "expiring" in s_txt.lower():
+            today = timezone.localdate()
+            qs = qs.filter(
+                Valid_To__gte=today,
+                Valid_To__lte=today + timedelta(days=30),
+                Status__icontains="Active",
+            )
+        else:
+            qs = qs.filter(Status__icontains=s_txt)
+
+    if params.get("License_Key"):
+        lk_txt = str(params.get("License_Key")).strip()
+        qs = qs.filter(Q(License_Key__icontains=lk_txt) | Q(License_Id__License_Key__icontains=lk_txt))
+
+    is_active = _parse_bool_flag(params.get("Is_Active"))
+    if is_active is not None:
+        qs = qs.filter(Is_Active=is_active)
+
+    if params.get("Organization_Id") and str(params.get("Organization_Id")).isdigit():
+        qs = qs.filter(Organization_Id_id=int(params.get("Organization_Id")))
+
+    if params.get("Created_By") and str(params.get("Created_By")).isdigit():
+        qs = qs.filter(Created_By_id=int(params.get("Created_By")))
+
+    from_date = params.get("fromdate") or params.get("from_date") or params.get("From_Date")
+    to_date = params.get("todate") or params.get("to_date") or params.get("To_Date")
+    if from_date and to_date:
+        qs = qs.filter(Activated_On__date__range=[str(from_date).split("T")[0], str(to_date).split("T")[0]])
+    elif from_date:
+        qs = qs.filter(Activated_On__date__gte=str(from_date).split("T")[0])
+    elif to_date:
+        qs = qs.filter(Activated_On__date__lte=str(to_date).split("T")[0])
+
+    search = params.get("search")
+    if search:
+        term = str(search).strip()
+        qs = qs.filter(
+            Q(Activation_Id__icontains=term)
+            | Q(Activation_Code__icontains=term)
+            | Q(Customer_Name__icontains=term)
+            | Q(Customer_Id__Organization_Name__icontains=term)
+            | Q(Customer_Id__Contact_Name__icontains=term)
+            | Q(Product_Name__icontains=term)
+            | Q(Product_Id__Product_Name__icontains=term)
+            | Q(Plan_Edition_Name__icontains=term)
+            | Q(License_Key__icontains=term)
+            | Q(License_Id__License_Key__icontains=term)
+            | Q(Purchase_Id__Purchase_Id__icontains=term)
+            | Q(Status__icontains=term)
+        )
+
+    return qs
+
+
+class ActivationRecordCRUD(_ProductCategoryStyleCRUDView):
+    model_cls = ActivationRecord
+    serializer_cls = ActivationRecordSerializer
+    code_fields = ("Activation_Id", "Activation_Code")
+    entity_label = "ActivationRecord"
+    select_related_fields = ("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Subscription_Id")
+    prefetch_related_fields = ("Allocated_Addons",)
+
+
+class ActivationRecordListwithPagination(ListAPIView):
+    queryset = ActivationRecord.objects.all()
+    serializer_class = ActivationRecordSerializer
+
+    def get_queryset(self):
+        qs = (
+            ActivationRecord.objects.filter(Q(Is_Deleted=False))
+            .select_related("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Subscription_Id")
+            .prefetch_related("Allocated_Addons")
+            .order_by("-id")
+        )
+        return _apply_activation_record_scope(qs, self.request.query_params)
+
+
+class ActivationRecordSearch(ListAPIView):
+    queryset = ActivationRecord.objects.all()
+    serializer_class = ActivationRecordSerializer
+
+    def get_queryset(self):
+        qs = (
+            ActivationRecord.objects.filter(Is_Deleted=False)
+            .select_related("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Subscription_Id")
+            .prefetch_related("Allocated_Addons")
+            .order_by("-id")
+        )
+        return _apply_activation_record_scope(qs, self.request.GET)
+
+
+class ActivationRecordlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = (
+                ActivationRecord.objects.filter(Is_Deleted=False)
+                .select_related("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Subscription_Id")
+                .prefetch_related("Allocated_Addons")
+                .order_by("-id")
+            )
+            qs = _apply_activation_record_scope(qs, request.query_params)
+            return HttpResponse(JSONRenderer().render(ActivationRecordSerializer(qs, many=True).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivationRecordFilter(ListAPIView):
+    queryset = ActivationRecord.objects.all()
+    serializer_class = ActivationRecordSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            qs = (
+                ActivationRecord.objects.filter(Is_Deleted=False)
+                .select_related("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Subscription_Id")
+                .prefetch_related("Allocated_Addons")
+                .order_by("-id")
+            )
+            qs = _apply_activation_record_scope(qs, data)
+            return _paginate_queryset(qs, ActivationRecordSerializer, page=data.get("page", 1), page_size=data.get("page_size"))
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivationRecordKPIAPI(APIView):
+    """Returns 6 KPI cards for Activations: Total Activations, Active, Pending, Failed, Renewed, Expiring (30 Days)."""
+
+    def _build_kpi_response(self, params):
+        today = timezone.localdate()
+        expiring_cutoff = today + timedelta(days=30)
+
+        qs = _apply_activation_record_scope(ActivationRecord.objects.filter(Is_Deleted=False), params)
+        total_activations = qs.count()
+        active_count = qs.filter(Status__icontains="Active").count()
+        pending_count = qs.filter(Status__icontains="Pending").count()
+        failed_count = qs.filter(Status__icontains="Failed").count()
+        renewed_count = qs.filter(Renewal_Count__gt=0).count()
+        expiring_30_days_count = qs.filter(
+            Valid_To__gte=today,
+            Valid_To__lte=expiring_cutoff,
+            Status__icontains="Active",
+        ).count()
+
+        status_breakdown = {
+            (row["Status"] or "Active"): row["count"]
+            for row in qs.values("Status").annotate(count=Count("id"))
+        }
+
+        payload = {
+            "status": True,
+            "total_activations": total_activations,
+            "active_count": active_count,
+            "pending_count": pending_count,
+            "failed_count": failed_count,
+            "renewed_count": renewed_count,
+            "expiring_30_days_count": expiring_30_days_count,
+            "status_breakdown": status_breakdown,
+            "cards": [
+                {"key": "total_activations", "label": "Total Activations", "value": total_activations},
+                {"key": "active_count", "label": "Active", "value": active_count},
+                {"key": "pending_count", "label": "Pending", "value": pending_count},
+                {"key": "failed_count", "label": "Failed", "value": failed_count},
+                {"key": "renewed_count", "label": "Renewed", "value": renewed_count},
+                {"key": "expiring_30_days_count", "label": "Expiring (30 Days)", "value": expiring_30_days_count},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivationRecordActionAPI(APIView):
+    """Handles Deactivate, Revoke, Renew, Activate, and Edit Activation actions."""
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            action = str(data.get("action") or "").strip().lower()
+            if not action:
+                raise Exception("action is required (deactivate, revoke, renew, activate, edit_activation)")
+
+            qs = ActivationRecord.objects.filter(Is_Deleted=False)
+            if data.get("id"):
+                rec = qs.get(id=data.get("id"))
+            elif data.get("Activation_Id"):
+                rec = qs.filter(Activation_Id__icontains=str(data.get("Activation_Id")).strip()).order_by("id").first()
+            elif data.get("Activation_Code"):
+                rec = qs.filter(Activation_Code__icontains=str(data.get("Activation_Code")).strip()).order_by("id").first()
+            else:
+                raise Exception("id, Activation_Id, or Activation_Code is required")
+
+            if rec is None:
+                raise ActivationRecord.DoesNotExist("ActivationRecord not found")
+
+            now_iso = timezone.now().isoformat()
+            if action == "deactivate":
+                rec.Status = "Deactivated"
+                rec.Is_Active = False
+                rec.save()
+            elif action == "revoke":
+                rec.Status = "Revoked"
+                rec.Is_Active = False
+                rec.save()
+                if rec.License_Id:
+                    rec.License_Id.Status = "Revoked"
+                    rec.License_Id.Is_Active = False
+                    rec.License_Id.save()
+            elif action == "activate":
+                rec.Status = "Active"
+                rec.Is_Active = True
+                if not rec.Activated_On:
+                    rec.Activated_On = timezone.now()
+                rec.Activation_Timeline = rec.build_default_timeline()
+                rec.save()
+            elif action == "renew":
+                prev_to = rec.Valid_To or timezone.localdate()
+                new_to_raw = data.get("new_valid_to") or data.get("Valid_To")
+                if new_to_raw:
+                    new_to = DT.date.fromisoformat(str(new_to_raw).split("T")[0])
+                else:
+                    new_to = prev_to + timedelta(days=int(data.get("extend_days") or 365))
+                rec.Valid_To = new_to
+                rec.Renewal_Count = int(rec.Renewal_Count or 0) + 1
+                rec.Status = "Active"
+                rec.Is_Active = True
+                timeline = list(rec.Activation_Timeline or [])
+                timeline.append({"step": f"Renewed Until {new_to.isoformat()}", "status": "completed", "timestamp": now_iso})
+                rec.Activation_Timeline = timeline
+                rec.save()
+                if rec.License_Id:
+                    rec.License_Id.Valid_To = new_to
+                    rec.License_Id.Status = "Active"
+                    rec.License_Id.Is_Active = True
+                    rec.License_Id.save()
+            elif action == "edit_activation":
+                ser = ActivationRecordSerializer(instance=rec, data=data, partial=True)
+                if not ser.is_valid():
+                    return HttpResponse(JSONRenderer().render(ser.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                rec = ser.save()
+            else:
+                raise Exception(f"Unsupported action: {action}")
+
+            rec.refresh_from_db()
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "action": action, "data": ActivationRecordSerializer(rec).data}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivationRecordExportAPI(APIView):
+    """Exports filtered ActivationRecord rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = (
+            ActivationRecord.objects.filter(Is_Deleted=False)
+            .select_related("Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Purchase_Id")
+            .order_by("-id")
+        )
+        qs = _apply_activation_record_scope(qs, params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="activations_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Activation ID", "Customer / Tenant", "Product", "Plan / Edition",
+            "License Key", "Activated On", "Valid From", "Valid To", "Status",
+        ])
+        for r in qs:
+            writer.writerow([
+                r.Activation_Id,
+                r.Customer_Name or (r.Customer_Id.Organization_Name if r.Customer_Id else ""),
+                r.Product_Name or (r.Product_Id.Product_Name if r.Product_Id else ""),
+                r.Plan_Edition_Name or "",
+                r.License_Key or (r.License_Id.License_Key if r.License_Id else ""),
+                r.Activated_On.isoformat() if r.Activated_On else "",
+                r.Valid_From.isoformat() if r.Valid_From else "",
+                r.Valid_To.isoformat() if r.Valid_To else "",
+                r.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ========================================== Activation Queue Screen =========================================== #
+
+def _apply_activation_queue_scope(qs, params):
+    """Apply ProductCategory-style ORM filtering (all strings via icontains) on ActivationQueueRequest."""
+    if not params:
+        return qs
+
+    if params.get("Request_Id"):
+        qs = qs.filter(Request_Id__icontains=str(params.get("Request_Id")).strip())
+
+    if params.get("Request_Code"):
+        qs = qs.filter(Request_Code__icontains=str(params.get("Request_Code")).strip())
+
+    product_val = params.get("Product_Id") or params.get("Product") or params.get("product_id")
+    if product_val and str(product_val).strip().lower() not in ("all", "all products"):
+        p_txt = str(product_val).strip()
+        if p_txt.isdigit():
+            qs = qs.filter(Product_Id_id=int(p_txt))
+        else:
+            qs = qs.filter(
+                Q(Product_Id__Product_Code__icontains=p_txt)
+                | Q(Product_Id__Product_Name__icontains=p_txt)
+                | Q(Product_Name__icontains=p_txt)
+            )
+
+    req_type = params.get("Request_Type") or params.get("request_type")
+    if req_type and str(req_type).strip().lower() not in ("all", "all types"):
+        qs = qs.filter(Request_Type__icontains=str(req_type).strip())
+
+    customer_val = params.get("Customer_Id") or params.get("Tenant") or params.get("customer_id")
+    if customer_val and str(customer_val).strip().lower() not in ("all", "all tenants", "all customers"):
+        c_txt = str(customer_val).strip()
+        if c_txt.isdigit():
+            qs = qs.filter(Customer_Id_id=int(c_txt))
+        else:
+            qs = qs.filter(
+                Q(Customer_Id__Organization_Name__icontains=c_txt)
+                | Q(Customer_Id__Contact_Name__icontains=c_txt)
+                | Q(Customer_Id__Account_Id__icontains=c_txt)
+                | Q(Customer_Name__icontains=c_txt)
+            )
+
+    plan_edition_val = (
+        params.get("Plan_Edition")
+        or params.get("Plan_Id")
+        or params.get("Edition_Id")
+        or params.get("plan_id")
+    )
+    if plan_edition_val and str(plan_edition_val).strip().lower() not in ("all", "all plans", "all editions"):
+        pe_txt = str(plan_edition_val).strip()
+        if pe_txt.isdigit():
+            qs = qs.filter(Q(Plan_Id_id=int(pe_txt)) | Q(Edition_Id_id=int(pe_txt)))
+        else:
+            qs = qs.filter(
+                Q(Plan_Edition_Name__icontains=pe_txt)
+                | Q(Plan_Id__Plan_Name__icontains=pe_txt)
+                | Q(Plan_Id__Plan_Id__icontains=pe_txt)
+                | Q(Edition_Id__Edition_Name__icontains=pe_txt)
+                | Q(Edition_Id__Edition_Code__icontains=pe_txt)
+            )
+
+    status_val = params.get("Status") or params.get("status")
+    if status_val and str(status_val).strip().lower() not in ("all", "all requests", "all status", "all statuses"):
+        qs = qs.filter(Status__icontains=str(status_val).strip())
+
+    approval_status_val = params.get("Approval_Status") or params.get("approval_status")
+    if approval_status_val and str(approval_status_val).strip().lower() not in ("all", "all requests", "all status", "all statuses"):
+        qs = qs.filter(Approval_Status__icontains=str(approval_status_val).strip())
+
+    is_approved = _parse_bool_flag(params.get("Is_Approved") if "Is_Approved" in params else params.get("is_approved"))
+    if is_approved is not None:
+        qs = qs.filter(Is_Approved=is_approved)
+
+    priority_val = params.get("Priority") or params.get("priority")
+    if priority_val and str(priority_val).strip().lower() != "all":
+        qs = qs.filter(Priority__icontains=str(priority_val).strip())
+
+    is_active = _parse_bool_flag(params.get("Is_Active"))
+    if is_active is not None:
+        qs = qs.filter(Is_Active=is_active)
+
+    if params.get("Organization_Id") and str(params.get("Organization_Id")).isdigit():
+        qs = qs.filter(Organization_Id_id=int(params.get("Organization_Id")))
+
+    if params.get("Created_By") and str(params.get("Created_By")).isdigit():
+        qs = qs.filter(Created_By_id=int(params.get("Created_By")))
+
+    from_date = params.get("fromdate") or params.get("from_date") or params.get("From_Date")
+    to_date = params.get("todate") or params.get("to_date") or params.get("To_Date")
+    if from_date and to_date:
+        qs = qs.filter(Requested_On__date__range=[str(from_date).split("T")[0], str(to_date).split("T")[0]])
+    elif from_date:
+        qs = qs.filter(Requested_On__date__gte=str(from_date).split("T")[0])
+    elif to_date:
+        qs = qs.filter(Requested_On__date__lte=str(to_date).split("T")[0])
+
+    search = params.get("search")
+    if search:
+        term = str(search).strip()
+        qs = qs.filter(
+            Q(Request_Id__icontains=term)
+            | Q(Request_Code__icontains=term)
+            | Q(Customer_Name__icontains=term)
+            | Q(Customer_Id__Organization_Name__icontains=term)
+            | Q(Customer_Id__Contact_Name__icontains=term)
+            | Q(Product_Name__icontains=term)
+            | Q(Product_Id__Product_Name__icontains=term)
+            | Q(Plan_Edition_Name__icontains=term)
+            | Q(Request_Type__icontains=term)
+            | Q(Requested_By__icontains=term)
+            | Q(Priority__icontains=term)
+            | Q(Status__icontains=term)
+            | Q(Approval_Status__icontains=term)
+        )
+
+    return qs
+
+
+class ActivationQueueRequestCRUD(_ProductCategoryStyleCRUDView):
+    model_cls = ActivationQueueRequest
+    serializer_cls = ActivationQueueRequestSerializer
+    code_fields = ("Request_Id", "Request_Code")
+    entity_label = "ActivationQueueRequest"
+    select_related_fields = ("Purchase_Id", "Activation_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Assigned_Reviewer")
+
+
+class ActivationQueueRequestListwithPagination(ListAPIView):
+    queryset = ActivationQueueRequest.objects.all()
+    serializer_class = ActivationQueueRequestSerializer
+
+    def get_queryset(self):
+        qs = (
+            ActivationQueueRequest.objects.filter(Q(Is_Deleted=False))
+            .select_related("Purchase_Id", "Activation_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Assigned_Reviewer")
+            .order_by("-id")
+        )
+        return _apply_activation_queue_scope(qs, self.request.query_params)
+
+
+class ActivationQueueRequestSearch(ListAPIView):
+    queryset = ActivationQueueRequest.objects.all()
+    serializer_class = ActivationQueueRequestSerializer
+
+    def get_queryset(self):
+        qs = (
+            ActivationQueueRequest.objects.filter(Is_Deleted=False)
+            .select_related("Purchase_Id", "Activation_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Assigned_Reviewer")
+            .order_by("-id")
+        )
+        return _apply_activation_queue_scope(qs, self.request.GET)
+
+
+class ActivationQueueRequestlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = (
+                ActivationQueueRequest.objects.filter(Is_Deleted=False)
+                .select_related("Purchase_Id", "Activation_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Assigned_Reviewer")
+                .order_by("-id")
+            )
+            qs = _apply_activation_queue_scope(qs, request.query_params)
+            return HttpResponse(JSONRenderer().render(ActivationQueueRequestSerializer(qs, many=True).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivationQueueRequestFilter(ListAPIView):
+    queryset = ActivationQueueRequest.objects.all()
+    serializer_class = ActivationQueueRequestSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            qs = (
+                ActivationQueueRequest.objects.filter(Is_Deleted=False)
+                .select_related("Purchase_Id", "Activation_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id", "License_Id", "Assigned_Reviewer")
+                .order_by("-id")
+            )
+            qs = _apply_activation_queue_scope(qs, data)
+            return _paginate_queryset(qs, ActivationQueueRequestSerializer, page=data.get("page", 1), page_size=data.get("page_size"))
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivationQueueRequestKPIAPI(APIView):
+    """Returns 5 KPI cards + status sub-tab counts for Activation Queue."""
+
+    def _build_kpi_response(self, params):
+        from django.db.models import Avg
+
+        base_params = {k: v for k, v in dict(params).items() if str(k).lower() != "status"}
+        qs = _apply_activation_queue_scope(ActivationQueueRequest.objects.filter(Is_Deleted=False), base_params)
+        today = timezone.localdate()
+
+        total_requests = qs.count()
+        pending_count = qs.filter(Status__icontains="Pending").count()
+        in_review_count = qs.filter(Status__icontains="In Review").count()
+        pending_review_count = qs.filter(Q(Status__icontains="Pending") | Q(Status__icontains="In Review")).count()
+        approved_today_count = qs.filter(
+            Status__icontains="Approved",
+        ).filter(Q(Processed_At__date=today) | Q(Processed_At__isnull=True, Updated_Date__date=today)).count()
+        approved_total_count = qs.filter(Status__icontains="Approved").count()
+        rejected_count = qs.filter(Status__icontains="Rejected").count()
+
+        avg_mins_val = qs.filter(Processing_Time_Minutes__isnull=False).aggregate(avg_m=Avg("Processing_Time_Minutes")).get("avg_m")
+        avg_processing_time_mins = int(round(float(avg_mins_val))) if avg_mins_val is not None else 0
+
+        payload = {
+            "status": True,
+            "total_requests": total_requests,
+            "pending_review_count": pending_review_count,
+            "approved_today_count": approved_today_count,
+            "rejected_count": rejected_count,
+            "avg_processing_time_mins": avg_processing_time_mins,
+            "avg_processing_time_label": f"{avg_processing_time_mins} mins",
+            "tab_counts": {
+                "all_requests": total_requests,
+                "pending": pending_count,
+                "in_review": in_review_count,
+                "approved": approved_total_count,
+                "rejected": rejected_count,
+            },
+            "cards": [
+                {"key": "total_requests", "label": "Total Requests", "value": total_requests},
+                {"key": "pending_review_count", "label": "Pending Review", "value": pending_review_count},
+                {"key": "approved_today_count", "label": "Approved (Today)", "value": approved_today_count},
+                {"key": "rejected_count", "label": "Rejected", "value": rejected_count},
+                {"key": "avg_processing_time_mins", "label": "Avg. Processing Time", "value": f"{avg_processing_time_mins} mins", "raw_value": avg_processing_time_mins},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivationQueueActionAPI(APIView):
+    """Handles Approve & Activate, Reject, and Move to Review actions on ActivationQueueRequest."""
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            action = str(data.get("action") or "").strip().lower()
+            if not action:
+                raise Exception("action is required (approve_activate, reject, move_to_review)")
+
+            qs = ActivationQueueRequest.objects.filter(Is_Deleted=False)
+            if data.get("id"):
+                q_req = qs.get(id=data.get("id"))
+            elif data.get("Request_Id"):
+                q_req = qs.filter(Request_Id__icontains=str(data.get("Request_Id")).strip()).order_by("id").first()
+            elif data.get("Request_Code"):
+                q_req = qs.filter(Request_Code__icontains=str(data.get("Request_Code")).strip()).order_by("id").first()
+            else:
+                raise Exception("id, Request_Id, or Request_Code is required")
+
+            if q_req is None:
+                raise ActivationQueueRequest.DoesNotExist("ActivationQueueRequest not found")
+
+            now_dt = timezone.now()
+            if action == "move_to_review":
+                q_req.Status = "In Review"
+                q_req.Approval_Status = "Pending"
+                q_req.Is_Approved = False
+                q_req.Reviewed_At = now_dt
+                if data.get("reviewer_id") and str(data.get("reviewer_id")).isdigit():
+                    q_req.Assigned_Reviewer_id = int(data.get("reviewer_id"))
+                q_req.Activation_Process = q_req.build_default_process()
+                q_req.save()
+
+            elif action == "reject":
+                q_req.Status = "Rejected"
+                q_req.Approval_Status = "Rejected"
+                q_req.Is_Approved = False
+                q_req.Processed_At = now_dt
+                q_req.Rejection_Reason = data.get("reason") or data.get("Rejection_Reason") or q_req.Rejection_Reason
+                if q_req.Requested_On:
+                    q_req.Processing_Time_Minutes = int(round(max(0, (now_dt - q_req.Requested_On).total_seconds()) / 60.0))
+                q_req.Activation_Process = q_req.build_default_process()
+                q_req.save()
+
+            elif action in ("approve_activate", "approve"):
+                q_req.Status = "Approved"
+                q_req.Approval_Status = "Approved"
+                q_req.Is_Approved = True
+                if not q_req.Reviewed_At:
+                    q_req.Reviewed_At = now_dt
+                q_req.Processed_At = now_dt
+                if q_req.Requested_On:
+                    q_req.Processing_Time_Minutes = int(round(max(0, (now_dt - q_req.Requested_On).total_seconds()) / 60.0))
+
+                # Auto-provision LicenseMaster + ActivationRecord when approving
+                lic = q_req.License_Id
+                if not lic:
+                    valid_from = timezone.localdate()
+                    valid_to = valid_from + timedelta(days=365)
+                    lic = LicenseMaster.objects.create(
+                        Organization_Id=q_req.Organization_Id,
+                        Customer_Id=q_req.Customer_Id,
+                        Customer_Name=q_req.Customer_Name,
+                        Product_Id=q_req.Product_Id,
+                        Product_Name=q_req.Product_Name,
+                        Plan_Id=q_req.Plan_Id,
+                        ProductEdition_id=q_req.Edition_Id,
+                        Plan_Edition_Name=q_req.Plan_Edition_Name,
+                        License_Type=q_req.Request_Type or "Subscription",
+                        Valid_From=valid_from,
+                        Valid_To=valid_to,
+                        Activated_On=valid_from,
+                        Status="Active",
+                        Created_By=q_req.Updated_By or q_req.Created_By,
+                        Updated_By=q_req.Updated_By or q_req.Created_By,
+                    )
+                    q_req.License_Id = lic
+
+                act = q_req.Activation_Id
+                if not act:
+                    act = ActivationRecord.objects.create(
+                        Organization_Id=q_req.Organization_Id,
+                        Purchase_Id=q_req.Purchase_Id,
+                        Customer_Id=q_req.Customer_Id,
+                        Customer_Name=q_req.Customer_Name,
+                        Product_Id=q_req.Product_Id,
+                        Product_Name=q_req.Product_Name,
+                        Plan_Id=q_req.Plan_Id,
+                        Edition_Id=q_req.Edition_Id,
+                        Plan_Edition_Name=q_req.Plan_Edition_Name,
+                        License_Id=lic,
+                        License_Key=getattr(lic, "License_Key", None),
+                        Activated_On=now_dt,
+                        Valid_From=getattr(lic, "Valid_From", timezone.localdate()),
+                        Valid_To=getattr(lic, "Valid_To", None),
+                        Status="Active",
+                        Created_By=q_req.Updated_By or q_req.Created_By,
+                        Updated_By=q_req.Updated_By or q_req.Created_By,
+                    )
+                    q_req.Activation_Id = act
+
+                if q_req.Purchase_Id:
+                    pur = q_req.Purchase_Id
+                    pur.Activation_Status = "Activated"
+                    pur.Activation_Date = now_dt
+                    pur.License_Id = lic
+                    pur.Activation_Timeline = pur.build_default_timeline()
+                    pur.save()
+
+                q_req.Activation_Process = q_req.build_default_process()
+                q_req.save()
+
+            else:
+                raise Exception(f"Unsupported action: {action}")
+
+            q_req.refresh_from_db()
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "action": action, "data": ActivationQueueRequestSerializer(q_req).data}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ActivationQueueExportAPI(APIView):
+    """Exports filtered ActivationQueueRequest rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = (
+            ActivationQueueRequest.objects.filter(Is_Deleted=False)
+            .select_related("Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+            .order_by("-id")
+        )
+        qs = _apply_activation_queue_scope(qs, params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="activation_queue_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Request ID", "Customer / Tenant", "Product", "Plan / Edition",
+            "Request Type", "Requested On", "Requested By", "Status", "Priority",
+        ])
+        for q in qs:
+            writer.writerow([
+                q.Request_Id,
+                q.Customer_Name or (q.Customer_Id.Organization_Name if q.Customer_Id else ""),
+                q.Product_Name or (q.Product_Id.Product_Name if q.Product_Id else ""),
+                q.Plan_Edition_Name or "",
+                q.Request_Type or "",
+                q.Requested_On.isoformat() if q.Requested_On else "",
+                q.Requested_By or "",
+                q.Status or "",
+                q.Priority or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ========================================== Payment Transactions Screen =========================================== #
+
+def _apply_purchase_txn_scope(qs, params):
+    """Apply ProductCategory-style ORM filtering (all strings via icontains) on PurchasePaymentTransaction."""
+    if not params:
+        return qs
+
+    if params.get("Transaction_Id"):
+        qs = qs.filter(Transaction_Id__icontains=str(params.get("Transaction_Id")).strip())
+
+    if params.get("Order_Id"):
+        qs = qs.filter(Order_Id__icontains=str(params.get("Order_Id")).strip())
+
+    product_val = params.get("Product_Id") or params.get("Product") or params.get("product_id")
+    if product_val and str(product_val).strip().lower() not in ("all", "all products"):
+        p_txt = str(product_val).strip()
+        if p_txt.isdigit():
+            qs = qs.filter(Product_Id_id=int(p_txt))
+        else:
+            qs = qs.filter(
+                Q(Product_Id__Product_Code__icontains=p_txt)
+                | Q(Product_Id__Product_Name__icontains=p_txt)
+                | Q(Product_Name__icontains=p_txt)
+            )
+
+    txn_type = params.get("Transaction_Type") or params.get("transaction_type")
+    if txn_type and str(txn_type).strip().lower() not in ("all", "all types"):
+        qs = qs.filter(Transaction_Type__icontains=str(txn_type).strip())
+
+    method_val = params.get("Payment_Method") or params.get("payment_method")
+    if method_val and str(method_val).strip().lower() not in ("all", "all methods"):
+        qs = qs.filter(Payment_Method__icontains=str(method_val).strip())
+
+    customer_val = params.get("Customer_Id") or params.get("Tenant") or params.get("customer_id")
+    if customer_val and str(customer_val).strip().lower() not in ("all", "all tenants", "all customers"):
+        c_txt = str(customer_val).strip()
+        if c_txt.isdigit():
+            qs = qs.filter(Customer_Id_id=int(c_txt))
+        else:
+            qs = qs.filter(
+                Q(Customer_Id__Organization_Name__icontains=c_txt)
+                | Q(Customer_Id__Contact_Name__icontains=c_txt)
+                | Q(Customer_Id__Account_Id__icontains=c_txt)
+                | Q(Customer_Name__icontains=c_txt)
+            )
+
+    status_val = params.get("Status") or params.get("status")
+    if status_val and str(status_val).strip().lower() not in ("all", "all transactions", "all status", "all statuses"):
+        s_txt = str(status_val).strip()
+        if "success" in s_txt.lower():
+            qs = qs.filter(Q(Status__icontains="Success") | Q(Status__icontains="Paid"))
+        else:
+            qs = qs.filter(Status__icontains=s_txt)
+
+    is_active = _parse_bool_flag(params.get("Is_Active"))
+    if is_active is not None:
+        qs = qs.filter(Is_Active=is_active)
+
+    if params.get("Organization_Id") and str(params.get("Organization_Id")).isdigit():
+        qs = qs.filter(Organization_Id_id=int(params.get("Organization_Id")))
+
+    if params.get("Created_By") and str(params.get("Created_By")).isdigit():
+        qs = qs.filter(Created_By_id=int(params.get("Created_By")))
+
+    from_date = params.get("fromdate") or params.get("from_date") or params.get("From_Date")
+    to_date = params.get("todate") or params.get("to_date") or params.get("To_Date")
+    if from_date and to_date:
+        qs = qs.filter(Transaction_Date__date__range=[str(from_date).split("T")[0], str(to_date).split("T")[0]])
+    elif from_date:
+        qs = qs.filter(Transaction_Date__date__gte=str(from_date).split("T")[0])
+    elif to_date:
+        qs = qs.filter(Transaction_Date__date__lte=str(to_date).split("T")[0])
+
+    search = params.get("search")
+    if search:
+        term = str(search).strip()
+        q = (
+            Q(Transaction_Id__icontains=term)
+            | Q(Transaction_Code__icontains=term)
+            | Q(Order_Id__icontains=term)
+            | Q(Customer_Name__icontains=term)
+            | Q(Customer_Id__Organization_Name__icontains=term)
+            | Q(Customer_Id__Contact_Name__icontains=term)
+            | Q(Product_Name__icontains=term)
+            | Q(Product_Id__Product_Name__icontains=term)
+            | Q(Plan_Edition_Name__icontains=term)
+            | Q(Payment_Method__icontains=term)
+            | Q(Payment_Ref_No__icontains=term)
+            | Q(Status__icontains=term)
+        )
+        if term.replace(",", "").replace(".", "").isdigit():
+            q |= Q(Amount=Decimal(term.replace(",", "")))
+        qs = qs.filter(q)
+
+    return qs
+
+
+_PURCHASE_TXN_SELECT_RELATED = ("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+_PURCHASE_TXN_PREFETCH_RELATED = ("Purchase_Id__purchase_invoices",)
+
+
+class PurchasePaymentTransactionCRUD(_ProductCategoryStyleCRUDView):
+    model_cls = PurchasePaymentTransaction
+    serializer_cls = PurchasePaymentTransactionSerializer
+    code_fields = ("Transaction_Id", "Transaction_Code", "Order_Id")
+    entity_label = "PurchasePaymentTransaction"
+    select_related_fields = _PURCHASE_TXN_SELECT_RELATED
+    prefetch_related_fields = _PURCHASE_TXN_PREFETCH_RELATED
+
+
+class PurchasePaymentTransactionListwithPagination(ListAPIView):
+    queryset = PurchasePaymentTransaction.objects.all()
+    serializer_class = PurchasePaymentTransactionSerializer
+
+    def get_queryset(self):
+        qs = (
+            PurchasePaymentTransaction.objects.filter(Q(Is_Deleted=False))
+            .select_related(*_PURCHASE_TXN_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_TXN_PREFETCH_RELATED)
+            .order_by("-id")
+        )
+        return _apply_purchase_txn_scope(qs, self.request.query_params)
+
+
+class PurchasePaymentTransactionSearch(ListAPIView):
+    queryset = PurchasePaymentTransaction.objects.all()
+    serializer_class = PurchasePaymentTransactionSerializer
+
+    def get_queryset(self):
+        qs = (
+            PurchasePaymentTransaction.objects.filter(Is_Deleted=False)
+            .select_related(*_PURCHASE_TXN_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_TXN_PREFETCH_RELATED)
+            .order_by("-id")
+        )
+        return _apply_purchase_txn_scope(qs, self.request.GET)
+
+
+class PurchasePaymentTransactionlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = (
+                PurchasePaymentTransaction.objects.filter(Is_Deleted=False)
+                .select_related(*_PURCHASE_TXN_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_TXN_PREFETCH_RELATED)
+                .order_by("-id")
+            )
+            qs = _apply_purchase_txn_scope(qs, request.query_params)
+            return HttpResponse(JSONRenderer().render(PurchasePaymentTransactionSerializer(qs, many=True).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchasePaymentTransactionFilter(ListAPIView):
+    queryset = PurchasePaymentTransaction.objects.all()
+    serializer_class = PurchasePaymentTransactionSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            qs = (
+                PurchasePaymentTransaction.objects.filter(Is_Deleted=False)
+                .select_related(*_PURCHASE_TXN_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_TXN_PREFETCH_RELATED)
+                .order_by("-id")
+            )
+            qs = _apply_purchase_txn_scope(qs, data)
+            return _paginate_queryset(qs, PurchasePaymentTransactionSerializer, page=data.get("page", 1), page_size=data.get("page_size"))
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchasePaymentTransactionKPIAPI(APIView):
+    """Returns 5 KPI cards + status sub-tab counts for Payment Transactions."""
+
+    def _build_kpi_response(self, params):
+        base_params = {k: v for k, v in dict(params).items() if str(k).lower() != "status"}
+        qs = _apply_purchase_txn_scope(PurchasePaymentTransaction.objects.filter(Is_Deleted=False), base_params)
+
+        total_transactions = qs.count()
+        successful_count = qs.filter(Q(Status__icontains="Success") | Q(Status__icontains="Paid")).count()
+        failed_count = qs.filter(Status__icontains="Failed").count()
+        refunded_count = qs.filter(Status__icontains="Refunded").count()
+        pending_count = qs.filter(Status__icontains="Pending").count()
+
+        rec_agg = qs.filter(Q(Status__icontains="Success") | Q(Status__icontains="Paid") | Q(Status__icontains="Refunded")).aggregate(total=Sum("Amount"))
+        ref_agg = qs.filter(Status__icontains="Refunded").aggregate(total=Sum("Refunded_Amount"), fallback_amt=Sum("Amount"))
+        total_received = float(rec_agg.get("total") or 0)
+        refunded_amount = float(ref_agg.get("total") or 0)
+        if refunded_amount == 0 and ref_agg.get("fallback_amt"):
+            refunded_amount = float(ref_agg.get("fallback_amt") or 0)
+        net_revenue = round(max(0.0, total_received - refunded_amount), 2)
+
+        payload = {
+            "status": True,
+            "total_transactions": total_transactions,
+            "successful_count": successful_count,
+            "failed_count": failed_count,
+            "refunded_count": refunded_count,
+            "pending_count": pending_count,
+            "total_received": round(total_received, 2),
+            "total_received_formatted": _format_inr_total(total_received),
+            "refunded_amount": round(refunded_amount, 2),
+            "refunded_amount_formatted": _format_inr_total(refunded_amount),
+            "net_revenue": net_revenue,
+            "net_revenue_formatted": _format_inr_total(net_revenue),
+            "tab_counts": {
+                "all_transactions": total_transactions,
+                "successful": successful_count,
+                "failed": failed_count,
+                "refunded": refunded_count,
+                "pending": pending_count,
+            },
+            "cards": [
+                {"key": "total_transactions", "label": "Total Transactions", "value": total_transactions},
+                {"key": "total_received", "label": "Total Received", "value": _format_inr_total(total_received), "raw_value": round(total_received, 2)},
+                {"key": "refunded_amount", "label": "Refunded", "value": _format_inr_total(refunded_amount), "raw_value": round(refunded_amount, 2)},
+                {"key": "failed_count", "label": "Failed", "value": failed_count},
+                {"key": "net_revenue", "label": "Net Revenue", "value": _format_inr_total(net_revenue), "raw_value": net_revenue},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchasePaymentTransactionActionAPI(APIView):
+    """Handles Mark Success, Mark Failed, Refund, and Retry actions on PurchasePaymentTransaction."""
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            action = str(data.get("action") or "").strip().lower()
+            if not action:
+                raise Exception("action is required (mark_success, mark_failed, refund, retry)")
+
+            qs = PurchasePaymentTransaction.objects.filter(Is_Deleted=False)
+            if data.get("id"):
+                txn = qs.get(id=data.get("id"))
+            elif data.get("Transaction_Id"):
+                txn = qs.filter(Transaction_Id__icontains=str(data.get("Transaction_Id")).strip()).order_by("id").first()
+            elif data.get("Order_Id"):
+                txn = qs.filter(Order_Id__icontains=str(data.get("Order_Id")).strip()).order_by("id").first()
+            else:
+                raise Exception("id, Transaction_Id, or Order_Id is required")
+
+            if txn is None:
+                raise PurchasePaymentTransaction.DoesNotExist("PurchasePaymentTransaction not found")
+
+            if action == "mark_success":
+                txn.Status = "Success"
+                if data.get("payment_ref_no") or data.get("Payment_Ref_No"):
+                    txn.Payment_Ref_No = data.get("payment_ref_no") or data.get("Payment_Ref_No")
+                txn.Payment_Timeline = txn.build_default_timeline()
+                txn.save()
+                if txn.Purchase_Id:
+                    txn.Purchase_Id.Payment_Status = "Paid"
+                    txn.Purchase_Id.save(update_fields=["Payment_Status", "Updated_Date"])
+                ensure_activation_queue_for_payment_txn(txn)
+            elif action == "mark_failed":
+                txn.Status = "Failed"
+                txn.Failure_Reason = data.get("reason") or data.get("Failure_Reason") or txn.Failure_Reason
+                txn.Payment_Timeline = txn.build_default_timeline()
+                txn.save()
+            elif action == "refund":
+                txn.Status = "Refunded"
+                txn.Refunded_Amount = Decimal(str(data.get("refunded_amount") or txn.Amount or 0))
+                txn.Payment_Timeline = txn.build_default_timeline()
+                txn.save()
+            elif action == "retry":
+                txn.Status = "Pending"
+                txn.Failure_Reason = ""
+                txn.Payment_Timeline = txn.build_default_timeline()
+                txn.save()
+            else:
+                raise Exception(f"Unsupported action: {action}")
+
+            txn.refresh_from_db()
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "action": action, "data": PurchasePaymentTransactionSerializer(txn).data}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchasePaymentTransactionExportAPI(APIView):
+    """Exports filtered PurchasePaymentTransaction rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = (
+            PurchasePaymentTransaction.objects.filter(Is_Deleted=False)
+            .select_related("Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+            .order_by("-id")
+        )
+        qs = _apply_purchase_txn_scope(qs, params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="payment_transactions_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Transaction ID", "Order ID", "Customer / Tenant", "Product / Plan",
+            "Amount", "Payment Method", "Status", "Date & Time", "Payment Ref. No.",
+        ])
+        for t in qs:
+            prod = t.Product_Name or (t.Product_Id.Product_Name if t.Product_Id else "")
+            pe = t.Plan_Edition_Name or ""
+            writer.writerow([
+                t.Transaction_Id,
+                t.Order_Id or "",
+                t.Customer_Name or (t.Customer_Id.Organization_Name if t.Customer_Id else ""),
+                f"{prod} - {pe}" if prod and pe else (prod or pe),
+                str(t.Amount or 0),
+                t.Payment_Method or "",
+                t.Status or "",
+                t.Transaction_Date.isoformat() if t.Transaction_Date else "",
+                t.Payment_Ref_No or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ========================================== Invoices Screen =========================================== #
+
+def _apply_purchase_invoice_scope(qs, params):
+    """Apply ProductCategory-style ORM filtering (all strings via icontains) on PurchaseInvoice."""
+    if not params:
+        return qs
+
+    if params.get("Invoice_No"):
+        qs = qs.filter(Invoice_No__icontains=str(params.get("Invoice_No")).strip())
+
+    if params.get("Invoice_Code"):
+        qs = qs.filter(Invoice_Code__icontains=str(params.get("Invoice_Code")).strip())
+
+    product_val = params.get("Product_Id") or params.get("Product") or params.get("product_id")
+    if product_val and str(product_val).strip().lower() not in ("all", "all products"):
+        p_txt = str(product_val).strip()
+        if p_txt.isdigit():
+            qs = qs.filter(Product_Id_id=int(p_txt))
+        else:
+            qs = qs.filter(
+                Q(Product_Id__Product_Code__icontains=p_txt)
+                | Q(Product_Id__Product_Name__icontains=p_txt)
+                | Q(Product_Name__icontains=p_txt)
+            )
+
+    plan_edition_val = (
+        params.get("Plan_Edition")
+        or params.get("Plan_Id")
+        or params.get("Edition_Id")
+        or params.get("plan_id")
+    )
+    if plan_edition_val and str(plan_edition_val).strip().lower() not in ("all", "all plans", "all editions"):
+        pe_txt = str(plan_edition_val).strip()
+        if pe_txt.isdigit():
+            qs = qs.filter(Q(Plan_Id_id=int(pe_txt)) | Q(Edition_Id_id=int(pe_txt)))
+        else:
+            qs = qs.filter(
+                Q(Plan_Edition_Name__icontains=pe_txt)
+                | Q(Plan_Id__Plan_Name__icontains=pe_txt)
+                | Q(Plan_Id__Plan_Id__icontains=pe_txt)
+                | Q(Edition_Id__Edition_Name__icontains=pe_txt)
+                | Q(Edition_Id__Edition_Code__icontains=pe_txt)
+            )
+
+    customer_val = params.get("Customer_Id") or params.get("Tenant") or params.get("customer_id")
+    if customer_val and str(customer_val).strip().lower() not in ("all", "all tenants", "all customers"):
+        c_txt = str(customer_val).strip()
+        if c_txt.isdigit():
+            qs = qs.filter(Customer_Id_id=int(c_txt))
+        else:
+            qs = qs.filter(
+                Q(Customer_Id__Organization_Name__icontains=c_txt)
+                | Q(Customer_Id__Contact_Name__icontains=c_txt)
+                | Q(Customer_Id__Account_Id__icontains=c_txt)
+                | Q(Customer_Name__icontains=c_txt)
+            )
+
+    status_val = params.get("Status") or params.get("status")
+    if status_val and str(status_val).strip().lower() not in ("all", "all invoices", "all status", "all statuses"):
+        qs = qs.filter(Status__icontains=str(status_val).strip())
+
+    is_active = _parse_bool_flag(params.get("Is_Active"))
+    if is_active is not None:
+        qs = qs.filter(Is_Active=is_active)
+
+    if params.get("Organization_Id") and str(params.get("Organization_Id")).isdigit():
+        qs = qs.filter(Organization_Id_id=int(params.get("Organization_Id")))
+
+    if params.get("Created_By") and str(params.get("Created_By")).isdigit():
+        qs = qs.filter(Created_By_id=int(params.get("Created_By")))
+
+    from_date = params.get("fromdate") or params.get("from_date") or params.get("From_Date")
+    to_date = params.get("todate") or params.get("to_date") or params.get("To_Date")
+    if from_date and to_date:
+        qs = qs.filter(Invoice_Date__range=[str(from_date).split("T")[0], str(to_date).split("T")[0]])
+    elif from_date:
+        qs = qs.filter(Invoice_Date__gte=str(from_date).split("T")[0])
+    elif to_date:
+        qs = qs.filter(Invoice_Date__lte=str(to_date).split("T")[0])
+
+    search = params.get("search")
+    if search:
+        term = str(search).strip()
+        q = (
+            Q(Invoice_No__icontains=term)
+            | Q(Invoice_Code__icontains=term)
+            | Q(Customer_Name__icontains=term)
+            | Q(Customer_Id__Organization_Name__icontains=term)
+            | Q(Customer_Id__Contact_Name__icontains=term)
+            | Q(Product_Name__icontains=term)
+            | Q(Product_Id__Product_Name__icontains=term)
+            | Q(Plan_Edition_Name__icontains=term)
+            | Q(Payment_Ref_No__icontains=term)
+            | Q(Status__icontains=term)
+        )
+        if term.replace(",", "").replace(".", "").isdigit():
+            q |= Q(Total_Amount=Decimal(term.replace(",", "")))
+        qs = qs.filter(q)
+
+    return qs
+
+
+_PURCHASE_INVOICE_SELECT_RELATED = ("Purchase_Id", "Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+_PURCHASE_INVOICE_PREFETCH_RELATED = ("Purchase_Id__payment_transactions",)
+
+
+class PurchaseInvoiceCRUD(_ProductCategoryStyleCRUDView):
+    model_cls = PurchaseInvoice
+    serializer_cls = PurchaseInvoiceSerializer
+    code_fields = ("Invoice_No", "Invoice_Code")
+    entity_label = "PurchaseInvoice"
+    select_related_fields = _PURCHASE_INVOICE_SELECT_RELATED
+    prefetch_related_fields = _PURCHASE_INVOICE_PREFETCH_RELATED
+
+
+class PurchaseInvoiceListwithPagination(ListAPIView):
+    queryset = PurchaseInvoice.objects.all()
+    serializer_class = PurchaseInvoiceSerializer
+
+    def get_queryset(self):
+        qs = (
+            PurchaseInvoice.objects.filter(Q(Is_Deleted=False))
+            .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
+            .order_by("-id")
+        )
+        return _apply_purchase_invoice_scope(qs, self.request.query_params)
+
+
+class PurchaseInvoiceSearch(ListAPIView):
+    queryset = PurchaseInvoice.objects.all()
+    serializer_class = PurchaseInvoiceSerializer
+
+    def get_queryset(self):
+        qs = (
+            PurchaseInvoice.objects.filter(Is_Deleted=False)
+            .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
+            .order_by("-id")
+        )
+        return _apply_purchase_invoice_scope(qs, self.request.GET)
+
+
+class PurchaseInvoicelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = (
+                PurchaseInvoice.objects.filter(Is_Deleted=False)
+                .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
+                .order_by("-id")
+            )
+            qs = _apply_purchase_invoice_scope(qs, request.query_params)
+            return HttpResponse(JSONRenderer().render(PurchaseInvoiceSerializer(qs, many=True).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchaseInvoiceFilter(ListAPIView):
+    queryset = PurchaseInvoice.objects.all()
+    serializer_class = PurchaseInvoiceSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            qs = (
+                PurchaseInvoice.objects.filter(Is_Deleted=False)
+                .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+                .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
+                .order_by("-id")
+            )
+            qs = _apply_purchase_invoice_scope(qs, data)
+            return _paginate_queryset(qs, PurchaseInvoiceSerializer, page=data.get("page", 1), page_size=data.get("page_size"))
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchaseInvoiceKPIAPI(APIView):
+    """Returns 5 KPI cards + 6 status sub-tab counts for Invoices."""
+
+    def _build_kpi_response(self, params):
+        base_params = {k: v for k, v in dict(params).items() if str(k).lower() != "status"}
+        qs = _apply_purchase_invoice_scope(PurchaseInvoice.objects.filter(Is_Deleted=False), base_params)
+
+        total_invoices = qs.count()
+        paid_count = qs.filter(Status__icontains="Paid").count()
+        pending_count = qs.filter(Status__icontains="Pending").count()
+        overdue_count = qs.filter(Status__icontains="Overdue").count()
+        draft_count = qs.filter(Status__icontains="Draft").count()
+        cancelled_count = qs.filter(Status__icontains="Cancelled").count()
+
+        amt_agg = qs.exclude(Status__icontains="Cancelled").aggregate(total=Sum("Total_Amount"))
+        total_invoiced_amount = float(amt_agg.get("total") or 0)
+
+        payload = {
+            "status": True,
+            "total_invoices": total_invoices,
+            "paid_count": paid_count,
+            "pending_count": pending_count,
+            "overdue_count": overdue_count,
+            "draft_count": draft_count,
+            "cancelled_count": cancelled_count,
+            "total_invoiced_amount": round(total_invoiced_amount, 2),
+            "total_invoiced_amount_formatted": _format_inr_total(total_invoiced_amount),
+            "tab_counts": {
+                "all_invoices": total_invoices,
+                "paid": paid_count,
+                "pending": pending_count,
+                "overdue": overdue_count,
+                "draft": draft_count,
+                "cancelled": cancelled_count,
+            },
+            "cards": [
+                {"key": "total_invoices", "label": "Total Invoices", "value": total_invoices},
+                {"key": "paid_count", "label": "Paid", "value": paid_count},
+                {"key": "pending_count", "label": "Pending", "value": pending_count},
+                {"key": "overdue_count", "label": "Overdue", "value": overdue_count},
+                {"key": "total_invoiced_amount", "label": "Total Invoiced Amount", "value": _format_inr_total(total_invoiced_amount), "raw_value": round(total_invoiced_amount, 2)},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchaseInvoiceActionAPI(APIView):
+    """Handles View PDF payload, Download, Send, Mark Paid, and Cancel actions on PurchaseInvoice."""
+
+    def _get_invoice(self, data):
+        qs = (
+            PurchaseInvoice.objects.filter(Is_Deleted=False)
+            .select_related(*_PURCHASE_INVOICE_SELECT_RELATED)
+            .prefetch_related(*_PURCHASE_INVOICE_PREFETCH_RELATED)
+        )
+        if data.get("id"):
+            return qs.get(id=data.get("id"))
+        if data.get("Invoice_No"):
+            obj = qs.filter(Invoice_No__icontains=str(data.get("Invoice_No")).strip()).order_by("id").first()
+            if obj:
+                return obj
+        if data.get("Invoice_Code"):
+            obj = qs.filter(Invoice_Code__icontains=str(data.get("Invoice_Code")).strip()).order_by("id").first()
+            if obj:
+                return obj
+        raise Exception("id, Invoice_No, or Invoice_Code is required")
+
+    def get(self, request, *args, **kwargs):
+        """Download or View PDF metadata via GET (?id=...&mode=download)."""
+        try:
+            inv = self._get_invoice(request.query_params)
+            mode = str(request.query_params.get("mode") or "view_pdf").strip().lower()
+            if mode == "download":
+                response = HttpResponse(content_type="text/csv")
+                response["Content-Disposition"] = f'attachment; filename="{inv.Invoice_No}.csv"'
+                writer = csv.writer(response)
+                writer.writerow(["Invoice No", "Customer", "Product", "Plan/Edition", "Invoice Date", "Due Date", "Amount Excl Tax", "GST", "Total Amount", "Status"])
+                writer.writerow([
+                    inv.Invoice_No, inv.Customer_Name or "", inv.Product_Name or "", inv.Plan_Edition_Name or "",
+                    inv.Invoice_Date.isoformat() if inv.Invoice_Date else "",
+                    inv.Due_Date.isoformat() if inv.Due_Date else "",
+                    str(inv.Amount_Excl_Tax or 0), str(inv.Tax_Amount or 0), str(inv.Total_Amount or 0), inv.Status or "",
+                ])
+                return response
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "mode": mode, "data": PurchaseInvoiceSerializer(inv).data}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            action = str(data.get("action") or "").strip().lower()
+            if not action:
+                raise Exception("action is required (view_pdf, download, send, mark_paid, cancel)")
+
+            inv = self._get_invoice(data)
+            if action == "view_pdf":
+                return HttpResponse(
+                    JSONRenderer().render({"status": True, "action": action, "data": PurchaseInvoiceSerializer(inv).data}),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+            elif action == "download":
+                return HttpResponse(
+                    JSONRenderer().render({
+                        "status": True,
+                        "action": action,
+                        "download_url": f"PurchaseInvoiceAction/?id={inv.id}&mode=download",
+                        "data": PurchaseInvoiceSerializer(inv).data,
+                    }),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+            elif action == "send":
+                inv.Sent_To_Email = data.get("email") or data.get("Sent_To_Email") or (getattr(inv.Customer_Id, "Mail", None) if inv.Customer_Id else None)
+                inv.Sent_At = timezone.now()
+                if (inv.Status or "").lower() == "draft":
+                    inv.Status = "Pending"
+                inv.Invoice_Timeline = inv.build_default_timeline()
+                inv.save()
+            elif action == "mark_paid":
+                inv.Status = "Paid"
+                inv.Payment_Date = timezone.now()
+                if data.get("payment_method"):
+                    inv.Payment_Method = data.get("payment_method")
+                if data.get("payment_ref_no"):
+                    inv.Payment_Ref_No = data.get("payment_ref_no")
+                inv.Invoice_Timeline = inv.build_default_timeline()
+                inv.save()
+            elif action == "cancel":
+                inv.Status = "Cancelled"
+                inv.Is_Active = False
+                inv.Invoice_Timeline = inv.build_default_timeline()
+                inv.save()
+            else:
+                raise Exception(f"Unsupported action: {action}")
+
+            inv.refresh_from_db()
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "action": action, "data": PurchaseInvoiceSerializer(inv).data}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PurchaseInvoiceExportAPI(APIView):
+    """Exports filtered PurchaseInvoice rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = (
+            PurchaseInvoice.objects.filter(Is_Deleted=False)
+            .select_related("Customer_Id", "Product_Id", "Plan_Id", "Edition_Id")
+            .order_by("-id")
+        )
+        qs = _apply_purchase_invoice_scope(qs, params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="invoices_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Invoice No.", "Customer / Tenant", "Product / Plan", "Invoice Date",
+            "Due Date", "Amount Excl. Tax", "Tax Amount", "Total Amount", "Status",
+        ])
+        for inv in qs:
+            prod = inv.Product_Name or (inv.Product_Id.Product_Name if inv.Product_Id else "")
+            pe = inv.Plan_Edition_Name or ""
+            writer.writerow([
+                inv.Invoice_No,
+                inv.Customer_Name or (inv.Customer_Id.Organization_Name if inv.Customer_Id else ""),
+                f"{prod} - {pe}" if prod and pe else (prod or pe),
+                inv.Invoice_Date.isoformat() if inv.Invoice_Date else "",
+                inv.Due_Date.isoformat() if inv.Due_Date else "",
+                str(inv.Amount_Excl_Tax or 0),
+                str(inv.Tax_Amount or 0),
+                str(inv.Total_Amount or 0),
+                inv.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ========================================== End-to-End 6-Step Purchase & Activation Flow =========================================== #
+
+class PurchaseActivationFlowAPI(APIView):
+    """
+    Orchestrates and retrieves the 6-step Purchase & Activation flow:
+    1. Purchases -> 2. Payment Transactions -> 3. Invoices -> 4. Activation Queue -> 5. Activations (+ License) -> 6. Usage
+    """
+
+    def _resolve_purchase(self, params):
+        qs = PurchaseActivation.objects.filter(Is_Deleted=False)
+        if params.get("id"):
+            return qs.get(id=params.get("id"))
+        if params.get("Purchase_Id"):
+            obj = qs.filter(Purchase_Id__icontains=str(params.get("Purchase_Id")).strip()).order_by("id").first()
+            if obj:
+                return obj
+        return None
+
+    def _build_flow_snapshot(self, pur):
+        txn = pur.payment_transactions.filter(Is_Deleted=False).order_by("-id").first()
+        inv = pur.purchase_invoices.filter(Is_Deleted=False).order_by("-id").first()
+        q_req = pur.queue_requests.filter(Is_Deleted=False).order_by("-id").first()
+        act = pur.activation_records.filter(Is_Deleted=False).order_by("-id").first()
+        lic = pur.License_Id or (act.License_Id if act else None)
+
+        entitled = int((act.Entitled_Users if act else None) or (lic.Entitled_Users if lic else None) or pur.Entitled_Users or 0)
+        assigned = int((act.Assigned_Users if act else None) or (lic.Assigned_Users if lic else None) or pur.Assigned_Users or 0)
+        storage_gb = float((act.Storage_Limit_GB if act else 0) or 0)
+
+        return {
+            "purchase_id": pur.Purchase_Id,
+            "1_purchase": PurchaseActivationSerializer(pur).data,
+            "2_payment_transaction": PurchasePaymentTransactionSerializer(txn).data if txn else None,
+            "3_invoice": PurchaseInvoiceSerializer(inv).data if inv else None,
+            "4_activation_queue": ActivationQueueRequestSerializer(q_req).data if q_req else None,
+            "5_activation": ActivationRecordSerializer(act).data if act else None,
+            "license_key": getattr(lic, "License_Key", None) if lic else None,
+            "6_usage": {
+                "entitled_users": entitled,
+                "assigned_users": assigned,
+                "seat_utilization_pct": round((assigned / entitled) * 100, 1) if entitled > 0 else 0.0,
+                "storage_limit_gb": storage_gb,
+                "license_status": getattr(lic, "Status", None) if lic else (act.Status if act else pur.Activation_Status),
+            },
+        }
+
+    def get(self, request, *args, **kwargs):
+        try:
+            pur = self._resolve_purchase(request.query_params)
+            if not pur:
+                raise PurchaseActivation.DoesNotExist("PurchaseActivation not found; pass id or Purchase_Id")
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "flow": self._build_flow_snapshot(pur)}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            step = str(data.get("step") or data.get("action") or "run_full_flow").strip().lower()
+            now_dt = timezone.now()
+
+            pur = self._resolve_purchase(data)
+
+            # Step 1: Purchases
+            if step in ("1", "purchase", "create_purchase", "run_full_flow") and not pur:
+                pur_payload = {
+                    "Purchase_Id": data.get("Purchase_Id"),
+                    "Customer_Id": data.get("Customer_Id") or data.get("customer_name") or data.get("Customer_Name"),
+                    "Customer_Name": data.get("Customer_Name"),
+                    "Product_Id": data.get("Product_Id") or data.get("product_name") or data.get("Product_Name"),
+                    "Product_Name": data.get("Product_Name"),
+                    "Plan_Id": data.get("Plan_Id"),
+                    "Edition_Id": data.get("Edition_Id"),
+                    "Plan_Edition_Name": data.get("Plan_Edition_Name") or "Professional",
+                    "Purchase_Channel": data.get("Purchase_Channel") or "Direct",
+                    "Amount": data.get("Amount") or 0,
+                    "Payment_Status": "Pending",
+                    "Activation_Status": "Pending",
+                    "Entitled_Users": data.get("Entitled_Users") or 25,
+                    "Assigned_Users": data.get("Assigned_Users") or 0,
+                }
+                clean_payload = {k: v for k, v in pur_payload.items() if v is not None}
+                p_ser = PurchaseActivationSerializer(data=clean_payload)
+                if not p_ser.is_valid():
+                    return HttpResponse(JSONRenderer().render(p_ser.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                pur = p_ser.save()
+
+            if not pur:
+                raise Exception("Purchase record required; pass id, Purchase_Id, or step='create_purchase'")
+
+            # Step 2: Payment Transactions
+            txn = pur.payment_transactions.filter(Is_Deleted=False).order_by("-id").first()
+            if step in ("2", "payment", "record_payment", "run_full_flow"):
+                if not txn:
+                    t_ser = PurchasePaymentTransactionSerializer(
+                        data={
+                            "Purchase_Id": pur.id,
+                            "Customer_Id": pur.Customer_Id_id,
+                            "Customer_Name": pur.Customer_Name,
+                            "Product_Id": pur.Product_Id_id,
+                            "Product_Name": pur.Product_Name,
+                            "Plan_Id": pur.Plan_Id_id,
+                            "Edition_Id": pur.Edition_Id_id,
+                            "Plan_Edition_Name": pur.Plan_Edition_Name,
+                            "Transaction_Type": "Purchase",
+                            "Payment_Method": data.get("Payment_Method") or data.get("payment_method") or "Razorpay (UPI)",
+                            "Payment_Ref_No": data.get("Payment_Ref_No") or f"RZP{pur.id:06d}",
+                            "Amount": data.get("Amount") or pur.Amount or 0,
+                            "Status": data.get("Payment_Status") or "Success",
+                        }
+                    )
+                    if not t_ser.is_valid():
+                        return HttpResponse(JSONRenderer().render(t_ser.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                    txn = t_ser.save()
+                pur.Payment_Status = "Paid"
+                pur.Activation_Timeline = pur.build_default_timeline()
+                pur.save()
+
+            # Step 3: Invoices
+            inv = pur.purchase_invoices.filter(Is_Deleted=False).order_by("-id").first()
+            if step in ("3", "invoice", "generate_invoice", "run_full_flow"):
+                if not inv:
+                    i_ser = PurchaseInvoiceSerializer(
+                        data={
+                            "Purchase_Id": pur.id,
+                            "Customer_Id": pur.Customer_Id_id,
+                            "Customer_Name": pur.Customer_Name,
+                            "Product_Id": pur.Product_Id_id,
+                            "Product_Name": pur.Product_Name,
+                            "Plan_Id": pur.Plan_Id_id,
+                            "Edition_Id": pur.Edition_Id_id,
+                            "Plan_Edition_Name": pur.Plan_Edition_Name,
+                            "Invoice_Date": pur.Purchase_Date or timezone.localdate(),
+                            "Total_Amount": data.get("Amount") or pur.Amount or 0,
+                            "Tax_Percentage": data.get("Tax_Percentage") or 18,
+                            "Status": "Paid" if (pur.Payment_Status or "").lower() == "paid" else "Pending",
+                            "Payment_Method": getattr(txn, "Payment_Method", None) or data.get("Payment_Method"),
+                            "Payment_Ref_No": getattr(txn, "Payment_Ref_No", None),
+                            "Sent_To_Email": data.get("Sent_To_Email"),
+                            "Sent_At": now_dt if data.get("Sent_To_Email") else None,
+                        }
+                    )
+                    if not i_ser.is_valid():
+                        return HttpResponse(JSONRenderer().render(i_ser.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                    inv = i_ser.save()
+
+            # Step 4: Activation Queue (Submit & Approve)
+            q_req = pur.queue_requests.filter(Is_Deleted=False).order_by("-id").first()
+            if step in ("4", "queue", "submit_to_queue", "approve_queue", "run_full_flow"):
+                if not q_req:
+                    q_ser = ActivationQueueRequestSerializer(
+                        data={
+                            "Purchase_Id": pur.id,
+                            "Customer_Id": pur.Customer_Id_id,
+                            "Customer_Name": pur.Customer_Name,
+                            "Product_Id": pur.Product_Id_id,
+                            "Product_Name": pur.Product_Name,
+                            "Plan_Id": pur.Plan_Id_id,
+                            "Edition_Id": pur.Edition_Id_id,
+                            "Plan_Edition_Name": pur.Plan_Edition_Name,
+                            "Request_Type": "Activation",
+                            "Requested_By": data.get("Requested_By") or data.get("Sent_To_Email") or "",
+                            "Priority": data.get("Priority") or "High",
+                            "Status": "Approved" if step in ("approve_queue", "run_full_flow") else "Pending",
+                            "Reviewed_At": now_dt if step in ("approve_queue", "run_full_flow") else None,
+                            "Processed_At": now_dt if step in ("approve_queue", "run_full_flow") else None,
+                        }
+                    )
+                    if not q_ser.is_valid():
+                        return HttpResponse(JSONRenderer().render(q_ser.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                    q_req = q_ser.save()
+                elif step in ("approve_queue", "run_full_flow"):
+                    q_req.Status = "Approved"
+                    q_req.Approval_Status = "Approved"
+                    q_req.Is_Approved = True
+                    q_req.Reviewed_At = q_req.Reviewed_At or now_dt
+                    q_req.Processed_At = now_dt
+                    q_req.Activation_Process = q_req.build_default_process()
+                    q_req.save()
+
+            # Step 5: Activations + LicenseMaster
+            act = pur.activation_records.filter(Is_Deleted=False).order_by("-id").first()
+            if step in ("5", "activate", "activate_license", "run_full_flow"):
+                valid_from = pur.License_Valid_From or timezone.localdate()
+                valid_to = pur.License_Valid_To or (valid_from + timedelta(days=365))
+                lic = pur.License_Id
+                if not lic:
+                    lic = LicenseMaster.objects.create(
+                        Organization_Id=pur.Organization_Id,
+                        Customer_Id=pur.Customer_Id,
+                        Customer_Name=pur.Customer_Name,
+                        Product_Id=pur.Product_Id,
+                        Product_Name=pur.Product_Name,
+                        Plan_Id=pur.Plan_Id,
+                        ProductEdition_id=pur.Edition_Id,
+                        Plan_Edition_Name=pur.Plan_Edition_Name,
+                        Subscription_Id=pur.Subscription_Id,
+                        License_Type="Subscription",
+                        Entitled_Users=pur.Entitled_Users or int(data.get("Entitled_Users") or 25),
+                        Assigned_Users=pur.Assigned_Users or int(data.get("Assigned_Users") or 0),
+                        Valid_From=valid_from,
+                        Valid_To=valid_to,
+                        Activated_On=valid_from,
+                        Status="Active",
+                        Created_By=pur.Updated_By or pur.Created_By,
+                        Updated_By=pur.Updated_By or pur.Created_By,
+                    )
+                if not act:
+                    a_ser = ActivationRecordSerializer(
+                        data={
+                            "Purchase_Id": pur.id,
+                            "Customer_Id": pur.Customer_Id_id,
+                            "Customer_Name": pur.Customer_Name,
+                            "Product_Id": pur.Product_Id_id,
+                            "Product_Name": pur.Product_Name,
+                            "Plan_Id": pur.Plan_Id_id,
+                            "Edition_Id": pur.Edition_Id_id,
+                            "Plan_Edition_Name": pur.Plan_Edition_Name,
+                            "License_Id": lic.id,
+                            "License_Key": lic.License_Key,
+                            "Activated_On": now_dt,
+                            "Valid_From": valid_from,
+                            "Valid_To": valid_to,
+                            "Entitled_Users": lic.Entitled_Users or 25,
+                            "Assigned_Users": lic.Assigned_Users or 0,
+                            "Storage_Limit_GB": data.get("Storage_Limit_GB") or 100,
+                            "Core_Modules": data.get("Core_Modules") or "CRM, Leads, Deals, Contacts",
+                            "Status": "Active",
+                        }
+                    )
+                    if not a_ser.is_valid():
+                        return HttpResponse(JSONRenderer().render(a_ser.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                    act = a_ser.save()
+                pur.License_Id = lic
+                pur.License_Valid_From = valid_from
+                pur.License_Valid_To = valid_to
+                pur.Activation_Status = "Activated"
+                pur.Activation_Date = now_dt
+                pur.Activation_Timeline = pur.build_default_timeline()
+                pur.save()
+                if q_req:
+                    q_req.License_Id = lic
+                    q_req.Activation_Id = act
+                    q_req.save()
+                if txn:
+                    txn.Payment_Timeline = txn.build_default_timeline()
+                    txn.save()
+
+            # Step 6: Usage tracking
+            if step in ("6", "usage", "record_usage", "run_full_flow"):
+                assigned = data.get("Assigned_Users")
+                if assigned is not None:
+                    pur.Assigned_Users = int(assigned)
+                    pur.save(update_fields=["Assigned_Users", "Updated_Date"])
+                    if pur.License_Id:
+                        pur.License_Id.Assigned_Users = int(assigned)
+                        pur.License_Id.Last_Activity = now_dt
+                        pur.License_Id.save(update_fields=["Assigned_Users", "Last_Activity", "Updated_Date"])
+                    if act:
+                        act.Assigned_Users = int(assigned)
+                        if data.get("Storage_Limit_GB") is not None:
+                            act.Storage_Limit_GB = Decimal(str(data.get("Storage_Limit_GB")))
+                        act.save()
+
+            pur.refresh_from_db()
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "step": step, "flow": self._build_flow_snapshot(pur)}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+
+
+
+#========================================
+
+
+# Scbscription Coupon :-
+
+
+class SubscriptionCouponCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SubscriptionCouponSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionCoupon.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionCoupon.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionCoupon.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionCoupon.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionCouponListwithPagination(ListAPIView):
+    queryset = SubscriptionCoupon.objects.all()
+    serializer_class = SubscriptionCouponSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=SubscriptionCoupon.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionCouponSearch(ListAPIView):
+    queryset=SubscriptionCoupon.objects.all()
+    serializer_class = SubscriptionCouponSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = SubscriptionCoupon.objects.filter(
+                (
+                    Q(Coupon_Name__icontains=data) |
+                    Q(Discount_Type__icontains=data) |
+                    Q(Status__icontains=data)                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionCouponlistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = SubscriptionCoupon.objects.filter(Is_Deleted=False)
+        serialize = SubscriptionCouponSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class SubscriptionCouponFilter(ListAPIView):
+    queryset=SubscriptionCoupon.objects.all()
+    serializer_class=SubscriptionCouponSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Coupon_Name"):
+                filter_data["Coupon_Name__icontains"]=data.get("Coupon_Name")
+        
+            if data.get("Status"):
+                filter_data["Status__icontains"]=data.get("Status")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=SubscriptionCoupon,serializer=SubscriptionCouponSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionCouponKPIAPI(APIView):
+    """Returns 4 KPI cards for Subscription Coupons & Redemptions."""
+
+    def _build_kpi_response(self, params):
+        qs = SubscriptionCoupon.objects.filter(Is_Deleted=False)
+        if params.get("Status") and str(params.get("Status")).strip().lower() not in ("all", "all status", "all statuses"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Coupon_Name"):
+            qs = qs.filter(Coupon_Name__icontains=str(params.get("Coupon_Name")).strip())
+
+        total_coupons = qs.count()
+        active_coupons = qs.filter(Status__icontains="Active").count()
+
+        red_qs = SubscriptionCouponRedemption.objects.filter(Is_Deleted=False)
+        total_redemptions = red_qs.count()
+        disc_agg = red_qs.aggregate(total=Sum("Discount_Amount"))
+        total_discount_given = float(disc_agg.get("total") or 0)
+
+        payload = {
+            "status": True,
+            "total_coupons": total_coupons,
+            "active_coupons": active_coupons,
+            "total_redemptions": total_redemptions,
+            "total_discount_given": round(total_discount_given, 2),
+            "total_discount_given_formatted": _format_inr_total(total_discount_given),
+            "cards": [
+                {"key": "total_coupons", "label": "Total Coupons", "value": total_coupons},
+                {"key": "active_coupons", "label": "Active Coupons", "value": active_coupons},
+                {"key": "total_redemptions", "label": "Total Redemptions", "value": total_redemptions},
+                {"key": "total_discount_given", "label": "Total Discount Given", "value": _format_inr_total(total_discount_given)},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionCouponExportAPI(APIView):
+    """Exports filtered SubscriptionCoupon rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = SubscriptionCoupon.objects.filter(Is_Deleted=False).order_by("-id")
+        if params.get("Status") and str(params.get("Status")).strip().lower() not in ("all", "all status", "all statuses"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Coupon_Name"):
+            qs = qs.filter(Coupon_Name__icontains=str(params.get("Coupon_Name")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Coupon_Code__icontains=term)
+                | Q(Coupon_Name__icontains=term)
+                | Q(Discount_Type__icontains=term)
+                | Q(Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="subscription_coupons_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Coupon Code", "Coupon Name", "Discount Type", "Discount Value",
+            "Currency", "Applicable To", "Valid From", "Valid To",
+            "Max Redemptions", "Per Tenant", "Status",
+        ])
+        for c in qs:
+            writer.writerow([
+                c.Coupon_Code or "",
+                c.Coupon_Name or "",
+                c.Discount_Type or "",
+                str(c.Discount_Value or 0),
+                c.Currency_Code or "INR",
+                c.Applicable_Type or "",
+                c.Valid_From.isoformat() if c.Valid_From else "",
+                c.Valid_To.isoformat() if c.Valid_To else "",
+                str(c.Maximum_Redemptions or ""),
+                str(c.Redemptions_Per_Tenant or 1),
+                c.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# Subscription Coupon Redemption :-
+
+
+class SubscriptionCouponRedemptionCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SubscriptionCouponRedemptionSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionCouponRedemption.objects.get(id=data['id'])
+            serialize=SubscriptionCouponRedemptionSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionCouponRedemption.objects.get(id=data['id'])
+            serialize=SubscriptionCouponRedemptionSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionCouponRedemption.objects.get(id=data['id'])
+            serialize=SubscriptionCouponRedemptionSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionCouponRedemption.objects.get(id=data['id'])
+            serialize=SubscriptionCouponSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionCouponRedemptionListwithPagination(ListAPIView):
+    queryset = SubscriptionCouponRedemption.objects.all()
+    serializer_class = SubscriptionCouponRedemptionSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=SubscriptionCouponRedemption.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionCouponRedemptionSearch(ListAPIView):
+    queryset=SubscriptionCouponRedemption.objects.all()
+    serializer_class = SubscriptionCouponRedemptionSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = SubscriptionCoupon.objects.filter(
+                (
+                    Q(Currency_Code__icontains=data) |
+                    Q(Billing_Reference__icontains=data) 
+                                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionCouponRedemptionlistwithoutpagination(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = SubscriptionCouponRedemption.objects.filter(Is_Deleted=False)
+        serialize = SubscriptionCouponRedemptionSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class SubscriptionCouponRedemptionFilter(ListAPIView):
+    queryset=SubscriptionCouponRedemption.objects.all()
+    serializer_class=SubscriptionCouponRedemptionSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Currency_Code"):
+                filter_data["Currency_Code__icontains"]=data.get("Currency_Code")
+        
+            if data.get("Billing_Reference"):
+                filter_data["Billing_Reference__icontains"]=data.get("Billing_Reference")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=SubscriptionCouponRedemption,serializer=SubscriptionCouponRedemptionSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+# Subscription History :-
+
+
+class SubscriptionHistoryCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SubscriptionHistorySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionHistory.objects.get(id=data['id'])
+            serialize=SubscriptionHistorySerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionHistory.objects.get(id=data['id'])
+            serialize=SubscriptionHistorySerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SubscriptionHistory.objects.get(id=data['id'])
+            serialize=SubscriptionHistorySerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SubscriptionHistory.objects.get(id=data['id'])
+            serialize=SubscriptionHistorySerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionHistoryListwithPagination(ListAPIView):
+    queryset = SubscriptionHistory.objects.all()
+    serializer_class = SubscriptionHistorySerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=SubscriptionHistory.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionHistorySearch(ListAPIView):
+    queryset=SubscriptionHistory.objects.all()
+    serializer_class = SubscriptionHistorySerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = SubscriptionHistory.objects.filter(
+                (
+                    Q(Action__icontains=data) 
+                                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SubscriptionHistorylistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = SubscriptionHistory.objects.filter(Is_Deleted=False)
+        serialize = SubscriptionHistorySerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class SubscriptionHistoryFilter(ListAPIView):
+    queryset=SubscriptionHistory.objects.all()
+    serializer_class=SubscriptionHistorySerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Action"):
+                filter_data["Action__icontains"]=data.get("Action")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=SubscriptionHistory,serializer=SubscriptionHistorySerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+
+from decimal import Decimal, InvalidOperation
+from dateutil.relativedelta import relativedelta
+from rest_framework.permissions import IsAdminUser
+from rest_framework.exceptions import (
+    ValidationError,
+    NotFound,
+    PermissionDenied
+)
+
+
+def get_subscription(subscription_id):
+
+    if not subscription_id:
+        raise ValidationError({
+            "Subscription_Id": "This field is required."
+        })
+
+    subscription = (
+        Subscriptions.objects
+        .select_for_update()
+        .filter(
+            id=subscription_id,
+            Is_Deleted=False,
+            Is_Archived=False
+        )
+        .first()
+    )
+
+    if not subscription:
+        raise NotFound("Subscription not found.")
+
+    return subscription
+
+
+def get_subscription_data(subscription):
+
+    return {
+        "Subscription_Id": subscription.id,
+        "Subscription_No": subscription.Subscription_Id,
+        "Plan_Id": subscription.Plan_Id_id,
+        "Plan_Name": subscription.Plan_Name,
+        "Product_Id": subscription.Product_Id_id,
+        "Status": subscription.status,
+        "Billing_Cycle": subscription.SubscriptionPeriod,
+        "UnitPrice": str(subscription.UnitPrice),
+        "Currency_Code": subscription.Currency_Code,
+        "Base_Users": subscription.Base_Users,
+        "Basestorage_Size": subscription.Basestorage_Size,
+        "Start_Date": (
+            str(subscription.start_date)
+            if subscription.start_date else None
+        ),
+        "End_Date": (
+            str(subscription.end_date)
+            if subscription.end_date else None
+        ),
+        "Next_Renewal_Date": (
+            str(subscription.Next_Renewal_Date)
+            if subscription.Next_Renewal_Date else None
+        ),
+        "Trial_Start_Date": (
+            str(subscription.Trial_Start_Date)
+            if subscription.Trial_Start_Date else None
+        ),
+
+        "Trial_End_Date": (
+            str(subscription.Trial_End_Date)
+            if subscription.Trial_End_Date else None
+        ),
+
+        "Trial_Converted_Date": (
+            subscription.Trial_Converted_Date.isoformat()
+            if subscription.Trial_Converted_Date else None),
+        
+        "Auto_Renewal_Flag": subscription.Auto_Renewal_Flag,
+        "Last_Payment_Status": subscription.Last_Payment_Status,
+        "Is_Trial": subscription.is_trial
+    }
+
+
+def create_subscription_history(
+    subscription,
+    action,
+    old_data,
+    remarks,
+    user
+):
+
+    SubscriptionHistory.objects.create(
+        Subscription_Id=subscription,
+        Action=action,
+        Old_Data=old_data,
+        New_Data=get_subscription_data(subscription),
+        Remarks=remarks,
+        Created_By=user,
+        Updated_By=user,
+        Created_Date=timezone.now(),
+        Updated_Date=timezone.now(),
+        Is_Deleted=False
+    )
+
+
+def calculate_subscription_dates(start_date, billing_cycle):
+
+    billing_cycles = {
+        "monthly": 1,
+        "quarterly": 3,
+        "half_yearly": 6,
+        "yearly": 12
+    }
+
+    months = billing_cycles.get(
+        str(billing_cycle).strip().lower()
+    )
+
+    if not months:
+        raise ValidationError({
+            "Billing_Cycle": "Invalid recurring billing cycle."
+        })
+
+    next_renewal_date = start_date + relativedelta(
+        months=months
+    )
+
+    end_date = next_renewal_date - timedelta(days=1)
+
+    return end_date, next_renewal_date
+
+
+def get_admin_user(request):
+
+    if isinstance(request.user, UserAdmin):
+        return request.user
+
+    raise PermissionDenied(
+        "Authenticated UserAdmin mapping is required."
+    )
+
+
+def get_money(value):
+
+    try:
+        amount = Decimal(str(value))
+
+        if not amount.is_finite() or amount < 0:
+            raise ValueError
+
+        return amount.quantize(Decimal("0.01"))
+
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError("Invalid financial amount.")
+
+
+class SubscriptionActivate(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        if subscription.status == "active":
+            return Response({
+                "Message": "Subscription is already active.",
+                "Data": get_subscription_data(subscription)
+            }, status=status.HTTP_200_OK)
+
+        if subscription.status not in [
+            "pending_payment",
+            "trial"
+        ]:
+            raise ValidationError({
+                "Error": "Subscription cannot be activated "
+                         "from its current status."
+            })
+
+        if not subscription.Plan_Id:
+            raise ValidationError({
+                "Error": "Subscription plan is not configured."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        plan = subscription.Plan_Id
+
+        if (
+            plan.Is_Deleted
+            or plan.Is_Archived
+            or not plan.Is_Active_Flg
+        ):
+            raise ValidationError({
+                "Error": "Subscription plan is unavailable."
+            })
+
+        if plan.Product_id != subscription.Product_Id_id:
+            raise ValidationError({
+                "Error": "Product and plan do not match."
+            })
+
+        if not subscription.Organization_Id_id:
+            raise ValidationError({
+                "Error": "Subscription organization is missing."
+            })
+
+        if not subscription.Customer_Id_id:
+            raise ValidationError({
+                "Error": "Subscription customer is missing."
+            })
+
+        subscription_amount = get_money(
+            subscription.SuscriptionAmount
+        )
+
+        payment_status = "not_required"
+
+        if subscription_amount > 0:
+
+            payment_id = data.get("Payment_Id")
+
+            if not payment_id:
+                raise ValidationError({
+                    "Payment_Id": "Payment is required."
+                })
+
+            payment = (
+                Payments.objects
+                .select_for_update()
+                .filter(
+                    id=payment_id,
+                    Subscription_Id=subscription,
+                    Organization_Id=subscription.Organization_Id,
+                    Customer_Id=subscription.Customer_Id,
+                    Product_Id=subscription.Product_Id,
+                    status__iexact="success",
+                    Is_Deleted=False,
+                    Is_Archived=False
+                )
+                .first()
+            )
+
+            if not payment:
+                raise ValidationError({
+                    "Error": "Successful payment not found."
+                })
+
+            if not payment.Invoice_Id_id:
+                raise ValidationError({
+                    "Error": "Payment invoice is missing."
+                })
+
+            invoice = (
+                Invoice.objects
+                .select_for_update()
+                .filter(
+                    id=payment.Invoice_Id_id,
+                    Subscription_Id=subscription,
+                    Organization_Id=subscription.Organization_Id,
+                    Customer_Id=subscription.Customer_Id,
+                    Product_Id=subscription.Product_Id,
+                    Is_Deleted=False,
+                    Is_Archived=False,
+                    Is_Combined=False
+                )
+                .first()
+            )
+
+            if not invoice:
+                raise ValidationError({
+                    "Error": "Valid subscription invoice not found."
+                })
+
+            if str(invoice.Payment_Status).lower() != "paid":
+                raise ValidationError({
+                    "Error": "Invoice payment is not completed."
+                })
+
+            # Configure this value to match the InvoiceFor
+            # value used by your actual purchase workflow.
+            if str(invoice.InvoiceFor).strip().lower() != \
+                    "subscription activation":
+
+                raise ValidationError({
+                    "Error": "Invoice is not an activation invoice."
+                })
+
+            if get_money(invoice.NetAmount) != subscription_amount:
+                raise ValidationError({
+                    "Error": "Invoice and subscription amounts "
+                             "do not match."
+                })
+
+            if get_money(payment.paid_amount) < subscription_amount:
+                raise ValidationError({
+                    "Error": "Subscription payment is incomplete."
+                })
+
+            payment_status = "paid"
+
+        else:
+
+            # Do not activate a paid plan just because
+            # SuscriptionAmount defaults to zero.
+            if (
+                str(plan.Plantype).strip().lower() != "free"
+                or get_money(plan.UnitPrice) != 0
+                or get_money(plan.Setupfees or 0) != 0
+                or get_money(plan.TotalAmount or 0) != 0
+                or get_money(plan.Planmonth_price or 0) != 0
+                or get_money(plan.Planyear_price or 0) != 0
+            ):
+                raise ValidationError({
+                    "Error": "A verified zero-charge plan "
+                             "is required."
+                })
+
+        billing_cycle = (
+            subscription.SubscriptionPeriod
+            or plan.billing_cycle
+        )
+
+        start_date = timezone.localdate()
+
+        end_date, next_renewal_date = (
+            calculate_subscription_dates(
+                start_date,
+                billing_cycle
+            )
+        )
+
+        was_trial = (
+            subscription.is_trial
+            or subscription.status == "trial"
+        )
+
+        subscription.status = "active"
+        subscription.is_trial = False
+        subscription.SubscriptionPeriod = billing_cycle
+
+        subscription.start_date = start_date
+        subscription.end_date = end_date
+        subscription.Next_Renewal_Date = next_renewal_date
+
+        subscription.Last_Payment_Status = payment_status
+
+        if was_trial:
+            subscription.Trial_Converted_Date = timezone.now()
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action=(
+                "trial_converted" if was_trial else "activated"
+            ),
+            old_data=old_data,
+            remarks="Subscription activated successfully.",
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription activated successfully.",
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionChangePlan(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        new_plan_id = data.get("New_Plan_Id")
+
+        if not new_plan_id:
+            raise ValidationError({
+                "New_Plan_Id": "This field is required."
+            })
+
+        if subscription.status != "active":
+            raise ValidationError({
+                "Error": "Only active subscriptions "
+                         "can change plans."
+            })
+
+        if (
+            not subscription.end_date
+            or subscription.end_date < timezone.localdate()
+        ):
+            raise ValidationError({
+                "Error": "Subscription validity has expired."
+            })
+
+        old_plan = subscription.Plan_Id
+
+        if not old_plan:
+            raise ValidationError({
+                "Error": "Current plan is not configured."
+            })
+
+        new_plan = (
+            Plan.objects
+            .select_for_update()
+            .filter(
+                id=new_plan_id,
+                Is_Deleted=False,
+                Is_Archived=False,
+                Is_Active_Flg=True
+            )
+            .first()
+        )
+
+        if not new_plan:
+            raise NotFound("Selected plan not found.")
+
+        if new_plan.Product_id != subscription.Product_Id_id:
+            raise ValidationError({
+                "Error": "Selected plan belongs to "
+                         "a different product."
+            })
+
+        if (
+            new_plan.Organization_Id_id
+            and new_plan.Organization_Id_id
+                != subscription.Organization_Id_id
+        ):
+            raise PermissionDenied(
+                "Selected plan is not available "
+                "for this organization."
+            )
+
+        if (
+            new_plan.Currency_Type
+            and new_plan.Currency_Type.upper()
+                != subscription.Currency_Code.upper()
+        ):
+            raise ValidationError({
+                "Error": "Plan currency does not match."
+            })
+
+        old_cycle = str(
+            subscription.SubscriptionPeriod
+        ).lower()
+
+        new_cycle = str(
+            new_plan.billing_cycle
+        ).lower()
+
+        if (
+            old_plan.id == new_plan.id
+            and old_cycle == new_cycle
+        ):
+            raise ValidationError({
+                "Error": "Selected plan is already assigned."
+            })
+
+        if new_cycle not in [
+            "monthly",
+            "quarterly",
+            "half_yearly",
+            "yearly"
+        ]:
+            raise ValidationError({
+                "Error": "Invalid billing cycle."
+            })
+
+        old_price = get_money(subscription.UnitPrice)
+        new_price = get_money(new_plan.UnitPrice)
+
+        old_amount = get_money(
+            subscription.SuscriptionAmount
+        )
+
+        new_amount = get_money(
+            new_plan.TotalAmount
+        )
+
+        old_data = get_subscription_data(subscription)
+
+        # Paid plan changes need an approved billing
+        # transaction and proration calculation.
+        # Until integrated, reject these changes safely.
+
+        if (
+            old_price != 0
+            or new_price != 0
+            or old_amount != 0
+            or new_amount != 0
+            or get_money(new_plan.Setupfees or 0) != 0
+            or get_money(new_plan.Planmonth_price or 0) != 0
+            or get_money(new_plan.Planyear_price or 0) != 0
+            or str(new_plan.Plantype).lower() != "free"
+            or str(old_plan.Plantype).lower() != "free"
+        ):
+            raise ValidationError({
+                "Error": "Paid plan changes require the "
+                         "billing and payment workflow."
+            })
+
+        # Do not reduce allocated limits without checking
+        # actual tenant usage.
+
+        if (
+            (new_plan.No_Of_Users or 0)
+            < (subscription.Base_Users or 0)
+            or
+            (new_plan.AllocatedStorage or 0)
+            < (subscription.Basestorage_Size or 0)
+        ):
+            raise ValidationError({
+                "Error": "Resource limit reduction requires "
+                         "tenant usage validation."
+            })
+
+        # Compare plan features to avoid removing access
+        # without an entitlement validation workflow.
+
+        old_features = set(
+            old_plan.Product_Feature.values_list(
+                "id", flat=True
+            )
+        )
+
+        new_features = set(
+            new_plan.Product_Feature.values_list(
+                "id", flat=True
+            )
+        )
+
+        if not old_features.issubset(new_features):
+            raise ValidationError({
+                "Error": "Feature removal requires "
+                         "entitlement validation."
+            })
+
+        if old_cycle != new_cycle:
+            action = "billing_cycle_changed"
+
+        elif old_features < new_features:
+            action = "upgraded"
+
+        else:
+            action = "plan_changed"
+
+        subscription.Plan_Id = new_plan
+        subscription.Plan_Name = new_plan.Plan_Name
+
+        subscription.SubscriptionPeriod = new_cycle
+
+        subscription.UnitPrice = float(new_price)
+        subscription.SuscriptionAmount = float(new_amount)
+
+        subscription.Base_Users = new_plan.No_Of_Users or 0
+
+        subscription.Basestorage_Size = (
+            new_plan.AllocatedStorage or 0
+        )
+
+        subscription.TaxPercentage = (
+            new_plan.TaxPercentage or 0
+        )
+
+        subscription.TaxAmount = new_plan.TaxAmount or 0
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        # Preserve current period dates and separately
+        # purchased add-ons, users and storage.
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action=action,
+            old_data=old_data,
+            remarks=data.get(
+                "Remarks",
+                "Subscription plan changed."
+            ),
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription plan changed successfully.",
+            "Action": action,
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionCancel(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        if subscription.status == "cancelled":
+            return Response({
+                "Message": "Subscription is already cancelled."
+            }, status=status.HTTP_200_OK)
+
+        allowed_status = [
+            "pending_payment",
+            "active",
+            "trial",
+            "suspended",
+            "grace_period"
+        ]
+
+        if subscription.status not in allowed_status:
+            raise ValidationError({
+                "Error": "Subscription cannot be cancelled "
+                         "from its current status."
+            })
+
+        reason = data.get("Cancellation_Reason")
+
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValidationError({
+                "Cancellation_Reason": "This field is required."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        subscription.status = "cancelled"
+
+        subscription.Cancelled_Date = timezone.now()
+
+        subscription.Cancellation_Reason = reason.strip()
+
+        subscription.Auto_Renewal_Flag = False
+
+        subscription.Next_Renewal_Date = None
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="cancelled",
+            old_data=old_data,
+            remarks=reason,
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription cancelled successfully.",
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionSuspend(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        if subscription.status == "suspended":
+            return Response({
+                "Message": "Subscription is already suspended."
+            }, status=status.HTTP_200_OK)
+
+        if subscription.status != "active":
+            raise ValidationError({
+                "Error": "Only active subscriptions "
+                         "can be suspended."
+            })
+
+        reason = data.get("Remarks")
+
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValidationError({
+                "Remarks": "Suspension reason is required."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        subscription.status = "suspended"
+        subscription.Suspension_Reason = reason.strip()
+        subscription.Suspended_Date = timezone.localdate()
+
+        subscription.Auto_Renewal_Flag = False
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="suspended",
+            old_data=old_data,
+            remarks=reason,
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription suspended successfully.",
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionReactivate(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        if subscription.status != "suspended":
+            raise ValidationError({
+                "Error": "Only suspended subscriptions "
+                         "can be reactivated."
+            })
+
+        today = timezone.localdate()
+
+        if (
+            not subscription.start_date
+            or subscription.start_date > today
+            or not subscription.end_date
+            or subscription.end_date < today
+        ):
+            raise ValidationError({
+                "Error": "Subscription is outside its "
+                         "validity period."
+            })
+
+        payment_status = str(
+            subscription.Last_Payment_Status
+        ).lower()
+
+        if payment_status not in [
+            "paid",
+            "success",
+            "not_required"
+        ]:
+            raise ValidationError({
+                "Error": "Outstanding payment must be resolved."
+            })
+
+        reason = data.get("Remarks")
+
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValidationError({
+                "Remarks": "Reactivation reason is required."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        subscription.status = "active"
+        subscription.Suspended_Date = None
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="reactivated",
+            old_data=old_data,
+            remarks=reason,
+            user=user
+        )
+
+        return Response({
+            "Message": "Subscription reactivated successfully.",
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionAutoRenewalUpdate(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def patch(self, request, *args, **kwargs):
+
+        data = request.data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data.get("Subscription_Id")
+        )
+
+        auto_renewal = data.get("Auto_Renewal_Flag")
+
+        if not isinstance(auto_renewal, bool):
+            raise ValidationError({
+                "Auto_Renewal_Flag": "Must be true or false."
+            })
+
+        if auto_renewal:
+
+            if subscription.status != "active":
+                raise ValidationError({
+                    "Error": "Only active subscriptions "
+                             "can enable auto-renewal."
+                })
+
+            if (
+                not subscription.end_date
+                or subscription.end_date < timezone.localdate()
+            ):
+                raise ValidationError({
+                    "Error": "Subscription has expired."
+                })
+
+            if not subscription.Next_Renewal_Date:
+                raise ValidationError({
+                    "Error": "Next renewal date is missing."
+                })
+
+            billing_cycle = str(
+                subscription.SubscriptionPeriod
+            ).lower()
+
+            if billing_cycle not in [
+                "monthly",
+                "quarterly",
+                "half_yearly",
+                "yearly"
+            ]:
+                raise ValidationError({
+                    "Error": "Recurring billing cycle is required."
+                })
+
+        if subscription.Auto_Renewal_Flag == auto_renewal:
+            return Response({
+                "Message": "Auto-renewal setting is unchanged.",
+                "Auto_Renewal_Flag": auto_renewal
+            }, status=status.HTTP_200_OK)
+
+        old_data = get_subscription_data(subscription)
+
+        subscription.Auto_Renewal_Flag = auto_renewal
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="auto_renewal_changed",
+            old_data=old_data,
+            remarks=(
+                "Auto-renewal enabled."
+                if auto_renewal
+                else "Auto-renewal disabled."
+            ),
+            user=user
+        )
+
+        return Response({
+            "Message": "Auto-renewal updated successfully.",
+            "Auto_Renewal_Flag": subscription.Auto_Renewal_Flag,
+            "Data": get_subscription_data(subscription)
+        }, status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        return self.patch(request, *args, **kwargs)
+
+
+class TenantTrialStart(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        input_serializer = serializers.Serializer(data=request.data)
+        input_serializer.fields["Subscription_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+        input_serializer.is_valid(raise_exception=True)
+
+        data = input_serializer.validated_data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data["Subscription_Id"]
+        )
+
+        if subscription.status == "trial":
+            return Response({
+                "Message": "Trial is already started.",
+                "Trial_Start_Date": subscription.Trial_Start_Date,
+                "Trial_End_Date": subscription.Trial_End_Date
+            }, status=status.HTTP_200_OK)
+
+        if subscription.status != "pending_payment":
+            raise ValidationError({
+                "Error": "Trial can only be started for "
+                         "a pending subscription."
+            })
+
+        if not subscription.Plan_Id:
+            raise ValidationError({
+                "Error": "Subscription plan is not configured."
+            })
+
+        plan = subscription.Plan_Id
+
+        if (
+            plan.Is_Deleted
+            or plan.Is_Archived
+            or not plan.Is_Active_Flg
+        ):
+            raise ValidationError({
+                "Error": "Selected plan is not available."
+            })
+
+        if plan.Product_id != subscription.Product_Id_id:
+            raise ValidationError({
+                "Error": "Plan and product do not match."
+            })
+
+        if (
+            not subscription.Organization_Id_id
+            or not subscription.Customer_Id_id
+            or not subscription.Product_Id_id
+        ):
+            raise ValidationError({
+                "Error": "Organization, customer and "
+                         "product are required."
+            })
+
+        if (
+            plan.Organization_Id_id
+            and plan.Organization_Id_id
+                != subscription.Organization_Id_id
+        ):
+            raise ValidationError({
+                "Error": "Plan is not available for "
+                         "this organization."
+            })
+
+        trial_days = plan.Trialperiod or 0
+
+        if trial_days <= 0:
+            raise ValidationError({
+                "Error": "Trial is not available "
+                         "for this plan."
+            })
+
+        # Lock organization to serialize concurrent
+        # trial requests for the same organization.
+        Userorganizationmaster.objects.select_for_update().get(
+            id=subscription.Organization_Id_id
+        )
+
+        # Prevent repeated trials for the same
+        # organization, customer and product.
+        existing_trial = Subscriptions.objects.filter(
+            Organization_Id_id=subscription.Organization_Id_id,
+            Customer_Id_id=subscription.Customer_Id_id,
+            Product_Id_id=subscription.Product_Id_id,
+            Trial_Start_Date__isnull=False
+        ).exists()
+
+        if existing_trial:
+            raise ValidationError({
+                "Error": "Customer has already used "
+                         "a trial for this product."
+            })
+
+        if subscription.Trial_Start_Date:
+            raise ValidationError({
+                "Error": "Trial has already been used."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        trial_start_date = timezone.localdate()
+
+        trial_end_date = trial_start_date + timedelta(
+            days=trial_days - 1
+        )
+
+        subscription.status = "trial"
+        subscription.is_trial = True
+
+        subscription.Trial_Start_Date = trial_start_date
+        subscription.Trial_End_Date = trial_end_date
+        subscription.Trial_Converted_Date = None
+
+        subscription.start_date = trial_start_date
+        subscription.end_date = trial_end_date
+
+        subscription.Base_Users = plan.No_Of_Users or 0
+        subscription.Basestorage_Size = (
+            plan.AllocatedStorage or 0
+        )
+
+        subscription.Plan_Name = plan.Plan_Name
+        subscription.SubscriptionPeriod = plan.billing_cycle
+
+        subscription.Auto_Renewal_Flag = False
+        subscription.Next_Renewal_Date = None
+
+        subscription.Last_Payment_Status = "not_required"
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="trial_started",
+            old_data=old_data,
+            remarks=f"Trial started for {trial_days} days.",
+            user=user
+        )
+
+        return Response({
+            "Message": "Tenant trial started successfully.",
+            "Data": {
+                "Subscription_Id": subscription.id,
+                "Subscription_No": subscription.Subscription_Id,
+                "Customer_Name": subscription.Customer_Name,
+                "Plan_Name": subscription.Plan_Name,
+                "Trial_Days": trial_days,
+                "Trial_Start_Date": trial_start_date,
+                "Trial_End_Date": trial_end_date,
+                "Status": subscription.status,
+                "Is_Trial": subscription.is_trial,
+                "Base_Users": subscription.Base_Users,
+                "Basestorage_Size": subscription.Basestorage_Size
+            }
+        }, status=status.HTTP_200_OK)
+
+
+class TenantTrialExtend(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        input_serializer = serializers.Serializer(data=request.data)
+
+        input_serializer.fields["Subscription_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+
+        input_serializer.fields["Extension_Days"] = (
+            serializers.IntegerField(min_value=1, max_value=30)
+        )
+
+        input_serializer.fields["Remarks"] = (
+            serializers.CharField(
+                required=True,
+                allow_blank=False,
+                max_length=1000
+            )
+        )
+
+        input_serializer.is_valid(raise_exception=True)
+
+        data = input_serializer.validated_data
+        user = get_admin_user(request)
+
+        subscription = get_subscription(
+            data["Subscription_Id"]
+        )
+
+        extension_days = data["Extension_Days"]
+
+        if (
+            subscription.status != "trial"
+            or not subscription.is_trial
+        ):
+            raise ValidationError({
+                "Error": "Only active trial subscriptions "
+                         "can be extended."
+            })
+
+        if subscription.Trial_Converted_Date:
+            raise ValidationError({
+                "Error": "Trial is already converted "
+                         "to a paid subscription."
+            })
+
+        if (
+            not subscription.Trial_Start_Date
+            or not subscription.Trial_End_Date
+        ):
+            raise ValidationError({
+                "Error": "Trial dates are not configured."
+            })
+
+        if subscription.Trial_End_Date < timezone.localdate():
+            raise ValidationError({
+                "Error": "Expired trials cannot be extended."
+            })
+
+        old_data = get_subscription_data(subscription)
+
+        old_end_date = subscription.Trial_End_Date
+
+        new_end_date = old_end_date + timedelta(
+            days=extension_days
+        )
+
+        total_trial_days = (
+            new_end_date - subscription.Trial_Start_Date
+        ).days + 1
+
+        # Proposed business rule:
+        # Maximum 90 days including all extensions.
+        if total_trial_days > 90:
+            raise ValidationError({
+                "Error": "Total trial duration "
+                         "cannot exceed 90 days."
+            })
+
+        subscription.Trial_End_Date = new_end_date
+        subscription.end_date = new_end_date
+
+        subscription.Updated_By = user
+        subscription.Updated_Date = timezone.now()
+
+        subscription.save()
+
+        create_subscription_history(
+            subscription=subscription,
+            action="trial_extended",
+            old_data=old_data,
+            remarks=data["Remarks"],
+            user=user
+        )
+
+        return Response({
+            "Message": "Tenant trial extended successfully.",
+            "Data": {
+                "Subscription_Id": subscription.id,
+                "Trial_Start_Date": subscription.Trial_Start_Date,
+                "Previous_Trial_End_Date": old_end_date,
+                "New_Trial_End_Date": new_end_date,
+                "Extension_Days": extension_days,
+                "Total_Trial_Days": total_trial_days,
+                "Status": subscription.status
+            }
+        }, status=status.HTTP_200_OK)
+
+
+class TenantTrialConvert(SubscriptionActivate):
+
+    permission_classes = [IsAdminUser]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        input_serializer = serializers.Serializer(data=request.data)
+
+        input_serializer.fields["Subscription_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+
+        input_serializer.fields["Payment_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+
+        input_serializer.is_valid(raise_exception=True)
+
+        data = input_serializer.validated_data
+
+        subscription = get_subscription(
+            data["Subscription_Id"]
+        )
+
+        if (
+            subscription.status == "active"
+            and subscription.Trial_Converted_Date
+        ):
+            return Response({
+                "Message": "Trial is already converted "
+                           "to a paid subscription.",
+                "Data": get_subscription_data(subscription)
+            }, status=status.HTTP_200_OK)
+
+        if (
+            subscription.status != "trial"
+            or not subscription.is_trial
+        ):
+            raise ValidationError({
+                "Error": "Only trial subscriptions "
+                         "can be converted."
+            })
+
+        if not subscription.Plan_Id:
+            raise ValidationError({
+                "Error": "Subscription plan is not configured."
+            })
+
+        if not subscription.Trial_End_Date:
+            raise ValidationError({
+                "Error": "Trial expiry date is missing."
+            })
+
+        if subscription.Trial_End_Date < timezone.localdate():
+            raise ValidationError({
+                "Error": "Trial has expired. "
+                         "Use the paid purchase workflow."
+            })
+
+        if get_money(subscription.SuscriptionAmount) <= 0:
+            raise ValidationError({
+                "Error": "Paid subscription amount "
+                         "must be greater than zero."
+            })
+
+        if str(
+            subscription.Plan_Id.Plantype
+        ).strip().lower() == "free":
+
+            raise ValidationError({
+                "Error": "Select an eligible paid plan."
+            })
+
+        # Reuse the existing SubscriptionActivate API.
+        # It verifies the invoice, payment and amount,
+        # updates subscription dates and creates history.
+
+        return super().post(
+            request,
+            *args,
+            **kwargs
+        )  
+
+class SubscriptionUsageOverview(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            compute_subscription_usage_overview,
+        )
+
+        get_admin_user(request)
+
+        input_serializer = serializers.Serializer(
+            data=request.query_params
+        )
+
+        input_serializer.fields["Subscription_Id"] = (
+            serializers.IntegerField(min_value=1)
+        )
+
+        input_serializer.is_valid(raise_exception=True)
+
+        subscription_id = (
+            input_serializer.validated_data["Subscription_Id"]
+        )
+
+        subscription = (
+            Subscriptions.objects
+            .select_related(
+                "Plan_Id",
+                "Product_Id",
+                "Customer_Id",
+                "Organization_Id"
+            )
+            .prefetch_related("AllocatedAddons")
+            .filter(
+                id=subscription_id,
+                Is_Deleted=False,
+            )
+            .filter(Q(Is_Archived=False) | Q(Is_Archived__isnull=True))
+            .first()
+        )
+
+        if not subscription:
+            raise NotFound("Subscription not found.")
+
+        response_data = compute_subscription_usage_overview(subscription)
+
+        return Response({
+            "Message": "Subscription allocation details "
+                       "retrieved successfully.",
+            "Data": response_data
+        }, status=status.HTTP_200_OK)
+
+
+def _filter_subscription_lifecycle_qs(params):
+    from CRMSuperAdmin.services.subscription_lifecycle_service import (
+        filter_subscription_lifecycle_qs,
+    )
+    return filter_subscription_lifecycle_qs(params)
+
+
+class SubscriptionLifecycleFilterAPI(APIView):
+    """Filter, sort & paginate Subscription Lifecycle records."""
+
+    permission_classes = [IsAdminUser]
+
+    def _handle(self, params):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            _resolve_paid_subscription_ids,
+            filter_subscription_lifecycle_qs,
+            serialize_subscription_lifecycle_row,
+        )
+
+        qs = filter_subscription_lifecycle_qs(params)
+        total = qs.count()
+        try:
+            page = max(1, int(params.get("page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(100, max(1, int(params.get("page_size") or 20)))
+        except (TypeError, ValueError):
+            page_size = 20
+        start = (page - 1) * page_size
+        items = list(qs[start : start + page_size])
+        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in items])
+        serialized = [
+            serialize_subscription_lifecycle_row(s, paid_sub_ids=paid_sub_ids)
+            for s in items
+        ]
+        payload = {
+            "status": True,
+            "count": total,
+            "page": page,
+            "page_size": page_size,
+            "results": serialized,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionLifecycleKPIAPI(APIView):
+    """Returns 5 KPI metrics for Subscription Lifecycle."""
+
+    permission_classes = [IsAdminUser]
+
+    def _build_kpi(self, params):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            build_subscription_lifecycle_kpi,
+        )
+        payload = build_subscription_lifecycle_kpi(params)
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionLifecycleExportAPI(APIView):
+    """Exports filtered Subscription Lifecycle rows to CSV."""
+
+    permission_classes = [IsAdminUser]
+
+    def _export_csv(self, params):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            _resolve_paid_subscription_ids,
+            filter_subscription_lifecycle_qs,
+            serialize_subscription_lifecycle_row,
+        )
+
+        qs = list(filter_subscription_lifecycle_qs(params))
+        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in qs])
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="subscription_lifecycle_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Subscription No", "Subscription Name", "Customer Name", "Tenant Code",
+            "Product", "Plan Name", "Billing Cycle", "Start Date", "End Date",
+            "Next Renewal Date", "Users", "Storage (GB)", "Amount",
+            "Payment Status", "Auto Renewal", "Status",
+        ])
+        for s in qs:
+            row = serialize_subscription_lifecycle_row(s, paid_sub_ids=paid_sub_ids)
+            writer.writerow([
+                row["Subscription_Id"],
+                row["Subscription_Name"],
+                row["Customer_Name"],
+                row["Tenant_Code"],
+                row["Product_Name"],
+                row["Plan_Name"],
+                row["SubscriptionPeriod"],
+                row["start_date"] or "",
+                row["end_date"] or "",
+                row["Next_Renewal_Date"] or "",
+                str(row["Total_Licensed_Users"]),
+                str(row["Total_Storage_GB"]),
+                str(row["SuscriptionAmount"]),
+                row["Last_Payment_Status"],
+                "Yes" if row["Auto_Renewal_Flag"] else "No",
+                row["Status_Label"],
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class SubscriptionLifecycleDetailAPI(APIView):
+    """Unified subscription detail endpoint covering Overview, Lifecycle, Usage, Invoices, and History."""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, pk=None, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            build_subscription_detail_payload,
+        )
+
+        sub_id = pk or request.query_params.get("Subscription_Id") or request.query_params.get("id")
+        if not sub_id:
+            raise ValidationError({"Subscription_Id": "This field is required."})
+
+        qs = Subscriptions.objects.filter(Is_Deleted=False).filter(
+            Q(Is_Archived=False) | Q(Is_Archived__isnull=True)
+        ).select_related("Product_Id", "Plan_Id", "Customer_Id", "Organization_Id").prefetch_related(
+            "AllocatedAddons", "Storage_Id", "Addtionaluser_Id"
+        )
+
+        sub_str = str(sub_id).strip()
+        if sub_str.isdigit():
+            subscription = qs.filter(id=int(sub_str)).first()
+        else:
+            subscription = qs.filter(Subscription_Id__iexact=sub_str).first()
+
+        if not subscription:
+            raise NotFound("Subscription not found.")
+
+        payload = build_subscription_detail_payload(subscription)
+        return Response({
+            "status": True,
+            "Message": "Subscription lifecycle details retrieved successfully.",
+            "Data": payload,
+        }, status=status.HTTP_200_OK)
+
+
+
+
+# promothesis :-
+
+
+import math
+import logging
+
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.permissions import IsAdminUser
+from rest_framework import status
+
+from CRM.prometheus_service import PrometheusService
+
+from django.db.models.functions import TruncDate, TruncMonth
+from django.db.models import Count, Max, Q
+from datetime import timedelta
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+
+class ResourceUsageOverview(APIView):
+
+    # permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            cpu_query = '''
+                100 * (
+                    1 - avg by (job) (
+                        rate(node_cpu_seconds_total{mode="idle"}[5m])
+                    )
+                )
+            '''
+
+            memory_query = '''
+                100 * (
+                    1 - (
+                        node_memory_MemAvailable_bytes
+                        /
+                        node_memory_MemTotal_bytes
+                    )
+                )
+            '''
+
+            disk_query = '''
+                100 * (
+                    1 - (
+                        node_filesystem_avail_bytes{
+                            fstype!~"tmpfs|overlay|squashfs",
+                            mountpoint="/"
+                        }
+                        /
+                        node_filesystem_size_bytes{
+                            fstype!~"tmpfs|overlay|squashfs",
+                            mountpoint="/"
+                        }
+                    )
+                )
+            '''
+
+            up_query = 'up'
+
+            cpu_data = PrometheusService.query(cpu_query)
+            memory_data = PrometheusService.query(memory_query)
+            disk_data = PrometheusService.query(disk_query)
+            up_data = PrometheusService.query(up_query)
+
+            servers = {}
+
+            def update_resource(data, field):
+
+                for item in data:
+
+                    job = item.get("metric", {}).get("job")
+
+                    if not job:
+                        continue
+
+                    if job not in servers:
+                        servers[job] = {
+                            "Server_Name": job,
+                            "CPU_Usage": None,
+                            "Memory_Usage": None,
+                            "Disk_Usage": None,
+                            "Status": "Unknown"
+                        }
+
+                    value = float(item["value"][1])
+
+                    servers[job][field] = (
+                        round(value, 2)
+                        if math.isfinite(value)
+                        else None
+                    )
+
+            update_resource(cpu_data, "CPU_Usage")
+            update_resource(memory_data, "Memory_Usage")
+            update_resource(disk_data, "Disk_Usage")
+
+            for item in up_data:
+
+                job = item.get("metric", {}).get("job")
+
+                if job in servers:
+
+                    servers[job]["Status"] = (
+                        "Up"
+                        if float(item["value"][1]) == 1
+                        else "Down"
+                    )
+
+            server_list = list(servers.values())
+
+            def calculate_average(field):
+
+                values = [
+                    server[field]
+                    for server in server_list
+                    if server[field] is not None
+                ]
+
+                return (
+                    round(sum(values) / len(values), 2)
+                    if values
+                    else None
+                )
+
+            return Response({
+                "Status": "Success",
+                "Total_Servers": len(server_list),
+
+                "Active_Servers": sum(
+                    1 for server in server_list
+                    if server["Status"] == "Up"
+                ),
+
+                "Inactive_Servers": sum(
+                    1 for server in server_list
+                    if server["Status"] == "Down"
+                ),
+
+                "Average_CPU_Usage": calculate_average(
+                    "CPU_Usage"
+                ),
+
+                "Average_Memory_Usage": calculate_average(
+                    "Memory_Usage"
+                ),
+
+                "Average_Disk_Usage": calculate_average(
+                    "Disk_Usage"
+                ),
+
+                "Server_Details": server_list
+
+            }, status=status.HTTP_200_OK)
+
+        except Exception:
+
+            logger.exception("Failed to retrieve resource usage")
+
+            return Response({
+                "Status": "Failed",
+                "Message": "Unable to retrieve resource usage"
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+
+class UsageTrend(APIView):
+    def get(self, request, *args, **kwargs):
+        params = request.query_params
+        product_code = params.get("Product_Id")
+        start_value = params.get("start_date")
+        end_value = params.get("end_date")
+        today = timezone.localdate()
+
+        try:
+            if start_value or end_value:
+                if not start_value or not end_value:
+                    raise ValueError("Both start_date and end_date are required.")
+                try:
+                    start = date.fromisoformat(start_value)
+                    end = date.fromisoformat(end_value)
+                except ValueError:
+                    raise ValueError("Use YYYY-MM-DD for the start and end dates.") from None
+            else:
+                preset = params.get("duration", "30d")
+                days = {"7d": 7, "30d": 30, "90d": 90}.get(preset)
+                if days is None:
+                    raise ValueError("Choose a 7d, 30d, or 90d duration.")
+                end = today - timedelta(days=1)
+                start = today - timedelta(days=days)
+
+            day_count = (end - start).days + 1
+            if not 1 <= day_count <= 90 or end >= today:
+                raise ValueError("Choose up to 90 complete days ending before today.")
+
+            days = [start + timedelta(days=offset) for offset in range(day_count)]
+            day_ends = [
+                int(timezone.make_aware(
+                    DT.datetime.combine(day + timedelta(days=1), DT.time.min)
+                ).timestamp()) - 1
+                for day in days
+            ]
+            counts = PrometheusService.get_daily_api_requests(day_ends[0], day_ends[-1], product_code)
+            return Response({
+                "Status": "Success",
+                "Product_Id": product_code,
+                "Start_Date": start.isoformat(),
+                "End_Date": end.isoformat(),
+                "Points": [
+                    {"Date": day.isoformat(), "API_Requests": counts.get(day_end)}
+                    for day, day_end in zip(days, day_ends)
+                ],
+            })
+        except ValueError as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception("Failed to retrieve usage trend")
+            return Response(
+                {"Status": "Failed", "Message": "API request history is unavailable."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+
+class APIUsageOverview(APIView):
+
+    # permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+
+            duration = request.query_params.get("duration", "1h")
+            product_id = request.query_params.get("Product_Id")
+            start_date = request.query_params.get("start_date") or request.query_params.get("from_date")
+            end_date = request.query_params.get("end_date") or request.query_params.get("to_date")
+
+            prom_duration, eval_time, duration_label = PrometheusService.resolve_time_window(
+                duration=duration,
+                start_date=start_date,
+                end_date=end_date,
+            )
+
+            metrics_data = PrometheusService.get_api_usage_metrics(
+                duration=prom_duration,
+                product_code=product_id,
+                eval_time=eval_time,
+            )
+            summary = metrics_data["summary"]
+
+            return Response({
+
+                "Status": "Success",
+
+                "Duration": duration_label,
+
+                "Start_Date": start_date,
+
+                "End_Date": end_date,
+
+                "Product_Id": product_id,
+
+                "Total_API_Requests": summary["Total_API_Requests"],
+
+                "Successful_API_Requests": summary["Successful_API_Requests"],
+
+                "Failed_API_Requests": summary["Failed_API_Requests"],
+
+                "Other_API_Requests": summary["Other_API_Requests"],
+
+                "Success_Rate": summary["Success_Rate"],
+
+                "Failure_Rate": summary["Failure_Rate"],
+
+                "Error_Rate": summary["Error_Rate"],
+
+                "Average_Response_Time_ms": summary["Average_Response_Time_ms"],
+
+                "P95_Response_Time_ms": summary["P95_Response_Time_ms"],
+
+                "Top_API_Routes": metrics_data["top_routes"],
+
+                "Product_Breakdown": metrics_data["breakdown"],
+
+            }, status=status.HTTP_200_OK)
+
+        except ValueError as e:
+
+            return Response({
+                "Status": "Failed",
+                "Message": str(e)
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        except Exception:
+
+            logger.exception("Failed to retrieve API usage")
+
+            return Response({
+                "Status": "Failed",
+                "Message": "Unable to retrieve API usage"
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class TenantUsageOverview(APIView):
+
+    # permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+
+            from .usage_helpers import load_usage_tenant_records
+
+            product_id = request.query_params.get("Product_Id")
+            tenant_status = request.query_params.get("status")
+            search = request.query_params.get("search")
+
+            if tenant_status and tenant_status not in ["active", "inactive", "suspended"]:
+                return Response({
+                    "Status": "Failed",
+                    "Message": "Invalid tenant status"
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            records = load_usage_tenant_records(
+                product_code=product_id,
+                search=search,
+            )
+
+            counts = {
+                "Total_Tenants": len(records),
+                "Active_Tenants": sum(1 for r in records if r.status == "active"),
+                "Inactive_Tenants": sum(1 for r in records if r.status == "inactive"),
+                "Suspended_Tenants": sum(1 for r in records if r.status == "suspended"),
+            }
+
+            if tenant_status:
+                records = [r for r in records if r.status == tenant_status]
+
+            tenant_details = []
+
+            for record in records:
+
+                subscription = record.subscription
+                plan = subscription.Plan_Id if subscription else None
+
+                base_users = (subscription.Base_Users or 0) if subscription else None
+                additional_users = (subscription.Additional_users or 0) if subscription else None
+                base_storage = (subscription.Basestorage_Size or 0) if subscription else None
+                additional_storage = (subscription.Additional_storage or 0) if subscription else None
+
+                allocated_users = (base_users + additional_users) if subscription else None
+                allocated_storage = (base_storage + additional_storage) if subscription else None
+
+                tenant_details.append({
+                    "id": record.id,
+                    "Tenant_Id": record.tenant_id,
+                    "Tenant_Name": record.tenant_name,
+                    "Domain_Name": record.domain_name,
+                    "Customer_Id": record.customer_id,
+                    "Product_Id": record.product_code,
+                    "Product_Name": record.product_name,
+                    "Subscription_Id": subscription.Subscription_Id if subscription else None,
+                    "Subscription_Status": subscription.status if subscription else None,
+                    "Plan_Id": plan.Plan_Id if plan else None,
+                    "Plan_Name": (
+                        plan.Plan_Name
+                        if plan
+                        else (subscription.Plan_Name if subscription else record.fallback_plan_name)
+                    ),
+                    "Base_Users": base_users,
+                    "Additional_Users": additional_users,
+                    "Allocated_Users": allocated_users,
+                    "Base_Storage": base_storage,
+                    "Additional_Storage": additional_storage,
+                    "Allocated_Storage": allocated_storage,
+                    "Active_Users": None,
+                    "Storage_Used": None,
+                    "Total_API_Requests": None,
+                    "Failed_API_Requests": None,
+                    "Error_Rate": None,
+                    "Average_Response_Time_ms": None,
+                    "Monitoring_Status": "Unavailable",
+                    "Tenant_Status": record.status,
+                })
+
+            return Response({
+
+                "Status": "Success",
+
+                **counts,
+
+                "Filtered_Count": len(tenant_details),
+
+                "Tenant_Details": tenant_details
+
+            }, status=status.HTTP_200_OK)
+
+        except Exception:
+
+            logger.exception(
+                "Failed to retrieve tenant usage"
+            )
+
+            return Response({
+                "Status": "Failed",
+                "Message": "Unable to retrieve tenant usage"
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+
+class ProductUsageOverview(APIView):
+
+    # permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+
+            product_id = request.query_params.get("Product_Id")
+            search = request.query_params.get("search")
+            duration = request.query_params.get("duration", "24h")
+            start_date = request.query_params.get("start_date") or request.query_params.get("from_date")
+            end_date = request.query_params.get("end_date") or request.query_params.get("to_date")
+
+            try:
+                prom_duration, eval_time, duration_label = PrometheusService.resolve_time_window(
+                    duration=duration,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+            except ValueError as e:
+                return Response({
+                    "Status": "Failed",
+                    "Message": str(e)
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            products = ProductMaster.objects.filter(
+                Is_Deleted=False
+            )
+
+            if product_id:
+                products = products.filter(
+                    Product_Code=product_id
+                )
+
+            if search:
+                products = products.filter(
+                    Q(Product_Name__icontains=search) |
+                    Q(Product_Code__icontains=search)
+                )
+
+            from .usage_helpers import load_usage_tenant_records
+
+            products = list(products.only("Product_Code", "Product_Name", "Is_Active"))
+            tenant_records = load_usage_tenant_records()
+
+            product_map = {}
+
+            for product in products:
+
+                product_map[product.id] = {
+
+                    "Product_Id": product.Product_Code,
+
+                    "Product_Name": product.Product_Name,
+
+                    "Product_Status": (
+                        "Active" if product.Is_Active
+                        else "Inactive"
+                    ),
+
+                    "Total_Tenants": 0,
+
+                    "Active_Tenants": 0,
+
+                    "Inactive_Tenants": 0,
+
+                    "Suspended_Tenants": 0,
+
+                    "Active_Subscriptions": 0,
+
+                    "Trial_Subscriptions": 0,
+
+                    "Expired_Subscriptions": 0,
+
+                    "Cancelled_Subscriptions": 0,
+
+                    "Total_Allocated_Users": 0,
+
+                    "Total_Allocated_Storage": 0,
+
+                    "Missing_Subscriptions": 0,
+
+                    "Active_Users": None,
+
+                    "Storage_Used": None,
+
+                    "Total_API_Requests": None,
+
+                    "Successful_API_Requests": None,
+
+                    "Failed_API_Requests": None,
+
+                    "Success_Rate": None,
+
+                    "Failure_Rate": None,
+
+                    "Error_Rate": None,
+
+                    "Average_Response_Time_ms": None,
+
+                    "P95_Response_Time_ms": None,
+
+                    "Monitoring_Status": "Unavailable"
+
+                }
+
+            for record in tenant_records:
+
+                subscription = record.subscription
+                instance_product_id = record.product_id_pk
+
+                if instance_product_id not in product_map:
+                    continue
+
+                product_data = product_map[instance_product_id]
+
+                product_data["Total_Tenants"] += 1
+
+                if record.status == "active":
+                    product_data["Active_Tenants"] += 1
+
+                elif record.status == "inactive":
+                    product_data["Inactive_Tenants"] += 1
+
+                elif record.status == "suspended":
+                    product_data["Suspended_Tenants"] += 1
+
+                if not subscription:
+
+                    product_data["Missing_Subscriptions"] += 1
+
+                    continue
+
+                if subscription.status == "active":
+                    product_data["Active_Subscriptions"] += 1
+
+                elif subscription.status == "trial":
+                    product_data["Trial_Subscriptions"] += 1
+
+                elif subscription.status == "expired":
+                    product_data["Expired_Subscriptions"] += 1
+
+                elif subscription.status == "cancelled":
+                    product_data["Cancelled_Subscriptions"] += 1
+
+                allocated_users = (
+                    (subscription.Base_Users or 0) +
+                    (subscription.Additional_users or 0)
+                )
+
+                allocated_storage = (
+                    (subscription.Basestorage_Size or 0) +
+                    (subscription.Additional_storage or 0)
+                )
+
+                product_data["Total_Allocated_Users"] += (
+                    allocated_users
+                )
+
+                product_data["Total_Allocated_Storage"] += (
+                    allocated_storage
+                )
+
+            product_details = list(product_map.values())
+            telemetry_status = "Unavailable"
+
+            try:
+                api_metrics = PrometheusService.get_api_usage_metrics(
+                    duration=prom_duration,
+                    product_code=product_id,
+                    include_p95=True,
+                    include_routes=False,
+                    eval_time=eval_time,
+                )
+                prom_by_code = {
+                    k.lower(): v for k, v in api_metrics.get("products", {}).items()
+                }
+                reporting_products = 0
+                for item in product_details:
+                    code = (item.get("Product_Id") or "").strip().lower()
+                    matched = prom_by_code.get(code)
+                    if not matched or matched["Total_API_Requests"] is None:
+                        item["Monitoring_Status"] = "No_Data"
+                        continue
+                    reporting_products += 1
+                    item["Total_API_Requests"] = matched["Total_API_Requests"]
+                    item["Successful_API_Requests"] = matched["Successful_API_Requests"]
+                    item["Failed_API_Requests"] = matched["Failed_API_Requests"]
+                    item["Success_Rate"] = matched["Success_Rate"]
+                    item["Failure_Rate"] = matched["Failure_Rate"]
+                    item["Error_Rate"] = matched["Error_Rate"]
+                    item["Average_Response_Time_ms"] = matched["Average_Response_Time_ms"]
+                    item["P95_Response_Time_ms"] = matched["P95_Response_Time_ms"]
+                    item["Monitoring_Status"] = "Available"
+                if reporting_products == 0:
+                    telemetry_status = "No_Data"
+                elif reporting_products < len(product_details):
+                    telemetry_status = "Partial_Data"
+                else:
+                    telemetry_status = "Available"
+            except ValueError as e:
+                return Response({
+                    "Status": "Failed",
+                    "Message": str(e)
+                }, status=status.HTTP_400_BAD_REQUEST)
+            except Exception:
+                logger.exception("Failed to merge Prometheus metrics into ProductUsageOverview")
+
+            total_tenants = sum(
+                item["Total_Tenants"]
+                for item in product_details
+            )
+
+            for item in product_details:
+
+                item["Tenant_Distribution_Percentage"] = round(
+                    (
+                        item["Total_Tenants"] /
+                        total_tenants
+                    ) * 100, 2
+                ) if total_tenants else 0
+
+            product_details.sort(
+                key=lambda item: item["Total_Tenants"],
+                reverse=True
+            )
+
+            return Response({
+
+                "Status": "Success",
+
+                "Duration": duration_label,
+
+                "Telemetry_Status": telemetry_status,
+
+                "Start_Date": start_date,
+
+                "End_Date": end_date,
+
+                "Total_Products": len(products),
+
+                "Active_Products": sum(
+                    1 for product in products
+                    if product.Is_Active
+                ),
+
+                "Inactive_Products": sum(
+                    1 for product in products
+                    if not product.Is_Active
+                ),
+
+                "Total_Tenants": total_tenants,
+
+                "Active_Tenants": sum(
+                    item["Active_Tenants"]
+                    for item in product_details
+                ),
+
+                "Total_Allocated_Users": sum(
+                    item["Total_Allocated_Users"]
+                    for item in product_details
+                ),
+
+                "Total_Allocated_Storage": sum(
+                    item["Total_Allocated_Storage"]
+                    for item in product_details
+                ),
+
+                "Missing_Subscriptions": sum(
+                    item["Missing_Subscriptions"]
+                    for item in product_details
+                ),
+
+                "Product_Details": product_details
+
+            }, status=status.HTTP_200_OK)
+
+        except Exception:
+
+            logger.exception(
+                "Failed to retrieve product usage"
+            )
+
+            return Response({
+
+                "Status": "Failed",
+
+                "Message": "Unable to retrieve product usage"
+
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class UserActivityOverview(APIView):
+    # permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            product_id = request.query_params.get("Product_Id")
+            instance_id = request.query_params.get("Instance_Id")
+            duration = request.query_params.get("duration", "30d")
+
+            duration_mapping = {
+                "7d": 7,
+                "30d": 30,
+                "90d": 90,
+            }
+
+            if duration not in duration_mapping:
+                return Response(
+                    {
+                        "Status": "Failed",
+                        "Message": "Invalid duration. Use 7d, 30d or 90d"
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if instance_id and not instance_id.isdigit():
+                return Response(
+                    {
+                        "Status": "Failed",
+                        "Message": "Invalid Instance_Id"
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            current_time = timezone.now()
+            today = timezone.localdate(current_time)
+
+            start_date = today - timedelta(
+                days=duration_mapping[duration] - 1
+            )
+
+            week_start = today - timedelta(days=6)
+            month_start = today.replace(day=1)
+
+            from .usage_helpers import load_usage_tenant_records
+
+            tenant_records_list = load_usage_tenant_records(
+                product_code=product_id,
+                instance_id=int(instance_id) if instance_id else None,
+            )
+
+            instance_map = {}
+            total_allocated_users = 0
+            unavailable_subscriptions = 0
+
+            for rec in tenant_records_list:
+                subscription = rec.subscription
+                instance_map[rec.id] = {
+                    "Instance_Id": rec.id,
+                    "Tenant_Id": rec.tenant_id,
+                    "Tenant_Name": rec.tenant_name,
+                    "Domain_Name": rec.domain_name,
+                    "Product_Id": rec.product_code,
+                    "Product_Name": rec.product_name,
+                }
+                if subscription:
+                    total_allocated_users += (
+                        (subscription.Base_Users or 0) +
+                        (subscription.Additional_users or 0)
+                    )
+                else:
+                    unavailable_subscriptions += 1
+
+            # Include detached activities in unfiltered results.
+            activity_filter = Q(instance_id__in=list(instance_map.keys()))
+            if not product_id and not instance_id:
+                activity_filter = activity_filter | Q(instance_id__isnull=True)
+
+            activities = UserActivity.objects.filter(
+                activity_filter,
+                created_at__lte=current_time
+            ).exclude(
+                external_user_id=""
+            ).order_by()
+
+            period_activities = activities.filter(
+                created_at__date__gte=start_date
+            )
+
+            # Count unique users within each instance
+            def count_unique_users(queryset):
+                return queryset.order_by().values(
+                    "instance_id",
+                    "external_user_id"
+                ).distinct().count()
+
+            daily_active_users = count_unique_users(
+                activities.filter(created_at__date=today)
+            )
+
+            weekly_active_users = count_unique_users(
+                activities.filter(
+                    created_at__date__gte=week_start
+                )
+            )
+
+            monthly_active_users = count_unique_users(
+                activities.filter(
+                    created_at__date__gte=month_start
+                )
+            )
+
+            # Daily active user trend
+            daily_records = period_activities.annotate(
+                day=TruncDate("created_at")
+            ).values(
+                "day",
+                "instance_id",
+                "external_user_id"
+            ).distinct().order_by()
+
+            daily_map = {}
+
+            for record in daily_records:
+                day = record["day"]
+                daily_map[day] = daily_map.get(day, 0) + 1
+
+            daily_trend = []
+
+            for day_number in range(duration_mapping[duration]):
+
+                day = start_date + timedelta(days=day_number)
+
+                daily_trend.append({
+                    "Date": day.isoformat(),
+                    "Active_Users": daily_map.get(day, 0)
+                })
+
+            # Monthly active user trend
+            monthly_records = period_activities.annotate(
+                month=TruncMonth("created_at")
+            ).values(
+                "month",
+                "instance_id",
+                "external_user_id"
+            ).distinct().order_by()
+
+            monthly_map = {}
+
+            for record in monthly_records:
+
+                month = record["month"].strftime("%Y-%m")
+
+                monthly_map[month] = (
+                    monthly_map.get(month, 0) + 1
+                )
+
+            monthly_trend = [
+                {
+                    "Month": month,
+                    "Active_Users": count
+                }
+                for month, count in sorted(monthly_map.items())
+            ]
+
+            # Feature usage
+            feature_usage = list(
+                period_activities.values(
+                    "action"
+                ).annotate(
+                    Total_Actions=Count("id")
+                ).order_by("-Total_Actions")
+            )
+
+            # Top active users
+            top_user_records = period_activities.values(
+                "instance_id",
+                "external_user_id"
+            ).annotate(
+                Total_Actions=Count("id"),
+                Last_Activity=Max("created_at")
+            ).order_by("-Total_Actions")[:10]
+
+            fallback_instance = {
+                "Instance_Id": None,
+                "Tenant_Id": "Unassigned",
+                "Tenant_Name": "Unassigned Tenant",
+                "Domain_Name": None,
+                "Product_Id": None,
+                "Product_Name": None,
+            }
+
+            top_users = []
+
+            for record in top_user_records:
+
+                top_users.append({
+                    **instance_map.get(record["instance_id"], fallback_instance),
+                    "User_Id": record["external_user_id"],
+                    "Total_Actions": record["Total_Actions"],
+                    "Last_Activity": record["Last_Activity"]
+                })
+
+            # Tenant-wise activity
+            tenant_records = period_activities.values(
+                "instance_id"
+            ).annotate(
+                Active_Users=Count(
+                    "external_user_id",
+                    distinct=True
+                ),
+                Total_Actions=Count("id"),
+                Last_Activity=Max("created_at")
+            ).order_by()
+
+            tenant_activity_map = {
+                record["instance_id"]: record
+                for record in tenant_records
+            }
+
+            tenant_details = []
+            product_map = {}
+
+            for instance_key, instance_data in instance_map.items():
+
+                activity = tenant_activity_map.get(
+                    instance_key, {}
+                )
+
+                active_users = activity.get("Active_Users", 0)
+                total_actions = activity.get("Total_Actions", 0)
+
+                tenant_details.append({
+                    **instance_data,
+                    "Active_Users": active_users,
+                    "Total_Actions": total_actions,
+                    "Last_Activity": activity.get("Last_Activity")
+                })
+
+                product_key = instance_data["Product_Id"]
+
+                if product_key not in product_map:
+
+                    product_map[product_key] = {
+                        "Product_Id": product_key,
+                        "Product_Name": instance_data["Product_Name"],
+                        "Total_Tenants": 0,
+                        "Active_Users": 0,
+                        "Total_Actions": 0
+                    }
+
+                product_map[product_key]["Total_Tenants"] += 1
+                product_map[product_key]["Active_Users"] += active_users
+                product_map[product_key]["Total_Actions"] += total_actions
+
+            # Recent activities
+            recent_records = period_activities.order_by(
+                "-created_at", "-id"
+            ).values(
+                "instance_id",
+                "external_user_id",
+                "action",
+                "created_at"
+            )[:10]
+
+            recent_activities = []
+
+            for record in recent_records:
+
+                recent_activities.append({
+                    **instance_map.get(record["instance_id"], fallback_instance),
+                    "User_Id": record["external_user_id"],
+                    "Action": record["action"],
+                    "Activity_Date": record["created_at"]
+                })
+
+            total_activity_records = activities.count()
+
+            last_activity = activities.aggregate(
+                last_activity=Max("created_at")
+            )["last_activity"]
+
+            if total_activity_records == 0:
+                monitoring_status = "No_Data"
+
+            elif not activities.filter(
+                created_at__date__gte=week_start
+            ).exists():
+                monitoring_status = "Stale_Data"
+
+            else:
+                monitoring_status = "Recent_Data"
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Duration": duration,
+                    "Total_Tenants": len(instance_map),
+                    "Total_Allocated_Users": total_allocated_users,
+                    "Unavailable_Subscriptions": unavailable_subscriptions,
+
+                    "Total_Registered_Users": None,
+                    "Inactive_Users": None,
+
+                    "Total_Tracked_Users": count_unique_users(
+                        activities
+                    ),
+
+                    "Daily_Active_Users": daily_active_users,
+                    "Weekly_Active_Users": weekly_active_users,
+                    "Monthly_Active_Users": monthly_active_users,
+
+                    "Total_Activity_Records": total_activity_records,
+                    "Period_Activity_Records": period_activities.count(),
+
+                    "Total_Login_Records": activities.filter(
+                        action="login"
+                    ).count(),
+
+                    "Last_Activity": last_activity,
+                    "Monitoring_Status": monitoring_status,
+
+                    "Daily_Activity_Trend": daily_trend,
+                    "Monthly_Activity_Trend": monthly_trend,
+                    "Feature_Usage": feature_usage,
+                    "Top_Active_Users": top_users,
+                    "Tenant_Activity": tenant_details,
+                    "Product_Activity": list(product_map.values()),
+                    "Recent_Activities": recent_activities
+                },
+                status=status.HTTP_200_OK
+            )
+
+        except Exception:
+
+            logger.exception(
+                "Failed to retrieve user activity overview"
+            )
+
+            return Response(
+                {
+                    "Status": "Failed",
+                    "Message": "Unable to retrieve user activity overview"
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class UsageOverview(APIView):
+    # permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        try:
+
+            current_time = timezone.now()
+            local_time = timezone.localtime(current_time)
+
+            month_start = local_time.replace(
+                day=1,
+                hour=0,
+                minute=0,
+                second=0,
+                microsecond=0
+            )
+
+            month_seconds = max(
+                1,
+                int(
+                    current_time.timestamp() -
+                    month_start.timestamp()
+                )
+            )
+
+            # =====================================
+            # 1. PRODUCT DETAILS
+            # =====================================
+
+            products = list(
+                ProductMaster.objects.filter(
+                    Is_Deleted=False
+                ).only("Product_Code", "Product_Name", "Is_Active")
+            )
+
+            total_products = len(products)
+
+            active_products = sum(
+                1 for product in products
+                if product.Is_Active
+            )
+
+            inactive_products = (
+                total_products - active_products
+            )
+
+            # =====================================
+            # 2. TENANT DETAILS
+            # =====================================
+
+            from .usage_helpers import load_usage_tenant_records
+
+            tenant_records = load_usage_tenant_records()
+
+            total_tenants = len(tenant_records)
+
+            active_tenants = sum(
+                1 for rec in tenant_records
+                if rec.status == "active"
+            )
+
+            inactive_tenants = sum(
+                1 for rec in tenant_records
+                if rec.status == "inactive"
+            )
+
+            suspended_tenants = sum(
+                1 for rec in tenant_records
+                if rec.status == "suspended"
+            )
+
+            instance_ids = [
+                rec.id
+                for rec in tenant_records
+            ]
+
+            # =====================================
+            # 3. SUBSCRIPTION DETAILS & 4. PRODUCT DISTRIBUTION
+            # =====================================
+
+            total_allocated_users = 0
+            total_allocated_storage = 0
+            unavailable_subscriptions = 0
+
+            product_map = {}
+
+            for product in products:
+
+                product_map[product.id] = {
+                    "Product_Id": product.Product_Code,
+                    "Product_Name": product.Product_Name,
+                    "Total_Tenants": 0,
+                    "Active_Tenants": 0,
+                    "Allocated_Users": 0,
+                    "Allocated_Storage": 0
+                }
+
+            unmapped_tenants = 0
+
+            for rec in tenant_records:
+
+                subscription = rec.subscription
+                product_key = rec.product_id_pk
+
+                allocated_users = 0
+                allocated_storage = 0
+
+                if subscription:
+
+                    allocated_users = (
+                        (subscription.Base_Users or 0) +
+                        (subscription.Additional_users or 0)
+                    )
+
+                    allocated_storage = (
+                        (subscription.Basestorage_Size or 0) +
+                        (subscription.Additional_storage or 0)
+                    )
+
+                    total_allocated_users += allocated_users
+                    total_allocated_storage += allocated_storage
+
+                else:
+
+                    unavailable_subscriptions += 1
+
+                if product_key in product_map:
+
+                    product_data = product_map[product_key]
+
+                    product_data["Total_Tenants"] += 1
+
+                    if rec.status == "active":
+
+                        product_data["Active_Tenants"] += 1
+
+                    product_data["Allocated_Users"] += (
+                        allocated_users
+                    )
+
+                    product_data["Allocated_Storage"] += (
+                        allocated_storage
+                    )
+
+                else:
+
+                    unmapped_tenants += 1
+
+            product_distribution = list(
+                product_map.values()
+            )
+
+            for product in product_distribution:
+
+                product["Percentage"] = round(
+                    (
+                        product["Total_Tenants"] /
+                        total_tenants
+                    ) * 100,
+                    2
+                ) if total_tenants else 0
+
+            product_distribution.sort(
+                key=lambda item: item["Total_Tenants"],
+                reverse=True
+            )
+
+            # =====================================
+            # 5. USER ACTIVITY
+            # =====================================
+
+            usage_activity_filter = Q(instance_id__in=instance_ids) | Q(instance_id__isnull=True)
+
+            activities = UserActivity.objects.filter(
+                usage_activity_filter,
+                created_at__lte=current_time
+            ).exclude(
+                external_user_id=""
+            ).order_by()
+
+            monthly_activities = activities.filter(
+                created_at__gte=month_start
+            )
+
+            recorded_active_users = (
+                monthly_activities.values(
+                    "instance_id",
+                    "external_user_id"
+                ).distinct().count()
+            )
+
+            total_tracked_users = (
+                activities.values(
+                    "instance_id",
+                    "external_user_id"
+                ).distinct().count()
+            )
+
+            total_activity_records = activities.count()
+
+            if total_activity_records == 0:
+
+                activity_status = "No_Data"
+
+            elif not monthly_activities.exists():
+
+                activity_status = "Stale_Data"
+
+            else:
+
+                activity_status = "Recent_Data"
+
+            # =====================================
+            # 6. PROMETHEUS HELPER FUNCTIONS
+            # =====================================
+
+            prometheus_errors = []
+            successful_metrics = 0
+
+            def get_metric_values(metric_name, query):
+
+                nonlocal successful_metrics
+
+                try:
+
+                    results = PrometheusService.query(query, eval_time=current_time.timestamp())
+
+                    values = []
+
+                    for item in results:
+
+                        raw_value = item.get("value", [])
+
+                        if len(raw_value) < 2:
+                            continue
+
+                        value = float(raw_value[1])
+
+                        if math.isfinite(value):
+                            values.append(value)
+
+                    if values:
+                        successful_metrics += 1
+
+                    return values
+
+                except Exception:
+
+                    logger.exception(
+                        "Failed to retrieve %s",
+                        metric_name
+                    )
+
+                    prometheus_errors.append(metric_name)
+
+                    return []
+
+            def get_average(metric_name, query):
+
+                values = get_metric_values(
+                    metric_name,
+                    query
+                )
+
+                return round(
+                    sum(values) / len(values),
+                    2
+                ) if values else None
+
+            # =====================================
+            # 7. RESOURCE USAGE
+            # =====================================
+
+            cpu_query = (
+                '100 * (1 - avg by (job) '
+                '(rate(node_cpu_seconds_total'
+                '{mode="idle"}[5m])))'
+            )
+
+            memory_query = (
+                '100 * (1 - '
+                '(node_memory_MemAvailable_bytes / '
+                'node_memory_MemTotal_bytes))'
+            )
+
+            disk_query = (
+                '100 * (1 - '
+                '(node_filesystem_avail_bytes'
+                '{fstype!~"tmpfs|overlay|squashfs",'
+                'mountpoint="/"} / '
+                'node_filesystem_size_bytes'
+                '{fstype!~"tmpfs|overlay|squashfs",'
+                'mountpoint="/"}))'
+            )
+
+            average_cpu_usage = get_average(
+                "CPU_Usage",
+                cpu_query
+            )
+
+            average_memory_usage = get_average(
+                "Memory_Usage",
+                memory_query
+            )
+
+            average_disk_usage = get_average(
+                "Disk_Usage",
+                disk_query
+            )
+
+            # =====================================
+            # 8. API USAGE THIS MONTH
+            # =====================================
+
+            period = f"{month_seconds}s"
+            api_summary = {
+                "Total_API_Requests": None,
+                "Successful_API_Requests": None,
+                "Failed_API_Requests": None,
+                "Success_Rate": None,
+                "Error_Rate": None,
+                "Average_Response_Time_ms": None,
+            }
+            api_breakdown = []
+            api_scope = "Unavailable"
+
+            try:
+                api_metrics = PrometheusService.get_api_usage_metrics(
+                    duration=period,
+                    include_p95=False,
+                    include_routes=False,
+                    eval_time=current_time.timestamp(),
+                )
+                api_summary = api_metrics["summary"]
+                api_breakdown = api_metrics["breakdown"]
+                if any(item.get("Metric_Source") == "app_api_requests_total" for item in api_breakdown):
+                    api_scope = "All_Products"
+                elif api_breakdown:
+                    api_scope = "CRM"
+                if api_summary.get("Total_API_Requests") is not None:
+                    successful_metrics += 1
+                if api_summary.get("Failed_API_Requests") is not None:
+                    successful_metrics += 1
+                if api_summary.get("Average_Response_Time_ms") is not None:
+                    successful_metrics += 1
+            except Exception:
+                logger.exception("Failed to retrieve API usage metrics")
+                prometheus_errors.append("API_Usage")
+
+            # =====================================
+            # 9. PROMETHEUS MONITORING STATUS
+            # =====================================
+
+            if successful_metrics == 0:
+
+                prometheus_status = "Unavailable"
+
+            elif (
+                prometheus_errors or
+                successful_metrics < 6
+            ):
+
+                prometheus_status = "Partial_Data"
+
+            else:
+
+                prometheus_status = "Available"
+
+            # =====================================
+            # 10. FINAL RESPONSE
+            # =====================================
+
+            return Response(
+                {
+                    "Status": "Success",
+
+                    "Last_Updated": current_time,
+
+                    "Total_Products": total_products,
+                    "Active_Products": active_products,
+                    "Inactive_Products": inactive_products,
+
+                    "Total_Tenants": total_tenants,
+                    "Active_Tenants": active_tenants,
+                    "Inactive_Tenants": inactive_tenants,
+                    "Suspended_Tenants": suspended_tenants,
+                    "Unmapped_Tenants": unmapped_tenants,
+
+                    "Total_Allocated_Users": (
+                        total_allocated_users
+                    ),
+
+                    "Total_Registered_Users": None,
+
+                    "Active_Users": None,
+
+                    "Recorded_Monthly_Active_Users": (
+                        recorded_active_users
+                    ),
+
+                    "Total_Tracked_Users": (
+                        total_tracked_users
+                    ),
+
+                    "Total_Activity_Records": (
+                        total_activity_records
+                    ),
+
+                    "Total_Allocated_Storage": (
+                        total_allocated_storage
+                    ),
+
+                    "Total_Storage_Used": None,
+
+                    "Unavailable_Subscriptions": (
+                        unavailable_subscriptions
+                    ),
+
+                    "Compute_Usage": average_cpu_usage,
+
+                    "Average_CPU_Usage": average_cpu_usage,
+
+                    "Average_Memory_Usage": (
+                        average_memory_usage
+                    ),
+
+                    "Average_Disk_Usage": average_disk_usage,
+
+                    "Database_Usage": None,
+
+                    "API_Calls_This_Month": api_summary["Total_API_Requests"],
+
+                    "Successful_API_Calls_This_Month": api_summary["Successful_API_Requests"],
+
+                    "Failed_API_Calls_This_Month": api_summary["Failed_API_Requests"],
+
+                    "API_Success_Rate": api_summary["Success_Rate"],
+
+                    "API_Error_Rate": api_summary["Error_Rate"],
+
+                    "Average_Response_Time_ms": api_summary["Average_Response_Time_ms"],
+
+                    "API_Metric_Scope": api_scope,
+
+                    "API_Period_Start": month_start,
+
+                    "Product_Distribution": (
+                        product_distribution
+                    ),
+
+                    "Product_API_Breakdown": api_breakdown,
+
+                    "User_Activity_Status": activity_status,
+
+                    "Prometheus_Status": prometheus_status,
+
+                    "Unavailable_Metrics": prometheus_errors
+                },
+                status=status.HTTP_200_OK
+            )
+
+        except Exception:
+
+            logger.exception(
+                "Failed to retrieve usage overview"
+            )
+
+            return Response(
+                {
+                    "Status": "Failed",
+                    "Message": "Unable to retrieve usage overview"
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+
+            
+
+
+
+
+
+
 

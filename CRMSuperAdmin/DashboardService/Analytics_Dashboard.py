@@ -2,6 +2,7 @@ from django.db.models import Sum, Count, Avg, F, ExpressionWrapper, DurationFiel
 from django.db.models.functions import Coalesce,TruncMonth
 from datetime import timedelta
 from CRMSuperAdmin.models import *
+from tenant_management.models import TenantApplication
 from django.db.models import FloatField
 from django.utils.timezone import now
 
@@ -111,9 +112,8 @@ def renewal_dashboard_service():
 
     renewals_this_month = Renewal.objects.filter(
         Is_Deleted=False,
-        Is_Archived=False,
-        RenewaldueDate__month=current_month,
-        RenewaldueDate__year=current_year
+        Created_Date__month=current_month,
+        Created_Date__year=current_year
     ).count()
 
 
@@ -159,7 +159,6 @@ def renewal_dashboard_service():
 
     renewals_completed = Renewal.objects.filter(
         Is_Deleted=False,
-        Is_Archived=False,
         InvoicegenFlag=True,
         status="Active"
     ).count()
@@ -711,8 +710,8 @@ def request_operations_dashboard_service():
     # =====================================
 
     instance_requests_queryset = (
-        InstanceRequest.objects.filter(
-            Is_Deleted=False
+        TenantApplication.objects.filter(
+            is_deleted=False
         )
     )
 

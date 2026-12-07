@@ -35,22 +35,17 @@ def _build_filters_summary(filters):
 
 
 def _build_customer_growth_trend(core, filters):
-    """Build monthly cumulative Total Customers vs Active Customers trend."""
+    """Build monthly cumulative Total Tenants vs Active Tenants trend from tenant_management models."""
     slots = _build_month_slots(filters["start_date"], filters["end_date"])
-    total_series = _build_monthly_customer_growth(core["accounts_qs"], filters)
+    total_series = _build_monthly_customer_growth(core["tenant_profiles_qs"], filters)
 
     active_inst_qs = core["active_instances_qs"]
-    active_baseline = (
-        active_inst_qs.filter(Created_Date__lt=filters["start_dt"])
-        .values("Customer_Id_id")
-        .distinct()
-        .count()
-    )
+    active_baseline = active_inst_qs.filter(Created_Date__lt=filters["start_dt"]).count()
     active_rows = (
         active_inst_qs.filter(Created_Date__gte=filters["start_dt"], Created_Date__lte=filters["end_dt"])
         .annotate(month=TruncMonth("Created_Date"))
         .values("month")
-        .annotate(total=Count("Customer_Id_id", distinct=True))
+        .annotate(total=Count("id"))
         .order_by("month")
     )
     active_by_ym = {(r["month"].year, r["month"].month): r["total"] for r in active_rows if r.get("month")}

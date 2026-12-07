@@ -9,7 +9,6 @@ from django.utils import timezone
 from CRMSuperAdmin.models import (
     Account,
     Cancelplans,
-    Instance_Creation,
     Invoice,
     ModuleMaster,
     Payments,
@@ -20,6 +19,7 @@ from CRMSuperAdmin.models import (
     TicketManagement,
     UserActivity,
 )
+from tenant_management.models import TenantLifecycleProfile
 
 CLOSED_TICKET_STATUSES = ("fixed", "closed", "resolved")
 DEFAULT_LOGINS_PER_SEAT_PER_MONTH = 20
@@ -63,13 +63,13 @@ def _get_customer_scope(account, product_pk=None):
         .filter(Customer_Id_id=account.id, Is_Deleted=False)
         .exclude(Is_Archived=True)
     )
-    inst_qs = Instance_Creation.objects.select_related("Product_Id", "Subscription_Id").filter(
-        Customer_Id_id=account.id, Is_Deleted=False
+    inst_qs = TenantLifecycleProfile.objects.select_related("product", "application__subscription").filter(
+        account_id=account.id
     )
 
     if product_pk is not None:
         subs_qs = subs_qs.filter(Product_Id_id=product_pk)
-        inst_qs = inst_qs.filter(Product_Id_id=product_pk)
+        inst_qs = inst_qs.filter(product_id=product_pk)
 
     active_subs = list(
         subs_qs.filter(Q(status__icontains="active") | Q(status__icontains="trial")).exclude(
@@ -118,10 +118,11 @@ def _detect_product_categories(account, subscriptions, instances):
             categories.add("it")
 
     for inst in instances:
-        _collect(inst.product_type)
-        if inst.Product_Id:
-            _collect(inst.Product_Id.Product_Code)
-            _collect(inst.Product_Id.Product_Name)
+        _collect(getattr(inst, "product_type", None) or getattr(inst, "product_name", None) or getattr(inst, "product_icon", None))
+        prod = getattr(inst, "product", None) or getattr(inst, "Product_Id", None)
+        if prod:
+            _collect(getattr(prod, "Product_Code", None))
+            _collect(getattr(prod, "Product_Name", None))
 
     for sub in subscriptions:
         if sub.Product_Id:
@@ -255,7 +256,12 @@ def _count_open_critical_tickets(account, instances):
     """Count open P0-Critical tickets tied to the customer's organization or instances."""
     instance_refs = set()
     for inst in instances:
-        for val in (inst.Instance_Request_No, inst.Domain_Name, inst.Database_Name, str(inst.id)):
+        for val in (
+            getattr(inst, "Instance_Request_No", None) or getattr(inst, "tenant_code", None),
+            getattr(inst, "Domain_Name", None) or getattr(inst, "subdomain", None),
+            getattr(inst, "Database_Name", None) or getattr(inst, "database_name", None),
+            str(inst.id),
+        ):
             if val:
                 instance_refs.add(str(val))
 

@@ -90,7 +90,7 @@ def get_top_users():
 # 3.7 Instance Usage (Product-wise)
 def get_usage_by_product():
     return (
-        UserActivity.objects.values("instance__product_type")
+        UserActivity.objects.values("instance__product_name")
         .annotate(total=Count("id"))
     )
 
