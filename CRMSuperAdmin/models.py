@@ -1723,6 +1723,16 @@ class Subscriptions(models.Model):
     Suspended_Date = models.DateTimeField(blank=True, null=True)
     Suspension_Reason = models.TextField(blank=True, null=True)
 
+    # Scheduled Renewal Terms (staged via Modify Terms)
+    Scheduled_Plan_Id = models.ForeignKey(
+        Plan,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name='scheduled_renewal_subscriptions',
+    )
+    Renewal_Remarks = models.TextField(blank=True, null=True)
+
 
 
     @property
@@ -2014,6 +2024,35 @@ class Renewal(models.Model):
     class Meta:
         db_table = 'Renewal'
         ordering = ['-id']
+
+
+class RenewalReminderLog(models.Model):
+    Subscription_Id = models.ForeignKey(
+        Subscriptions,
+        on_delete=models.CASCADE,
+        related_name='renewal_reminders',
+    )
+    Reminder_Type = models.CharField(max_length=30, default='manual')
+    Channel = models.CharField(max_length=20, default='both')
+    Recipient_Email = models.EmailField(blank=True, null=True)
+    Subject = models.CharField(max_length=255, blank=True, default='')
+    Message = models.TextField(blank=True, default='')
+    Status = models.CharField(max_length=20, default='sent')
+    Error_Message = models.TextField(blank=True, null=True)
+    Sent_At = models.DateTimeField(default=timezone.now)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_renewal_reminders',
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'RenewalReminderLog'
+        ordering = ['-Sent_At', '-id']
 
 class Addsubscriptionrequest(models.Model):
     Addonsubscriptionid= models.CharField(max_length=100,blank=True, null=True)

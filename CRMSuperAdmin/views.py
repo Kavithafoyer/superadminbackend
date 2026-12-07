@@ -9718,177 +9718,122 @@ class UserActivityCRUD(APIView):
 
 @shared_task(bind=True)
 def SubscriptionRenewalTask(self, **kwargs):
+    """Execute scheduled/auto-renewal using the unified renewal workflow."""
+    from CRMSuperAdmin.services.subscription_renewal_service import (
+        _record_history,
+        _snapshot_sub,
+        process_manual_renewal,
+    )
+
+    subscription_id = kwargs.get("id")
+    today = timezone.localdate()
     try:
-        # ==========================================
-        # GET SUBSCRIPTION AUTO ID
-        # ==========================================
-        subscription_id = kwargs.get("id")
-        print("subscription_id :", subscription_id)
-        # ==========================================
-        # GET SUBSCRIPTION
-        # ==========================================
-        subscription = Subscriptions.objects.get(id=subscription_id,Is_Deleted=False)
-        print("subscription :", subscription)
-        # GET TENANT
-        tenant = _resolve_tenant_domain_for_subscription(subscription)
+        with transaction.atomic():
+            subscription = (
+                Subscriptions.objects.select_for_update()
+                .filter(id=subscription_id, Is_Deleted=False)
+                .first()
+            )
+            if not subscription:
+                return {"status": "skipped", "reason": "Subscription not found"}
+            if str(subscription.status or "").lower() in ("cancelled", "suspended", "expired"):
+                return {"status": "skipped", "reason": f"Status is {subscription.status}"}
 
-        if not tenant:
-
-            print("INSTANCE NOT FOUND")
-
-            return
-        def RenewalId():
-
-            now = DT.datetime.now()
-
-            unique_part = now.strftime("%Y%m%d%H%M%S%f")[:17]
-
-            return f"REN{unique_part}"
-        print("tenant :", tenant)
-        print("tenant :", tenant)
-        # CHECK PAYMENT
-        payment = Payments.objects.filter(Subscription_Id=subscription,status="success",Is_Deleted=False).last()
-        print("payment :", payment)
-        # CHECK INVOICE
-        invoice = Invoice.objects.filter(Subscription_Id=subscription,Payment_Status="paid",Is_Deleted=False).last()
-        print("invoice :", invoice)
-        today = timezone.now().date()
-        # PAYMENT SUCCESS
-        if payment and invoice:
-            # print("PAYMENT SUCCESS")
-            # CALCULATE NEXT EXPIRY
-            if subscription.SubscriptionPeriod == "Monthly":
-                new_expiry = today + timedelta(days=30)
-            elif subscription.SubscriptionPeriod == "Yearly":
-                new_expiry = today + timedelta(days=365)
-            else:
-                new_expiry = today + timedelta(days=30)
-            # print("new_expiry :", new_expiry)
-            # UPDATE SUPERADMIN SUBSCRIPTION
-            subscription.status = "active"
-            subscription.Renewal_Date = today
-            subscription.Next_Renewal_Date = new_expiry
-            subscription.start_date = today
-            subscription.end_date = new_expiry
-            subscription.Last_Payment_Status = "success"
-            subscription.Subscription_History = (
-                f"Renewed Successfully on {today}")
-            subscription.save()
-            print("SUPERADMIN SUBSCRIPTION UPDATED")
-            # CREATE RENEWAL ENTRY
-            renewal = Renewal.objects.create(
-                Renewal_Id=RenewalId(),
-                Organization_Id=subscription.Organization_Id,
+            # Check for an unused successful payment for this subscription
+            used_payment_ids = Renewal.objects.filter(
+                old_Subscription_id=subscription,
+                Payment_id__isnull=False,
+                Is_Deleted=False,
+            ).values_list("Payment_id_id", flat=True)
+            payment_qs = Payments.objects.filter(
                 Subscription_Id=subscription,
-                Customer_Id=subscription.Customer_Id.id,
-                Customer_Name=subscription.Customer_Name,
-                RenewalProducttype=subscription.Plan_Name,
-                ProductUnitPrice=subscription.UnitPrice,
-                TaxAmount=subscription.TaxAmount,
-                RenewalDate=today,
-                RenewaldueDate=new_expiry,
-                RenewalAmount=subscription.SuscriptionAmount,
-                Invoice_Id=invoice,
-                status="success",
-                Created_By=subscription.Created_By,
-                Updated_By=subscription.Updated_By)
-            print("RENEWAL CREATED :", renewal.id)
-            # USER PROJECT UPDATE
-            tenant_payload = {
-                "Subscription_id":
-                    subscription.Subscription_Id,
+                status__iexact="success",
+                Is_Deleted=False,
+                Is_Archived=False,
+            ).exclude(id__in=used_payment_ids)
+            if subscription.start_date:
+                payment_qs = payment_qs.filter(Payment_Date__gte=subscription.start_date)
+            payment = payment_qs.order_by("-id").first()
 
-                "Status":
-                    "active",
+            actor = subscription.Updated_By or subscription.Created_By
+            if payment or float(subscription.SuscriptionAmount or 0) == 0:
+                payload = {"Remarks": "Auto-renewal processed by SubscriptionRenewalTask."}
+                if payment:
+                    payload["Payment_Id"] = payment.id
+                result = process_manual_renewal(subscription.id, actor, payload)
+                new_sub = result.get("new_subscription")
+                tenant = _resolve_tenant_domain_for_subscription(new_sub or subscription)
+                if tenant and new_sub:
+                    try:
+                        requests.patch(
+                            f"https://backend.crmfarm.app/{tenant}/user/TenantSubscriptionCRUD/",
+                            json={
+                                "Subscription_id": new_sub.Subscription_Id,
+                                "Previous_Subscription_id": subscription.Subscription_Id,
+                                "Status": "active",
+                                "Renewal_Date": str(today),
+                                "Next_Renewal_Date": str(new_sub.Next_Renewal_Date),
+                                "Expiry_date": str(new_sub.end_date),
+                                "Last_Payment_Status": new_sub.Last_Payment_Status,
+                                "Subscription_History": f"Renewed Successfully on {today}",
+                            },
+                            timeout=10,
+                        )
+                    except Exception as exc:
+                        logger.warning("Tenant renewal sync failed for %s: %s", new_sub.Subscription_Id, exc)
+                return {
+                    "status": "renewed",
+                    "old_subscription_id": subscription.id,
+                    "new_subscription_id": new_sub.id if new_sub else None,
+                }
 
-                "Renewal_Date":
-                    str(today),
+            # Payment not available yet -> enter grace period or mark expired
+            old_snap = _snapshot_sub(subscription)
+            grace_days = int(subscription.Grace_Period_Days or 0)
+            overdue_days = (today - subscription.end_date).days if subscription.end_date else 0
+            if grace_days > 0 and overdue_days <= grace_days:
+                subscription.status = "grace_period"
+                subscription.Last_Payment_Status = "pending"
+                subscription.Subscription_History = f"Entered grace period awaiting renewal payment on {today}"
+                action_name = "entered_grace_period"
+            else:
+                subscription.status = "expired"
+                subscription.Auto_Renewal_Flag = False
+                subscription.Last_Payment_Status = "failed"
+                subscription.Subscription_History = f"Expired due to missing renewal payment on {today}"
+                action_name = "auto_renewal_failed"
 
-                "Next_Renewal_Date":
-                    str(new_expiry),
-
-                "Expiry_date":
-                    str(new_expiry),
-
-                "Last_Payment_Status":
-                    "success",
-
-                "Subscription_History":
-                    f"Renewed Successfully on {today}"
-            }
-
-            print("tenant_payload :", tenant_payload)
-
-            response = requests.patch(
-
-                f"https://backend.crmfarm.app/"
-                f"{tenant}/user/TenantSubscriptionCRUD/",
-
-                json=tenant_payload,
-
-                timeout=10
-            )
-
-            print("API STATUS :", response.status_code)
-
-            print("API RESPONSE :", response.text)
-
-        # ==========================================
-        # PAYMENT FAILED
-        # ==========================================
-
-        else:
-
-            print("PAYMENT FAILED")
-
-            subscription.status = "expired"
-
-            subscription.Last_Payment_Status = "failed"
-
-            subscription.Subscription_History = (
-                f"Expired Due To Payment Failure on {today}"
-            )
-
+            subscription.Updated_Date = timezone.now()
             subscription.save()
-
-            print("SUBSCRIPTION EXPIRED")
-
-            # ======================================
-            # USER PROJECT UPDATE
-            # ======================================
-
-            tenant_payload = {
-
-                "Subscription_id":
-                    subscription.Subscription_Id,
-
-                "Status":
-                    "inactive",
-
-                "Last_Payment_Status":
-                    "failed",
-
-                "Subscription_History":
-                    f"Subscription Expired on {today}"
-            }
-
-            response = requests.patch(
-
-                f"https://backend.crmfarm.app/"
-                f"{tenant}/user/TenantSubscriptionCRUD/",
-
-                json=tenant_payload,
-
-                timeout=10
+            _record_history(
+                subscription,
+                action_name,
+                old_snap,
+                _snapshot_sub(subscription),
+                subscription.Subscription_History,
+                actor,
             )
 
-            print("FAILED API STATUS :", response.status_code)
+            tenant = _resolve_tenant_domain_for_subscription(subscription)
+            if tenant and subscription.status == "expired":
+                try:
+                    requests.patch(
+                        f"https://backend.crmfarm.app/{tenant}/user/TenantSubscriptionCRUD/",
+                        json={
+                            "Subscription_id": subscription.Subscription_Id,
+                            "Status": "inactive",
+                            "Last_Payment_Status": "failed",
+                            "Subscription_History": f"Subscription Expired on {today}",
+                        },
+                        timeout=10,
+                    )
+                except Exception as exc:
+                    logger.warning("Tenant expiry sync failed for %s: %s", subscription.Subscription_Id, exc)
 
-            print("FAILED API RESPONSE :", response.text)
-
-    except Exception as e:
-
-        print("TASK ERROR :", str(e))
+            return {"status": subscription.status, "subscription_id": subscription.id}
+    except Exception as exc:
+        logger.exception("SubscriptionRenewalTask error for %s: %s", subscription_id, exc)
+        return {"status": "error", "error": str(exc)}
 
 import json
 import datetime as DT
@@ -24234,16 +24179,19 @@ def get_subscription(subscription_id):
             "Subscription_Id": "This field is required."
         })
 
-    subscription = (
+    qs = (
         Subscriptions.objects
         .select_for_update()
         .filter(
-            id=subscription_id,
             Is_Deleted=False,
-            Is_Archived=False
         )
-        .first()
+        .filter(Q(Is_Archived=False) | Q(Is_Archived__isnull=True))
     )
+    sub_str = str(subscription_id).strip()
+    if sub_str.isdigit():
+        subscription = qs.filter(id=int(sub_str)).first()
+    else:
+        subscription = qs.filter(Subscription_Id__iexact=sub_str).first()
 
     if not subscription:
         raise NotFound("Subscription not found.")
@@ -25720,6 +25668,385 @@ class SubscriptionLifecycleDetailAPI(APIView):
             "status": True,
             "Message": "Subscription lifecycle details retrieved successfully.",
             "Data": payload,
+        }, status=status.HTTP_200_OK)
+
+
+class RenewalFilterAPI(APIView):
+    """Filter, tab-scope, sort, and paginate Subscriptions on the Renewals & Expiry page."""
+
+    permission_classes = [IsAdminUser]
+
+    def _handle(self, params):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            _resolve_paid_subscription_ids,
+        )
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            filter_subscription_renewals_qs,
+            serialize_renewal_row,
+        )
+
+        qs = filter_subscription_renewals_qs(params)
+        total = qs.count()
+        try:
+            page = max(1, int(params.get("page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(100, max(1, int(params.get("page_size") or 20)))
+        except (TypeError, ValueError):
+            page_size = 20
+
+        start = (page - 1) * page_size
+        items = list(qs[start : start + page_size])
+        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in items])
+        serialized = [serialize_renewal_row(s, paid_sub_ids=paid_sub_ids) for s in items]
+        payload = {
+            "status": True,
+            "count": total,
+            "page": page,
+            "page_size": page_size,
+            "results": serialized,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class RenewalKPIAPI(APIView):
+    """Return KPI cards for Renewals & Expiry (Tracked, Pipeline, Auto-Renew %, Due <=7d, Overdue/Expired)."""
+
+    permission_classes = [IsAdminUser]
+
+    def _build(self, params):
+        from CRMSuperAdmin.services.subscription_renewal_service import build_renewal_kpi
+
+        payload = build_renewal_kpi(params)
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class RenewalExportAPI(APIView):
+    """Export filtered renewal schedule rows to CSV."""
+
+    permission_classes = [IsAdminUser]
+
+    def _export(self, params):
+        from CRMSuperAdmin.services.subscription_lifecycle_service import (
+            _resolve_paid_subscription_ids,
+        )
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            filter_subscription_renewals_qs,
+            serialize_renewal_row,
+        )
+
+        qs = list(filter_subscription_renewals_qs(params))
+        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in qs])
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="subscription_renewals_schedule.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Subscription No", "Customer Name", "Tenant Code", "Product",
+            "Plan Name", "Billing Cycle", "Renewal Date", "Days Remaining",
+            "Renewal Amount", "Currency", "Auto Renewal", "Payment Status", "Renewal Status",
+        ])
+        for s in qs:
+            row = serialize_renewal_row(s, paid_sub_ids=paid_sub_ids)
+            writer.writerow([
+                row["Subscription_Id"],
+                row["Customer_Name"],
+                row["Tenant_Code"],
+                row["Product_Name"],
+                row["Plan_Name"],
+                row["SubscriptionPeriod"],
+                row["Effective_Renewal_Date"] or "",
+                "" if row["Days_Remaining"] is None else str(row["Days_Remaining"]),
+                str(row["Renewal_Amount"]),
+                row["Currency_Code"],
+                "Yes" if row["Auto_Renewal_Flag"] else "No",
+                row["Last_Payment_Status"],
+                row["Renewal_Status_Label"],
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class RenewalDetailAPI(APIView):
+    """Retrieve complete detail drawer payload (Overview, Usage, Quote, Payment, Reminders) for a subscription."""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, pk=None, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            build_renewal_detail_payload,
+            resolve_subscription,
+        )
+
+        sub_id = pk or request.query_params.get("Subscription_Id") or request.query_params.get("id")
+        subscription = resolve_subscription(sub_id, lock=False)
+        payload = build_renewal_detail_payload(subscription)
+        return Response({
+            "status": True,
+            "Message": "Subscription renewal details retrieved successfully.",
+            "Data": payload,
+        }, status=status.HTTP_200_OK)
+
+
+class RenewalPreviewAPI(APIView):
+    """Steps 1-3: Select subscription, fetch details, and calculate renewal amount."""
+
+    permission_classes = [IsAdminUser]
+
+    def _preview(self, params):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            calculate_renewal_amount,
+            fetch_subscription_renewal_context,
+            resolve_subscription,
+        )
+
+        sub_id = params.get("Subscription_Id") or params.get("id")
+        sub = resolve_subscription(sub_id, lock=False)
+        details = fetch_subscription_renewal_context(sub)
+        calc = calculate_renewal_amount(sub, params)
+        calc_json = {k: v for k, v in calc.items() if not k.startswith("_") and k not in ("target_plan", "addons", "coupon")}
+        calc_json["target_plan_id"] = calc["target_plan"].id if calc["target_plan"] else None
+        calc_json["target_plan_name"] = calc["target_plan"].Plan_Name if calc["target_plan"] else sub.Plan_Name
+        return Response({
+            "status": True,
+            "Message": "Renewal calculation completed.",
+            "Data": {
+                "details": details,
+                "calculation": calc_json,
+            },
+        }, status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        return self._preview(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._preview(request.data or {})
+
+
+class RenewalProcessAPI(APIView):
+    """Steps 1-6: Execute manual renewal (payment, create SUB1002 linked to SUB1001, update validity)."""
+
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            process_manual_renewal,
+            serialize_renewal_row,
+        )
+
+        user = get_admin_user(request)
+        data = request.data or {}
+        sub_id = data.get("Subscription_Id") or data.get("id")
+        res = process_manual_renewal(sub_id, user, data)
+        calc = res["calculation"]
+        calc_json = {k: v for k, v in calc.items() if not k.startswith("_") and k not in ("target_plan", "addons", "coupon")}
+
+        old_sub = res["old_subscription"]
+        new_sub = res["new_subscription"]
+        inv = res["invoice"]
+        pay = res["payment"]
+        ren = res["renewal"]
+        pinv = res.get("purchase_invoice")
+
+        return Response({
+            "status": True,
+            "mode": res["mode"],
+            "Message": (
+                f"Subscription {old_sub.Subscription_Id} renewed to {new_sub.Subscription_Id} successfully."
+                if new_sub
+                else f"Renewal invoice {inv.Invoice_Id} created awaiting customer payment."
+            ),
+            "Data": {
+                "old_subscription": {
+                    "id": old_sub.id,
+                    "Subscription_Id": old_sub.Subscription_Id,
+                    "status": old_sub.status,
+                    "Is_Archived": old_sub.Is_Archived,
+                },
+                "new_subscription": serialize_renewal_row(new_sub) if new_sub else None,
+                "renewal": {
+                    "id": ren.id,
+                    "Renewal_Id": ren.Renewal_Id,
+                    "Renewal_Status": ren.Renewal_Status,
+                    "Payment_Status": ren.Payment_Status,
+                },
+                "invoice": {
+                    "id": inv.id,
+                    "Invoice_Id": inv.Invoice_Id,
+                    "NetAmount": inv.NetAmount,
+                    "Payment_Status": inv.Payment_Status,
+                },
+                "purchase_invoice": {
+                    "id": pinv.id,
+                    "Invoice_No": pinv.Invoice_No,
+                    "Total_Amount": float(pinv.Total_Amount or 0),
+                    "Status": pinv.Status,
+                }
+                if pinv
+                else None,
+                "payment": {
+                    "id": pay.id,
+                    "Payment_Id": pay.Payment_Id,
+                    "paid_amount": pay.paid_amount,
+                    "Payment_Mode": pay.Payment_Mode,
+                    "status": pay.status,
+                }
+                if pay
+                else None,
+                "calculation": calc_json,
+            },
+        }, status=status.HTTP_200_OK)
+
+
+class RenewalBatchProcessAPI(APIView):
+    """Process batch renewals for multiple selected subscriptions."""
+
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import process_batch_renewals
+
+        user = get_admin_user(request)
+        data = request.data or {}
+        sub_ids = data.get("Subscription_Ids") or data.get("ids") or []
+        summary = process_batch_renewals(sub_ids, user, data)
+        return Response({
+            "status": True,
+            "Message": f"Processed {summary['succeeded_count']} of {summary['total']} renewals.",
+            "Data": summary,
+        }, status=status.HTTP_200_OK)
+
+
+class RenewalModifyTermsAPI(APIView):
+    """Modify upcoming renewal terms (cycle, next renewal date, grace days, price, discount, scheduled plan)."""
+
+    permission_classes = [IsAdminUser]
+
+    def patch(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            modify_renewal_terms,
+            serialize_renewal_row,
+        )
+
+        user = get_admin_user(request)
+        data = request.data or {}
+        sub_id = data.get("Subscription_Id") or data.get("id")
+        sub, calc = modify_renewal_terms(sub_id, user, data)
+        calc_json = {k: v for k, v in calc.items() if not k.startswith("_") and k not in ("target_plan", "addons", "coupon")}
+        return Response({
+            "status": True,
+            "Message": "Renewal terms updated successfully.",
+            "Data": {
+                "subscription": serialize_renewal_row(sub),
+                "calculation": calc_json,
+            },
+        }, status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        return self.patch(request, *args, **kwargs)
+
+
+class RenewalQuoteGenerateAPI(APIView):
+    """Generate and optionally email a renewal proforma quote."""
+
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import generate_renewal_quote
+
+        user = get_admin_user(request)
+        data = request.data or {}
+        sub_id = data.get("Subscription_Id") or data.get("id")
+        res = generate_renewal_quote(sub_id, user, data)
+        proforma = res["proforma_invoice"]
+        calc = res["calculation"]
+        calc_json = {k: v for k, v in calc.items() if not k.startswith("_") and k not in ("target_plan", "addons", "coupon")}
+        return Response({
+            "status": True,
+            "Message": "Renewal quote generated successfully.",
+            "Data": {
+                "Quote_Id": proforma.id,
+                "Quote_No": f"QT-{proforma.id:06d}",
+                "NetAmount": proforma.NetAmount,
+                "Email_Sent": res["email_sent"],
+                "Email_Error": res["email_error"],
+                "calculation": calc_json,
+            },
+        }, status=status.HTTP_200_OK)
+
+
+class RenewalPaymentRecordAPI(RenewalProcessAPI):
+    """Record or verify renewal payment and complete subscription renewal (Step 4 -> 5 -> 6)."""
+
+
+class RenewalReminderSendAPI(APIView):
+    """Send a manual renewal reminder (email and/or in-app notification) and log it."""
+
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import send_renewal_reminder
+
+        user = get_admin_user(request)
+        data = request.data or {}
+        sub_id = data.get("Subscription_Id") or data.get("id")
+        channel = str(data.get("Channel") or "both").strip().lower()
+        reminder_type = str(data.get("Reminder_Type") or "manual").strip()
+        log_entry = send_renewal_reminder(
+            sub_id,
+            user=user,
+            reminder_type=reminder_type,
+            channel=channel,
+            custom_subject=data.get("Subject"),
+            custom_body=data.get("Message"),
+        )
+        return Response({
+            "status": True,
+            "Message": "Renewal reminder processed.",
+            "Data": {
+                "id": log_entry.id,
+                "Reminder_Type": log_entry.Reminder_Type,
+                "Channel": log_entry.Channel,
+                "Recipient_Email": log_entry.Recipient_Email,
+                "Status": log_entry.Status,
+                "Error_Message": log_entry.Error_Message,
+                "Sent_At": log_entry.Sent_At.isoformat() if log_entry.Sent_At else None,
+            },
         }, status=status.HTTP_200_OK)
 
 
