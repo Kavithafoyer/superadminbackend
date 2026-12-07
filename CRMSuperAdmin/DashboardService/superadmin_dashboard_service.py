@@ -563,8 +563,8 @@ def _compute_core_metrics(filters):
     prev_total_tenants = tenant_profiles_qs.filter(since_date__lte=filters["prev_end_date"]).count()
 
     active_instances_qs = instances_qs.filter(status__icontains="active").exclude(status__icontains="inactive")
-    active_tenants = active_instances_qs.filter(Created_Date__lte=end_dt).count()
-    prev_active_tenants = active_instances_qs.filter(Created_Date__lte=prev_end_dt).count()
+    active_tenants = active_instances_qs.filter(created_at__lte=end_dt).count()
+    prev_active_tenants = active_instances_qs.filter(created_at__lte=prev_end_dt).count()
 
     tm_inst_sub_ids = set(
         instances_qs.exclude(Subscription_Id_id__isnull=True).values_list("Subscription_Id_id", flat=True)
