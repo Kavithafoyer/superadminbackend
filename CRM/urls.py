@@ -105,4 +105,5 @@ urlpatterns = [
                 path("partner/", include('partner.urls')),
                 path("<str:tenant_name>/partneracademy/",include('partneracademy.urls')),
                 path("<str:tenant_name>/partner/",include('partner.urls')),
+                path("<str:tenant_name>/foyertech-cms/", include("foyertech_cms.urls")),
               ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT) + static(settings.STATIC_URL,document_root=settings.STATIC_ROOT)
