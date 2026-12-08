@@ -1,0 +1,16 @@
+﻿Pegatto invoice {{ invoice.Invoice_No }}
+
+Hello {{ customer_name }},
+
+Invoice date: {{ invoice.Invoice_Date|date:"d M Y"|default:"-" }}
+Due date: {{ invoice.Due_Date|date:"d M Y"|default:"-" }}
+Status: {{ invoice.Status }}
+Product: {{ invoice.Product_Name|default:"-" }}
+Plan / edition: {{ invoice.Plan_Edition_Name|default:"-" }}
+Invoice total: {{ invoice.Currency }} {{ invoice.Total_Amount|floatformat:2 }}
+Balance due: {{ invoice.Currency }} {{ balance|floatformat:2 }}
+{% if invoice.Notes %}
+{{ invoice.Notes }}
+{% endif %}{% if pay_url %}
+Pay now: {{ pay_url }}
+{% endif %}

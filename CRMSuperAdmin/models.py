@@ -1723,6 +1723,16 @@ class Subscriptions(models.Model):
     Suspended_Date = models.DateTimeField(blank=True, null=True)
     Suspension_Reason = models.TextField(blank=True, null=True)
 
+    # Scheduled Renewal Terms (staged via Modify Terms)
+    Scheduled_Plan_Id = models.ForeignKey(
+        Plan,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name='scheduled_renewal_subscriptions',
+    )
+    Renewal_Remarks = models.TextField(blank=True, null=True)
+
 
 
     @property
@@ -2014,6 +2024,35 @@ class Renewal(models.Model):
     class Meta:
         db_table = 'Renewal'
         ordering = ['-id']
+
+
+class RenewalReminderLog(models.Model):
+    Subscription_Id = models.ForeignKey(
+        Subscriptions,
+        on_delete=models.CASCADE,
+        related_name='renewal_reminders',
+    )
+    Reminder_Type = models.CharField(max_length=30, default='manual')
+    Channel = models.CharField(max_length=20, default='both')
+    Recipient_Email = models.EmailField(blank=True, null=True)
+    Subject = models.CharField(max_length=255, blank=True, default='')
+    Message = models.TextField(blank=True, default='')
+    Status = models.CharField(max_length=20, default='sent')
+    Error_Message = models.TextField(blank=True, null=True)
+    Sent_At = models.DateTimeField(default=timezone.now)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_renewal_reminders',
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'RenewalReminderLog'
+        ordering = ['-Sent_At', '-id']
 
 class Addsubscriptionrequest(models.Model):
     Addonsubscriptionid= models.CharField(max_length=100,blank=True, null=True)
@@ -3387,6 +3426,8 @@ class PurchasePaymentTransaction(models.Model):
     Order_Id = models.CharField(max_length=100, blank=True, null=True)
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
     Purchase_Id = models.ForeignKey(PurchaseActivation, on_delete=models.SET_NULL, blank=True, null=True, related_name='payment_transactions')
+    Invoice_Id = models.ForeignKey('PurchaseInvoice', on_delete=models.PROTECT, blank=True, null=True, related_name='payment_transactions')
+    Request_Key = models.UUIDField(null=True, blank=True, unique=True, editable=False)
     Legacy_Payment_Id = models.ForeignKey('Payments', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_transactions')
     Customer_Id = models.ForeignKey('Account', on_delete=models.CASCADE, blank=True, null=True, related_name='purchase_payment_transactions')
     Customer_Name = models.CharField(max_length=250, blank=True, null=True)
@@ -3436,6 +3477,13 @@ class PurchasePaymentTransaction(models.Model):
         return steps
 
     def save(self, *args, **kwargs):
+        save = super().save
+        if self.Invoice_Id_id:
+            from .purchase_billing import save_invoice_payment
+            return save_invoice_payment(self, save, args, kwargs)
+        return self._save_transaction(save, args, kwargs)
+
+    def _save_transaction(self, save, args, kwargs):
         is_new = self.pk is None
         if not self.Transaction_Id:
             self.Transaction_Id = PurchasePaymentTransaction_I()
@@ -3461,9 +3509,10 @@ class PurchasePaymentTransaction(models.Model):
             self.Is_Active = True
         if not self.Payment_Timeline:
             self.Payment_Timeline = self.build_default_timeline()
-        super().save(*args, **kwargs)
+        save(*args, **kwargs)
         if (
             is_new
+            and not self.Invoice_Id_id
             and self.pk is not None
             and not self.Is_Deleted
             and (self.Status or 'Success').strip().lower() not in ('failed', 'refunded', 'cancelled')
@@ -3706,13 +3755,15 @@ class PurchaseInvoice(models.Model):
             self.Total_Amount = (excl_dec + tax_calc).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
         if self.Purchase_Id_id and self.Purchase_Id:
-            latest_txn = self.Purchase_Id.payment_transactions.filter(Is_Deleted=False).order_by('-id').first()
+            latest_txn = self.payment_transactions.filter(Is_Deleted=False, Status__iexact='Success').order_by('-id').first() if self.pk else None
+            if not latest_txn and self.pk:
+                latest_txn = self.Purchase_Id.payment_transactions.filter(Invoice_Id__isnull=True, Is_Deleted=False, Status__iexact='Success').order_by('-id').first()
             if latest_txn:
                 if not self.Payment_Method:
                     self.Payment_Method = latest_txn.Payment_Method
                 if not self.Payment_Ref_No:
                     self.Payment_Ref_No = latest_txn.Payment_Ref_No
-                if not self.Payment_Date:
+                if (self.Status or '').lower() == 'paid' and not self.Payment_Date:
                     self.Payment_Date = latest_txn.Transaction_Date
         if (self.Status or '').lower() == 'paid' and not self.Payment_Date:
             self.Payment_Date = timezone.now()

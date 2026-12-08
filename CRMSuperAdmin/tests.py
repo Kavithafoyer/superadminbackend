@@ -2491,3 +2491,542 @@ class DashboardTenantManagementSourceTests(SimpleTestCase):
         self.assertEqual(details[0]["mrr"], 5000.0)
 
 
+class SubscriptionRenewalManagementTests(SimpleTestCase):
+    """Tests for the Renewals & Expiry APIs and 6-step Manual Renewal Workflow."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.admin_user = SimpleNamespace(
+            is_authenticated=True,
+            is_staff=True,
+            is_superuser=True,
+            pk=1,
+            id=1,
+            username="superadmin",
+            email="superadmin@pegatto.local",
+        )
+
+    def test_renewal_urls_and_permissions(self):
+        from CRMSuperAdmin.views import (
+            RenewalBatchProcessAPI,
+            RenewalDetailAPI,
+            RenewalExportAPI,
+            RenewalFilterAPI,
+            RenewalKPIAPI,
+            RenewalModifyTermsAPI,
+            RenewalPaymentRecordAPI,
+            RenewalPreviewAPI,
+            RenewalProcessAPI,
+            RenewalQuoteGenerateAPI,
+            RenewalReminderSendAPI,
+            SubscriptionAutoRenewalUpdate,
+        )
+
+        url_cases = [
+            ("renewal-filter", {}, RenewalFilterAPI, "post"),
+            ("renewal-kpi", {}, RenewalKPIAPI, "get"),
+            ("renewal-export", {}, RenewalExportAPI, "get"),
+            ("renewal-detail", {}, RenewalDetailAPI, "get"),
+            ("renewal-detail-pk", {"pk": 1001}, RenewalDetailAPI, "get"),
+            ("renewal-preview", {}, RenewalPreviewAPI, "post"),
+            ("renewal-process", {}, RenewalProcessAPI, "post"),
+            ("renewal-batch-process", {}, RenewalBatchProcessAPI, "post"),
+            ("renewal-modify-terms", {}, RenewalModifyTermsAPI, "patch"),
+            ("renewal-quote-generate", {}, RenewalQuoteGenerateAPI, "post"),
+            ("renewal-payment-record", {}, RenewalPaymentRecordAPI, "post"),
+            ("renewal-reminder-send", {}, RenewalReminderSendAPI, "post"),
+            ("SubscriptionAutoRenewUpdate", {}, SubscriptionAutoRenewalUpdate, "patch"),
+        ]
+
+        for name, extra_kwargs, view_cls, method in url_cases:
+            url = reverse(name, kwargs={"tenant_name": "default", **extra_kwargs})
+            self.assertEqual(resolve(url).func.view_class, view_cls)
+            req = getattr(self.factory, method)(url)
+            resp = view_cls.as_view()(req, tenant_name="default")
+            self.assertIn(resp.status_code, (401, 403))
+
+    def test_renewal_filter_queryset_compiles_all_tabs_and_filters(self):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            filter_subscription_renewals_qs,
+        )
+
+        for tab in (
+            "all",
+            "upcoming",
+            "due_this_week",
+            "auto_renew",
+            "manual",
+            "grace_overdue",
+        ):
+            qs = filter_subscription_renewals_qs({
+                "tab": tab,
+                "Product": "CRM",
+                "Plan": "Enterprise",
+                "Cycle": "Monthly",
+                "search": "Firstsource",
+                "sort_by": "renewal_date",
+                "sort_dir": "asc",
+            })
+            self.assertTrue(len(str(qs.query)) > 0)
+
+    def test_renewal_kpi_and_status_classification(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            build_renewal_kpi,
+            normalize_renewal_status,
+        )
+
+        today = timezone.localdate()
+        sub_upcoming = SimpleNamespace(
+            status="active",
+            is_trial=False,
+            Auto_Renewal_Flag=True,
+            SuscriptionAmount=200080,
+            Grace_Period_Days=7,
+            Cancelled_Date=None,
+            Suspended_Date=None,
+            Trial_End_Date=None,
+            end_date=today + timedelta(days=32),
+            Next_Renewal_Date=today + timedelta(days=32),
+        )
+        sub_due = SimpleNamespace(**{
+            **sub_upcoming.__dict__,
+            "Auto_Renewal_Flag": False,
+            "SuscriptionAmount": 50000,
+            "end_date": today + timedelta(days=3),
+            "Next_Renewal_Date": today + timedelta(days=3),
+        })
+        sub_overdue = SimpleNamespace(**{
+            **sub_upcoming.__dict__,
+            "status": "grace_period",
+            "Auto_Renewal_Flag": False,
+            "SuscriptionAmount": 25000,
+            "end_date": today - timedelta(days=2),
+            "Next_Renewal_Date": today - timedelta(days=2),
+        })
+
+        self.assertEqual(normalize_renewal_status(sub_upcoming, today=today), ("upcoming", "Upcoming"))
+        self.assertEqual(normalize_renewal_status(sub_due, today=today), ("due_this_week", "Due This Week"))
+        self.assertEqual(normalize_renewal_status(sub_overdue, today=today), ("grace_period", "Grace Period"))
+
+        with patch(
+            "CRMSuperAdmin.services.subscription_renewal_service.filter_subscription_renewals_qs",
+            return_value=[sub_upcoming, sub_due, sub_overdue],
+        ):
+            kpi = build_renewal_kpi({})
+            self.assertEqual(kpi["tracked_subscriptions"], 3)
+            self.assertEqual(kpi["pipeline_amount"], 275080.0)
+            self.assertEqual(kpi["auto_renew_enabled_count"], 1)
+            self.assertEqual(kpi["auto_renew_pct"], 33.3)
+            self.assertEqual(kpi["due_in_7_days_count"], 1)
+            self.assertEqual(kpi["overdue_expired_count"], 1)
+
+    def test_manual_renewal_steps_2_and_3_fetch_and_calculate_amount(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            calculate_renewal_amount,
+            fetch_subscription_renewal_context,
+        )
+
+        today = timezone.localdate()
+        addon_qs = MagicMock()
+        addon_qs.filter.return_value = [
+            SimpleNamespace(
+                id=11,
+                Addon_Code="ADD-AI",
+                Addon_Name="AI Copilot",
+                Billing_Cycle="monthly",
+                Price=2000,
+                TaxPercentage=18,
+                TotalAmount=2360,
+                Currency_code="INR",
+            )
+        ]
+        user_pack_qs = MagicMock()
+        user_pack_qs.filter.return_value = [
+            SimpleNamespace(
+                id=21,
+                AdditionalUser_Id="AUS001",
+                No_Of_Users=5,
+                Amount_Per_User=500,
+                Total_Amount=2500,
+            )
+        ]
+        storage_qs = MagicMock()
+        storage_qs.filter.return_value = [
+            SimpleNamespace(
+                id=31,
+                Storage_Id="STR001",
+                Name="50 GB Extra",
+                Storage_Size=50,
+                Price=1000,
+                TotalAmount=1180,
+            )
+        ]
+
+        plan = SimpleNamespace(
+            id=4,
+            Plan_Id="PLN004",
+            Plan_Name="CRM Education Enterprise Plan",
+            billing_cycle="Monthly",
+            Plantype="Paid",
+            UnitPrice=10000,
+            Planmonth_price=10000,
+            Planyear_price=100000,
+            TotalAmount=11800,
+            TaxPercentage=18,
+            No_Of_Users=20,
+            AllocatedStorage=100,
+            Currency_Type="INR",
+        )
+        sub_1001 = SimpleNamespace(
+            id=1001,
+            Subscription_Id="SUB1001",
+            Subscription_Name="Firstsource CRM",
+            Organization_Id=SimpleNamespace(id=1, Organization_Name="Pegatto Org"),
+            Organization_Id_id=1,
+            Customer_Id=SimpleNamespace(id=45, Account_Id="TEN-45", Organization_Name="Firstsource", Contact_Name="Ravi", Mail="billing@firstsource.test", Phone_No="9999999999"),
+            Customer_Id_id=45,
+            Customer_Name="Firstsource",
+            Product_Id=SimpleNamespace(id=2, Product_Name="CRM", Product_Code="CRM"),
+            Product_Id_id=2,
+            Plan_Id=plan,
+            Plan_Id_id=4,
+            Scheduled_Plan_Id=None,
+            Scheduled_Plan_Id_id=None,
+            Plan_Name="CRM Education Enterprise Plan",
+            SubscriptionPeriod="Monthly",
+            Base_Users=20,
+            Additional_users=5,
+            Basestorage_Size=100,
+            Additional_storage=50,
+            UnitPrice=10000,
+            SuscriptionAmount=18290,
+            discount=0,
+            TaxPercentage=18,
+            TaxAmount=2790,
+            Currency_Code="INR",
+            start_date=today - timedelta(days=20),
+            end_date=today + timedelta(days=10),
+            Renewal_Date=None,
+            Next_Renewal_Date=today + timedelta(days=10),
+            Trial_Start_Date=None,
+            Trial_End_Date=None,
+            Grace_Period_Days=7,
+            status="active",
+            is_trial=False,
+            Auto_Renewal_Flag=True,
+            previous_subscription_id=None,
+            Renewal_Remarks="",
+            AllocatedAddons=addon_qs,
+            Addtionaluser_Id=user_pack_qs,
+            Storage_Id=storage_qs,
+        )
+
+        ctx = fetch_subscription_renewal_context(sub_1001)
+        self.assertEqual(ctx["subscription"]["Subscription_Id"], "SUB1001")
+        self.assertEqual(ctx["customer"]["Customer_Name"], "Firstsource")
+        self.assertEqual(ctx["users"]["Total_Licensed_Users"], 25)
+        self.assertEqual(ctx["storage"]["Total_Storage_GB"], 150)
+        self.assertEqual(len(ctx["addons"]), 1)
+
+        calc = calculate_renewal_amount(sub_1001, {"Discount_Amount": 500})
+        # Plan (10000) + Addon (2000) + Users (2500) + Storage (1000) = 15500
+        # Less 500 discount = 15000 taxable; + 18% GST (2700) = 17700
+        self.assertEqual(calc["plan_base_amount"], 10000.0)
+        self.assertEqual(calc["addons_amount"], 2000.0)
+        self.assertEqual(calc["users_amount"], 2500.0)
+        self.assertEqual(calc["storage_amount"], 1000.0)
+        self.assertEqual(calc["subtotal"], 15500.0)
+        self.assertEqual(calc["discount_amount"], 500.0)
+        self.assertEqual(calc["taxable_amount"], 15000.0)
+        self.assertEqual(calc["tax_amount"], 2700.0)
+        self.assertEqual(calc["net_amount"], 17700.0)
+        self.assertEqual(calc["_start_date_obj"], sub_1001.end_date + timedelta(days=1))
+
+    def test_manual_renewal_steps_4_5_6_creates_sub1002_linked_to_sub1001(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            process_manual_renewal,
+        )
+
+        today = timezone.localdate()
+        end_dt = today + timedelta(days=5)
+        plan = SimpleNamespace(
+            id=4,
+            Plan_Id="PLN004",
+            Plan_Name="CRM Enterprise",
+            billing_cycle="Monthly",
+            Plantype="Paid",
+            UnitPrice=10000,
+            Planmonth_price=10000,
+            Planyear_price=100000,
+            TotalAmount=11800,
+            TaxPercentage=18,
+            No_Of_Users=20,
+            AllocatedStorage=100,
+            Currency_Type="INR",
+        )
+        cust = SimpleNamespace(
+            id=45,
+            Account_Id="TEN-45",
+            Organization_Name="Firstsource",
+            Contact_Name="Ravi",
+            Mail="billing@firstsource.test",
+            Phone_No="9999999999",
+            Next_Renewal=None,
+            Subscribed_Plan=None,
+            Account_Status=None,
+            save=MagicMock(),
+        )
+        m2m_empty = MagicMock()
+        m2m_empty.filter.return_value = []
+        m2m_empty.all.return_value = []
+
+        sub_1001 = SimpleNamespace(
+            id=1001,
+            Subscription_Id="SUB1001",
+            Subscription_Name="Firstsource CRM",
+            Organization_Id=SimpleNamespace(id=1, Organization_Name="Pegatto Org"),
+            Organization_Id_id=1,
+            Customer_Id=cust,
+            Customer_Id_id=45,
+            Customer_Name="Firstsource",
+            Product_Id=SimpleNamespace(id=2, Product_Name="CRM", Product_Code="CRM"),
+            Product_Id_id=2,
+            Plan_Id=plan,
+            Plan_Id_id=4,
+            Scheduled_Plan_Id=None,
+            Scheduled_Plan_Id_id=None,
+            Plan_Name="CRM Enterprise",
+            SubscriptionPeriod="Monthly",
+            Base_Users=20,
+            Additional_users=0,
+            Basestorage_Size=100,
+            Additional_storage=0,
+            Additional_Addon=None,
+            UnitPrice=10000,
+            SuscriptionAmount=11800,
+            discount=0,
+            TaxPercentage=18,
+            TaxAmount=1800,
+            Server_cost=0,
+            Operation_cost=0,
+            Currency_Code="INR",
+            start_date=today - timedelta(days=25),
+            end_date=end_dt,
+            Renewal_Date=None,
+            Next_Renewal_Date=end_dt,
+            Trial_Start_Date=None,
+            Trial_End_Date=None,
+            Grace_Period_Days=7,
+            status="active",
+            is_trial=False,
+            Is_Archived=False,
+            Auto_Renewal_Flag=True,
+            previous_subscription_id=None,
+            Renewal_Remarks="",
+            AllocatedAddons=m2m_empty,
+            Addtionaluser_Id=m2m_empty,
+            Storage_Id=m2m_empty,
+            tenant_applications=MagicMock(),
+            save=MagicMock(),
+        )
+
+        created_new_sub = SimpleNamespace(
+            id=1002,
+            Subscription_Id="SUB1002",
+            previous_subscription=sub_1001,
+            previous_subscription_id=1001,
+            Plan_Id=plan,
+            Plan_Id_id=4,
+            Plan_Name="CRM Enterprise",
+            status="active",
+            start_date=end_dt + timedelta(days=1),
+            end_date=end_dt + timedelta(days=31),
+            Next_Renewal_Date=end_dt + timedelta(days=32),
+            Last_Payment_Status="paid",
+            Auto_Renewal_Flag=True,
+            SubscriptionPeriod="Monthly",
+            SuscriptionAmount=11800.0,
+            Additional_users=0,
+            AllocatedAddons=MagicMock(),
+            Storage_Id=MagicMock(),
+            Addtionaluser_Id=MagicMock(),
+        )
+
+        mock_subs_qs = MagicMock()
+        mock_subs_qs.filter.return_value.first.return_value = None
+
+        mock_invoice = SimpleNamespace(id=501, Invoice_Id="INV000000501", NetAmount=11800.0, Payment_Status="Paid", items=MagicMock(), save=MagicMock())
+        mock_payment = SimpleNamespace(id=601, Payment_Id="PAY000000601", paid_amount=11800.0, Payment_Mode="UPI", status="success", save=MagicMock())
+        mock_renewal = SimpleNamespace(id=701, Renewal_Id="REN000000701", Renewal_Status="completed", Payment_Status="paid")
+
+        def _next_id(model_cls, field_name, prefix, width=9):
+            return {"SUB": "SUB1002", "INV": "INV000000501", "PAY": "PAY000000601", "REN": "REN000000701"}[prefix]
+
+        with (
+            patch("django.db.transaction.Atomic.__enter__", return_value=None),
+            patch("django.db.transaction.Atomic.__exit__", return_value=None),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.resolve_subscription", return_value=sub_1001),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.Subscriptions.objects", mock_subs_qs),
+            patch("CRMSuperAdmin.services.subscription_renewal_service._next_prefixed_id", side_effect=_next_id),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.Invoice.objects.create", return_value=mock_invoice),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.InvoiceLineItem.objects.create"),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.Payments.objects.create", return_value=mock_payment),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.Renewal.objects.create", return_value=mock_renewal) as ren_create,
+            patch("CRMSuperAdmin.services.subscription_renewal_service._record_history") as hist_mock,
+        ):
+            mock_subs_qs.create.return_value = created_new_sub
+            res = process_manual_renewal("SUB1001", self.admin_user, {"Payment_Mode": "UPI", "Transaction_No": "UTR123"})
+
+            self.assertEqual(res["mode"], "completed")
+            create_kwargs = mock_subs_qs.create.call_args.kwargs
+            self.assertEqual(create_kwargs["Subscription_Id"], "SUB1002")
+            self.assertIs(create_kwargs["previous_subscription"], sub_1001)
+            self.assertEqual(create_kwargs["status"], "active")
+            self.assertEqual(create_kwargs["start_date"], end_dt + timedelta(days=1))
+            self.assertEqual(create_kwargs["Last_Payment_Status"], "paid")
+            self.assertTrue(sub_1001.Is_Archived)
+            self.assertFalse(sub_1001.Auto_Renewal_Flag)
+            ren_kwargs = ren_create.call_args.kwargs
+            self.assertIs(ren_kwargs["old_Subscription_id"], sub_1001)
+            self.assertIs(ren_kwargs["new_Subscription_id"], created_new_sub)
+            self.assertEqual(hist_mock.call_count, 2)
+
+    def test_scheduled_renewal_reminder_task_registered(self):
+        from CRMSuperAdmin.tasks import send_scheduled_renewal_reminders
+
+        self.assertEqual(
+            send_scheduled_renewal_reminders.name,
+            "CRMSuperAdmin.tasks.send_scheduled_renewal_reminders",
+        )
+
+    def test_customer_pays_path_creates_pending_invoice_without_activating_sub1002(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            process_manual_renewal,
+        )
+
+        today = timezone.localdate()
+        plan = SimpleNamespace(
+            id=4,
+            Plan_Id="PLN004",
+            Plan_Name="CRM Enterprise",
+            billing_cycle="Monthly",
+            Plantype="Paid",
+            UnitPrice=10000,
+            Planmonth_price=10000,
+            Planyear_price=100000,
+            TotalAmount=11800,
+            TaxPercentage=18,
+            No_Of_Users=20,
+            AllocatedStorage=100,
+            Currency_Type="INR",
+        )
+        m2m_empty = MagicMock()
+        m2m_empty.filter.return_value = []
+        sub_1001 = SimpleNamespace(
+            id=1001,
+            Subscription_Id="SUB1001",
+            Subscription_Name="Firstsource CRM",
+            Organization_Id=SimpleNamespace(id=1, Organization_Name="Pegatto Org"),
+            Organization_Id_id=1,
+            Customer_Id=SimpleNamespace(id=45, Account_Id="TEN-45", Organization_Name="Firstsource", Contact_Name="Ravi", Mail="billing@firstsource.test", Phone_No="9999999999"),
+            Customer_Id_id=45,
+            Customer_Name="Firstsource",
+            Product_Id=SimpleNamespace(id=2, Product_Name="CRM", Product_Code="CRM"),
+            Product_Id_id=2,
+            Plan_Id=plan,
+            Plan_Id_id=4,
+            Scheduled_Plan_Id=None,
+            Scheduled_Plan_Id_id=None,
+            Plan_Name="CRM Enterprise",
+            SubscriptionPeriod="Monthly",
+            Base_Users=20,
+            Additional_users=0,
+            Basestorage_Size=100,
+            Additional_storage=0,
+            UnitPrice=10000,
+            SuscriptionAmount=11800,
+            discount=0,
+            TaxPercentage=18,
+            TaxAmount=1800,
+            Currency_Code="INR",
+            start_date=today - timedelta(days=25),
+            end_date=today + timedelta(days=5),
+            Renewal_Date=None,
+            Next_Renewal_Date=today + timedelta(days=5),
+            Trial_Start_Date=None,
+            Trial_End_Date=None,
+            Grace_Period_Days=7,
+            status="active",
+            is_trial=False,
+            Auto_Renewal_Flag=False,
+            previous_subscription_id=None,
+            Renewal_Remarks="",
+            AllocatedAddons=m2m_empty,
+            Addtionaluser_Id=m2m_empty,
+            Storage_Id=m2m_empty,
+        )
+        mock_subs_qs = MagicMock()
+        mock_subs_qs.filter.return_value.first.return_value = None
+        mock_invoice = SimpleNamespace(id=502, Invoice_Id="INV000000502", NetAmount=11800.0, Payment_Status="Pending")
+        mock_pinv = SimpleNamespace(id=802, Invoice_No="INV000000802", Total_Amount=11800.0, Status="Pending")
+        mock_ren = SimpleNamespace(id=702, Renewal_Id="REN000000702", Renewal_Status="pending_payment", Payment_Status="pending")
+
+        with (
+            patch("django.db.transaction.Atomic.__enter__", return_value=None),
+            patch("django.db.transaction.Atomic.__exit__", return_value=None),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.resolve_subscription", return_value=sub_1001),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.Subscriptions.objects", mock_subs_qs),
+            patch("CRMSuperAdmin.services.subscription_renewal_service._next_prefixed_id", side_effect=["INV000000502", "REN000000702"]),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.Invoice.objects.create", return_value=mock_invoice),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.InvoiceLineItem.objects.create"),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.PurchaseActivation.objects.filter") as pa_mock,
+            patch("CRMSuperAdmin.services.subscription_renewal_service.PurchaseInvoice.objects.create", return_value=mock_pinv),
+            patch("CRMSuperAdmin.services.subscription_renewal_service.Renewal.objects.create", return_value=mock_ren),
+            patch("CRMSuperAdmin.services.subscription_renewal_service._record_history"),
+        ):
+            pa_mock.return_value.order_by.return_value.first.return_value = None
+            res = process_manual_renewal("SUB1001", self.admin_user, {"Initiate_Payment_Only": True})
+            self.assertEqual(res["mode"], "pending_payment")
+            self.assertIsNone(res["new_subscription"])
+            self.assertEqual(res["purchase_invoice"].Invoice_No, "INV000000802")
+            mock_subs_qs.create.assert_not_called()
+
+    def test_batch_renewals_isolates_failures(self):
+        from CRMSuperAdmin.services.subscription_renewal_service import process_batch_renewals
+
+        fake_old = SimpleNamespace(id=1, Subscription_Id="SUB00000001")
+        fake_new = SimpleNamespace(id=2, Subscription_Id="SUB00000002")
+        fake_ren = SimpleNamespace(Renewal_Id="REN000000001")
+        ok_result = {
+            "mode": "completed",
+            "old_subscription": fake_old,
+            "new_subscription": fake_new,
+            "renewal": fake_ren,
+            "calculation": {"net_amount": 11800.0},
+        }
+
+        with (
+            patch("django.db.transaction.Atomic.__enter__", return_value=None),
+            patch("django.db.transaction.Atomic.__exit__", return_value=None),
+            patch(
+                "CRMSuperAdmin.services.subscription_renewal_service.process_manual_renewal",
+                side_effect=[ok_result, ValueError("Already renewed")],
+            ),
+        ):
+            summary = process_batch_renewals([1, 99], self.admin_user, {"Payment_Mode": "Bank Transfer"})
+            self.assertEqual(summary["total"], 2)
+            self.assertEqual(summary["succeeded_count"], 1)
+            self.assertEqual(summary["failed_count"], 1)
+            self.assertEqual(summary["succeeded"][0]["new_subscription_no"], "SUB00000002")
+            self.assertIn("Already renewed", summary["failed"][0]["error"])
+
+
+

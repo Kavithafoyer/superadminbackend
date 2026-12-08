@@ -1,3 +1,7 @@
+from CRMSuperAdmin.purchase_invoice_delivery import (
+    confirm_local_invoice_test_payment, purchase_invoice_checkout,
+    purchase_invoice_payment_webhook, start_purchase_invoice_checkout,
+)
 
 from django.urls import path
 from CRMSuperAdmin.views import *
@@ -696,6 +700,10 @@ path('PurchaseInvoiceSearch/', PurchaseInvoiceSearch.as_view(), name='purchase-i
 path('PurchaseInvoicelistwithoutpaginaton/', PurchaseInvoicelistwithoutpaginaton.as_view(), name='purchase-invoice-list-without-pagination'),
 path('PurchaseInvoiceFilter/', PurchaseInvoiceFilter.as_view(), name='purchase-invoice-filter'),
 path('PurchaseInvoiceKPI/', PurchaseInvoiceKPIAPI.as_view(), name='purchase-invoice-kpi'),
+path('PurchaseInvoicePay/', purchase_invoice_checkout, name='purchase-invoice-pay'),
+path('PurchaseInvoicePay/test/', confirm_local_invoice_test_payment, name='purchase-invoice-pay-test'),
+path('PurchaseInvoicePay/start/', start_purchase_invoice_checkout, name='purchase-invoice-pay-start'),
+path('PurchaseInvoicePaymentWebhook/', purchase_invoice_payment_webhook, name='purchase-invoice-payment-webhook'),
 path('PurchaseInvoiceAction/', PurchaseInvoiceActionAPI.as_view(), name='purchase-invoice-action'),
 path('PurchaseInvoiceExport/', PurchaseInvoiceExportAPI.as_view(), name='purchase-invoice-export'),
 
@@ -732,6 +740,7 @@ path('SubscriptionHistoryFilter/',SubscriptionHistoryFilter.as_view()),
  path('SubscriptionSuspend/', SubscriptionSuspend.as_view(), name='SubscriptionSuspend'),
  path('SubscriptionReactivate/', SubscriptionReactivate.as_view(), name='SubscriptionReactivate'),
  path('SubscriptionAutoRenewalUpdate/', SubscriptionAutoRenewalUpdate.as_view(), name='SubscriptionAutoRenewalUpdate'),
+ path('SubscriptionAutoRenewUpdate/', SubscriptionAutoRenewalUpdate.as_view(), name='SubscriptionAutoRenewUpdate'),
 
 path('TenantTrialStart/', TenantTrialStart.as_view(), name='TenantTrialStart'),
 path('TenantTrialExtend/', TenantTrialExtend.as_view(), name='TenantTrialExtend'),
@@ -742,6 +751,20 @@ path('SubscriptionLifecycleKPI/', SubscriptionLifecycleKPIAPI.as_view(), name='s
 path('SubscriptionLifecycleExport/', SubscriptionLifecycleExportAPI.as_view(), name='subscription-lifecycle-export'),
 path('SubscriptionLifecycleDetail/', SubscriptionLifecycleDetailAPI.as_view(), name='subscription-lifecycle-detail'),
 path('SubscriptionLifecycleDetail/<int:pk>/', SubscriptionLifecycleDetailAPI.as_view(), name='subscription-lifecycle-detail-pk'),
+
+# Renewals & Expiry Management
+path('RenewalFilter/', RenewalFilterAPI.as_view(), name='renewal-filter'),
+path('RenewalKPI/', RenewalKPIAPI.as_view(), name='renewal-kpi'),
+path('RenewalExport/', RenewalExportAPI.as_view(), name='renewal-export'),
+path('RenewalDetail/', RenewalDetailAPI.as_view(), name='renewal-detail'),
+path('RenewalDetail/<int:pk>/', RenewalDetailAPI.as_view(), name='renewal-detail-pk'),
+path('RenewalPreview/', RenewalPreviewAPI.as_view(), name='renewal-preview'),
+path('RenewalProcess/', RenewalProcessAPI.as_view(), name='renewal-process'),
+path('RenewalBatchProcess/', RenewalBatchProcessAPI.as_view(), name='renewal-batch-process'),
+path('RenewalModifyTerms/', RenewalModifyTermsAPI.as_view(), name='renewal-modify-terms'),
+path('RenewalQuoteGenerate/', RenewalQuoteGenerateAPI.as_view(), name='renewal-quote-generate'),
+path('RenewalPaymentRecord/', RenewalPaymentRecordAPI.as_view(), name='renewal-payment-record'),
+path('RenewalReminderSend/', RenewalReminderSendAPI.as_view(), name='renewal-reminder-send'),
 
 
 

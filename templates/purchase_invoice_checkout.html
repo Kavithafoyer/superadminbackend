@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pay invoice {{ invoice.Invoice_No }}</title></head>
+<body style="margin:0;background:#f5f3ff;font-family:Arial,sans-serif;color:#1e1b2e">
+<main style="max-width:440px;margin:48px auto;padding:28px;background:#fff;border-radius:12px">
+<strong style="color:#4c1d95">Pegatto</strong>
+<h1 style="font-size:24px">Invoice {{ invoice.Invoice_No }}</h1>
+<p>{{ invoice.Product_Name }}{% if invoice.Plan_Edition_Name %} / {{ invoice.Plan_Edition_Name }}{% endif %}</p>
+<p>Balance due <strong>{{ invoice.Currency }} {{ balance|floatformat:2 }}</strong></p>
+{% if paid %}
+<p role="status">{% if test_paid %}Test payment recorded. No money was charged.{% else %}This invoice is paid.{% endif %}</p>
+{% elif test_available %}
+<p>Local test mode. This records a successful test payment and does not charge money.</p>
+<form method="post" action="test/">
+{% csrf_token %}
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit" style="border:0;background:#6222cc;color:#fff;padding:12px 24px;border-radius:6px;font-weight:bold;cursor:pointer">Confirm test payment</button>
+</form>
+{% elif online_available %}
+<form method="post" action="start/">
+{% csrf_token %}
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit" style="border:0;background:#6222cc;color:#fff;padding:12px 24px;border-radius:6px;font-weight:bold;cursor:pointer">Pay securely with Razorpay</button>
+</form>
+{% else %}
+<p>Online payment is unavailable for this invoice. Contact the billing team for payment instructions.</p>
+{% endif %}
+</main></body></html>

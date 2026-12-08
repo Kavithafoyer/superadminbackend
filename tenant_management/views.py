@@ -10,6 +10,8 @@ import requests
 from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.generics import ListAPIView
@@ -100,8 +102,8 @@ class TenantApplicationListCreateAPIView(APIView):
     def post(self, request, *args, **kwargs):
         data = request.data.copy()
         if not data.get('application_no'):
-            count = TenantApplication.objects.count() + 1
-            data['application_no'] = f"pt-{count}"
+            from CRMSuperAdmin.models import _generate_prefixed_code
+            data['application_no'] = _generate_prefixed_code(TenantApplication, 'application_no', 'APP', 9)
 
         serializer = TenantApplicationSerializer(data=data)
         if serializer.is_valid():
@@ -505,12 +507,8 @@ def _activate_lifecycle_profile(pipeline):
         if email:
             account = Account.objects.filter(Mail__iexact=email).first()
 
-    base_code = f"TEN-{pipeline.id:04d}"
-    tenant_code = base_code
-    suffix = 1
-    while TenantLifecycleProfile.objects.filter(tenant_code=tenant_code).exclude(tenant_name=pipeline.tenant_name).exists():
-        tenant_code = f"{base_code}-{suffix}"
-        suffix += 1
+    from CRMSuperAdmin.models import _generate_prefixed_code
+    tenant_code = _generate_prefixed_code(TenantLifecycleProfile, 'tenant_code', 'TEN', 9)
 
     profile, _ = TenantLifecycleProfile.objects.update_or_create(
         tenant_name=pipeline.tenant_name,
@@ -976,35 +974,71 @@ class TenantOnboardingAdvanceAPIView(APIView):
 # 3. ALL TENANTS (Manage Tenant Profile and Lifecycle)
 # ==============================================================================
 
+def _get_lifecycle_profile_by_pk(pk):
+    if str(pk).isdigit():
+        return TenantLifecycleProfile.objects.get(Q(id=int(pk)) | Q(tenant_code=str(pk)))
+    return TenantLifecycleProfile.objects.get(tenant_code=str(pk))
+
+
 class TenantLifecycleProfileListCreateAPIView(APIView):
     def get(self, request, *args, **kwargs):
-        seed_tenant_initial_data()
         search = request.query_params.get('search')
         status_filter = request.query_params.get('status')
         product_filter = request.query_params.get('product')
 
-        qs = TenantLifecycleProfile.objects.all()
-        if status_filter:
+        base_qs = TenantLifecycleProfile.objects.select_related(
+            'account', 'product', 'application', 'application__subscription'
+        ).prefetch_related('quotas')
+
+        qs = base_qs
+        if status_filter and status_filter.lower() not in ('all', 'all statuses'):
             qs = qs.filter(status__iexact=status_filter)
-        if product_filter and product_filter.lower() != 'all':
-            qs = qs.filter(product_name__icontains=product_filter)
+        if product_filter and product_filter.lower() not in ('all', 'all products'):
+            qs = qs.filter(Q(product_name__icontains=product_filter) | Q(product__Product_Name__icontains=product_filter))
         if search:
             qs = qs.filter(
                 Q(tenant_name__icontains=search) |
                 Q(tenant_code__icontains=search) |
+                Q(subdomain__icontains=search) |
+                Q(database_name__icontains=search) |
                 Q(primary_contact_name__icontains=search) |
                 Q(primary_contact_email__icontains=search)
             )
 
-        serializer = TenantLifecycleProfileDetailSerializer(qs.order_by('-since_date'), many=True)
+        serializer = TenantLifecycleProfileDetailSerializer(qs.order_by('-since_date', '-id'), many=True)
+
+        # Compute live KPIs across all TenantLifecycleProfile records
+        all_serialized = TenantLifecycleProfileDetailSerializer(base_qs, many=True).data
+        provisioned_seats = sum(int(item.get('total_seats') or 0) for item in all_serialized)
+        kpis = {
+            'total_tenants': base_qs.count(),
+            'active_instances': base_qs.filter(status__iexact='Active').count(),
+            'suspended_tenants': base_qs.filter(status__iexact='Suspended').count(),
+            'provisioned_seats': provisioned_seats,
+            'trials_and_onboarding': (
+                base_qs.filter(status__in=['Trial', 'Onboarding']).count()
+                + TenantOnboardingPipeline.objects.exclude(provisioning_status='Activated').count()
+            ),
+        }
+
         return Response({
             'status': True,
-            'count': qs.count(),
-            'data': serializer.data
+            'count': len(serializer.data),
+            'kpis': kpis,
+            'data': serializer.data,
         }, status=status.HTTP_200_OK)
 
     def post(self, request, *args, **kwargs):
-        serializer = TenantLifecycleProfileSerializer(data=request.data)
+        from CRMSuperAdmin.models import ProductMaster, _generate_prefixed_code
+        data = request.data.copy()
+        if not data.get('tenant_code'):
+            data['tenant_code'] = _generate_prefixed_code(TenantLifecycleProfile, 'tenant_code', 'TEN', 9)
+        if not data.get('product') and data.get('product_name'):
+            prod = ProductMaster.objects.filter(Product_Name__iexact=data['product_name']).first()
+            if prod:
+                data['product'] = prod.id
+
+        serializer = TenantLifecycleProfileSerializer(data=data)
         if serializer.is_valid():
             profile = serializer.save()
             return Response({
@@ -1030,19 +1064,27 @@ class CustomerTenantLifecycleProfileListAPIView(APIView):
 class TenantLifecycleProfileDetailAPIView(APIView):
     def get(self, request, pk=None, *args, **kwargs):
         try:
-            profile = TenantLifecycleProfile.objects.get(Q(id=pk) | Q(tenant_code=pk))
+            profile = _get_lifecycle_profile_by_pk(pk)
             return Response({'status': True, 'data': TenantLifecycleProfileDetailSerializer(profile).data})
         except TenantLifecycleProfile.DoesNotExist:
             return Response({'status': False, 'message': 'Tenant profile not found'}, status=status.HTTP_404_NOT_FOUND)
 
     def patch(self, request, pk=None, *args, **kwargs):
         try:
-            profile = TenantLifecycleProfile.objects.get(Q(id=pk) | Q(tenant_code=pk))
+            profile = _get_lifecycle_profile_by_pk(pk)
             serializer = TenantLifecycleProfileSerializer(profile, data=request.data, partial=True)
             if serializer.is_valid():
                 updated = serializer.save()
                 return Response({'status': True, 'data': TenantLifecycleProfileDetailSerializer(updated).data})
             return Response({'status': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+        except TenantLifecycleProfile.DoesNotExist:
+            return Response({'status': False, 'message': 'Tenant profile not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    def delete(self, request, pk=None, *args, **kwargs):
+        try:
+            profile = _get_lifecycle_profile_by_pk(pk)
+            profile.delete()
+            return Response({'status': True, 'message': 'Tenant profile deleted successfully'})
         except TenantLifecycleProfile.DoesNotExist:
             return Response({'status': False, 'message': 'Tenant profile not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1065,16 +1107,51 @@ class TenantSyncInstancesAPIView(APIView):
 
 class TenantResourceQuotaListCreateAPIView(APIView):
     def get(self, request, *args, **kwargs):
-        seed_tenant_initial_data()
         status_filter = request.query_params.get('status')
-        qs = TenantResourceQuota.objects.all()
-        if status_filter:
+        tenant_filter = request.query_params.get('tenant')
+        product_filter = request.query_params.get('product')
+        search = request.query_params.get('search')
+
+        qs = TenantResourceQuota.objects.select_related('tenant').all()
+        if tenant_filter:
+            if str(tenant_filter).isdigit():
+                qs = qs.filter(tenant_id=int(tenant_filter))
+            else:
+                qs = qs.filter(
+                    Q(tenant__tenant_code__iexact=tenant_filter)
+                    | Q(tenant__tenant_name__icontains=tenant_filter)
+                )
+        if product_filter and product_filter.lower() != 'all':
+            qs = qs.filter(tenant__product_name__icontains=product_filter)
+        if status_filter and status_filter.lower() != 'all':
             qs = qs.filter(status__iexact=status_filter)
+        if search:
+            qs = qs.filter(
+                Q(resource__icontains=search)
+                | Q(tenant__tenant_name__icontains=search)
+                | Q(tenant__tenant_code__icontains=search)
+            )
+
+        all_quotas = TenantResourceQuota.objects.all()
+        total_quotas = all_quotas.count()
+        avg_utilization = (
+            round(sum(q.percent_used for q in all_quotas) / total_quotas)
+            if total_quotas > 0 else 0
+        )
 
         serializer = TenantResourceQuotaSerializer(qs.order_by('id'), many=True)
         return Response({
             'status': True,
             'count': qs.count(),
+            'kpis': {
+                'total_quotas': total_quotas,
+                'normal_count': all_quotas.filter(status='Normal').count(),
+                'warning_count': all_quotas.filter(status='Warning').count(),
+                'exceeded_count': all_quotas.filter(status='Exceeded').count(),
+                'avg_utilization': avg_utilization,
+                'active_tenants': TenantLifecycleProfile.objects.filter(status='Active').count(),
+                'suspended_tenants': TenantLifecycleProfile.objects.filter(status='Suspended').count(),
+            },
             'data': serializer.data
         })
 
@@ -1082,16 +1159,38 @@ class TenantResourceQuotaListCreateAPIView(APIView):
         serializer = TenantResourceQuotaSerializer(data=request.data)
         if serializer.is_valid():
             quota = serializer.save()
-            return Response({'status': True, 'data': serializer.data}, status=status.HTTP_201_CREATED)
+            return Response({'status': True, 'data': TenantResourceQuotaSerializer(quota).data}, status=status.HTTP_201_CREATED)
         return Response({'status': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class TenantResourceQuotaDetailAPIView(APIView):
+    def get(self, request, pk, *args, **kwargs):
+        quota = get_object_or_404(TenantResourceQuota, pk=pk)
+        return Response({'status': True, 'data': TenantResourceQuotaSerializer(quota).data})
+
+    def patch(self, request, pk, *args, **kwargs):
+        quota = get_object_or_404(TenantResourceQuota, pk=pk)
+        serializer = TenantResourceQuotaSerializer(quota, data=request.data, partial=True)
+        if serializer.is_valid():
+            quota = serializer.save()
+            return Response({
+                'status': True,
+                'message': 'Resource quota updated successfully.',
+                'data': TenantResourceQuotaSerializer(quota).data
+            })
+        return Response({'status': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, pk, *args, **kwargs):
+        quota = get_object_or_404(TenantResourceQuota, pk=pk)
+        quota.delete()
+        return Response({'status': True, 'message': 'Resource quota deleted successfully.'})
 
 
 class TenantSuspensionRecordListCreateAPIView(APIView):
     def get(self, request, *args, **kwargs):
-        seed_tenant_initial_data()
         search = request.query_params.get('search')
         status_filter = request.query_params.get('status')
-        qs = TenantSuspensionRecord.objects.all()
+        qs = TenantSuspensionRecord.objects.select_related('action_by', 'tenant').all()
         if status_filter:
             qs = qs.filter(status__iexact=status_filter)
         if search:
@@ -1149,31 +1248,61 @@ class TenantSuspensionToggleAPIView(APIView):
 
 class TenantExportDeletionJobListCreateAPIView(APIView):
     def get(self, request, *args, **kwargs):
-        seed_tenant_initial_data()
         action_filter = request.query_params.get('action')
+        status_filter = request.query_params.get('status')
+        tenant_filter = request.query_params.get('tenant')
         search = request.query_params.get('search')
-        qs = TenantExportDeletionJob.objects.all()
+        qs = TenantExportDeletionJob.objects.select_related('tenant').all()
 
-        if action_filter:
+        if action_filter and action_filter.lower() != 'all':
             qs = qs.filter(action__iexact=action_filter)
+        if status_filter and status_filter.lower() != 'all':
+            qs = qs.filter(status__iexact=status_filter)
+        if tenant_filter:
+            if str(tenant_filter).isdigit():
+                qs = qs.filter(tenant_id=int(tenant_filter))
+            else:
+                qs = qs.filter(tenant_name__icontains=tenant_filter)
         if search:
-            qs = qs.filter(Q(tenant_name__icontains=search) | Q(data_scope__icontains=search))
+            qs = qs.filter(
+                Q(tenant_name__icontains=search)
+                | Q(data_scope__icontains=search)
+                | Q(job_id__icontains=search)
+            )
 
+        all_jobs = TenantExportDeletionJob.objects.all()
         serializer = TenantExportDeletionJobSerializer(qs.order_by('-created_at'), many=True)
         return Response({
             'status': True,
             'count': qs.count(),
+            'kpis': {
+                'total_jobs': all_jobs.count(),
+                'total_exports': all_jobs.filter(action='Export').count(),
+                'total_deletions': all_jobs.filter(action='Deletion').count(),
+                'completed_jobs': all_jobs.filter(status='Completed').count(),
+                'pending_jobs': all_jobs.filter(status__in=['Pending', 'Processing']).count(),
+                'failed_jobs': all_jobs.filter(status='Failed').count(),
+                'retention_policies_count': TenantRetentionSettingModel.objects.count(),
+            },
             'data': serializer.data
         })
 
     def post(self, request, *args, **kwargs):
         data = request.data.copy()
         if not data.get('job_id'):
-            prefix = 'exp' if data.get('action') == 'Export' else 'del'
-            count = TenantExportDeletionJob.objects.count() + 1
-            data['job_id'] = f"{prefix}-{count}"
+            from CRMSuperAdmin.models import _generate_prefixed_code
+            prefix = 'EXP' if data.get('action') == 'Export' else 'DEL'
+            data['job_id'] = _generate_prefixed_code(TenantExportDeletionJob, 'job_id', prefix, 9)
         if not data.get('file_size') and data.get('action') == 'Export':
             data['file_size'] = f"{random.uniform(0.5, 3.5):.1f} GB"
+        if not data.get('tenant') and data.get('tenant_name'):
+            matched = TenantLifecycleProfile.objects.filter(
+                tenant_name__iexact=str(data.get('tenant_name')).strip()
+            ).first()
+            if matched:
+                data['tenant'] = matched.id
+        if data.get('status') == 'Completed' and not data.get('completed_at'):
+            data['completed_at'] = timezone.now()
 
         serializer = TenantExportDeletionJobSerializer(data=data)
         if serializer.is_valid():
@@ -1181,26 +1310,317 @@ class TenantExportDeletionJobListCreateAPIView(APIView):
             return Response({
                 'status': True,
                 'message': f"Tenant {job.action.lower()} job submitted successfully.",
-                'data': serializer.data
+                'data': TenantExportDeletionJobSerializer(job).data
             }, status=status.HTTP_201_CREATED)
         return Response({'status': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
 
+class TenantExportDeletionJobDetailAPIView(APIView):
+    def get(self, request, pk, *args, **kwargs):
+        job = get_object_or_404(TenantExportDeletionJob, pk=pk)
+        return Response({'status': True, 'data': TenantExportDeletionJobSerializer(job).data})
+
+    def patch(self, request, pk, *args, **kwargs):
+        job = get_object_or_404(TenantExportDeletionJob, pk=pk)
+        data = request.data.copy()
+        if data.get('status') == 'Completed' and not job.completed_at and not data.get('completed_at'):
+            data['completed_at'] = timezone.now()
+        serializer = TenantExportDeletionJobSerializer(job, data=data, partial=True)
+        if serializer.is_valid():
+            job = serializer.save()
+            return Response({
+                'status': True,
+                'message': f"Job {job.job_id or job.id} updated successfully.",
+                'data': TenantExportDeletionJobSerializer(job).data
+            })
+        return Response({'status': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, pk, *args, **kwargs):
+        job = get_object_or_404(TenantExportDeletionJob, pk=pk)
+        job.delete()
+        return Response({'status': True, 'message': 'Export/deletion job deleted successfully.'})
+
+
+def _build_tenant_db_excel_zip(job, max_tables=None, emit_fn=None):
+    """Connects to the tenant's PostgreSQL database using .env credentials,
+    exports up to `max_tables` tables into an Excel (.xlsx) workbook,
+    packages it into a ZIP archive, and returns (zip_bytes, zip_filename, meta).
+    """
+    import io
+    import zipfile
+    import psycopg2
+    from django.conf import settings
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from tenant_management.services import get_product_db_alias
+
+    def step(pct, msg):
+        if emit_fn:
+            emit_fn(pct, 'Processing', msg)
+
+    tenant_profile = job.tenant or TenantLifecycleProfile.objects.filter(
+        tenant_name__iexact=job.tenant_name
+    ).first()
+    pipeline = TenantOnboardingPipeline.objects.filter(
+        tenant_name__iexact=job.tenant_name
+    ).first()
+
+    product_ref = (
+        (tenant_profile.product or tenant_profile.product_name)
+        if tenant_profile
+        else (pipeline.product or pipeline.product_name if pipeline else None)
+    )
+    alias = get_product_db_alias(product_ref)
+    db_cfg = settings.DATABASES.get(alias, settings.DATABASES['default'])
+    target_db_name = (
+        (tenant_profile.database_name if tenant_profile else None)
+        or (pipeline.database_name if pipeline else None)
+        or db_cfg.get('NAME')
+    )
+
+    step(15, f"Resolved tenant DB '{target_db_name}' on {db_cfg.get('HOST')}:{db_cfg.get('PORT')} ({alias})")
+
+    wb = Workbook()
+
+    def write_sheet(ws, headers, rows):
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+        for row in rows:
+            cleaned = []
+            for val in row:
+                if val is None:
+                    cleaned.append('')
+                else:
+                    s = str(val)
+                    # Strip illegal XML control chars for openpyxl
+                    s = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', s)
+                    cleaned.append(s[:32000])
+            ws.append(cleaned)
+
+    ws_summary = wb.active
+    ws_summary.title = 'Export Summary'
+
+    exported_tables = []
+    total_rows = 0
+    db_error = None
+    used_titles = {'Export Summary', 'Tenant Profile'}
+
+    if target_db_name:
+        try:
+            conn = psycopg2.connect(
+                dbname=target_db_name,
+                user=db_cfg.get('USER'),
+                password=db_cfg.get('PASSWORD'),
+                host=db_cfg.get('HOST'),
+                port=db_cfg.get('PORT', 5432),
+                connect_timeout=8,
+            )
+            try:
+                with conn.cursor() as cur:
+                    table_sql = """
+                        SELECT c.relname
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
+                        WHERE n.nspname = 'public'
+                          AND c.relkind = 'r'
+                        ORDER BY COALESCE(s.n_live_tup, c.reltuples::bigint, 0) DESC, c.relname ASC
+                    """
+                    if max_tables:
+                        cur.execute(table_sql + " LIMIT %s", (max_tables,))
+                    else:
+                        cur.execute(table_sql)
+                    table_names = [r[0] for r in cur.fetchall()]
+                    step(25, f"Connected to '{target_db_name}'. Found {len(table_names)} table(s) to export...")
+
+                    for idx, tbl in enumerate(table_names):
+                        pct = 25 + int(((idx + 1) / max(1, len(table_names))) * 55)
+                        cur.execute(f'SELECT * FROM "public"."{tbl}"')
+                        col_names = [desc[0] for desc in (cur.description or [])]
+                        rows = cur.fetchall()
+                        total_rows += len(rows)
+
+                        base_title = re.sub(r'[\\/*?:\[\]]', '_', tbl)[:28] or f'Table_{idx + 1}'
+                        sheet_title = base_title
+                        suffix = 1
+                        while sheet_title in used_titles:
+                            sheet_title = f"{base_title[:25]}_{suffix}"
+                            suffix += 1
+                        used_titles.add(sheet_title)
+
+                        ws_tbl = wb.create_sheet(title=sheet_title)
+                        write_sheet(ws_tbl, col_names or ['No Columns'], rows)
+                        exported_tables.append(f"{tbl} ({len(rows)} rows)")
+                        if (idx + 1) % 5 == 0 or (idx + 1) == len(table_names) or len(table_names) <= 15:
+                            step(pct, f"Exported table {idx + 1}/{len(table_names)}: {tbl} ({len(rows)} rows)")
+            finally:
+                conn.close()
+        except Exception as exc:
+            db_error = str(exc)
+            step(75, f"DB connection notice for '{target_db_name}': {db_error}")
+    else:
+        db_error = 'No database_name configured for this tenant.'
+
+    # Sheet 2: Tenant Profile
+    ws_profile = wb.create_sheet(title='Tenant Profile')
+    profile_rows = []
+    if tenant_profile:
+        profile_rows.append([
+            tenant_profile.tenant_code,
+            tenant_profile.tenant_name,
+            tenant_profile.product_name,
+            tenant_profile.plan_name,
+            tenant_profile.subdomain,
+            tenant_profile.database_name,
+            tenant_profile.status,
+            tenant_profile.primary_contact_name,
+            tenant_profile.primary_contact_email,
+            tenant_profile.primary_contact_phone,
+            tenant_profile.lifecycle_stage,
+            tenant_profile.created_at,
+        ])
+    write_sheet(
+        ws_profile,
+        ['Tenant Code', 'Tenant Name', 'Product', 'Plan', 'Subdomain', 'Database', 'Status', 'Primary Contact', 'Email', 'Phone', 'Stage', 'Created At'],
+        profile_rows,
+    )
+
+    write_sheet(
+        ws_summary,
+        ['Job ID', 'Tenant Name', 'DB Alias', 'DB Host', 'Database Name', 'Tables Exported', 'Total Rows', 'DB Note', 'Created At'],
+        [[
+            job.job_id or job.id,
+            job.tenant_name,
+            alias,
+            f"{db_cfg.get('HOST')}:{db_cfg.get('PORT')}",
+            target_db_name,
+            ', '.join(exported_tables) if exported_tables else '0 tables',
+            total_rows,
+            db_error or 'OK',
+            job.created_at,
+        ]],
+    )
+
+    step(85, 'Saving multi-sheet Excel (.xlsx) workbook...')
+    xlsx_buffer = io.BytesIO()
+    wb.save(xlsx_buffer)
+
+    safe_tenant = re.sub(r'[^A-Za-z0-9_-]+', '_', (job.tenant_name or 'tenant')).strip('_') or 'tenant'
+    job_code = job.job_id or f'JOB{job.id}'
+    xlsx_filename = f'{safe_tenant}_{job_code}.xlsx'
+    zip_filename = f'{safe_tenant}_export_{job_code}.zip'
+
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(xlsx_filename, xlsx_buffer.getvalue())
+
+    zip_bytes = zip_buffer.getvalue()
+    size_kb = max(1, round(len(zip_bytes) / 1024))
+    file_size_str = f'{size_kb} KB' if size_kb < 1024 else f'{size_kb / 1024:.2f} MB'
+
+    job.file_size = file_size_str
+    job.status = 'Completed'
+    job.completed_at = job.completed_at or timezone.now()
+    job.save(update_fields=['file_size', 'status', 'completed_at'])
+
+    step(95, f'Compressed ZIP archive ({file_size_str})...')
+    return zip_bytes, zip_filename, {
+        'file_size': file_size_str,
+        'tables_count': len(exported_tables),
+        'total_rows': total_rows,
+        'database_name': target_db_name,
+        'db_error': db_error,
+    }
+
+
+class TenantExportDeletionJobDownloadAPIView(APIView):
+    """Generates a multi-sheet Excel (.xlsx) workbook from all tables in the tenant's DB,
+    packages it into a ZIP archive, and streams it as a file download.
+    """
+
+    def get(self, request, pk, *args, **kwargs):
+        job = get_object_or_404(TenantExportDeletionJob, pk=pk)
+        zip_bytes, zip_filename, _ = _build_tenant_db_excel_zip(job, max_tables=None)
+        response = HttpResponse(zip_bytes, content_type='application/zip')
+        response['Content-Disposition'] = f'attachment; filename="{zip_filename}"'
+        response['Access-Control-Expose-Headers'] = 'Content-Disposition'
+        return response
+
+
+class TenantExportDeletionJobStreamAPIView(APIView):
+    """SSE endpoint that streams real-time progress while connecting to the tenant DB,
+    exporting all tables to Excel (.xlsx), and packaging the ZIP archive.
+    """
+
+    def get(self, request, pk, *args, **kwargs):
+        import json
+        import queue
+        import threading
+        from django.http import StreamingHttpResponse
+
+        job = get_object_or_404(TenantExportDeletionJob, pk=pk)
+
+        def event_stream():
+            q = queue.Queue()
+
+            def emit_fn(progress, status_label, message, extra=None):
+                payload = {
+                    'job_id': job.job_id or str(job.id),
+                    'progress': progress,
+                    'status': status_label,
+                    'message': message,
+                }
+                if extra:
+                    payload.update(extra)
+                q.put(f"data: {json.dumps(payload)}\n\n")
+
+            def worker():
+                try:
+                    job.status = 'Processing'
+                    job.save(update_fields=['status'])
+                    emit_fn(5, 'Processing', f'Starting DB export for {job.tenant_name}...')
+                    _, _, meta = _build_tenant_db_excel_zip(job, max_tables=None, emit_fn=emit_fn)
+                    emit_fn(100, 'Completed', f"Export ready ({meta['file_size']}, {meta['tables_count']} tables, {meta['total_rows']} rows) — downloading ZIP...", meta)
+                except Exception as exc:
+                    job.status = 'Failed'
+                    job.save(update_fields=['status'])
+                    emit_fn(100, 'Failed', f'Export failed: {exc}')
+                finally:
+                    q.put(None)
+
+            t = threading.Thread(target=worker, daemon=True)
+            t.start()
+            while True:
+                item = q.get()
+                if item is None:
+                    break
+                yield item
+
+        resp = StreamingHttpResponse(event_stream(), content_type='text/event-stream')
+        resp['Cache-Control'] = 'no-cache'
+        resp['X-Accel-Buffering'] = 'no'
+        return resp
+
+
 class TenantRetentionSettingListCreateAPIView(APIView):
     def get(self, request, *args, **kwargs):
-        seed_tenant_initial_data()
         qs = TenantRetentionSettingModel.objects.all().order_by('tenant_name')
         serializer = TenantRetentionSettingSerializer(qs, many=True)
         return Response({'status': True, 'count': qs.count(), 'data': serializer.data})
 
     def post(self, request, *args, **kwargs):
         tenant_name = request.data.get('tenant_name')
+        matched = TenantLifecycleProfile.objects.filter(
+            tenant_name__iexact=str(tenant_name or '').strip()
+        ).first()
         retention, _ = TenantRetentionSettingModel.objects.update_or_create(
             tenant_name=tenant_name,
             defaults={
+                'tenant': matched,
                 'data_retention': request.data.get('data_retention', '5 Years'),
                 'post_retention_action': request.data.get('post_retention_action', 'Permanent Deletion'),
-                'status': 'Active',
+                'status': request.data.get('status', 'Active'),
             }
         )
         return Response({'status': True, 'data': TenantRetentionSettingSerializer(retention).data})
@@ -1208,7 +1628,6 @@ class TenantRetentionSettingListCreateAPIView(APIView):
 
 class TenantPolicyVersionListCreateAPIView(APIView):
     def get(self, request, *args, **kwargs):
-        seed_tenant_initial_data()
         qs = TenantPolicyVersion.objects.all().order_by('-created_at')
         serializer = TenantPolicyVersionSerializer(qs, many=True)
         return Response({'status': True, 'count': qs.count(), 'data': serializer.data})
@@ -1227,15 +1646,25 @@ class TenantPolicyVersionListCreateAPIView(APIView):
 
 class TenantManagementDashboardSummaryAPIView(APIView):
     def get(self, request, *args, **kwargs):
-        seed_tenant_initial_data()
+        profiles_qs = TenantLifecycleProfile.objects.select_related(
+            'application', 'application__subscription'
+        ).prefetch_related('quotas')
+        serialized = TenantLifecycleProfileDetailSerializer(profiles_qs, many=True).data
+        provisioned_seats = sum(int(item.get('total_seats') or 0) for item in serialized)
+        in_onboarding = TenantOnboardingPipeline.objects.exclude(provisioning_status='Activated').count()
+        trials_and_onboarding = profiles_qs.filter(status__in=['Trial', 'Onboarding']).count() + in_onboarding
+
         return Response({
             'status': True,
             'summary': {
                 'pending_applications': TenantApplication.objects.filter(status='Pending').count(),
-                'in_onboarding': TenantOnboardingPipeline.objects.exclude(provisioning_status='Activated').count(),
-                'active_tenants': TenantLifecycleProfile.objects.filter(status='Active').count(),
-                'suspended_tenants': TenantLifecycleProfile.objects.filter(status='Suspended').count(),
-                'total_tenants': TenantLifecycleProfile.objects.count(),
+                'in_onboarding': in_onboarding,
+                'active_tenants': profiles_qs.filter(status__iexact='Active').count(),
+                'active_instances': profiles_qs.filter(status__iexact='Active').count(),
+                'suspended_tenants': profiles_qs.filter(status__iexact='Suspended').count(),
+                'total_tenants': profiles_qs.count(),
+                'provisioned_seats': provisioned_seats,
+                'trials_and_onboarding': trials_and_onboarding,
                 'near_limit_quotas': TenantResourceQuota.objects.filter(status='Near Limit').count(),
                 'recent_exports': TenantExportDeletionJob.objects.filter(action='Export', status='Completed').count(),
             }
