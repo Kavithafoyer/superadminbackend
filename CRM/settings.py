@@ -207,64 +207,65 @@ TEMPLATES = [
 WSGI_APPLICATION = 'CRM.wsgi.application'
 ASGI_APPLICATION = 'CRM.asgi.application'
 
-# ==============================================================================
-# DATABASES
-# ==============================================================================
-# DATABASES = {
-#     'default': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('DB_NAME'),
-#         'USER': config('DB_USER'),
-#         'PASSWORD': config('DB_PASSWORD'),
-#         'HOST': config('DB_HOST'),
-#         'PORT': config('DB_PORT'),
-#     },
-#     'Product_Bolt': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('BOLT_DB_NAME'),
-#         'USER': config('BOLT_DB_USER'),
-#         'PASSWORD': config('BOLT_DB_PASSWORD'),
-#         'HOST': config('BOLT_DB_HOST'),
-#         'PORT': config('BOLT_DB_PORT'),
-#     },
-#     'Product_FelixHR': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('FelixHR_DB_NAME'),
-#         'USER': config('FelixHR_DB_USER'),
-#         'PASSWORD': config('FelixHR_DB_PASSWORD'),
-#         'HOST': config('FelixHR_DB_HOST'),
-#         'PORT': config('FelixHR_DB_PORT'),
-#     },
-#     'Product_CRM': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('CRM_DB_NAME'),
-#         'USER': config('CRM_DB_USER'),
-#         'PASSWORD': config('CRM_DB_PASSWORD'),
-#         'HOST': config('CRM_DB_HOST'),
-#         'PORT': config('CRM_DB_PORT'),
-#     },
-#     'Product_Qintra': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('QINTRA_DB_NAME'),
-#         'USER': config('QINTRA_DB_USER'),
-#         'PASSWORD': config('QINTRA_DB_PASSWORD'),
-#         'HOST': config('QINTRA_DB_HOST'),
-#         'PORT': config('QINTRA_DB_PORT'),
-#     }
-# }
-
-
+==============================================================================
+DATABASES
+==============================================================================
 DATABASES = {
-
-        'default': {
-        'NAME': 'SUPERADMIN_DB',
-        'ENGINE': 'django.db.backends.postgresql_psycopg2',
-        'USER': 'postgres',
-        'PASSWORD': 'Foyer@123#',
-        'HOST': '127.0.0.1',
-        'PORT': '5432'
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('DB_NAME'),
+        'USER': config('DB_USER'),
+        'PASSWORD': config('DB_PASSWORD'),
+        'HOST': config('DB_HOST'),
+        'PORT': config('DB_PORT'),
+    },
+    'Product_Bolt': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('BOLT_DB_NAME'),
+        'USER': config('BOLT_DB_USER'),
+        'PASSWORD': config('BOLT_DB_PASSWORD'),
+        'HOST': config('BOLT_DB_HOST'),
+        'PORT': config('BOLT_DB_PORT'),
+    },
+    'Product_FelixHR': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('FelixHR_DB_NAME'),
+        'USER': config('FelixHR_DB_USER'),
+        'PASSWORD': config('FelixHR_DB_PASSWORD'),
+        'HOST': config('FelixHR_DB_HOST'),
+        'PORT': config('FelixHR_DB_PORT'),
+    },
+    'Product_CRM': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('CRM_DB_NAME'),
+        'USER': config('CRM_DB_USER'),
+        'PASSWORD': config('CRM_DB_PASSWORD'),
+        'HOST': config('CRM_DB_HOST'),
+        'PORT': config('CRM_DB_PORT'),
+    },
+    'Product_Qintra': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('QINTRA_DB_NAME'),
+        'USER': config('QINTRA_DB_USER'),
+        'PASSWORD': config('QINTRA_DB_PASSWORD'),
+        'HOST': config('QINTRA_DB_HOST'),
+        'PORT': config('QINTRA_DB_PORT'),
     }
 }
+
+
+# Abdul Local DB
+# DATABASES = {
+
+#         'default': {
+#         'NAME': 'SUPERADMIN_DB',
+#         'ENGINE': 'django.db.backends.postgresql_psycopg2',
+#         'USER': 'postgres',
+#         'PASSWORD': 'Foyer@123#',
+#         'HOST': '127.0.0.1',
+#         'PORT': '5432'
+#     }
+# }
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
