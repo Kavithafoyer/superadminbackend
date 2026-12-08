@@ -128,6 +128,7 @@ INSTALLED_APPS = [
     'tenant_management',
     'channels',
     'sa_notifications',
+    'foyertech_cms',
 ]
 
 AUTH_USER_MODEL = 'authapp.User'
@@ -214,9 +215,9 @@ TEMPLATES = [
 WSGI_APPLICATION = 'CRM.wsgi.application'
 ASGI_APPLICATION = 'CRM.asgi.application'
 
-# ==============================================================================
-# DATABASES
-# ==============================================================================
+==============================================================================
+DATABASES
+==============================================================================
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
@@ -259,6 +260,20 @@ DATABASES = {
         'PORT': config('QINTRA_DB_PORT'),
     }
 }
+
+
+# Abdul Local DB
+# DATABASES = {
+
+#         'default': {
+#         'NAME': 'SUPERADMIN_DB',
+#         'ENGINE': 'django.db.backends.postgresql_psycopg2',
+#         'USER': 'postgres',
+#         'PASSWORD': 'Foyer@123#',
+#         'HOST': '127.0.0.1',
+#         'PORT': '5432'
+#     }
+# }
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
