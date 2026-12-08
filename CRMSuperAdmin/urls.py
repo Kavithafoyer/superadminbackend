@@ -776,7 +776,13 @@ path('UserActivityOverview/', UserActivityOverview.as_view(), name='UserActivity
 path('UsageOverview/', UsageOverview.as_view(), name='UsageOverview'),
 path('UsageTrend/', UsageTrend.as_view(), name='UsageTrend'),
 
+# Knowledge base :-
 
+path('KnowledgeBaseSettingsCRUD/',KnowledgeBaseSettingsCRUD.as_view()),
+path('KnowledgeBaseSettingsListwithPagination/',KnowledgeBaseSettingsListwithPagination.as_view()),
+path('KnowledgeBaseSettingsSearch/',KnowledgeBaseSettingsSearch.as_view()),
+path('KnowledgeBaseSettingslistwithoutpaginaton/',KnowledgeBaseSettingslistwithoutpaginaton.as_view()),
+path('KnowledgeBaseSettingsFilter/',KnowledgeBaseSettingsFilter.as_view()),
 
 
 

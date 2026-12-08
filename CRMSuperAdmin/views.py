@@ -27577,6 +27577,138 @@ class UsageOverview(APIView):
             )
 
 
+# Knowledge Base :--
+
+
+
+class KnowledgeBaseSettingsCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=KnowledgeBaseSettingsSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=KnowledgeBaseSettings.objects.get(id=data['id'])
+            serialize=KnowledgeBaseSettingsSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=KnowledgeBaseSettings.objects.get(id=data['id'])
+            serialize=KnowledgeBaseSettingsSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=KnowledgeBaseSettings.objects.get(id=data['id'])
+            serialize=KnowledgeBaseSettingsSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=KnowledgeBaseSettings.objects.get(id=data['id'])
+            serialize=KnowledgeBaseSettingsSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class KnowledgeBaseSettingsListwithPagination(ListAPIView):
+    queryset = KnowledgeBaseSettings.objects.all()
+    serializer_class = KnowledgeBaseSettingsSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=KnowledgeBaseSettings.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class KnowledgeBaseSettingsSearch(ListAPIView):
+    queryset=KnowledgeBaseSettings.objects.all()
+    serializer_class = KnowledgeBaseSettingsSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = KnowledgeBaseSettings.objects.filter(
+                (
+                    Q(Default_Visibility__icontains=data) 
+                                                                   
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class KnowledgeBaseSettingslistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseSettings.objects.filter(Is_Deleted=False)
+        serialize = KnowledgeBaseSettingsSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseSettingsFilter(ListAPIView):
+    queryset=KnowledgeBaseSettings.objects.all()
+    serializer_class=KnowledgeBaseSettingsSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Default_Visibility"):
+                filter_data["Default_Visibility__icontains"]=data.get("Default_Visibility")
+        
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=KnowledgeBaseSettings,serializer=KnowledgeBaseSettingsSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
 
             
 
