@@ -215,9 +215,7 @@ TEMPLATES = [
 WSGI_APPLICATION = 'CRM.wsgi.application'
 ASGI_APPLICATION = 'CRM.asgi.application'
 
-==============================================================================
-DATABASES
-==============================================================================
+# ==========================================
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
