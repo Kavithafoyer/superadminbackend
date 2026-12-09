@@ -1,5 +1,103 @@
-"""URL routes for pegatto_cms (populated in Tasks 4-5)."""
+"""Admin URL routes for pegatto_cms (mounted at <str:tenant_name>/pegatto-cms/)."""
+
+from django.urls import path
+
+from pegatto_cms.views import (
+    AssessmentTemplateDetailView,
+    AssessmentTemplateListCreateView,
+    AuthorDetailView,
+    AuthorListCreateView,
+    CategoryDetailView,
+    CategoryListCreateView,
+    EmailConfigDetailView,
+    EmailConfigListCreateView,
+    EmailConfigTestView,
+    EmailSettingsDetailView,
+    LandingPageDetailView,
+    LandingPageListCreateView,
+    MediaDetailView,
+    MediaListCreateView,
+    PostDetailView,
+    PostListCreateView,
+    ProductDemoDetailView,
+    ProductDemoListCreateView,
+    TagDetailView,
+    TagListCreateView,
+)
 
 app_name = "pegatto_cms"
 
-urlpatterns = []
+urlpatterns = [
+    path("admin/media/", MediaListCreateView.as_view(), name="admin-media-list"),
+    path("admin/media/<int:pk>/", MediaDetailView.as_view(), name="admin-media-detail"),
+    path("admin/authors/", AuthorListCreateView.as_view(), name="admin-author-list"),
+    path(
+        "admin/authors/<int:pk>/",
+        AuthorDetailView.as_view(),
+        name="admin-author-detail",
+    ),
+    path(
+        "admin/categories/",
+        CategoryListCreateView.as_view(),
+        name="admin-category-list",
+    ),
+    path(
+        "admin/categories/<int:pk>/",
+        CategoryDetailView.as_view(),
+        name="admin-category-detail",
+    ),
+    path("admin/tags/", TagListCreateView.as_view(), name="admin-tag-list"),
+    path("admin/tags/<int:pk>/", TagDetailView.as_view(), name="admin-tag-detail"),
+    path("admin/posts/", PostListCreateView.as_view(), name="admin-post-list"),
+    path("admin/posts/<int:pk>/", PostDetailView.as_view(), name="admin-post-detail"),
+    path(
+        "admin/landing-pages/",
+        LandingPageListCreateView.as_view(),
+        name="admin-landing-page-list",
+    ),
+    path(
+        "admin/landing-pages/<int:pk>/",
+        LandingPageDetailView.as_view(),
+        name="admin-landing-page-detail",
+    ),
+    path(
+        "admin/product-demos/",
+        ProductDemoListCreateView.as_view(),
+        name="admin-product-demo-list",
+    ),
+    path(
+        "admin/product-demos/<int:pk>/",
+        ProductDemoDetailView.as_view(),
+        name="admin-product-demo-detail",
+    ),
+    path(
+        "admin/assessment-templates/",
+        AssessmentTemplateListCreateView.as_view(),
+        name="admin-assessment-template-list",
+    ),
+    path(
+        "admin/assessment-templates/<int:pk>/",
+        AssessmentTemplateDetailView.as_view(),
+        name="admin-assessment-template-detail",
+    ),
+    path(
+        "admin/email-configs/",
+        EmailConfigListCreateView.as_view(),
+        name="admin-email-config-list",
+    ),
+    path(
+        "admin/email-configs/<int:pk>/",
+        EmailConfigDetailView.as_view(),
+        name="admin-email-config-detail",
+    ),
+    path(
+        "admin/email-configs/<int:pk>/test/",
+        EmailConfigTestView.as_view(),
+        name="admin-email-config-test",
+    ),
+    path(
+        "admin/email-settings/",
+        EmailSettingsDetailView.as_view(),
+        name="admin-email-settings",
+    ),
+]
