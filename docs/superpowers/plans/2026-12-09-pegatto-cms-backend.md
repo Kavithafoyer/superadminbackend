@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the isolated Django app `superadminbackend/pegatto_cms/` (14 `pegatto_cms_*` tables, R2/SMTP/email/Lexical/CRM/IndexNow/revalidation services, Admin & Public APIs) and the idempotent `import_pegatto_payload` command to migrate Pegatto's live `test` PostgreSQL DB and 111 Cloudinary assets into the **local Superadmin DB** and Cloudflare R2 bucket `pegatto-website`.
+**Goal:** Build the isolated Django app `superadminbackend/pegatto_cms/` (13 `pegatto_cms_*` tables — zero duplicate Leads table, using Superadmin CRM `LeadsCRUD` as the single lead source of truth — plus R2/SMTP/email/Lexical/CRM/IndexNow/revalidation services, Admin & Public APIs) and the idempotent `import_pegatto_payload` command to migrate Pegatto's live `test` PostgreSQL DB and 111 Cloudinary assets into the **local Superadmin DB** and Cloudflare R2 bucket `pegatto-website`.
 
 **Architecture:** Self-contained Django app under `superadminbackend/pegatto_cms/` mirroring `foyertech_cms/` isolation conventions (zero shared `cms_core`, zero modifications to existing apps, `STORAGES`, or global `EMAIL_*`), touching only `CRM/settings.py` (`INSTALLED_APPS`) and `CRM/urls.py` (2 URL mounts). Public `GET` endpoints return exact `pegatto-website` camelCase contracts with `pagination_class = None`; public `POST` endpoints handle comments, leads, newsletter, assessments, and partner registrations with encrypted SMTP notifications and CRM sync.
 
@@ -28,7 +28,7 @@
 
 ---
 
-### Task 1: App Scaffold, Constants, Permissions, 14 Models, and `0001_initial.py`
+### Task 1: App Scaffold, Constants, Permissions, 13 Models, and `0001_initial.py`
 
 **Files:**
 - Create: `pegatto_cms/__init__.py`, `pegatto_cms/apps.py`, `pegatto_cms/constants.py`, `pegatto_cms/permissions.py`, `pegatto_cms/models.py`, `pegatto_cms/admin.py`
@@ -41,7 +41,7 @@
 - Produces:
   - Constants: `AUTHOR_ROLE_CHOICES`, `MEDIA_RESOURCE_TYPE_CHOICES`, `PUBLISH_STATUS_CHOICES`, `CTA_VARIANT_CHOICES`, `LANDING_INDUSTRY_CHOICES`, `PRODUCT_DEMO_CHOICES`, `ASSESSMENT_PRODUCT_CHOICES`, `COMMENT_STATUS_CHOICES`, `LEAD_SOURCE_CHOICES`, `CRM_SYNC_STATUS_CHOICES`, `NEWSLETTER_STATUS_CHOICES`, `NEWSLETTER_SOURCE_CHOICES`, `ASSESSMENT_BAND_CHOICES`, `EMAIL_PURPOSE_CHOICES`, `MAX_IMAGE_UPLOAD_BYTES = 2 * 1024 * 1024`, `MAX_VIDEO_UPLOAD_BYTES = 80 * 1024 * 1024`, `format_slug(value: str) -> str`, `normalize_tag_name(value: str) -> str`.
   - Permissions: `PegattoCmsAdminPermission`, `PegattoCmsPublicApiKeyPermission` (`X-Pegatto-CMS-Key` vs `PEGATTO_CMS_API_KEY`, fail-closed when `DEBUG=False`).
-  - All 14 Django models (`PegattoCategory`, `PegattoTag`, `PegattoMedia`, `PegattoAuthor`, `PegattoPost`, `PegattoLandingPage`, `PegattoProductDemo`, `PegattoComment`, `PegattoLead`, `PegattoNewsletterSubscriber`, `PegattoAssessmentTemplate`, `PegattoAssessmentSubmission`, `PegattoEmailConfig`, `PegattoEmailSettings` with `.get_solo()`).
+  - All 13 Django models (`PegattoCategory`, `PegattoTag`, `PegattoMedia`, `PegattoAuthor`, `PegattoPost`, `PegattoLandingPage`, `PegattoProductDemo`, `PegattoComment`, `PegattoNewsletterSubscriber`, `PegattoAssessmentTemplate`, `PegattoAssessmentSubmission` with flat submitter snapshot + `crm_lead_id`, `PegattoEmailConfig`, `PegattoEmailSettings` with `.get_solo()`).
 
 - [ ] **Step 1: Write failing tests in `pegatto_cms/tests/test_models_and_permissions.py`**
   - Test `format_slug` and `normalize_tag_name` (`"School ERP"` → `"#schoolerp"`, slug `"schoolerp"`).
@@ -55,8 +55,8 @@
   - Run: `.\env\Scripts\python.exe manage.py test pegatto_cms.tests.test_models_and_permissions --keepdb`
   - Expected: FAIL (`ModuleNotFoundError: No module named 'pegatto_cms'`).
 
-- [ ] **Step 3: Implement app scaffold, constants, permissions, 14 models, admin registration, `CRM/settings.py` + `CRM/urls.py` mounts, and generate `0001_initial.py`**
-  - Implement all 14 models with exact `db_table = "pegatto_cms_<name>"` and field specs from Spec Section 4.
+- [ ] **Step 3: Implement app scaffold, constants, permissions, 13 models, admin registration, `CRM/settings.py` + `CRM/urls.py` mounts, and generate `0001_initial.py`**
+  - Implement all 13 models with exact `db_table = "pegatto_cms_<name>"` and field specs from Spec Section 4.
   - Generate `pegatto_cms/migrations/0001_initial.py` using `MigrationAutodetector` (`trim_to_apps={"pegatto_cms"}`).
   - Ensure `superadminbackend/.env` points to the **local Superadmin DB** before running `manage.py migrate pegatto_cms` (or apply cleanly to local DB).
 
@@ -67,7 +67,7 @@
 - [ ] **Step 5: Commit Task 1**
   - `git add -f pegatto_cms/migrations/0001_initial.py`
   - `git add pegatto_cms/ CRM/settings.py CRM/urls.py`
-  - `git commit -m "feat(pegatto_cms): scaffold app, 14 models, permissions, and initial migration"`
+  - `git commit -m "feat(pegatto_cms): scaffold app, 13 models, permissions, and initial migration"`
 
 ---
 
@@ -204,7 +204,7 @@
 
 ---
 
-### Task 5: Admin Moderation & Interactive Management APIs (Comments, Leads, Newsletter, Submissions)
+### Task 5: Admin Moderation & Engagement Management APIs (Comments, Newsletter, Assessment Submissions)
 
 **Files:**
 - Modify: `pegatto_cms/serializers.py`
@@ -219,13 +219,12 @@
   - `comments/reply/` (`POST {post_id, parent_id, content}` -> strips HTML, min len 2, creates published reply with `is_author=True` using logged-in admin name/email, triggers `pegatto:comments:<slug>` revalidation)
   - `comments/<int:pk>/status/` (`PATCH {status: published|pending|spam}`, triggers revalidation)
   - `comments/<int:pk>/` (`DELETE` cascade-deletes replies, triggers revalidation)
-  - `leads/`, `leads/<int:pk>/` (list with `source`, `crm_sync_status`, `requested_demo`, `search` filters; retrieve/patch/delete)
   - `newsletter-subscribers/`, `newsletter-subscribers/<int:pk>/` (list with `status`, `source`, `search`; create/patch/delete)
-  - `assessment-submissions/`, `assessment-submissions/<int:pk>/` (list with `product`, `band`, `search`; retrieve/delete)
+  - `assessment-submissions/`, `assessment-submissions/<int:pk>/` (list with `product`, `band`, `requested_demo`, `crm_sync_status`, `search` across `submitter_name`/`submitter_email`/`submitter_company`; retrieve/delete)
 
 - [ ] **Step 1: Write failing tests in `pegatto_cms/tests/test_admin_interactive_api.py`**
   - Test Comments overview ordering (`pending_comments DESC`), full thread with real `commenter_email`, admin reply (`is_author=True` + revalidation), status change (`published` → `spam`), and cascade delete removing direct child replies.
-  - Test Leads filtering (`source`, `crm_sync_status`, `requested_demo`, `search`), Newsletter Subscriber CRUD/filtering, and Assessment Submission list/detail/delete.
+  - Test Newsletter Subscriber CRUD/filtering and Assessment Submission list/filter (`product`, `band`, `requested_demo`, `search`)/detail/delete.
 
 - [ ] **Step 2: Run test to verify RED**
   - Run: `.\env\Scripts\python.exe manage.py test pegatto_cms.tests.test_admin_interactive_api --keepdb`
@@ -239,7 +238,7 @@
 
 - [ ] **Step 5: Commit Task 5**
   - `git add pegatto_cms/serializers.py pegatto_cms/views.py pegatto_cms/urls.py pegatto_cms/tests/test_admin_interactive_api.py`
-  - `git commit -m "feat(pegatto_cms): add admin comments moderation, leads, newsletter, and assessment submission APIs"`
+  - `git commit -m "feat(pegatto_cms): add admin comments moderation, newsletter, and assessment submission APIs"`
 
 ---
 
@@ -271,7 +270,7 @@
   - Test `GET comments/<slug>/` masks `authorEmail: ""`, omits `pending`/`spam`, and promotes orphaned replies.
   - Test `POST comments/` honeypot returns `200 {"success": true, "isSpamDropped": true}` with 0 DB rows; valid comment creates row, auto-sets `is_author` for `@pegatto.in` or post author email, masks `authorEmail: ""`, fires notification email + revalidation.
   - Test `POST comments/<id>/like/` increments and decrements without going below `0`.
-  - Test `POST contact/` (with optional newsletter opt-in + CRM sync + email), `POST newsletter/` (new / duplicate active / reactivate unsubscribed), `POST assessment/` (band calculation + lead + submission + CRM + email), `POST assessment/book-demo/`, and `POST partners/register/` (strict `agreeToContact === true` + applicant confirmation email + internal alert + CRM sync).
+  - Test `POST contact/` (direct CRM `LeadsCRUD` dispatch + optional newsletter opt-in + email; 400 on CRM 4xx / 502 on CRM down), `POST newsletter/` (new / duplicate active / reactivate unsubscribed), `POST assessment/` (band calculation + CRM dispatch + `PegattoAssessmentSubmission` with submitter snapshot + email), `POST assessment/book-demo/` (updates `PegattoAssessmentSubmission.requested_demo` + CRM + hot alert email), and `POST partners/register/` (strict `agreeToContact === true` + direct CRM partner dispatch + applicant confirmation email + internal alert).
 
 - [ ] **Step 2: Run test to verify RED**
   - Run: `.\env\Scripts\python.exe manage.py test pegatto_cms.tests.test_public_api --keepdb`
@@ -298,12 +297,12 @@
 - Create: `pegatto_cms/tests/test_import_command.py`
 
 **Interfaces:**
-- Consumes: All 14 models (Task 1), `r2_storage.upload_bytes_to_r2`, `lexical_converter.lexical_to_html`, `crypto.encrypt_secret`.
+- Consumes: All 13 models (Task 1), `r2_storage.upload_bytes_to_r2`, `lexical_converter.lexical_to_html`, `crypto.encrypt_secret`.
 - Produces:
-  - Management command `python manage.py import_pegatto_payload [--source-db-url <uri>] [--dry-run] [--skip-media-upload]` reading exact verified columns from Payload `test` DB, migrating all 111 Cloudinary assets → R2 bucket `pegatto-website` (never mutating Cloudinary or source DB), rewriting all inline blog upload nodes & product demo thumbnails to R2 URLs, and asserting zero `res.cloudinary.com` URLs remain.
+  - Management command `python manage.py import_pegatto_payload [--source-db-url <uri>] [--dry-run] [--skip-media-upload]` reading exact verified columns from Payload `test` DB, migrating all 111 Cloudinary assets → R2 bucket `pegatto-website` (never mutating Cloudinary or source DB), rewriting all inline blog upload nodes & product demo thumbnails to R2 URLs, copying linked submitter snapshot fields from Payload `leads` onto `PegattoAssessmentSubmission` (without creating a duplicate `PegattoLead` table), and asserting zero `res.cloudinary.com` URLs remain.
 
 - [ ] **Step 1: Write failing tests in `pegatto_cms/tests/test_import_command.py`**
-  - Mock `psycopg2.connect`, Cloudinary HTTP download, and `upload_bytes_to_r2` with realistic rows covering all 12 tables + `email_settings` + Lexical inline `upload` node + `landing_pages_*` child tables + `assessment_templates_questions*`.
+  - Mock `psycopg2.connect`, Cloudinary HTTP download, and `upload_bytes_to_r2` with realistic rows covering all 11 migrated tables + `email_settings` + Payload `leads` joined into `assessment_submissions` + Lexical inline `upload` node + `landing_pages_*` child tables + `assessment_templates_questions*`.
   - Verify first run imports every record, rewrites inline blog `<img src>` and `product_demos.thumbnail_url` to R2 URLs, and asserts 0 `res.cloudinary.com` URLs remain.
   - Verify second run is 100% idempotent (0 duplicate rows, 0 redundant R2 uploads).
   - Verify `--dry-run` performs zero DB writes and zero R2 uploads.
