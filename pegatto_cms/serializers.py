@@ -1,5 +1,6 @@
 """DRF serializers for pegatto_cms admin endpoints."""
 
+import re
 from typing import Any
 
 from django.core.validators import EmailValidator
@@ -8,19 +9,23 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from pegatto_cms.constants import (
+    COMMENT_STATUS_CHOICES,
     CTA_VARIANT_CHOICES,
     LANDING_INDUSTRY_CHOICES,
     format_slug,
     normalize_tag_name,
 )
 from pegatto_cms.models import (
+    PegattoAssessmentSubmission,
     PegattoAssessmentTemplate,
     PegattoAuthor,
     PegattoCategory,
+    PegattoComment,
     PegattoEmailConfig,
     PegattoEmailSettings,
     PegattoLandingPage,
     PegattoMedia,
+    PegattoNewsletterSubscriber,
     PegattoPost,
     PegattoProductDemo,
     PegattoTag,
@@ -207,6 +212,29 @@ class PegattoMediaUpdateSerializer(serializers.Serializer):
     )
 
 
+def _validate_unique_normalized_email(
+    model_cls,
+    instance,
+    value: str,
+    conflict_message: str,
+) -> str:
+    """Lowercase/trim an email address and enforce case-insensitive uniqueness."""
+    normalized = (value or "").strip().lower()
+    qs = model_cls.objects.filter(email__iexact=normalized)
+    if instance is not None:
+        qs = qs.exclude(pk=instance.pk)
+    if qs.exists():
+        raise serializers.ValidationError(conflict_message)
+    return normalized
+
+
+def sanitize_comment_text(value: str) -> str:
+    """Strip HTML tags and stray angle brackets from comment text and trim whitespace."""
+    cleaned = re.sub(r"<[^>]*>", "", value or "")
+    cleaned = re.sub(r"[<>]", "", cleaned)
+    return cleaned.strip()
+
+
 class PegattoAuthorSerializer(serializers.ModelSerializer):
     """CRUD serializer for PegattoAuthor with embedded avatar preview."""
 
@@ -241,13 +269,12 @@ class PegattoAuthorSerializer(serializers.ModelSerializer):
         return build_media_ref_map(obj.avatar)
 
     def validate_email(self, value: str) -> str:
-        normalized = (value or "").strip().lower()
-        qs = PegattoAuthor.objects.filter(email__iexact=normalized)
-        if self.instance is not None:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise serializers.ValidationError("An author with this email already exists.")
-        return normalized
+        return _validate_unique_normalized_email(
+            PegattoAuthor,
+            self.instance,
+            value,
+            "An author with this email already exists.",
+        )
 
 
 class PegattoCategorySerializer(serializers.ModelSerializer):
@@ -946,3 +973,155 @@ class PegattoEmailSettingsSerializer(serializers.ModelSerializer):
                 seen.add(addr)
                 cleaned.append(addr)
         return cleaned
+
+
+class PegattoAdminCommentOverviewSerializer(serializers.Serializer):
+    """Read-only per-post comment moderation summary for admin overview."""
+
+    id = serializers.IntegerField(read_only=True)
+    title = serializers.SerializerMethodField(read_only=True)
+    slug = serializers.SerializerMethodField(read_only=True)
+    total_comments = serializers.IntegerField(read_only=True)
+    pending_comments = serializers.IntegerField(read_only=True)
+    published_comments = serializers.IntegerField(read_only=True)
+    spam_comments = serializers.IntegerField(read_only=True)
+    latest_comment_at = serializers.DateTimeField(read_only=True, allow_null=True)
+
+    def get_title(self, obj: PegattoPost) -> str:
+        return obj.title or "Untitled Article"
+
+    def get_slug(self, obj: PegattoPost) -> str:
+        return obj.slug or ""
+
+
+class PegattoAdminCommentSerializer(serializers.ModelSerializer):
+    """Admin serializer for PegattoComment including real commenter_email and replies slot."""
+
+    replies = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = PegattoComment
+        fields = [
+            "id",
+            "post",
+            "parent",
+            "commenter_name",
+            "commenter_email",
+            "content",
+            "status",
+            "is_author",
+            "likes_count",
+            "legacy_payload_id",
+            "created_at",
+            "updated_at",
+            "replies",
+        ]
+        read_only_fields = fields
+
+    def get_replies(self, obj: PegattoComment) -> list[dict[str, Any]]:
+        return []
+
+
+class PegattoAdminCommentReplySerializer(serializers.Serializer):
+    """Validate admin comment reply input and sanitize HTML content."""
+
+    post_id = serializers.IntegerField(required=True)
+    parent_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+    content = serializers.CharField(
+        required=True, allow_blank=False, trim_whitespace=False
+    )
+
+    def validate_content(self, value: str) -> str:
+        sanitized = sanitize_comment_text(value)
+        if len(sanitized) < 2 or len(sanitized) > 3000:
+            raise serializers.ValidationError(
+                "Reply content must be between 2 and 3000 characters after sanitization."
+            )
+        return sanitized
+
+
+class PegattoCommentStatusSerializer(serializers.Serializer):
+    """Validate comment moderation status updates."""
+
+    status = serializers.ChoiceField(choices=COMMENT_STATUS_CHOICES, required=True)
+
+
+class PegattoNewsletterSubscriberSerializer(serializers.ModelSerializer):
+    """CRUD serializer for PegattoNewsletterSubscriber with email normalization and unsubscribe timestamps."""
+
+    email = serializers.EmailField(required=True, validators=[])
+
+    class Meta:
+        model = PegattoNewsletterSubscriber
+        fields = [
+            "id",
+            "email",
+            "name",
+            "status",
+            "source",
+            "unsubscribed_at",
+            "legacy_payload_id",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "legacy_payload_id", "created_at", "updated_at"]
+
+    def validate_email(self, value: str) -> str:
+        return _validate_unique_normalized_email(
+            PegattoNewsletterSubscriber,
+            self.instance,
+            value,
+            "A newsletter subscriber with this email already exists.",
+        )
+
+    def validate(self, attrs):
+        prev_status = self.instance.status if self.instance is not None else None
+        next_status = attrs.get("status", prev_status or "active")
+
+        if next_status == "unsubscribed":
+            if prev_status != "unsubscribed":
+                if attrs.get("unsubscribed_at") is None:
+                    attrs["unsubscribed_at"] = timezone.now()
+            elif (
+                self.instance is not None
+                and self.instance.unsubscribed_at is None
+                and attrs.get("unsubscribed_at") is None
+            ):
+                attrs["unsubscribed_at"] = timezone.now()
+        elif next_status == "active":
+            if prev_status != "active" or "status" in attrs:
+                attrs["unsubscribed_at"] = None
+
+        return attrs
+
+
+class PegattoAssessmentSubmissionSerializer(serializers.ModelSerializer):
+    """Read-only admin serializer for PegattoAssessmentSubmission snapshots and CRM sync state."""
+
+    class Meta:
+        model = PegattoAssessmentSubmission
+        fields = [
+            "id",
+            "submitter_name",
+            "submitter_email",
+            "submitter_company",
+            "submitter_phone",
+            "country_code",
+            "page_url",
+            "requested_demo",
+            "demo_requested_at",
+            "product",
+            "score",
+            "max_score",
+            "band",
+            "answers",
+            "gap_findings",
+            "strengths",
+            "crm_sync_status",
+            "crm_lead_id",
+            "crm_error",
+            "legacy_payload_id",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields

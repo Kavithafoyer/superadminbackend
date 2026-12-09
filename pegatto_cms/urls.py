@@ -3,12 +3,19 @@
 from django.urls import path
 
 from pegatto_cms.views import (
+    AssessmentSubmissionDetailView,
+    AssessmentSubmissionListView,
     AssessmentTemplateDetailView,
     AssessmentTemplateListCreateView,
     AuthorDetailView,
     AuthorListCreateView,
     CategoryDetailView,
     CategoryListCreateView,
+    CommentDeleteView,
+    CommentReplyView,
+    CommentsOverviewView,
+    CommentStatusUpdateView,
+    CommentThreadView,
     EmailConfigDetailView,
     EmailConfigListCreateView,
     EmailConfigTestView,
@@ -17,6 +24,8 @@ from pegatto_cms.views import (
     LandingPageListCreateView,
     MediaDetailView,
     MediaListCreateView,
+    NewsletterSubscriberDetailView,
+    NewsletterSubscriberListCreateView,
     PostDetailView,
     PostListCreateView,
     ProductDemoDetailView,
@@ -99,5 +108,50 @@ urlpatterns = [
         "admin/email-settings/",
         EmailSettingsDetailView.as_view(),
         name="admin-email-settings",
+    ),
+    path(
+        "admin/comments/overview/",
+        CommentsOverviewView.as_view(),
+        name="admin-comment-overview",
+    ),
+    path(
+        "admin/comments/thread/<int:post_id>/",
+        CommentThreadView.as_view(),
+        name="admin-comment-thread",
+    ),
+    path(
+        "admin/comments/reply/",
+        CommentReplyView.as_view(),
+        name="admin-comment-reply",
+    ),
+    path(
+        "admin/comments/<int:pk>/status/",
+        CommentStatusUpdateView.as_view(),
+        name="admin-comment-status",
+    ),
+    path(
+        "admin/comments/<int:pk>/",
+        CommentDeleteView.as_view(),
+        name="admin-comment-detail",
+    ),
+    path(
+        "admin/newsletter-subscribers/",
+        NewsletterSubscriberListCreateView.as_view(),
+        name="admin-newsletter-subscriber-list",
+    ),
+    path(
+        "admin/newsletter-subscribers/<int:pk>/",
+        NewsletterSubscriberDetailView.as_view(),
+        name="admin-newsletter-subscriber-detail",
+    ),
+    path(
+        "admin/assessment-submissions/",
+        AssessmentSubmissionListView.as_view(),
+        name="admin-assessment-submission-list",
+    ),
+    path(
+        "admin/assessment-submissions/<int:pk>/",
+        AssessmentSubmissionDetailView.as_view(),
+        name="admin-assessment-submission-detail",
     ),
 ]

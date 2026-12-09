@@ -3,7 +3,7 @@
 import logging
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Max, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -12,28 +12,37 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from CRM.pagination import FlexiblePageNumberPagination
 from pegatto_cms.models import (
+    PegattoAssessmentSubmission,
     PegattoAssessmentTemplate,
     PegattoAuthor,
     PegattoCategory,
+    PegattoComment,
     PegattoEmailConfig,
     PegattoEmailSettings,
     PegattoLandingPage,
     PegattoMedia,
+    PegattoNewsletterSubscriber,
     PegattoPost,
     PegattoProductDemo,
     PegattoTag,
 )
 from pegatto_cms.permissions import PegattoCmsAdminPermission
 from pegatto_cms.serializers import (
+    PegattoAdminCommentOverviewSerializer,
+    PegattoAdminCommentReplySerializer,
+    PegattoAdminCommentSerializer,
+    PegattoAssessmentSubmissionSerializer,
     PegattoAssessmentTemplateSerializer,
     PegattoAuthorSerializer,
     PegattoCategorySerializer,
+    PegattoCommentStatusSerializer,
     PegattoEmailConfigSerializer,
     PegattoEmailSettingsSerializer,
     PegattoLandingPageSerializer,
     PegattoMediaSerializer,
     PegattoMediaUpdateSerializer,
     PegattoMediaUploadSerializer,
+    PegattoNewsletterSubscriberSerializer,
     PegattoPostSerializer,
     PegattoProductDemoSerializer,
     PegattoTagSerializer,
@@ -616,3 +625,207 @@ class EmailSettingsDetailView(_PegattoAdminAuthMixin, generics.RetrieveUpdateAPI
 
     def perform_update(self, serializer):
         serializer.save(updated_by=self.request.user)
+
+
+def _resolve_admin_commenter_identity(user) -> tuple[str, str]:
+    """Derive display name and email for admin-authored comment replies."""
+    full_name = ""
+    if hasattr(user, "get_full_name") and callable(user.get_full_name):
+        full_name = (user.get_full_name() or "").strip()
+    name = (
+        full_name
+        or (getattr(user, "first_name", "") or "").strip()
+        or (getattr(user, "username", "") or "").strip()
+        or "Pegatto Team"
+    )
+    email = (getattr(user, "email", "") or "").strip() or "admin@pegatto.in"
+    return name[:100], email[:254]
+
+
+def _build_comment_tree(comments) -> list[dict]:
+    """Assemble ordered comments into a nested tree, promoting orphaned replies."""
+    serialized = PegattoAdminCommentSerializer(comments, many=True).data
+    items_by_id = {item["id"]: dict(item) for item in serialized}
+    top_level: list[dict] = []
+    for item in items_by_id.values():
+        parent_id = item.get("parent")
+        if parent_id is not None and parent_id != item["id"] and parent_id in items_by_id:
+            items_by_id[parent_id]["replies"].append(item)
+        else:
+            top_level.append(item)
+    return top_level
+
+
+class CommentsOverviewView(_PegattoAdminAuthMixin, generics.ListAPIView):
+    """Unpaginated post summary list sorted by pending_comments DESC, total_comments DESC, -id."""
+
+    pagination_class = None
+    serializer_class = PegattoAdminCommentOverviewSerializer
+
+    def get_queryset(self):
+        return PegattoPost.objects.annotate(
+            total_comments=Count("comments"),
+            pending_comments=Count("comments", filter=Q(comments__status="pending")),
+            published_comments=Count("comments", filter=Q(comments__status="published")),
+            spam_comments=Count("comments", filter=Q(comments__status="spam")),
+            latest_comment_at=Max("comments__created_at"),
+        ).order_by("-pending_comments", "-total_comments", "-id")
+
+
+class CommentThreadView(_PegattoAdminAuthMixin, generics.ListAPIView):
+    """Unpaginated nested comment thread for a post with real commenter_email and all statuses."""
+
+    pagination_class = None
+    serializer_class = PegattoAdminCommentSerializer
+
+    def get(self, request, post_id, *args, **kwargs):
+        post = get_object_or_404(PegattoPost, pk=post_id)
+        comments = PegattoComment.objects.filter(post=post).order_by("created_at", "id")
+        return Response(_build_comment_tree(comments), status=status.HTTP_200_OK)
+
+
+class CommentReplyView(_PegattoAdminAuthMixin, APIView):
+    """Create a published admin-authored reply (is_author=True) and trigger revalidation."""
+
+    def post(self, request, *args, **kwargs):
+        serializer = PegattoAdminCommentReplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        post_id = serializer.validated_data["post_id"]
+        parent_id = serializer.validated_data.get("parent_id")
+        content = serializer.validated_data["content"]
+
+        post = get_object_or_404(PegattoPost, pk=post_id)
+        parent = None
+        if parent_id is not None:
+            parent = PegattoComment.objects.filter(pk=parent_id).first()
+            if parent is None:
+                return Response(
+                    {"parent_id": ["Parent comment not found."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if parent.post_id != post.pk:
+                return Response(
+                    {"parent_id": ["Parent comment does not belong to the specified post."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        admin_name, admin_email = _resolve_admin_commenter_identity(request.user)
+        comment = PegattoComment.objects.create(
+            post=post,
+            parent=parent,
+            commenter_name=admin_name,
+            commenter_email=admin_email,
+            content=content,
+            status="published",
+            is_author=True,
+        )
+
+        tags = [f"pegatto:comments:{post.slug}"] if post.slug else []
+        revalidation = _safe_trigger_revalidation(tags)
+        data = PegattoAdminCommentSerializer(comment).data
+        data["revalidation"] = revalidation
+        return Response(data, status=status.HTTP_201_CREATED)
+
+
+class CommentStatusUpdateView(_PegattoAdminAuthMixin, APIView):
+    """Update a comment's moderation status and trigger post comment cache revalidation."""
+
+    def patch(self, request, pk, *args, **kwargs):
+        comment = get_object_or_404(PegattoComment.objects.select_related("post"), pk=pk)
+        serializer = PegattoCommentStatusSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        comment.status = serializer.validated_data["status"]
+        comment.save(update_fields=["status", "updated_at"])
+
+        post_slug = comment.post.slug if comment.post_id and comment.post else ""
+        tags = [f"pegatto:comments:{post_slug}"] if post_slug else []
+        revalidation = _safe_trigger_revalidation(tags)
+        data = PegattoAdminCommentSerializer(comment).data
+        data["revalidation"] = revalidation
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class CommentDeleteView(_PegattoAdminAuthMixin, generics.DestroyAPIView):
+    """Delete a comment (cascade-deleting child replies) and revalidate post comments."""
+
+    queryset = PegattoComment.objects.select_related("post").all()
+
+    def destroy(self, request, *args, **kwargs):
+        comment = self.get_object()
+        post_slug = comment.post.slug if comment.post_id and comment.post else ""
+        comment.delete()
+        if post_slug:
+            _safe_trigger_revalidation([f"pegatto:comments:{post_slug}"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class NewsletterSubscriberListCreateView(_PegattoAdminAuthMixin, generics.ListCreateAPIView):
+    """Paginated list/create view for PegattoNewsletterSubscriber with status/source/search filters."""
+
+    pagination_class = FlexiblePageNumberPagination
+    serializer_class = PegattoNewsletterSubscriberSerializer
+
+    def get_queryset(self):
+        queryset = PegattoNewsletterSubscriber.objects.all().order_by("-created_at", "-id")
+        sub_status = (self.request.query_params.get("status") or "").strip()
+        if sub_status:
+            queryset = queryset.filter(status=sub_status)
+        source = (self.request.query_params.get("source") or "").strip()
+        if source:
+            queryset = queryset.filter(source=source)
+        search = (self.request.query_params.get("search") or "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(email__icontains=search) | Q(name__icontains=search)
+            )
+        return queryset
+
+
+class NewsletterSubscriberDetailView(
+    _PegattoAdminAuthMixin, generics.RetrieveUpdateDestroyAPIView
+):
+    """Retrieve, update, or delete a PegattoNewsletterSubscriber."""
+
+    serializer_class = PegattoNewsletterSubscriberSerializer
+    queryset = PegattoNewsletterSubscriber.objects.all()
+
+
+class AssessmentSubmissionListView(_PegattoAdminAuthMixin, generics.ListAPIView):
+    """Paginated read-only list view for PegattoAssessmentSubmission with diagnostic filters."""
+
+    pagination_class = FlexiblePageNumberPagination
+    serializer_class = PegattoAssessmentSubmissionSerializer
+
+    def get_queryset(self):
+        queryset = PegattoAssessmentSubmission.objects.all().order_by("-created_at", "-id")
+        product = (self.request.query_params.get("product") or "").strip()
+        if product:
+            queryset = queryset.filter(product=product)
+        band = (self.request.query_params.get("band") or "").strip()
+        if band:
+            queryset = queryset.filter(band__iexact=band)
+        requested_demo = _parse_bool_param(self.request.query_params.get("requested_demo"))
+        if requested_demo is not None:
+            queryset = queryset.filter(requested_demo=requested_demo)
+        crm_sync_status = (self.request.query_params.get("crm_sync_status") or "").strip()
+        if crm_sync_status:
+            queryset = queryset.filter(crm_sync_status=crm_sync_status)
+        search = (self.request.query_params.get("search") or "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(submitter_name__icontains=search)
+                | Q(submitter_email__icontains=search)
+                | Q(submitter_company__icontains=search)
+            )
+        return queryset
+
+
+class AssessmentSubmissionDetailView(
+    _PegattoAdminAuthMixin, generics.RetrieveDestroyAPIView
+):
+    """Retrieve or delete a PegattoAssessmentSubmission."""
+
+    serializer_class = PegattoAssessmentSubmissionSerializer
+    queryset = PegattoAssessmentSubmission.objects.all()
