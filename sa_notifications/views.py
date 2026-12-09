@@ -74,10 +74,19 @@ class ApprovalInboxView(APIView):
         status_filter = (request.query_params.get('status') or 'PENDING').strip().upper()
         scope = (request.query_params.get('scope') or '').strip().lower()
         qs = ApprovalRequest.objects.select_related('workflow__event', 'content_type').prefetch_related('history__approver')
+        event_code = (request.query_params.get('event_code') or '').strip()
+        if event_code:
+            qs = qs.filter(workflow__event__event_code=event_code)
         if status_filter != 'ALL':
             qs = qs.filter(status=status_filter)
 
-        if scope == 'all' and IsSuperAdminPermission().has_permission(request, self):
+        is_superadmin = IsSuperAdminPermission().has_permission(request, self)
+        if not is_superadmin:
+            qs = qs.exclude(
+                content_type__app_label__iexact='CRMSuperAdmin',
+                content_type__model='knowledgebaseapproval',
+            )
+        if scope == 'all' and is_superadmin:
             items = list(qs)
         else:
             # Filter to approval requests where the user is an active recipient on current_step

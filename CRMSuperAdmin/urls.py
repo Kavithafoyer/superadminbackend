@@ -784,6 +784,43 @@ path('KnowledgeBaseSettingsSearch/',KnowledgeBaseSettingsSearch.as_view()),
 path('KnowledgeBaseSettingslistwithoutpaginaton/',KnowledgeBaseSettingslistwithoutpaginaton.as_view()),
 path('KnowledgeBaseSettingsFilter/',KnowledgeBaseSettingsFilter.as_view()),
 
+path('KnowledgeBaseCategoryCRUD/',KnowledgeBaseCategoryCRUD.as_view()),
+path('KnowledgeBaseCategoryListwithPagination/',KnowledgeBaseCategoryListwithPagination.as_view()),
+path('KnowledgeBaseCategorySearch/',KnowledgeBaseCategorySearch.as_view()),
+path('KnowledgeBaseCategorylistwithoutpaginaton/',KnowledgeBaseCategorylistwithoutpaginaton.as_view()),
+path('KnowledgeBaseCategoryFilter/',KnowledgeBaseCategoryFilter.as_view()),
+
+path('KnowledgeBaseContentTypeCRUD/',KnowledgeBaseContentTypeCRUD.as_view()),
+path('KnowledgeBaseContentTypeListwithPagination/',KnowledgeBaseContentTypeListwithPagination.as_view()),
+path('KnowledgeBaseContentTypeSearch/',KnowledgeBaseContentTypeSearch.as_view()),
+path('KnowledgeBaseContentTypelistwithoutpaginaton/',KnowledgeBaseContentTypelistwithoutpaginaton.as_view()),
+path('KnowledgeBaseContentTypeFilter/',KnowledgeBaseContentTypeFilter.as_view()),
+
+path('KnowledgeBaseArticleCRUD/',KnowledgeBaseArticleCRUD.as_view()),
+path('KnowledgeBaseArticleListwithPagination/',KnowledgeBaseArticleListwithPagination.as_view()),
+path('KnowledgeBaseArticleSearch/',KnowledgeBaseArticleSearch.as_view()),
+path('KnowledgeBaseArticlelistwithoutpaginaton/',KnowledgeBaseArticlelistwithoutpaginaton.as_view()),
+path('KnowledgeBaseArticleFilter/',KnowledgeBaseArticleFilter.as_view()),
+
+path('KnowledgeBaseVersionCRUD/',KnowledgeBaseVersionCRUD.as_view()),
+path('KnowledgeBaseVersionListwithPagination/',KnowledgeBaseVersionListwithPagination.as_view()),
+path('KnowledgeBaseVersionSearch/',KnowledgeBaseVersionSearch.as_view()),
+path('KnowledgeBaseVersionlistwithoutpaginaton/',KnowledgeBaseVersionlistwithoutpaginaton.as_view()),
+path('KnowledgeBaseVersionFilter/',KnowledgeBaseVersionFilter.as_view()),
+
+path('KnowledgeBaseApprovalCRUD/',KnowledgeBaseApprovalCRUD.as_view()),
+path('KnowledgeBaseApprovalListwithPagination/',KnowledgeBaseApprovalListwithPagination.as_view()),
+path('KnowledgeBaseApprovalSearch/',KnowledgeBaseApprovalSearch.as_view()),
+path('KnowledgeBaseApprovallistwithoutpaginaton/',KnowledgeBaseApprovallistwithoutpaginaton.as_view()),
+path('KnowledgeBaseApprovalFilter/',KnowledgeBaseApprovalFilter.as_view()),
+
+path('KnowledgeBaseArticleWorkflow/', KnowledgeBaseArticleWorkflow.as_view()),
+path('KnowledgeBaseVersionCompare/', KnowledgeBaseVersionCompare.as_view()),
+path('KnowledgeBaseCategoryTree/', KnowledgeBaseCategoryTree.as_view()),
+path('KnowledgeBaseFAQReorder/', KnowledgeBaseFAQReorder.as_view()),
+path('KnowledgeBaseCustomer/', KnowledgeBaseCustomer.as_view()),
+
+
 
 
 ]

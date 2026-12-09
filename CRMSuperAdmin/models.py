@@ -1836,6 +1836,7 @@ class SubscriptionHistory(models.Model):
 
 
 
+
 class Invoice(models.Model):
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE)
     Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE, blank=True, null=True)
@@ -3804,7 +3805,6 @@ class KnowledgeBaseSettings(models.Model):
     Max_Attachment_Size_MB = models.PositiveIntegerField(default=10)
     Enable_Related_Articles = models.BooleanField(default=True)
     Enable_Customer_Search = models.BooleanField(default=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
     Enable_Approval_Notifications = models.BooleanField(default=True)
     Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_settings_created')
     Created_Date = models.DateTimeField(default=timezone.now)
@@ -3825,8 +3825,6 @@ def KnowledgeBaseCategory_I():
     Tas= Taski + 1
     Configur = "KBC" + str(Tas).zfill(9)
     return Configur
-
-
 
 
 
