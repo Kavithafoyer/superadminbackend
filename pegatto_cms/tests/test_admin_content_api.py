@@ -288,7 +288,7 @@ class PegattoAdminContentApiTests(APITestCase):
                     status.HTTP_400_BAD_REQUEST,
                 )
 
-            # Rollback R2 file if DB create fails
+            # Rollback R2 file if DB create fails, and ensure cleanup failure never masks DB exception
             rollback_png = SimpleUploadedFile("rollback.png", _make_png_bytes(), content_type="image/png")
             with patch("pegatto_cms.views.PegattoMedia.objects.create", side_effect=RuntimeError("DB down")), patch(
                 "pegatto_cms.views.delete_media_file"
@@ -300,6 +300,18 @@ class PegattoAdminContentApiTests(APITestCase):
                         format="multipart",
                     )
                 mock_rollback_del.assert_called_once()
+
+            rollback_png_2 = SimpleUploadedFile("rollback2.png", _make_png_bytes(), content_type="image/png")
+            with patch("pegatto_cms.views.PegattoMedia.objects.create", side_effect=RuntimeError("DB down")), patch(
+                "pegatto_cms.views.delete_media_file",
+                side_effect=OSError("R2 cleanup failed"),
+            ):
+                with self.assertRaisesMessage(RuntimeError, "DB down"):
+                    self.client.post(
+                        f"{self.BASE}/media/",
+                        {"file": rollback_png_2, "alt": "Rollback 2"},
+                        format="multipart",
+                    )
 
             # Valid image upload
             valid_png = SimpleUploadedFile("hero-banner.png", _make_png_bytes(64, 32), content_type="image/png")
@@ -502,11 +514,11 @@ class PegattoAdminContentApiTests(APITestCase):
             self.client.post(f"{self.BASE}/tags/", {"name": "#schoolerp"}, format="json").status_code,
             status.HTTP_400_BAD_REQUEST,
         )
-        # Empty / hash-only tag -> 400
-        self.assertEqual(
-            self.client.post(f"{self.BASE}/tags/", {"name": "###"}, format="json").status_code,
-            status.HTTP_400_BAD_REQUEST,
-        )
+        # Empty / hash-only tag -> 400 (and skips slug resolution when name failed)
+        bad_tag = self.client.post(f"{self.BASE}/tags/", {"name": "###"}, format="json")
+        self.assertEqual(bad_tag.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("name", bad_tag.data)
+        self.assertNotIn("slug", bad_tag.data)
 
         self.client.post(f"{self.BASE}/tags/", {"name": "Campus Automation"}, format="json")
         tag_search = self.client.get(f"{self.BASE}/tags/?search=school")

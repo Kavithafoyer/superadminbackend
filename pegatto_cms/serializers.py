@@ -350,19 +350,22 @@ class PegattoTagSerializer(serializers.ModelSerializer):
                     errors["name"] = "A tag with this name already exists."
                 attrs["name"] = normalized
 
-        effective_name = attrs.get("name") or (self.instance.name if self.instance else "")
-        fallback_slug_source = effective_name.lstrip("#")
-        if "slug" in attrs and str(attrs["slug"] or "").strip():
-            attrs["slug"] = format_slug(attrs["slug"].lstrip("#"))
-        _resolve_unique_slug(
-            PegattoTag,
-            self.instance,
-            attrs,
-            getattr(self, "initial_data", {}),
-            fallback_slug_source,
-            is_publishing=False,
-            errors=errors,
-        )
+        if "name" not in errors:
+            effective_name = attrs.get("name") or (
+                self.instance.name if self.instance else ""
+            )
+            fallback_slug_source = effective_name.lstrip("#")
+            if "slug" in attrs and str(attrs["slug"] or "").strip():
+                attrs["slug"] = format_slug(attrs["slug"].lstrip("#"))
+            _resolve_unique_slug(
+                PegattoTag,
+                self.instance,
+                attrs,
+                getattr(self, "initial_data", {}),
+                fallback_slug_source,
+                is_publishing=False,
+                errors=errors,
+            )
         if errors:
             raise serializers.ValidationError(errors)
         return attrs

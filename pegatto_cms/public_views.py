@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F, Value
 from django.db.models.functions import Greatest
 from django.http import Http404
@@ -445,6 +445,18 @@ class PublicContactView(_PegattoPublicWriteMixin, APIView):
             "message": data["message"],
         }
         crm_result = send_lead_to_crm(build_crm_lead_payload(event_type, crm_data))
+        crm_status = crm_result.get("status_code")
+        crm_error = crm_result.get("error")
+
+        if (
+            not crm_result.get("success")
+            and crm_status is not None
+            and 400 <= crm_status < 500
+        ):
+            return Response(
+                {"success": False, "error": crm_error},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         _safe_send_notification_email(
             event_type,
@@ -475,13 +487,6 @@ class PublicContactView(_PegattoPublicWriteMixin, APIView):
                 status=status.HTTP_200_OK,
             )
 
-        crm_status = crm_result.get("status_code")
-        crm_error = crm_result.get("error")
-        if crm_status is not None and 400 <= crm_status < 500:
-            return Response(
-                {"success": False, "error": crm_error},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         return Response(
             {"success": False, "error": crm_error or "CRM service unavailable"},
             status=status.HTTP_502_BAD_GATEWAY,
@@ -532,12 +537,22 @@ class PublicNewsletterView(_PegattoPublicWriteMixin, APIView):
                 status=status.HTTP_200_OK,
             )
 
-        PegattoNewsletterSubscriber.objects.create(
-            email=clean_email,
-            name=name,
-            status="active",
-            source=source,
-        )
+        try:
+            with transaction.atomic():
+                PegattoNewsletterSubscriber.objects.create(
+                    email=clean_email,
+                    name=name,
+                    status="active",
+                    source=source,
+                )
+        except IntegrityError:
+            return Response(
+                {
+                    "success": True,
+                    "message": "You're already subscribed to our newsletter!",
+                },
+                status=status.HTTP_200_OK,
+            )
         _safe_send_notification_email(
             "newsletter",
             {"email": clean_email, "source": source, "name": name or None},
@@ -738,7 +753,7 @@ class PublicAssessmentBookDemoView(_PegattoPublicWriteMixin, APIView):
             },
             submitted_at=demo_iso,
         )
-        send_lead_to_crm(crm_payload)
+        _run_safely("Assessment book-demo CRM sync", send_lead_to_crm, crm_payload)
 
         _safe_send_notification_email(
             "assessment_demo",

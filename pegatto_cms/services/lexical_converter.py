@@ -52,6 +52,9 @@ TAG_ALLOWED_ATTRS = {
 DEFAULT_ALLOWED_ATTRS = {"class"}
 
 _CONTROL_OR_WS_RE = re.compile(r"[\x00-\x20\x7f\s]+")
+_SAFE_RASTER_DATA_URI_RE = re.compile(
+    r"^data:image/(?:png|jpe?g|gif|webp);base64,"
+)
 _UNSAFE_STYLE_RE = re.compile(
     r"(expression\s*\(|javascript:|vbscript:|data\s*:\s*text/html)",
     re.IGNORECASE,
@@ -67,10 +70,14 @@ _TABLE_WRAPPER_CLOSE = "</table></div>"
 _UPLOAD_IMG_CLASS = "rounded-2xl my-8 w-full border border-white/10"
 
 
-def _is_safe_url(url: str) -> bool:
-    """Reject javascript:, vbscript:, and data:text/html URLs after stripping control chars."""
+def _is_safe_url(url: str, *, attr_name: str = "href") -> bool:
+    """Reject javascript:/vbscript: URLs and restrict data: URLs to raster img src."""
     normalized = _CONTROL_OR_WS_RE.sub("", url or "").lower()
-    return not normalized.startswith(("javascript:", "vbscript:", "data:text/html"))
+    if normalized.startswith(("javascript:", "vbscript:")):
+        return False
+    if normalized.startswith("data:"):
+        return attr_name == "src" and bool(_SAFE_RASTER_DATA_URI_RE.match(normalized))
+    return True
 
 
 def _sanitize_attributes(tag: str, attrs: list[tuple[str, str | None]]) -> str:
@@ -90,7 +97,7 @@ def _sanitize_attributes(tag: str, attrs: list[tuple[str, str | None]]) -> str:
             continue
 
         value = str(raw_value)
-        if name in {"href", "src"} and not _is_safe_url(value):
+        if name in {"href", "src"} and not _is_safe_url(value, attr_name=name):
             continue
         if name == "style" and _UNSAFE_STYLE_RE.search(value):
             continue

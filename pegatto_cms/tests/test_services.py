@@ -328,6 +328,63 @@ class R2StorageServiceTest(SimpleTestCase):
         with self.assertRaises(ValueError):
             upload_media_file(oversized_vid, "big.mp4", "video/mp4")
 
+    def test_upload_bytes_to_r2_unbounded_and_fallback_resource_type(self):
+        oversized_bytes = b"x" * (MAX_IMAGE_UPLOAD_BYTES + 1024)
+
+        with self.assertRaises(ValueError):
+            upload_bytes_to_r2(oversized_bytes, "legacy-hero.png", "image/png")
+
+        with tempfile.TemporaryDirectory() as tmp_dir, override_settings(
+            MEDIA_ROOT=tmp_dir
+        ), patch.dict(os.environ, {"PEGATTO_R2_BUCKET": ""}, clear=False):
+            large_res = upload_bytes_to_r2(
+                oversized_bytes,
+                "legacy-hero.png",
+                "image/png",
+                key_hint="101-legacy-hero.png",
+                enforce_size_limit=False,
+            )
+            self.assertEqual(large_res["resource_type"], "image")
+            self.assertEqual(large_res["filesize"], len(oversized_bytes))
+
+            extless_img = upload_bytes_to_r2(
+                oversized_bytes,
+                "legacy-hero",
+                "application/octet-stream",
+                key_hint="102-legacy-hero",
+                enforce_size_limit=False,
+                fallback_resource_type="image",
+            )
+            self.assertEqual(extless_img["resource_type"], "image")
+
+            extless_vid = upload_bytes_to_r2(
+                b"\x00\x00\x00\x18ftypmp42",
+                "legacy-clip",
+                "",
+                key_hint="103-legacy-clip",
+                enforce_size_limit=False,
+                fallback_resource_type="video",
+            )
+            self.assertEqual(extless_vid["resource_type"], "video")
+
+            with self.assertRaises(ValueError):
+                upload_bytes_to_r2(
+                    b"%PDF-1.4",
+                    "doc.pdf",
+                    "application/pdf",
+                    enforce_size_limit=False,
+                    fallback_resource_type="image",
+                )
+
+            with self.assertRaises(ValueError):
+                upload_bytes_to_r2(
+                    b"",
+                    "legacy-hero",
+                    "application/octet-stream",
+                    enforce_size_limit=False,
+                    fallback_resource_type="image",
+                )
+
 
 class LexicalConverterServiceTest(SimpleTestCase):
     def test_lexical_to_html_converts_all_12_node_types_and_rewrites_uploads(self):
@@ -567,6 +624,28 @@ class LexicalConverterServiceTest(SimpleTestCase):
         self.assertIn('<th colspan="2" rowspan="1" class="hdr">Col</th>', clean)
         self.assertIn('<td colspan="2" class="cell">Val</td>', clean)
         self.assertIn("<hr />", clean)
+
+    def test_sanitize_html_blocks_data_urls_on_links_and_svg_images_but_allows_raster_images(self):
+        raw = (
+            '<a href="data:image/png;base64,iVBORw0KGgo=">ImgLink</a>'
+            '<a href="data:text/plain;base64,SGk=">TextLink</a>'
+            '<img src="data:image/svg+xml;base64,PHN2Zz4=" alt="svg64" />'
+            '<img src="data:image/svg+xml,<svg></svg>" alt="svgraw" />'
+            '<img src="data:image/png;base64,iVBORw0KGgo=" alt="png" />'
+            '<img src="data:image/jpeg;base64,/9j/4AAQ" alt="jpg" />'
+            '<img src="data:image/gif;base64,R0lGODlh" alt="gif" />'
+            '<img src="data:image/webp;base64,UklGRg==" alt="webp" />'
+        )
+        clean = sanitize_html(raw)
+
+        self.assertIn("<a>ImgLink</a>", clean)
+        self.assertIn("<a>TextLink</a>", clean)
+        self.assertIn('<img alt="svg64" />', clean)
+        self.assertIn('<img alt="svgraw" />', clean)
+        self.assertIn('<img src="data:image/png;base64,iVBORw0KGgo=" alt="png" />', clean)
+        self.assertIn('<img src="data:image/jpeg;base64,/9j/4AAQ" alt="jpg" />', clean)
+        self.assertIn('<img src="data:image/gif;base64,R0lGODlh" alt="gif" />', clean)
+        self.assertIn('<img src="data:image/webp;base64,UklGRg==" alt="webp" />', clean)
 
 
 class MediaRefsServiceTest(TestCase):

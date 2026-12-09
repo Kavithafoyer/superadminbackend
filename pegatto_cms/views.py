@@ -243,7 +243,14 @@ class MediaListCreateView(_PegattoAdminAuthMixin, generics.ListCreateAPIView):
                 updated_by=request.user,
             )
         except Exception:
-            delete_media_file(upload_meta["r2_key"])
+            try:
+                delete_media_file(upload_meta["r2_key"])
+            except Exception as cleanup_exc:
+                logger.warning(
+                    "Failed to roll back uploaded media %s after DB error: %s",
+                    upload_meta.get("r2_key"),
+                    cleanup_exc,
+                )
             raise
 
         return Response(

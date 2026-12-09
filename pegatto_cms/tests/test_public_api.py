@@ -2,6 +2,7 @@ import os
 from datetime import datetime, timedelta, timezone as dt_timezone
 from unittest.mock import patch
 
+from django.db import IntegrityError
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -1034,11 +1035,11 @@ class PegattoPublicApiTests(APITestCase):
         self.assertEqual(sub.status, "active")
         self.assertEqual(sub.source, "product_enquiry")
 
-        # CRM 4xx -> 400
+        # CRM 4xx -> 400 and does NOT send admin notification email
         with patch(
             "pegatto_cms.public_views.send_lead_to_crm",
             return_value={"success": False, "crm_lead_id": None, "error": "EmailId: invalid", "status_code": 400},
-        ), patch("pegatto_cms.public_views.send_notification_email"):
+        ), patch("pegatto_cms.public_views.send_notification_email") as mock_email_400:
             err_400 = self.client.post(
                 f"{self.BASE}/contact/",
                 {"name": "Bob", "email": "bob@acme.com", "company": "Acme"},
@@ -1047,6 +1048,7 @@ class PegattoPublicApiTests(APITestCase):
         self.assertEqual(err_400.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(err_400.data["success"], False)
         self.assertEqual(err_400.data["error"], "EmailId: invalid")
+        mock_email_400.assert_not_called()
 
         # CRM 5xx / network outage -> 502
         with patch(
@@ -1595,3 +1597,99 @@ class PegattoPublicApiTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
         comment.refresh_from_db()
         self.assertEqual(comment.likes_count, 2)
+
+    def test_public_comment_create_handles_null_and_whitespace_aliases(self):
+        post = self._create_post("Alias Post", slug="alias-post", status_val="published")
+
+        with patch("pegatto_cms.public_views.send_notification_email"), patch(
+            "pegatto_cms.public_views.trigger_revalidation"
+        ):
+            resp_null = self.client.post(
+                f"{self.BASE}/comments/",
+                {
+                    "postSlug": post.slug,
+                    "commenterName": None,
+                    "authorName": "Alice Reader",
+                    "commenterEmail": "   ",
+                    "authorEmail": "alice@example.com",
+                    "content": "Great article!",
+                    "website_url": None,
+                },
+                format="json",
+            )
+            self.assertEqual(resp_null.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(resp_null.data["comment"]["authorName"], "Alice Reader")
+
+            resp_ws = self.client.post(
+                f"{self.BASE}/comments/",
+                {
+                    "postSlug": post.slug,
+                    "commenterName": "   ",
+                    "authorName": "Bob Reader",
+                    "commenterEmail": None,
+                    "authorEmail": "bob@example.com",
+                    "content": "Helpful insights!",
+                    "website_url": "   ",
+                },
+                format="json",
+            )
+            self.assertEqual(resp_ws.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(resp_ws.data["comment"]["authorName"], "Bob Reader")
+
+        for bad_payload in (
+            {
+                "postSlug": None,
+                "authorName": "Alice",
+                "authorEmail": "alice@example.com",
+                "content": "Valid content",
+            },
+            {
+                "postSlug": post.slug,
+                "authorName": "Alice",
+                "authorEmail": "alice@example.com",
+                "content": None,
+            },
+        ):
+            self.assertEqual(
+                self.client.post(
+                    f"{self.BASE}/comments/",
+                    bad_payload,
+                    format="json",
+                ).status_code,
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+    def test_public_newsletter_concurrent_integrity_error_returns_200_already_subscribed(self):
+        with patch(
+            "pegatto_cms.public_views.PegattoNewsletterSubscriber.objects.create",
+            side_effect=IntegrityError("duplicate key value violates unique constraint"),
+        ), patch("pegatto_cms.public_views.send_notification_email") as mock_email:
+            resp = self.client.post(
+                f"{self.BASE}/newsletter/",
+                {"email": "race@school.edu", "name": "Race User"},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            resp.data,
+            {"success": True, "message": "You're already subscribed to our newsletter!"},
+        )
+        mock_email.assert_not_called()
+
+    def test_public_assessment_book_demo_continues_when_crm_raises(self):
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            side_effect=RuntimeError("CRM connection exploded"),
+        ), patch("pegatto_cms.public_views.send_notification_email") as mock_email:
+            resp = self.client.post(
+                f"{self.BASE}/assessment/book-demo/",
+                {
+                    "email": "safe@school.edu",
+                    "companyName": "Safe School",
+                    "productKey": "education",
+                },
+                format="json",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data, {"success": True, "message": "Demo request received"})
+        mock_email.assert_called_once()

@@ -5,6 +5,7 @@ from datetime import datetime, timezone as dt_timezone
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
+from botocore.exceptions import ClientError
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
@@ -520,9 +521,14 @@ def _mock_requests_get(url, timeout=120, **kwargs):
     return resp
 
 
-def _mock_upload_bytes_to_r2(raw_bytes, filename, content_type, key_hint=None):
+def _mock_upload_bytes_to_r2(raw_bytes, filename, content_type, key_hint=None, **kwargs):
     key = f"media/{key_hint or filename}"
-    resource_type = "video" if str(content_type).startswith("video/") else "image"
+    resource_type = (
+        kwargs.get("fallback_resource_type")
+        if str(content_type or "") in {"", "application/octet-stream"}
+        and kwargs.get("fallback_resource_type") in {"image", "video"}
+        else ("video" if str(content_type).startswith("video/") else "image")
+    )
     return {
         "filename": filename,
         "r2_key": key,
@@ -893,3 +899,177 @@ class ImportPegattoPayloadCommandTests(TestCase):
                 )
 
         self.assertTrue(fake_conn.closed)
+
+    def test_r2_bucket_without_public_url_raises_command_error_before_db_connect(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "PEGATTO_SOURCE_DB_URL": "postgresql://readonly:pw@host:5432/test",
+                    "PEGATTO_R2_BUCKET": "pegatto-bucket",
+                    "PEGATTO_R2_PUBLIC_URL": "   ",
+                },
+                clear=False,
+            ),
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.psycopg2.connect"
+            ) as mock_connect,
+        ):
+            with self.assertRaises(CommandError) as ctx:
+                call_command("import_pegatto_payload", stdout=StringIO())
+
+        self.assertIn("PEGATTO_R2_PUBLIC_URL", str(ctx.exception))
+        mock_connect.assert_not_called()
+
+    def test_import_media_wraps_upload_value_and_client_errors_into_command_error(self):
+        for exc in (
+            ValueError("Unsupported media type."),
+            ClientError(
+                {"Error": {"Code": "InternalError", "Message": "R2 error"}},
+                "PutObject",
+            ),
+        ):
+            tables = _build_full_source_tables()
+            fake_conn = _FakeConnection(tables)
+            with (
+                patch(
+                    "pegatto_cms.management.commands.import_pegatto_payload.psycopg2.connect",
+                    return_value=fake_conn,
+                ),
+                patch(
+                    "pegatto_cms.management.commands.import_pegatto_payload.requests.get",
+                    side_effect=_mock_requests_get,
+                ),
+                patch(
+                    "pegatto_cms.management.commands.import_pegatto_payload.upload_bytes_to_r2",
+                    side_effect=exc,
+                ) as mock_r2,
+            ):
+                with self.assertRaises(CommandError):
+                    call_command(
+                        "import_pegatto_payload",
+                        source_db_url="postgresql://readonly:pw@host:5432/test",
+                        stdout=StringIO(),
+                    )
+                self.assertEqual(mock_r2.call_args.kwargs["enforce_size_limit"], False)
+                self.assertEqual(mock_r2.call_args.kwargs["fallback_resource_type"], "image")
+            self.assertTrue(fake_conn.closed)
+
+    def test_post_import_cloudinary_check_covers_media_and_product_demo_urls(self):
+        # 1. Media.url with res.cloudinary.com
+        tables = _build_full_source_tables()
+        fake_conn = _FakeConnection(tables)
+
+        def _leaky_r2_upload(raw_bytes, filename, content_type, key_hint=None, **kwargs):
+            res = _mock_upload_bytes_to_r2(raw_bytes, filename, content_type, key_hint=key_hint, **kwargs)
+            res["url"] = f"https://res.cloudinary.com/demo/image/upload/v1/{filename}"
+            return res
+
+        with (
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.psycopg2.connect",
+                return_value=fake_conn,
+            ),
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.requests.get",
+                side_effect=_mock_requests_get,
+            ),
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.upload_bytes_to_r2",
+                side_effect=_leaky_r2_upload,
+            ),
+        ):
+            with self.assertRaises(CommandError) as ctx:
+                call_command(
+                    "import_pegatto_payload",
+                    source_db_url="postgresql://readonly:pw@host:5432/test",
+                    stdout=StringIO(),
+                )
+        self.assertIn("media=4", str(ctx.exception))
+
+        # 2. ProductDemo.thumbnail_url with res.cloudinary.com
+        PegattoMedia.objects.all().delete()
+        PegattoPost.objects.all().delete()
+        PegattoProductDemo.objects.all().delete()
+        stale_vid = PegattoMedia.objects.create(
+            alt="Vid",
+            filename="v.mp4",
+            r2_key="media/v.mp4",
+            url="https://pub.pegatto.in/media/v.mp4",
+            mime_type="video/mp4",
+            resource_type="video",
+            filesize=10,
+        )
+        stale_demo = PegattoProductDemo.objects.create(
+            title="Stale Demo",
+            slug="stale-demo",
+            product="education",
+            video=stale_vid,
+        )
+        PegattoProductDemo.objects.filter(pk=stale_demo.pk).update(
+            thumbnail_url="https://res.cloudinary.com/demo/image/upload/v1/stale.png"
+        )
+        fake_conn_2 = _FakeConnection(tables)
+        with (
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.psycopg2.connect",
+                return_value=fake_conn_2,
+            ),
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.requests.get",
+                side_effect=_mock_requests_get,
+            ),
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.upload_bytes_to_r2",
+                side_effect=_mock_upload_bytes_to_r2,
+            ),
+        ):
+            with self.assertRaises(CommandError) as ctx_demo:
+                call_command(
+                    "import_pegatto_payload",
+                    source_db_url="postgresql://readonly:pw@host:5432/test",
+                    stdout=StringIO(),
+                )
+        self.assertIn("product_demos=1", str(ctx_demo.exception))
+
+    def test_import_slug_whitespace_and_tag_slug_fallback_hygiene(self):
+        tables = _build_full_source_tables()
+        tables["tags"].append(
+            {
+                "id": 12,
+                "name": "---",
+                "slug": "###",
+                "created_at": tables["tags"][0]["created_at"],
+                "updated_at": tables["tags"][0]["updated_at"],
+            }
+        )
+        tables["landing_pages"][0]["slug"] = "   "
+        tables["product_demos"][0]["slug"] = "   "
+        fake_conn = _FakeConnection(tables)
+
+        with (
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.psycopg2.connect",
+                return_value=fake_conn,
+            ),
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.requests.get",
+                side_effect=_mock_requests_get,
+            ),
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.upload_bytes_to_r2",
+                side_effect=_mock_upload_bytes_to_r2,
+            ),
+        ):
+            call_command(
+                "import_pegatto_payload",
+                source_db_url="postgresql://readonly:pw@host:5432/test",
+                stdout=StringIO(),
+            )
+
+        tag_12 = PegattoTag.objects.get(legacy_payload_id=12)
+        self.assertEqual(tag_12.slug, "tag-12")
+        lp = PegattoLandingPage.objects.get(legacy_payload_id=31)
+        self.assertEqual(lp.slug, "k-12-schools")
+        demo = PegattoProductDemo.objects.get(legacy_payload_id=41)
+        self.assertEqual(demo.slug, "education-walkthrough")

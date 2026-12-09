@@ -10,6 +10,7 @@ from typing import Any
 import psycopg2
 import psycopg2.extras
 import requests
+from botocore.exceptions import ClientError
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -268,7 +269,11 @@ class Command(BaseCommand):
             legacy_id = _coerce_int(row.get("id"))
             raw_name = (row.get("name") or row.get("slug") or f"tag{legacy_id}").strip()
             norm_name = (normalize_tag_name(raw_name) or f"#tag{legacy_id}")[:100]
-            slug = format_slug((row.get("slug") or norm_name).lstrip("#"))[:120]
+            slug = (
+                format_slug((row.get("slug") or "").strip().lstrip("#"))
+                or format_slug(norm_name.lstrip("#"))
+                or f"tag-{legacy_id}"
+            )[:120]
             defaults = {
                 "name": norm_name,
                 "slug": slug,
@@ -369,12 +374,19 @@ class Command(BaseCommand):
                     )
 
                 key_hint = f"{legacy_id}-{filename}" if legacy_id is not None else filename
-                upload_meta = upload_bytes_to_r2(
-                    resp.content,
-                    filename,
-                    mime_type,
-                    key_hint=key_hint,
-                )
+                try:
+                    upload_meta = upload_bytes_to_r2(
+                        resp.content,
+                        filename,
+                        mime_type,
+                        key_hint=key_hint,
+                        enforce_size_limit=False,
+                        fallback_resource_type=fallback_rtype,
+                    )
+                except (ValueError, ClientError) as exc:
+                    raise CommandError(
+                        f"Failed to upload media {legacy_id} to R2: {exc}"
+                    ) from exc
                 r2_key = (upload_meta.get("r2_key") or f"media/{key_hint}")[:512]
                 url = (upload_meta.get("url") or "")[:1000]
                 if not url:
@@ -653,7 +665,7 @@ class Command(BaseCommand):
         for row in rows:
             legacy_id = _coerce_int(row.get("id"))
             title = (row.get("title") or f"Landing {legacy_id}").strip()[:60]
-            slug = (row.get("slug") or format_slug(title))[:200]
+            slug = ((row.get("slug") or "").strip() or format_slug(title))[:200]
             defaults = {
                 "title": title,
                 "slug": slug,
@@ -729,7 +741,7 @@ class Command(BaseCommand):
         for row in rows:
             legacy_id = _coerce_int(row.get("id"))
             title = (row.get("title") or f"Demo {legacy_id}").strip()[:200]
-            slug = (row.get("slug") or format_slug(title))[:200]
+            slug = ((row.get("slug") or "").strip() or format_slug(title))[:200]
             custom_thumb = media_map.get(_coerce_int(row.get("custom_thumbnail_id")))
             defaults = {
                 "title": title,
@@ -1227,6 +1239,15 @@ class Command(BaseCommand):
 
         dry_run = bool(options.get("dry_run"))
         skip_media_upload = bool(options.get("skip_media_upload"))
+        if (
+            not dry_run
+            and not skip_media_upload
+            and (os.getenv("PEGATTO_R2_BUCKET") or "").strip()
+            and not (os.getenv("PEGATTO_R2_PUBLIC_URL") or "").strip()
+        ):
+            raise CommandError(
+                "PEGATTO_R2_PUBLIC_URL must be set when PEGATTO_R2_BUCKET is configured."
+            )
         stats: dict[str, dict[str, int]] = defaultdict(
             lambda: {"created": 0, "updated": 0, "skipped": 0}
         )

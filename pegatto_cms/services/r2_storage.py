@@ -20,7 +20,11 @@ VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v"}
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
-def _detect_resource_type(filename: str, content_type: str) -> str:
+def _detect_resource_type(
+    filename: str,
+    content_type: str,
+    fallback_resource_type: str | None = None,
+) -> str:
     """Resolve media resource_type ('image' or 'video') or raise ValueError."""
     mime = (content_type or "").split(";", 1)[0].strip().lower()
     ext = Path(filename or "").suffix.lower()
@@ -29,24 +33,41 @@ def _detect_resource_type(filename: str, content_type: str) -> str:
         return "video"
     if mime.startswith("image/") or ext in IMAGE_EXTENSIONS:
         return "image"
+    if fallback_resource_type in {"image", "video"} and mime in {
+        "",
+        "application/octet-stream",
+        "binary/octet-stream",
+    }:
+        return fallback_resource_type
     raise ValueError("Unsupported media type.")
 
 
-def validate_media_upload(filename: str, content_type: str, size: int) -> str:
-    """Validate media type and size bounds; return 'image' or 'video'."""
-    resource_type = _detect_resource_type(filename, content_type)
+def validate_media_upload(
+    filename: str,
+    content_type: str,
+    size: int,
+    enforce_size_limit: bool = True,
+    fallback_resource_type: str | None = None,
+) -> str:
+    """Validate media type and optional size bounds; return 'image' or 'video'."""
+    resource_type = _detect_resource_type(
+        filename,
+        content_type,
+        fallback_resource_type=fallback_resource_type,
+    )
     if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
         raise ValueError("Uploaded file cannot be empty.")
 
-    if resource_type == "video":
-        if size > MAX_VIDEO_UPLOAD_BYTES:
+    if enforce_size_limit:
+        if resource_type == "video":
+            if size > MAX_VIDEO_UPLOAD_BYTES:
+                raise ValueError(
+                    f"Video exceeds maximum allowed size of {MAX_VIDEO_UPLOAD_BYTES} bytes."
+                )
+        elif size > MAX_IMAGE_UPLOAD_BYTES:
             raise ValueError(
-                f"Video exceeds maximum allowed size of {MAX_VIDEO_UPLOAD_BYTES} bytes."
+                f"Image exceeds maximum allowed size of {MAX_IMAGE_UPLOAD_BYTES} bytes."
             )
-    elif size > MAX_IMAGE_UPLOAD_BYTES:
-        raise ValueError(
-            f"Image exceeds maximum allowed size of {MAX_IMAGE_UPLOAD_BYTES} bytes."
-        )
     return resource_type
 
 
@@ -209,12 +230,20 @@ def upload_bytes_to_r2(
     filename: str,
     content_type: str,
     key_hint: str | None = None,
+    enforce_size_limit: bool = True,
+    fallback_resource_type: str | None = None,
 ) -> dict:
     """Validate and upload raw bytes (with optional deterministic key_hint) to R2/local."""
     if not isinstance(raw_bytes, (bytes, bytearray)):
         raise ValueError("raw_bytes must be bytes.")
     data = bytes(raw_bytes)
-    resource_type = validate_media_upload(filename, content_type, len(data))
+    resource_type = validate_media_upload(
+        filename,
+        content_type,
+        len(data),
+        enforce_size_limit=enforce_size_limit,
+        fallback_resource_type=fallback_resource_type,
+    )
     return _store_media_bytes(
         data,
         filename,

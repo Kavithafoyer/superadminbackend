@@ -487,36 +487,66 @@ def build_public_comment_tree(comments) -> list[dict[str, Any]]:
 class PublicCommentCreateSerializer(serializers.Serializer):
     """Validate and sanitize public blog comment submissions."""
 
-    postSlug = serializers.CharField(required=False, allow_blank=True, default="")
+    postSlug = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default=""
+    )
     commenterName = serializers.CharField(
-        required=False, allow_blank=True, default="", trim_whitespace=False
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        trim_whitespace=False,
     )
     authorName = serializers.CharField(
-        required=False, allow_blank=True, default="", trim_whitespace=False
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        trim_whitespace=False,
     )
     commenterEmail = serializers.CharField(
-        required=False, allow_blank=True, default="", trim_whitespace=False
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        trim_whitespace=False,
     )
     authorEmail = serializers.CharField(
-        required=False, allow_blank=True, default="", trim_whitespace=False
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        trim_whitespace=False,
     )
     content = serializers.CharField(
-        required=False, allow_blank=True, default="", trim_whitespace=False
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        trim_whitespace=False,
     )
     parentId = serializers.JSONField(required=False, allow_null=True, default=None)
     website_url = serializers.CharField(
-        required=False, allow_blank=True, default="", trim_whitespace=False
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        trim_whitespace=False,
     )
 
     def validate(self, attrs):
         errors: dict[str, str] = {}
 
-        raw_name = _clean_text(attrs.get("commenterName") or attrs.get("authorName"))
+        raw_name = _clean_text(attrs.get("commenterName")) or _clean_text(
+            attrs.get("authorName")
+        )
         sanitized_name = sanitize_comment_text(raw_name)
         if len(sanitized_name) < 2 or len(raw_name) > 100 or len(sanitized_name) > 100:
             errors["commenterName"] = "Name must be between 2 and 100 characters."
 
-        raw_email = _clean_text(attrs.get("commenterEmail") or attrs.get("authorEmail"))
+        raw_email = _clean_text(attrs.get("commenterEmail")) or _clean_text(
+            attrs.get("authorEmail")
+        )
         try:
             clean_email = _validate_and_normalize_email(raw_email)
         except serializers.ValidationError:
