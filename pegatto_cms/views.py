@@ -109,6 +109,9 @@ class _RevalidationHooksMixin:
     def maybe_ping_indexnow(self, instance, prev_state: dict | None = None) -> dict | None:
         return None
 
+    def get_base_queryset(self):
+        return super().get_queryset()
+
     def _build_write_response(
         self, instance, status_code: int, prev_state: dict | None = None
     ) -> Response:
@@ -116,7 +119,7 @@ class _RevalidationHooksMixin:
             self.get_revalidation_tags(instance, prev_state=prev_state)
         )
         indexnow = self.maybe_ping_indexnow(instance, prev_state=prev_state)
-        fresh = self.get_queryset().get(pk=instance.pk)
+        fresh = self.get_base_queryset().get(pk=instance.pk)
         data = self.get_serializer(fresh).data
         data["revalidation"] = revalidation
         if indexnow is not None:
@@ -145,6 +148,9 @@ class _RevalidatingDetailView(
     _PegattoAdminAuthMixin, _RevalidationHooksMixin, generics.RetrieveUpdateDestroyAPIView
 ):
     """Retrieve/update/delete view firing revalidation (and optional IndexNow)."""
+
+    def get_queryset(self):
+        return self.get_base_queryset()
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
@@ -337,6 +343,9 @@ class CategoryDetailView(_CategoryHooksMixin, _RevalidatingDetailView):
 class _TagHooksMixin:
     serializer_class = PegattoTagSerializer
 
+    def get_base_queryset(self):
+        return PegattoTag.objects.all().order_by("name", "id")
+
     def get_revalidation_tags(self, instance, prev_state: dict | None = None) -> list[str]:
         return ["pegatto:tags"]
 
@@ -347,7 +356,7 @@ class TagListCreateView(_TagHooksMixin, _RevalidatingListCreateView):
     pagination_class = None
 
     def get_queryset(self):
-        queryset = PegattoTag.objects.all().order_by("name", "id")
+        queryset = self.get_base_queryset()
         search = (self.request.query_params.get("search") or "").strip()
         if search:
             queryset = queryset.filter(
@@ -359,41 +368,19 @@ class TagListCreateView(_TagHooksMixin, _RevalidatingListCreateView):
 class TagDetailView(_TagHooksMixin, _RevalidatingDetailView):
     """Retrieve, update, or delete a PegattoTag."""
 
-    queryset = PegattoTag.objects.all()
-
 
 class _PostHooksMixin:
     serializer_class = PegattoPostSerializer
     track_audit_users = True
 
-    def get_queryset(self):
-        queryset = (
+    def get_base_queryset(self):
+        return (
             PegattoPost.objects.select_related(
                 "featured_image", "meta_image", "category", "author"
             )
             .prefetch_related("tags")
             .order_by("-updated_at", "-id")
         )
-        post_status = (self.request.query_params.get("status") or "").strip()
-        if post_status:
-            queryset = queryset.filter(status=post_status)
-        category = (self.request.query_params.get("category") or "").strip()
-        if category:
-            if category.isdigit():
-                queryset = queryset.filter(category_id=int(category))
-            else:
-                queryset = queryset.filter(category__slug=category)
-        featured = _parse_bool_param(self.request.query_params.get("featured"))
-        if featured is not None:
-            queryset = queryset.filter(featured=featured)
-        search = (self.request.query_params.get("search") or "").strip()
-        if search:
-            queryset = queryset.filter(
-                Q(title__icontains=search)
-                | Q(slug__icontains=search)
-                | Q(excerpt__icontains=search)
-            )
-        return queryset
 
     def capture_prev_state(self, instance: PegattoPost) -> dict:
         return {"slug": instance.slug, "status": instance.status}
@@ -421,6 +408,29 @@ class PostListCreateView(_PostHooksMixin, _RevalidatingListCreateView):
 
     pagination_class = FlexiblePageNumberPagination
 
+    def get_queryset(self):
+        queryset = self.get_base_queryset()
+        post_status = (self.request.query_params.get("status") or "").strip()
+        if post_status:
+            queryset = queryset.filter(status=post_status)
+        category = (self.request.query_params.get("category") or "").strip()
+        if category:
+            if category.isdigit():
+                queryset = queryset.filter(category_id=int(category))
+            else:
+                queryset = queryset.filter(category__slug=category)
+        featured = _parse_bool_param(self.request.query_params.get("featured"))
+        if featured is not None:
+            queryset = queryset.filter(featured=featured)
+        search = (self.request.query_params.get("search") or "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(title__icontains=search)
+                | Q(slug__icontains=search)
+                | Q(excerpt__icontains=search)
+            )
+        return queryset
+
 
 class PostDetailView(_PostHooksMixin, _RevalidatingDetailView):
     """Retrieve, update, or delete a PegattoPost."""
@@ -430,28 +440,14 @@ class _LandingPageHooksMixin:
     serializer_class = PegattoLandingPageSerializer
     track_audit_users = True
 
-    def get_queryset(self):
-        queryset = (
+    def get_base_queryset(self):
+        return (
             PegattoLandingPage.objects.select_related(
                 "hero_image", "inside_image", "roles_image", "meta_image"
             )
             .prefetch_related("tags")
             .order_by("-updated_at", "-id")
         )
-        industry = (self.request.query_params.get("industry") or "").strip()
-        if industry:
-            queryset = queryset.filter(industry=industry)
-        lp_status = (self.request.query_params.get("status") or "").strip()
-        if lp_status:
-            queryset = queryset.filter(status=lp_status)
-        search = (self.request.query_params.get("search") or "").strip()
-        if search:
-            queryset = queryset.filter(
-                Q(title__icontains=search)
-                | Q(slug__icontains=search)
-                | Q(hero_h1__icontains=search)
-            )
-        return queryset
 
     def capture_prev_state(self, instance: PegattoLandingPage) -> dict:
         return {
@@ -494,6 +490,23 @@ class LandingPageListCreateView(_LandingPageHooksMixin, _RevalidatingListCreateV
     """Paginated list/create view for 7-tab PegattoLandingPage."""
 
     pagination_class = FlexiblePageNumberPagination
+
+    def get_queryset(self):
+        queryset = self.get_base_queryset()
+        industry = (self.request.query_params.get("industry") or "").strip()
+        if industry:
+            queryset = queryset.filter(industry=industry)
+        lp_status = (self.request.query_params.get("status") or "").strip()
+        if lp_status:
+            queryset = queryset.filter(status=lp_status)
+        search = (self.request.query_params.get("search") or "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(title__icontains=search)
+                | Q(slug__icontains=search)
+                | Q(hero_h1__icontains=search)
+            )
+        return queryset
 
 
 class LandingPageDetailView(_LandingPageHooksMixin, _RevalidatingDetailView):

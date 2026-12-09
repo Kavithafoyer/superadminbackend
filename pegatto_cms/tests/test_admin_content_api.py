@@ -1090,3 +1090,87 @@ class PegattoAdminContentApiTests(APITestCase):
             cfg.refresh_from_db()
             self.assertNotEqual(cfg.password_encrypted, orig_cipher)
             self.assertEqual(decrypt_secret(cfg.password_encrypted), "rotated-secret")
+
+    def test_list_query_params_do_not_break_detail_or_write_refetch(self):
+        self._auth_admin()
+
+        # 1. POST /admin/tags/?search=nomatch creating #schoolerp must return 201
+        tag_resp = self.client.post(
+            f"{self.BASE}/tags/?search=nomatch",
+            {"name": "School ERP"},
+            format="json",
+        )
+        self.assertEqual(tag_resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(tag_resp.data["name"], "#schoolerp")
+
+        # 2. Posts: POST draft with ?status=published, PATCH publish with ?status=draft, GET/PATCH/DELETE detail with non-matching ?status=draft
+        cat = PegattoCategory.objects.create(name="Updates")
+        author = PegattoAuthor.objects.create(name="Editor", email="editor@pegatto.in")
+        img = PegattoMedia.objects.create(
+            alt="Post Img",
+            filename="post.png",
+            r2_key="media/post.png",
+            url="https://cdn.pegatto.in/media/post.png",
+            mime_type="image/png",
+            filesize=512,
+        )
+        post_create = self.client.post(
+            f"{self.BASE}/posts/?status=published",
+            {
+                "title": "Draft Post With Mismatched Query",
+                "status": "draft",
+                "excerpt": "Excerpt text",
+                "content_html": "<p>Body</p>",
+                "featured_image": img.pk,
+                "category": cat.pk,
+                "author": author.pk,
+            },
+            format="json",
+        )
+        self.assertEqual(post_create.status_code, status.HTTP_201_CREATED)
+        post_id = post_create.data["id"]
+
+        post_pub = self.client.patch(
+            f"{self.BASE}/posts/{post_id}/?status=draft",
+            {"status": "published"},
+            format="json",
+        )
+        self.assertEqual(post_pub.status_code, status.HTTP_200_OK)
+        self.assertEqual(post_pub.data["status"], "published")
+
+        post_get = self.client.get(f"{self.BASE}/posts/{post_id}/?status=draft&search=nomatch")
+        self.assertEqual(post_get.status_code, status.HTTP_200_OK)
+        self.assertEqual(post_get.data["id"], post_id)
+
+        post_del = self.client.delete(f"{self.BASE}/posts/{post_id}/?status=draft")
+        self.assertEqual(post_del.status_code, status.HTTP_204_NO_CONTENT)
+
+        # 3. Landing Pages: POST draft with ?status=published, PATCH publish with ?status=draft, GET/DELETE detail with non-matching filters
+        lp_create = self.client.post(
+            f"{self.BASE}/landing-pages/?status=published&industry=pegatto-it",
+            _valid_landing_page_payload(
+                title="Education LP Draft",
+                industry="pegatto-education",
+                status="draft",
+            ),
+            format="json",
+        )
+        self.assertEqual(lp_create.status_code, status.HTTP_201_CREATED)
+        lp_id = lp_create.data["id"]
+
+        lp_pub = self.client.patch(
+            f"{self.BASE}/landing-pages/{lp_id}/?status=draft",
+            {"status": "published"},
+            format="json",
+        )
+        self.assertEqual(lp_pub.status_code, status.HTTP_200_OK)
+        self.assertEqual(lp_pub.data["status"], "published")
+
+        lp_get = self.client.get(
+            f"{self.BASE}/landing-pages/{lp_id}/?status=draft&industry=pegatto-it&search=nomatch"
+        )
+        self.assertEqual(lp_get.status_code, status.HTTP_200_OK)
+        self.assertEqual(lp_get.data["id"], lp_id)
+
+        lp_del = self.client.delete(f"{self.BASE}/landing-pages/{lp_id}/?status=draft")
+        self.assertEqual(lp_del.status_code, status.HTTP_204_NO_CONTENT)
