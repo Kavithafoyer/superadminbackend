@@ -4817,3 +4817,97 @@ class SubscriptionHistorySerializers(serializers.ModelSerializer):
         model =SubscriptionHistory
         fields = '__all__'
         depth = 1
+
+
+# ==========================================
+# Tax Masters Serializers
+# ==========================================
+
+class TaxMasterSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMaster
+        fields = '__all__'
+
+
+class TaxMasterSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMaster
+        fields = '__all__'
+        depth = 1
+
+
+class TaxRateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRate
+        fields = '__all__'
+
+
+class TaxRateSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRate
+        fields = '__all__'
+        depth = 1
+
+
+class TaxRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRule
+        fields = '__all__'
+
+
+class TaxRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRule
+        fields = '__all__'
+        depth = 1
+
+
+class TaxMappingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMapping
+        fields = '__all__'
+
+
+class TaxMappingSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMapping
+        fields = '__all__'
+        depth = 1
+
+
+class TaxExemptionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxExemption
+        fields = '__all__'
+
+
+class TaxExemptionSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxExemption
+        fields = '__all__'
+        depth = 1
+
+
+class InvoiceTaxDetailSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = InvoiceTaxDetail
+        fields = '__all__'
+
+
+class InvoiceTaxDetailSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = InvoiceTaxDetail
+        fields = '__all__'
+        depth = 1

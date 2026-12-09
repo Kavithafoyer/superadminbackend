@@ -97,6 +97,7 @@ urlpatterns = [
                 path("tenant-management/",include('tenant_management.urls')),
                 path("api/sa/notifications/", include("sa_notifications.urls")),
                 path("api/foyertech-cms/public/", include("foyertech_cms.public_urls")),
+                path("api/", include("sa_notifications.workflow_urls")),
                 path("<str:tenant_name>/auth/",include('authapp.urls')),
                 path('<str:tenant_name>/token/', TokenObtainPairView.as_view()),
                 # path('<str:tenant_name>/token/', CustomTokenObtainPairView.as_view()),

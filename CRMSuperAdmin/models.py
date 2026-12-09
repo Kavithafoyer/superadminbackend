@@ -3,6 +3,7 @@ from uuid import uuid4
 # 1. Python Standard Library
 # =========================
 from datetime import date
+from decimal import Decimal
 from secrets import choice
 from random import choices
 from enum import unique
@@ -3777,6 +3778,443 @@ class PurchaseInvoice(models.Model):
 
     def __str__(self):
         return self.Invoice_No or ''
+
+
+# ==========================================
+# Tax Masters Module
+# ==========================================
+
+def TaxMaster_I():
+    return _generate_prefixed_code(TaxMaster, 'Tax_Id', 'TAX', 9)
+
+
+def TaxRate_I():
+    return _generate_prefixed_code(TaxRate, 'TaxRate_Id', 'TXR', 9)
+
+
+def TaxRule_I():
+    return _generate_prefixed_code(TaxRule, 'TaxRule_Id', 'TXL', 9)
+
+
+def TaxMapping_I():
+    return _generate_prefixed_code(TaxMapping, 'TaxMapping_Id', 'TXM', 9)
+
+
+def TaxExemption_I():
+    return _generate_prefixed_code(TaxExemption, 'Exemption_Id', 'TEX', 9)
+
+
+def InvoiceTaxDetail_I():
+    return _generate_prefixed_code(InvoiceTaxDetail, 'InvoiceTaxDetail_Id', 'TXD', 9)
+
+
+class TaxMaster(models.Model):
+    TAX_TYPE_CHOICES = (
+        ('GST', 'GST'),
+        ('IGST', 'IGST'),
+        ('CGST', 'CGST'),
+        ('SGST', 'SGST'),
+        ('VAT', 'VAT'),
+        ('Custom', 'Custom'),
+    )
+    APPLICABILITY_CHOICES = (
+        ('Goods', 'Goods'),
+        ('Services', 'Services'),
+        ('Both', 'Both'),
+    )
+
+    Tax_Id = models.CharField(max_length=50, unique=True, default=TaxMaster_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Tax_Name = models.CharField(max_length=150)
+    Tax_Code = models.CharField(max_length=100, blank=True, null=True)
+    Tax_Type = models.CharField(max_length=50, choices=TAX_TYPE_CHOICES, default='GST')
+    Country = models.CharField(max_length=100, blank=True, null=True)
+    Applicability = models.CharField(max_length=30, choices=APPLICABILITY_CHOICES, default='Both')
+    Tax_Category = models.CharField(max_length=100, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_master_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_master_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxMaster'
+        ordering = ['-id']
+
+
+class TaxRate(models.Model):
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Published', 'Published'),
+        ('Inactive', 'Inactive'),
+    )
+
+    TaxRate_Id = models.CharField(max_length=50, unique=True, default=TaxRate_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Tax_Id = models.ForeignKey(
+        TaxMaster,
+        on_delete=models.PROTECT,
+        related_name='tax_rates',
+    )
+    Rate = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal('0.0000')), MaxValueValidator(Decimal('100.0000'))],
+    )
+    Effective_From = models.DateField()
+    Effective_To = models.DateField(blank=True, null=True)
+    Version = models.PositiveIntegerField(default=1)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Draft')
+    Change_Reason = models.TextField(blank=True, null=True)
+    Published_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='published_tax_rate_set',
+        blank=True,
+        null=True,
+    )
+    Published_Date = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_rate_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_rate_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxRate'
+        ordering = ['-id']
+
+
+class TaxRule(models.Model):
+    TRANSACTION_TYPE_CHOICES = (
+        ('Purchase', 'Purchase'),
+        ('Subscription', 'Subscription'),
+        ('Renewal', 'Renewal'),
+        ('Addon', 'Addon'),
+        ('Storage', 'Storage'),
+        ('Service', 'Service'),
+    )
+    CALCULATION_METHOD_CHOICES = (
+        ('Exclusive', 'Exclusive'),
+        ('Inclusive', 'Inclusive'),
+    )
+
+    TaxRule_Id = models.CharField(max_length=50, unique=True, default=TaxRule_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Rule_Name = models.CharField(max_length=200)
+    Rule_Code = models.CharField(max_length=100, blank=True, null=True)
+    Tax_Id = models.ForeignKey(
+        TaxMaster,
+        on_delete=models.PROTECT,
+        related_name='tax_rules',
+    )
+    Transaction_Type = models.CharField(max_length=50, choices=TRANSACTION_TYPE_CHOICES)
+    Applicability = models.CharField(max_length=30, choices=TaxMaster.APPLICABILITY_CHOICES, default='Both')
+    Calculation_Method = models.CharField(max_length=30, choices=CALCULATION_METHOD_CHOICES, default='Exclusive')
+    Conditions = models.JSONField(default=dict, blank=True)
+    Priority = models.PositiveIntegerField(default=1)
+    Effective_From = models.DateField()
+    Effective_To = models.DateField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=TaxRate.STATUS_CHOICES, default='Draft')
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_rule_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_rule_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxRule'
+        ordering = ['-id']
+
+
+class TaxMapping(models.Model):
+    MAPPING_TYPE_CHOICES = (
+        ('Product', 'Product'),
+        ('Plan', 'Plan'),
+        ('Addon', 'Addon'),
+        ('Storage', 'Storage'),
+        ('Service', 'Service'),
+    )
+
+    TaxMapping_Id = models.CharField(max_length=50, unique=True, default=TaxMapping_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Mapping_Name = models.CharField(max_length=200)
+    Mapping_Type = models.CharField(max_length=30, choices=MAPPING_TYPE_CHOICES)
+    Product_Id = models.ForeignKey(
+        ProductMaster,
+        on_delete=models.CASCADE,
+        related_name='tax_mappings',
+        blank=True,
+        null=True,
+    )
+    Plan_Id = models.ForeignKey(
+        Plan,
+        on_delete=models.CASCADE,
+        related_name='tax_mappings',
+        blank=True,
+        null=True,
+    )
+    Mapping_Reference_Id = models.CharField(max_length=100, blank=True, null=True)
+    TaxRule_Id = models.ForeignKey(
+        TaxRule,
+        on_delete=models.PROTECT,
+        related_name='tax_mappings',
+    )
+    Effective_From = models.DateField()
+    Effective_To = models.DateField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=TaxRate.STATUS_CHOICES, default='Draft')
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_mapping_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_mapping_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxMapping'
+        ordering = ['-id']
+
+
+class TaxExemption(models.Model):
+    EXEMPTION_TYPE_CHOICES = (
+        ('Full', 'Full'),
+        ('Partial', 'Partial'),
+        ('Reduced', 'Reduced'),
+    )
+    APPROVAL_STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+        ('Revoked', 'Revoked'),
+    )
+
+    Exemption_Id = models.CharField(max_length=50, unique=True, default=TaxExemption_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.CASCADE,
+        related_name='tax_exemptions',
+    )
+    Tax_Id = models.ForeignKey(
+        TaxMaster,
+        on_delete=models.PROTECT,
+        related_name='tax_exemptions',
+    )
+    Exemption_Name = models.CharField(max_length=200)
+    Exemption_Type = models.CharField(max_length=30, choices=EXEMPTION_TYPE_CHOICES, default='Full')
+    Exemption_Percentage = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal('0.0000')), MaxValueValidator(Decimal('100.0000'))],
+    )
+    Certificate_Number = models.CharField(max_length=150, blank=True, null=True)
+    Certificate_Document = models.CharField(max_length=500, blank=True, null=True)
+    Valid_From = models.DateField()
+    Valid_To = models.DateField(blank=True, null=True)
+    Reason = models.TextField(blank=True, null=True)
+    Approval_Status = models.CharField(max_length=20, choices=APPROVAL_STATUS_CHOICES, default='Pending')
+    Approved_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='approved_tax_exemption_set',
+        blank=True,
+        null=True,
+    )
+    Approved_Date = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_exemption_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_exemption_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxExemption'
+        ordering = ['-id']
+
+
+class InvoiceTaxDetail(models.Model):
+    InvoiceTaxDetail_Id = models.CharField(max_length=50, unique=True, default=InvoiceTaxDetail_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Invoice_Id = models.ForeignKey(
+        Invoice,
+        on_delete=models.PROTECT,
+        related_name='tax_details',
+        blank=True,
+        null=True,
+    )
+    InvoiceLineItem_Id = models.ForeignKey(
+        InvoiceLineItem,
+        on_delete=models.PROTECT,
+        related_name='tax_details',
+        blank=True,
+        null=True,
+    )
+    PurchaseInvoice_Id = models.ForeignKey(
+        PurchaseInvoice,
+        on_delete=models.PROTECT,
+        related_name='tax_details',
+        blank=True,
+        null=True,
+    )
+    Tax_Id = models.ForeignKey(
+        TaxMaster,
+        on_delete=models.PROTECT,
+        related_name='invoice_tax_details',
+    )
+    TaxRate_Id = models.ForeignKey(
+        TaxRate,
+        on_delete=models.PROTECT,
+        related_name='invoice_tax_details',
+    )
+    TaxRule_Id = models.ForeignKey(
+        TaxRule,
+        on_delete=models.PROTECT,
+        related_name='invoice_tax_details',
+        blank=True,
+        null=True,
+    )
+    Tax_Code = models.CharField(max_length=100)
+    Tax_Name = models.CharField(max_length=150)
+    Tax_Rate = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal('0.0000')), MaxValueValidator(Decimal('100.0000'))],
+    )
+    Taxable_Amount = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.00'))],
+    )
+    Tax_Amount = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.00'))],
+    )
+    Total_Amount = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.00'))],
+    )
+    Calculation_Method = models.CharField(
+        max_length=30,
+        choices=TaxRule.CALCULATION_METHOD_CHOICES,
+        default='Exclusive',
+    )
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_invoice_tax_detail_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_invoice_tax_detail_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'InvoiceTaxDetail'
+        ordering = ['-id']
 
 
 

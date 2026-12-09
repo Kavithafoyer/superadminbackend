@@ -112,3 +112,21 @@ class NotificationLogSerializer(serializers.ModelSerializer):
     class Meta:
         model = NotificationLog
         fields = '__all__'
+
+
+from sa_notifications.workflow_serializers import (  # noqa: E402, F401
+    ApprovalLevelSerializer,
+    ApprovalLevelSerializers,
+    ApprovalRuleSerializer,
+    ApprovalRuleSerializers,
+    WorkflowApprovalActionSerializer,
+    WorkflowApprovalActionSerializers,
+    WorkflowInstanceSerializer,
+    WorkflowInstanceSerializers,
+    WorkflowInstanceStageSerializer,
+    WorkflowInstanceStageSerializers,
+    WorkflowStageSerializer,
+    WorkflowStageSerializers,
+    WorkflowTemplateSerializer,
+    WorkflowTemplateSerializers,
+)

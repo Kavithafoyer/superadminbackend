@@ -300,3 +300,632 @@ class NotificationLog(models.Model):
 
     def __str__(self):
         return f"EmailLog({self.recipient_email}: {self.status})"
+
+
+# ==============================================================================
+# Workflow Management: Templates, Approval Rules & Workflow Instances
+# ==============================================================================
+
+def _generate_workflow_code(model_cls, field_name, prefix, width=9):
+    """Generate sequential prefixed ID by scanning all matching codes (safe under out-of-order rows)."""
+    values = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).values_list(field_name, flat=True)
+    max_num = 0
+    prefix_len = len(prefix)
+    for raw_val in values:
+        suffix = str(raw_val or '')[prefix_len:]
+        if suffix.isdigit():
+            num = int(suffix)
+            if num > max_num:
+                max_num = num
+    next_num = max_num + 1
+    candidate = f"{prefix}{str(next_num).zfill(width)}"
+    while model_cls.objects.filter(**{field_name: candidate}).exists():
+        next_num += 1
+        candidate = f"{prefix}{str(next_num).zfill(width)}"
+    return candidate
+
+
+def _save_with_generated_id(instance, super_save, id_field, generator_fn, *args, **kwargs):
+    """Save new record while retrying generated ID collisions under concurrent requests."""
+    from django.db import IntegrityError, transaction
+
+    is_new = instance.pk is None
+    if not getattr(instance, id_field):
+        setattr(instance, id_field, generator_fn())
+    if not is_new:
+        return super_save(*args, **kwargs)
+
+    for attempt in range(5):
+        try:
+            with transaction.atomic():
+                return super_save(*args, **kwargs)
+        except IntegrityError:
+            current_val = getattr(instance, id_field)
+            model_cls = instance.__class__
+            if attempt < 4 and current_val and model_cls.objects.filter(**{id_field: current_val}).exists():
+                setattr(instance, id_field, generator_fn())
+                continue
+            raise
+
+
+def WorkflowTemplate_I():
+    return _generate_workflow_code(WorkflowTemplate, 'WorkflowTemplate_Id', 'WFT', 9)
+
+
+def WorkflowStage_I():
+    return _generate_workflow_code(WorkflowStage, 'WorkflowStage_Id', 'WFS', 9)
+
+
+def ApprovalRule_I():
+    return _generate_workflow_code(ApprovalRule, 'ApprovalRule_Id', 'APR', 9)
+
+
+def ApprovalLevel_I():
+    return _generate_workflow_code(ApprovalLevel, 'ApprovalLevel_Id', 'APL', 9)
+
+
+def WorkflowInstance_I():
+    return _generate_workflow_code(WorkflowInstance, 'WorkflowInstance_Id', 'WFI', 9)
+
+
+def WorkflowInstanceStage_I():
+    return _generate_workflow_code(WorkflowInstanceStage, 'WorkflowInstanceStage_Id', 'WIS', 9)
+
+
+def WorkflowApprovalAction_I():
+    return _generate_workflow_code(WorkflowApprovalAction, 'WorkflowApprovalAction_Id', 'WAA', 9)
+
+
+class WorkflowTemplate(models.Model):
+    WORKFLOW_TYPE_CHOICES = (
+        ('Approval Workflow', 'Approval Workflow'),
+        ('Review Workflow', 'Review Workflow'),
+        ('Process Workflow', 'Process Workflow'),
+    )
+    BUSINESS_PROCESS_CHOICES = (
+        ('Procurement', 'Procurement'),
+        ('Sales', 'Sales'),
+        ('Finance', 'Finance'),
+        ('HR', 'HR'),
+        ('Support', 'Support'),
+        ('Projects', 'Projects'),
+        ('Customer Management', 'Customer Management'),
+    )
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+        ('Archived', 'Archived'),
+    )
+
+    WorkflowTemplate_Id = models.CharField(max_length=50, unique=True, default=WorkflowTemplate_I)
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='workflow_templates',
+        blank=True,
+        null=True,
+    )
+    Template_Name = models.CharField(max_length=200)
+    Template_Code = models.CharField(max_length=100)
+    Business_Process = models.CharField(max_length=50, choices=BUSINESS_PROCESS_CHOICES)
+    Workflow_Type = models.CharField(max_length=50, choices=WORKFLOW_TYPE_CHOICES, default='Approval Workflow')
+    Applies_To = models.JSONField(default=list, blank=True)
+    Description = models.TextField(blank=True, null=True)
+    Is_Reusable = models.BooleanField(default=True)
+    Version = models.PositiveIntegerField(default=1)
+    Effective_From = models.DateField(blank=True, null=True)
+    Effective_To = models.DateField(blank=True, null=True)
+    Tags = models.JSONField(default=list, blank=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Draft', db_index=True)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False, db_index=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_workflow_templates',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_workflow_templates',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'WorkflowTemplate'
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['Organization_Id', 'Template_Code', 'Version'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_active_wf_template_code_version_per_org',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['Organization_Id', 'Status', 'Is_Deleted'], name='wft_org_status_del_idx'),
+            models.Index(fields=['Business_Process', 'Workflow_Type'], name='wft_proc_type_idx'),
+        ]
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'WorkflowTemplate_Id', WorkflowTemplate_I, *args, **kwargs)
+
+    def __str__(self):
+        return f"{self.Template_Name} (v{self.Version})"
+
+
+class WorkflowStage(models.Model):
+    STAGE_TYPE_CHOICES = (
+        ('Start', 'Start'),
+        ('Approval', 'Approval'),
+        ('Review', 'Review'),
+        ('Task', 'Task'),
+        ('Notification', 'Notification'),
+        ('Condition', 'Condition'),
+        ('Final Approval', 'Final Approval'),
+        ('End', 'End'),
+    )
+    SLA_UNIT_CHOICES = (
+        ('Minutes', 'Minutes'),
+        ('Hours', 'Hours'),
+        ('Days', 'Days'),
+        ('Business Days', 'Business Days'),
+    )
+
+    WorkflowStage_Id = models.CharField(max_length=50, unique=True, default=WorkflowStage_I)
+    WorkflowTemplate_Id = models.ForeignKey(
+        WorkflowTemplate,
+        on_delete=models.CASCADE,
+        related_name='stages',
+    )
+    Stage_Name = models.CharField(max_length=200)
+    Stage_Code = models.CharField(max_length=100, blank=True, null=True)
+    Sequence_No = models.PositiveIntegerField()
+    Stage_Type = models.CharField(max_length=30, choices=STAGE_TYPE_CHOICES)
+    Description = models.TextField(blank=True, null=True)
+    Assigned_Role = models.CharField(max_length=150, blank=True, null=True)
+    Assigned_User = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='assigned_workflow_stages',
+        blank=True,
+        null=True,
+    )
+    Is_Approval_Required = models.BooleanField(default=False)
+    Is_Mandatory = models.BooleanField(default=True)
+    Can_Reject = models.BooleanField(default=True)
+    Can_Skip = models.BooleanField(default=False)
+    Conditions = models.JSONField(default=dict, blank=True)
+    Stage_Settings = models.JSONField(default=dict, blank=True)
+    SLA_Duration = models.PositiveIntegerField(blank=True, null=True)
+    SLA_Unit = models.CharField(max_length=20, choices=SLA_UNIT_CHOICES, blank=True, null=True)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False, db_index=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_workflow_stages',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_workflow_stages',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'WorkflowStage'
+        ordering = ['Sequence_No', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['WorkflowTemplate_Id', 'Sequence_No'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_wf_stage_sequence_per_template',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'WorkflowStage_Id', WorkflowStage_I, *args, **kwargs)
+
+    def __str__(self):
+        return f"{self.WorkflowTemplate_Id_id} - #{self.Sequence_No} {self.Stage_Name}"
+
+
+class ApprovalRule(models.Model):
+    APPLICABLE_MODULE_CHOICES = (
+        ('Procurement', 'Procurement'),
+        ('HR', 'HR'),
+        ('Sales', 'Sales'),
+        ('Finance', 'Finance'),
+        ('CRM', 'CRM'),
+        ('Support', 'Support'),
+        ('Projects', 'Projects'),
+        ('Customer Management', 'Customer Management'),
+    )
+    APPROVAL_TYPE_CHOICES = (
+        ('Sequential', 'Sequential'),
+        ('Parallel Any', 'Parallel Any'),
+        ('Parallel All', 'Parallel All'),
+        ('Conditional', 'Conditional'),
+    )
+    STATUS_CHOICES = WorkflowTemplate.STATUS_CHOICES
+
+    ApprovalRule_Id = models.CharField(max_length=50, unique=True, default=ApprovalRule_I)
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='approval_rules',
+        blank=True,
+        null=True,
+    )
+    Rule_Name = models.CharField(max_length=200)
+    Rule_Code = models.CharField(max_length=100)
+    Applicable_Module = models.CharField(max_length=50, choices=APPLICABLE_MODULE_CHOICES)
+    Transaction_Type = models.CharField(max_length=100)
+    Description = models.TextField(blank=True, null=True)
+    Approval_Type = models.CharField(max_length=30, choices=APPROVAL_TYPE_CHOICES, default='Sequential')
+    Conditions = models.JSONField(default=list, blank=True)
+    Priority = models.PositiveIntegerField(default=1)
+    Effective_From = models.DateField(blank=True, null=True)
+    Effective_To = models.DateField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Draft', db_index=True)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False, db_index=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_approval_rules',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_approval_rules',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ApprovalRule'
+        ordering = ['Priority', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['Organization_Id', 'Rule_Code'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_active_approval_rule_code_per_org',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['Organization_Id', 'Status', 'Is_Deleted'], name='apr_org_status_del_idx'),
+            models.Index(fields=['Applicable_Module', 'Transaction_Type'], name='apr_mod_tx_idx'),
+        ]
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'ApprovalRule_Id', ApprovalRule_I, *args, **kwargs)
+
+    def __str__(self):
+        return f"{self.Rule_Name} ({self.Rule_Code})"
+
+
+class ApprovalLevel(models.Model):
+    APPROVER_TYPE_CHOICES = (
+        ('Specific User', 'Specific User'),
+        ('Role Based', 'Role Based'),
+        ('Reporting Manager', 'Reporting Manager'),
+        ('Department Head', 'Department Head'),
+        ('Dynamic Assignment', 'Dynamic Assignment'),
+    )
+    TIMEOUT_UNIT_CHOICES = (
+        ('Minutes', 'Minutes'),
+        ('Hours', 'Hours'),
+        ('Days', 'Days'),
+    )
+
+    ApprovalLevel_Id = models.CharField(max_length=50, unique=True, default=ApprovalLevel_I)
+    ApprovalRule_Id = models.ForeignKey(
+        ApprovalRule,
+        on_delete=models.CASCADE,
+        related_name='levels',
+    )
+    Level_Name = models.CharField(max_length=200)
+    Level_No = models.PositiveIntegerField()
+    Approver_Type = models.CharField(max_length=30, choices=APPROVER_TYPE_CHOICES)
+    Approver_Role = models.CharField(max_length=150, blank=True, null=True)
+    Approver_User = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='assigned_approval_levels',
+        blank=True,
+        null=True,
+    )
+    Approval_Condition = models.JSONField(default=dict, blank=True)
+    Is_Mandatory = models.BooleanField(default=True)
+    Can_Delegate = models.BooleanField(default=False)
+    Can_Reject = models.BooleanField(default=True)
+    Can_Request_Changes = models.BooleanField(default=True)
+    Approval_Timeout = models.PositiveIntegerField(blank=True, null=True)
+    Timeout_Unit = models.CharField(max_length=20, choices=TIMEOUT_UNIT_CHOICES, blank=True, null=True)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False, db_index=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_approval_levels',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_approval_levels',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ApprovalLevel'
+        ordering = ['Level_No', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['ApprovalRule_Id', 'Level_No'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_approval_level_no_per_rule',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'ApprovalLevel_Id', ApprovalLevel_I, *args, **kwargs)
+
+    def __str__(self):
+        return f"{self.ApprovalRule_Id_id} - L{self.Level_No} {self.Level_Name}"
+
+
+class WorkflowInstance(models.Model):
+    SOURCE_MODULE_CHOICES = (
+        ('Procurement', 'Procurement'),
+        ('Sales', 'Sales'),
+        ('HR', 'HR'),
+        ('Finance', 'Finance'),
+        ('CRM', 'CRM'),
+        ('Support', 'Support'),
+        ('Projects', 'Projects'),
+        ('Customer Management', 'Customer Management'),
+        ('Partner', 'Partner'),
+        ('Tenant', 'Tenant'),
+    )
+    WORKFLOW_STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Pending', 'Pending'),
+        ('In Progress', 'In Progress'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+        ('Cancelled', 'Cancelled'),
+        ('On Hold', 'On Hold'),
+        ('Failed', 'Failed'),
+    )
+
+    WorkflowInstance_Id = models.CharField(max_length=50, unique=True, default=WorkflowInstance_I)
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.PROTECT,
+        related_name='workflow_instances',
+        blank=True,
+        null=True,
+    )
+    WorkflowTemplate_Id = models.ForeignKey(
+        WorkflowTemplate,
+        on_delete=models.PROTECT,
+        related_name='instances',
+    )
+    ApprovalRule_Id = models.ForeignKey(
+        ApprovalRule,
+        on_delete=models.PROTECT,
+        related_name='instances',
+        blank=True,
+        null=True,
+    )
+    Instance_Name = models.CharField(max_length=250)
+    Instance_Code = models.CharField(max_length=100, blank=True, null=True)
+    Source_Module = models.CharField(max_length=50, choices=SOURCE_MODULE_CHOICES)
+    Source_Record_Id = models.CharField(max_length=100, db_index=True)
+    Source_Record_Display = models.CharField(max_length=250, blank=True, null=True)
+    Template_Version = models.PositiveIntegerField(default=1)
+    Current_Stage = models.ForeignKey(
+        WorkflowStage,
+        on_delete=models.SET_NULL,
+        related_name='current_instances',
+        blank=True,
+        null=True,
+    )
+    Current_Stage_No = models.PositiveIntegerField(blank=True, null=True)
+    Workflow_Status = models.CharField(max_length=30, choices=WORKFLOW_STATUS_CHOICES, default='Draft', db_index=True)
+    Started_Date = models.DateTimeField(blank=True, null=True)
+    Completed_Date = models.DateTimeField(blank=True, null=True)
+    Rejected_Date = models.DateTimeField(blank=True, null=True)
+    Cancelled_Date = models.DateTimeField(blank=True, null=True)
+    Initiated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='initiated_workflow_instances',
+        blank=True,
+        null=True,
+    )
+    Remarks = models.TextField(blank=True, null=True)
+    Context_Data = models.JSONField(default=dict, blank=True)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False, db_index=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_workflow_instances',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_workflow_instances',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'WorkflowInstance'
+        ordering = ['-id']
+        indexes = [
+            models.Index(fields=['Organization_Id', 'Workflow_Status'], name='wfi_org_status_idx'),
+            models.Index(fields=['Source_Module', 'Source_Record_Id'], name='wfi_src_mod_rec_idx'),
+        ]
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'WorkflowInstance_Id', WorkflowInstance_I, *args, **kwargs)
+
+    def __str__(self):
+        return f"{self.WorkflowInstance_Id} - {self.Instance_Name}"
+
+
+class WorkflowInstanceStage(models.Model):
+    STAGE_STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('In Progress', 'In Progress'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+        ('Skipped', 'Skipped'),
+        ('Cancelled', 'Cancelled'),
+        ('On Hold', 'On Hold'),
+    )
+    APPROVAL_DECISION_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+        ('Changes Requested', 'Changes Requested'),
+    )
+
+    WorkflowInstanceStage_Id = models.CharField(max_length=50, unique=True, default=WorkflowInstanceStage_I)
+    WorkflowInstance_Id = models.ForeignKey(
+        WorkflowInstance,
+        on_delete=models.PROTECT,
+        related_name='instance_stages',
+    )
+    WorkflowStage_Id = models.ForeignKey(
+        WorkflowStage,
+        on_delete=models.SET_NULL,
+        related_name='instance_stages',
+        blank=True,
+        null=True,
+    )
+    Stage_Name = models.CharField(max_length=200)
+    Stage_No = models.PositiveIntegerField()
+    Stage_Status = models.CharField(max_length=30, choices=STAGE_STATUS_CHOICES, default='Pending', db_index=True)
+    Assigned_To = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='assigned_workflow_instance_stages',
+        blank=True,
+        null=True,
+    )
+    Assigned_Role = models.CharField(max_length=150, blank=True, null=True)
+    Started_Date = models.DateTimeField(blank=True, null=True)
+    Due_Date = models.DateTimeField(blank=True, null=True)
+    Completed_Date = models.DateTimeField(blank=True, null=True)
+    Approval_Decision = models.CharField(max_length=30, choices=APPROVAL_DECISION_CHOICES, default='Pending')
+    Remarks = models.TextField(blank=True, null=True)
+    Stage_Snapshot = models.JSONField(default=dict, blank=True)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False, db_index=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_workflow_instance_stages',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_workflow_instance_stages',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'WorkflowInstanceStage'
+        ordering = ['Stage_No', 'id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'WorkflowInstanceStage_Id', WorkflowInstanceStage_I, *args, **kwargs)
+
+    def __str__(self):
+        return f"{self.WorkflowInstanceStage_Id} - {self.Stage_Name} ({self.Stage_Status})"
+
+
+class WorkflowApprovalAction(models.Model):
+    ACTION_TYPE_CHOICES = (
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+        ('Changes Requested', 'Changes Requested'),
+        ('Delegated', 'Delegated'),
+        ('Reassigned', 'Reassigned'),
+        ('Cancelled', 'Cancelled'),
+    )
+
+    WorkflowApprovalAction_Id = models.CharField(max_length=50, unique=True, default=WorkflowApprovalAction_I)
+    WorkflowInstance_Id = models.ForeignKey(
+        WorkflowInstance,
+        on_delete=models.PROTECT,
+        related_name='approval_actions',
+    )
+    WorkflowInstanceStage_Id = models.ForeignKey(
+        WorkflowInstanceStage,
+        on_delete=models.PROTECT,
+        related_name='approval_actions',
+    )
+    ApprovalLevel_Id = models.ForeignKey(
+        ApprovalLevel,
+        on_delete=models.SET_NULL,
+        related_name='approval_actions',
+        blank=True,
+        null=True,
+    )
+    Approver_User = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='workflow_approval_actions',
+        blank=True,
+        null=True,
+    )
+    Action_Type = models.CharField(max_length=30, choices=ACTION_TYPE_CHOICES)
+    Action_Date = models.DateTimeField(default=timezone.now)
+    Remarks = models.TextField(blank=True, default='')
+    Previous_Status = models.CharField(max_length=30)
+    New_Status = models.CharField(max_length=30)
+    Created_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'WorkflowApprovalAction'
+        ordering = ['Action_Date', 'id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'WorkflowApprovalAction_Id', WorkflowApprovalAction_I, *args, **kwargs)
+
+    def __str__(self):
+        return f"{self.WorkflowApprovalAction_Id} - {self.Action_Type}"

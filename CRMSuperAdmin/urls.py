@@ -776,8 +776,54 @@ path('UserActivityOverview/', UserActivityOverview.as_view(), name='UserActivity
 path('UsageOverview/', UsageOverview.as_view(), name='UsageOverview'),
 path('UsageTrend/', UsageTrend.as_view(), name='UsageTrend'),
 
+# Tax Masters - Tax Configuration
+path('TaxMasterCRUD/', TaxMasterCRUD.as_view(), name='tax-master-crud'),
+path('TaxMasterListwithPagination/', TaxMasterListwithPagination.as_view(), name='tax-master-list-paginated'),
+path('TaxMasterSearch/', TaxMasterSearch.as_view(), name='tax-master-search'),
+path('TaxMasterlistwithoutpaginaton/', TaxMasterlistwithoutpaginaton.as_view(), name='tax-master-list-without-pagination'),
+path('TaxMasterFilter/', TaxMasterFilter.as_view(), name='tax-master-filter'),
+path('TaxMasterExport/', TaxMasterExportAPI.as_view(), name='tax-master-export'),
 
+# Tax Masters - Tax Rates
+path('TaxRateCRUD/', TaxRateCRUD.as_view(), name='tax-rate-crud'),
+path('TaxRateListwithPagination/', TaxRateListwithPagination.as_view(), name='tax-rate-list-paginated'),
+path('TaxRateSearch/', TaxRateSearch.as_view(), name='tax-rate-search'),
+path('TaxRatelistwithoutpaginaton/', TaxRatelistwithoutpaginaton.as_view(), name='tax-rate-list-without-pagination'),
+path('TaxRateFilter/', TaxRateFilter.as_view(), name='tax-rate-filter'),
+path('TaxRateExport/', TaxRateExportAPI.as_view(), name='tax-rate-export'),
 
+# Tax Masters - Tax Rules
+path('TaxRuleCRUD/', TaxRuleCRUD.as_view(), name='tax-rule-crud'),
+path('TaxRuleListwithPagination/', TaxRuleListwithPagination.as_view(), name='tax-rule-list-paginated'),
+path('TaxRuleSearch/', TaxRuleSearch.as_view(), name='tax-rule-search'),
+path('TaxRulelistwithoutpaginaton/', TaxRulelistwithoutpaginaton.as_view(), name='tax-rule-list-without-pagination'),
+path('TaxRuleFilter/', TaxRuleFilter.as_view(), name='tax-rule-filter'),
+path('TaxRuleExport/', TaxRuleExportAPI.as_view(), name='tax-rule-export'),
 
+# Tax Masters - Tax Mapping
+path('TaxMappingCRUD/', TaxMappingCRUD.as_view(), name='tax-mapping-crud'),
+path('TaxMappingListwithPagination/', TaxMappingListwithPagination.as_view(), name='tax-mapping-list-paginated'),
+path('TaxMappingSearch/', TaxMappingSearch.as_view(), name='tax-mapping-search'),
+path('TaxMappinglistwithoutpaginaton/', TaxMappinglistwithoutpaginaton.as_view(), name='tax-mapping-list-without-pagination'),
+path('TaxMappingFilter/', TaxMappingFilter.as_view(), name='tax-mapping-filter'),
+path('TaxMappingExport/', TaxMappingExportAPI.as_view(), name='tax-mapping-export'),
+
+# Tax Masters - Exemptions
+path('TaxExemptionCRUD/', TaxExemptionCRUD.as_view(), name='tax-exemption-crud'),
+path('TaxExemptionListwithPagination/', TaxExemptionListwithPagination.as_view(), name='tax-exemption-list-paginated'),
+path('TaxExemptionSearch/', TaxExemptionSearch.as_view(), name='tax-exemption-search'),
+path('TaxExemptionlistwithoutpaginaton/', TaxExemptionlistwithoutpaginaton.as_view(), name='tax-exemption-list-without-pagination'),
+path('TaxExemptionFilter/', TaxExemptionFilter.as_view(), name='tax-exemption-filter'),
+path('TaxExemptionExport/', TaxExemptionExportAPI.as_view(), name='tax-exemption-export'),
+
+# Tax Masters - Invoice Tax Detail & Reports
+path('InvoiceTaxDetailCRUD/', InvoiceTaxDetailCRUD.as_view(), name='invoice-tax-detail-crud'),
+path('InvoiceTaxDetailListwithPagination/', InvoiceTaxDetailListwithPagination.as_view(), name='invoice-tax-detail-list-paginated'),
+path('InvoiceTaxDetailSearch/', InvoiceTaxDetailSearch.as_view(), name='invoice-tax-detail-search'),
+path('InvoiceTaxDetaillistwithoutpaginaton/', InvoiceTaxDetaillistwithoutpaginaton.as_view(), name='invoice-tax-detail-list-without-pagination'),
+path('InvoiceTaxDetailFilter/', InvoiceTaxDetailFilter.as_view(), name='invoice-tax-detail-filter'),
+path('InvoiceTaxDetailExport/', InvoiceTaxDetailExportAPI.as_view(), name='invoice-tax-detail-export'),
+path('TaxReportSummary/', TaxReportSummaryAPI.as_view(), name='tax-report-summary'),
+path('TaxReportExport/', TaxReportExportAPI.as_view(), name='tax-report-export'),
 
 ]

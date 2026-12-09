@@ -1,0 +1,767 @@
+{
+  "info": {
+    "name": "Tax Masters — Superadmin Backend",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Complete Postman collection for the Tax Masters module (TaxMasterCRUD through TaxReportExport). Set superadmin_base_url, tenant, superadmin_token, and reference IDs under Collection Variables. Creating records via POST automatically saves their numeric IDs into collection variables for subsequent GET/PUT/PATCH/DELETE and dependent requests."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{superadmin_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "superadmin_base_url", "value": "http://localhost:8000", "type": "string" },
+    { "key": "tenant", "value": "default", "type": "string" },
+    { "key": "superadmin_token", "value": "", "type": "string" },
+    { "key": "organization_id", "value": "1", "type": "string" },
+    { "key": "user_id", "value": "1", "type": "string" },
+    { "key": "product_id", "value": "1", "type": "string" },
+    { "key": "plan_id", "value": "1", "type": "string" },
+    { "key": "customer_id", "value": "1", "type": "string" },
+    { "key": "purchase_invoice_id", "value": "1", "type": "string" },
+    { "key": "invoice_id", "value": "1", "type": "string" },
+    { "key": "invoice_line_item_id", "value": "1", "type": "string" },
+    { "key": "tax_master_id", "value": "1", "type": "string" },
+    { "key": "tax_rate_id", "value": "1", "type": "string" },
+    { "key": "tax_rule_id", "value": "1", "type": "string" },
+    { "key": "tax_mapping_id", "value": "1", "type": "string" },
+    { "key": "tax_exemption_id", "value": "1", "type": "string" },
+    { "key": "invoice_tax_detail_id", "value": "1", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Tax Configuration (TaxMaster)",
+      "item": [
+        {
+          "name": "TaxMasterCRUD — Create (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('tax_master_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Tax_Name\": \"India Goods and Services Tax\",\n  \"Tax_Code\": \"GST_IN\",\n  \"Tax_Type\": \"GST\",\n  \"Country\": \"India\",\n  \"Applicability\": \"Both\",\n  \"Tax_Category\": \"Indirect Tax\",\n  \"Description\": \"Standard GST applicable across SaaS subscriptions and goods\",\n  \"Is_Active\": true,\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMasterCRUD — Retrieve (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterCRUD/?id={{tax_master_id}}"
+          }
+        },
+        {
+          "name": "TaxMasterCRUD — Full Update (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_master_id}},\n  \"Organization_Id\": {{organization_id}},\n  \"Tax_Name\": \"India GST (Updated)\",\n  \"Tax_Code\": \"GST_IN\",\n  \"Tax_Type\": \"GST\",\n  \"Country\": \"India\",\n  \"Applicability\": \"Services\",\n  \"Tax_Category\": \"Indirect Tax\",\n  \"Description\": \"Updated GST configuration for SaaS services\",\n  \"Is_Active\": true,\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMasterCRUD — Partial Update (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_master_id}},\n  \"Description\": \"Patched tax description\",\n  \"Is_Active\": true,\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMasterCRUD — Soft Delete (DELETE)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterCRUD/?id={{tax_master_id}}"
+          }
+        },
+        {
+          "name": "TaxMasterListwithPagination (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterListwithPagination/?page=1&page_size=10&Organization_Id={{organization_id}}"
+          }
+        },
+        {
+          "name": "TaxMasterSearch (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterSearch/?search=GST&page=1"
+          }
+        },
+        {
+          "name": "TaxMasterlistwithoutpaginaton (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterlistwithoutpaginaton/?Organization_Id={{organization_id}}&Is_Active=true"
+          }
+        },
+        {
+          "name": "TaxMasterFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterFilter/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Tax_Name\": \"GST\",\n  \"Tax_Type\": \"GST\",\n  \"Country\": \"India\",\n  \"Applicability\": \"Both\",\n  \"Is_Active\": true,\n  \"fromdate\": \"2026-01-01\",\n  \"todate\": \"2026-12-31\",\n  \"page\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMasterExport (GET CSV)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMasterExport/?Organization_Id={{organization_id}}&search=GST"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Tax Rates (TaxRate)",
+      "item": [
+        {
+          "name": "TaxRateCRUD — Create (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('tax_rate_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRateCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"Rate\": \"18.0000\",\n  \"Effective_From\": \"2026-01-01\",\n  \"Effective_To\": \"2026-12-31\",\n  \"Version\": 1,\n  \"Status\": \"Published\",\n  \"Change_Reason\": \"Initial FY2026 standard GST rate\",\n  \"Published_By\": {{user_id}},\n  \"Is_Active\": true,\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxRateCRUD — Retrieve (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRateCRUD/?id={{tax_rate_id}}"
+          }
+        },
+        {
+          "name": "TaxRateCRUD — Full Update (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRateCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_rate_id}},\n  \"Organization_Id\": {{organization_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"Rate\": \"18.0000\",\n  \"Effective_From\": \"2026-01-01\",\n  \"Effective_To\": \"2026-12-31\",\n  \"Version\": 1,\n  \"Status\": \"Published\",\n  \"Change_Reason\": \"Confirmed FY2026 GST rate\",\n  \"Published_By\": {{user_id}},\n  \"Is_Active\": true,\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxRateCRUD — Partial Update (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRateCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_rate_id}},\n  \"Change_Reason\": \"Updated note on published rate\",\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxRateCRUD — Soft Delete (DELETE)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRateCRUD/?id={{tax_rate_id}}"
+          }
+        },
+        {
+          "name": "TaxRateListwithPagination (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRateListwithPagination/?page=1&Tax_Id={{tax_master_id}}"
+          }
+        },
+        {
+          "name": "TaxRateSearch (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRateSearch/?search=Published&page=1"
+          }
+        },
+        {
+          "name": "TaxRatelistwithoutpaginaton (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRatelistwithoutpaginaton/?Tax_Id={{tax_master_id}}&Status=Published"
+          }
+        },
+        {
+          "name": "TaxRateFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRateFilter/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"Status\": \"Published\",\n  \"Version\": 1,\n  \"Is_Active\": true,\n  \"page\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxRateExport (GET CSV)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRateExport/?Organization_Id={{organization_id}}&Status=Published"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Tax Rules (TaxRule)",
+      "item": [
+        {
+          "name": "TaxRuleCRUD — Create (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('tax_rule_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRuleCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Rule_Name\": \"India SaaS Subscription GST Rule\",\n  \"Rule_Code\": \"RULE_SAAS_GST\",\n  \"Tax_Id\": {{tax_master_id}},\n  \"Transaction_Type\": \"Subscription\",\n  \"Applicability\": \"Services\",\n  \"Calculation_Method\": \"Exclusive\",\n  \"Conditions\": {\n    \"country\": \"India\",\n    \"billing_cycle\": [\"monthly\", \"yearly\"],\n    \"customer_type\": \"B2B\"\n  },\n  \"Priority\": 1,\n  \"Effective_From\": \"2026-01-01\",\n  \"Effective_To\": \"2026-12-31\",\n  \"Status\": \"Published\",\n  \"Is_Active\": true,\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxRuleCRUD — Retrieve (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRuleCRUD/?id={{tax_rule_id}}"
+          }
+        },
+        {
+          "name": "TaxRuleCRUD — Full Update (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRuleCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_rule_id}},\n  \"Organization_Id\": {{organization_id}},\n  \"Rule_Name\": \"India SaaS Subscription GST Rule (Updated)\",\n  \"Rule_Code\": \"RULE_SAAS_GST\",\n  \"Tax_Id\": {{tax_master_id}},\n  \"Transaction_Type\": \"Subscription\",\n  \"Applicability\": \"Services\",\n  \"Calculation_Method\": \"Exclusive\",\n  \"Conditions\": {\n    \"country\": \"India\",\n    \"customer_type\": \"All\"\n  },\n  \"Priority\": 1,\n  \"Effective_From\": \"2026-01-01\",\n  \"Effective_To\": \"2026-12-31\",\n  \"Status\": \"Published\",\n  \"Is_Active\": true,\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxRuleCRUD — Partial Update (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRuleCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_rule_id}},\n  \"Priority\": 2,\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxRuleCRUD — Soft Delete (DELETE)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRuleCRUD/?id={{tax_rule_id}}"
+          }
+        },
+        {
+          "name": "TaxRuleListwithPagination (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRuleListwithPagination/?page=1&Transaction_Type=Subscription"
+          }
+        },
+        {
+          "name": "TaxRuleSearch (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRuleSearch/?search=Subscription&page=1"
+          }
+        },
+        {
+          "name": "TaxRulelistwithoutpaginaton (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRulelistwithoutpaginaton/?Status=Published"
+          }
+        },
+        {
+          "name": "TaxRuleFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRuleFilter/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"Transaction_Type\": \"Subscription\",\n  \"Calculation_Method\": \"Exclusive\",\n  \"Status\": \"Published\",\n  \"Is_Active\": true,\n  \"page\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxRuleExport (GET CSV)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxRuleExport/?Organization_Id={{organization_id}}&Status=Published"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Tax Mapping (TaxMapping)",
+      "item": [
+        {
+          "name": "TaxMappingCRUD — Create Product Mapping (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('tax_mapping_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Mapping_Name\": \"CRM Product GST Mapping\",\n  \"Mapping_Type\": \"Product\",\n  \"Product_Id\": {{product_id}},\n  \"TaxRule_Id\": {{tax_rule_id}},\n  \"Effective_From\": \"2026-01-01\",\n  \"Effective_To\": \"2026-12-31\",\n  \"Status\": \"Published\",\n  \"Is_Active\": true,\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMappingCRUD — Create Plan Mapping (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Mapping_Name\": \"Pro Plan GST Mapping\",\n  \"Mapping_Type\": \"Plan\",\n  \"Product_Id\": {{product_id}},\n  \"Plan_Id\": {{plan_id}},\n  \"TaxRule_Id\": {{tax_rule_id}},\n  \"Effective_From\": \"2026-01-01\",\n  \"Status\": \"Published\",\n  \"Is_Active\": true,\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMappingCRUD — Create Addon/Storage/Service Mapping (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Mapping_Name\": \"WhatsApp Add-on GST Mapping\",\n  \"Mapping_Type\": \"Addon\",\n  \"Mapping_Reference_Id\": \"ADD000000001\",\n  \"TaxRule_Id\": {{tax_rule_id}},\n  \"Effective_From\": \"2026-01-01\",\n  \"Status\": \"Published\",\n  \"Is_Active\": true,\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMappingCRUD — Retrieve (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingCRUD/?id={{tax_mapping_id}}"
+          }
+        },
+        {
+          "name": "TaxMappingCRUD — Full Update (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_mapping_id}},\n  \"Organization_Id\": {{organization_id}},\n  \"Mapping_Name\": \"CRM Product GST Mapping (Updated)\",\n  \"Mapping_Type\": \"Product\",\n  \"Product_Id\": {{product_id}},\n  \"TaxRule_Id\": {{tax_rule_id}},\n  \"Effective_From\": \"2026-01-01\",\n  \"Effective_To\": \"2026-12-31\",\n  \"Status\": \"Published\",\n  \"Is_Active\": true,\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMappingCRUD — Partial Update (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_mapping_id}},\n  \"Status\": \"Inactive\",\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMappingCRUD — Soft Delete (DELETE)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingCRUD/?id={{tax_mapping_id}}"
+          }
+        },
+        {
+          "name": "TaxMappingListwithPagination (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingListwithPagination/?page=1&Mapping_Type=Product"
+          }
+        },
+        {
+          "name": "TaxMappingSearch (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingSearch/?search=CRM&page=1"
+          }
+        },
+        {
+          "name": "TaxMappinglistwithoutpaginaton (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappinglistwithoutpaginaton/?Status=Published"
+          }
+        },
+        {
+          "name": "TaxMappingFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingFilter/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Mapping_Type\": \"Product\",\n  \"Product_Id\": {{product_id}},\n  \"TaxRule_Id\": {{tax_rule_id}},\n  \"Status\": \"Published\",\n  \"Is_Active\": true,\n  \"page\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxMappingExport (GET CSV)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxMappingExport/?Organization_Id={{organization_id}}&Mapping_Type=Product"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Exemptions (TaxExemption)",
+      "item": [
+        {
+          "name": "TaxExemptionCRUD — Create (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('tax_exemption_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Customer_Id\": {{customer_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"Exemption_Name\": \"SEZ Unit Full GST Exemption\",\n  \"Exemption_Type\": \"Full\",\n  \"Exemption_Percentage\": \"100.0000\",\n  \"Certificate_Number\": \"SEZ-CERT-2026-001\",\n  \"Certificate_Document\": \"https://cdn.example.com/certs/sez-2026-001.pdf\",\n  \"Valid_From\": \"2026-01-01\",\n  \"Valid_To\": \"2026-12-31\",\n  \"Reason\": \"Customer operates inside Special Economic Zone\",\n  \"Approval_Status\": \"Approved\",\n  \"Approved_By\": {{user_id}},\n  \"Is_Active\": true,\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxExemptionCRUD — Retrieve (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionCRUD/?id={{tax_exemption_id}}"
+          }
+        },
+        {
+          "name": "TaxExemptionCRUD — Full Update (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_exemption_id}},\n  \"Organization_Id\": {{organization_id}},\n  \"Customer_Id\": {{customer_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"Exemption_Name\": \"SEZ Unit Partial GST Exemption\",\n  \"Exemption_Type\": \"Partial\",\n  \"Exemption_Percentage\": \"50.0000\",\n  \"Certificate_Number\": \"SEZ-CERT-2026-001\",\n  \"Certificate_Document\": \"https://cdn.example.com/certs/sez-2026-001.pdf\",\n  \"Valid_From\": \"2026-01-01\",\n  \"Valid_To\": \"2026-12-31\",\n  \"Reason\": \"Adjusted to 50% exemption\",\n  \"Approval_Status\": \"Approved\",\n  \"Approved_By\": {{user_id}},\n  \"Is_Active\": true,\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxExemptionCRUD — Partial Update / Approve or Revoke (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{tax_exemption_id}},\n  \"Approval_Status\": \"Approved\",\n  \"Approved_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxExemptionCRUD — Soft Delete (DELETE)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionCRUD/?id={{tax_exemption_id}}"
+          }
+        },
+        {
+          "name": "TaxExemptionListwithPagination (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionListwithPagination/?page=1&Approval_Status=Approved"
+          }
+        },
+        {
+          "name": "TaxExemptionSearch (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionSearch/?search=SEZ&page=1"
+          }
+        },
+        {
+          "name": "TaxExemptionlistwithoutpaginaton (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionlistwithoutpaginaton/?Customer_Id={{customer_id}}"
+          }
+        },
+        {
+          "name": "TaxExemptionFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionFilter/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Customer_Id\": {{customer_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"Exemption_Type\": \"Full\",\n  \"Approval_Status\": \"Approved\",\n  \"Is_Active\": true,\n  \"page\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxExemptionExport (GET CSV)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxExemptionExport/?Organization_Id={{organization_id}}&Approval_Status=Approved"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Invoice Tax Details & Reports",
+      "item": [
+        {
+          "name": "InvoiceTaxDetailCRUD — Create for PurchaseInvoice (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('invoice_tax_detail_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"PurchaseInvoice_Id\": {{purchase_invoice_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"TaxRate_Id\": {{tax_rate_id}},\n  \"TaxRule_Id\": {{tax_rule_id}},\n  \"Tax_Code\": \"GST_IN\",\n  \"Tax_Name\": \"India Goods and Services Tax\",\n  \"Tax_Rate\": \"18.0000\",\n  \"Taxable_Amount\": \"1000.00\",\n  \"Tax_Amount\": \"180.00\",\n  \"Total_Amount\": \"1180.00\",\n  \"Calculation_Method\": \"Exclusive\",\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "InvoiceTaxDetailCRUD — Create for Legacy Invoice + LineItem (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Invoice_Id\": {{invoice_id}},\n  \"InvoiceLineItem_Id\": {{invoice_line_item_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"TaxRate_Id\": {{tax_rate_id}},\n  \"TaxRule_Id\": {{tax_rule_id}},\n  \"Taxable_Amount\": \"1000.00\",\n  \"Tax_Amount\": \"180.00\",\n  \"Total_Amount\": \"1180.00\",\n  \"Calculation_Method\": \"Exclusive\",\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "InvoiceTaxDetailCRUD — Retrieve (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailCRUD/?id={{invoice_tax_detail_id}}"
+          }
+        },
+        {
+          "name": "InvoiceTaxDetailCRUD — Full Update (PUT)",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{invoice_tax_detail_id}},\n  \"Organization_Id\": {{organization_id}},\n  \"PurchaseInvoice_Id\": {{purchase_invoice_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"TaxRate_Id\": {{tax_rate_id}},\n  \"TaxRule_Id\": {{tax_rule_id}},\n  \"Tax_Code\": \"GST_IN\",\n  \"Tax_Name\": \"India Goods and Services Tax\",\n  \"Tax_Rate\": \"18.0000\",\n  \"Taxable_Amount\": \"1000.00\",\n  \"Tax_Amount\": \"180.00\",\n  \"Total_Amount\": \"1180.00\",\n  \"Calculation_Method\": \"Exclusive\",\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "InvoiceTaxDetailCRUD — Partial Update (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{invoice_tax_detail_id}},\n  \"Tax_Name\": \"India GST (Snapshot)\",\n  \"Updated_By\": {{user_id}}\n}"
+            }
+          }
+        },
+        {
+          "name": "InvoiceTaxDetailCRUD — Delete Blocked 405 (DELETE)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailCRUD/?id={{invoice_tax_detail_id}}",
+            "description": "Historical invoice tax details are protected and return 405 Method Not Allowed on DELETE."
+          }
+        },
+        {
+          "name": "InvoiceTaxDetailListwithPagination (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailListwithPagination/?page=1&PurchaseInvoice_Id={{purchase_invoice_id}}"
+          }
+        },
+        {
+          "name": "InvoiceTaxDetailSearch (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailSearch/?search=GST&page=1"
+          }
+        },
+        {
+          "name": "InvoiceTaxDetaillistwithoutpaginaton (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetaillistwithoutpaginaton/?Tax_Id={{tax_master_id}}"
+          }
+        },
+        {
+          "name": "InvoiceTaxDetailFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailFilter/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"PurchaseInvoice_Id\": {{purchase_invoice_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"TaxRate_Id\": {{tax_rate_id}},\n  \"Calculation_Method\": \"Exclusive\",\n  \"fromdate\": \"2026-01-01\",\n  \"todate\": \"2026-12-31\",\n  \"page\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "InvoiceTaxDetailExport (GET CSV)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/InvoiceTaxDetailExport/?Organization_Id={{organization_id}}&Tax_Id={{tax_master_id}}"
+          }
+        },
+        {
+          "name": "TaxReportSummary (GET)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxReportSummary/?Organization_Id={{organization_id}}&fromdate=2026-01-01&todate=2026-12-31"
+          }
+        },
+        {
+          "name": "TaxReportSummary (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxReportSummary/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"Tax_Type\": \"GST\",\n  \"Country\": \"India\",\n  \"fromdate\": \"2026-01-01\",\n  \"todate\": \"2026-12-31\"\n}"
+            }
+          }
+        },
+        {
+          "name": "TaxReportExport (GET CSV)",
+          "request": {
+            "method": "GET",
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxReportExport/?Organization_Id={{organization_id}}&fromdate=2026-01-01&todate=2026-12-31"
+          }
+        },
+        {
+          "name": "TaxReportExport (POST CSV)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{superadmin_base_url}}/{{tenant}}/superadmin/TaxReportExport/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Tax_Id\": {{tax_master_id}},\n  \"Tax_Type\": \"GST\",\n  \"Country\": \"India\",\n  \"fromdate\": \"2026-01-01\",\n  \"todate\": \"2026-12-31\"\n}"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

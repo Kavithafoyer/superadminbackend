@@ -27577,6 +27577,48 @@ class UsageOverview(APIView):
             )
 
 
+from CRMSuperAdmin.tax_views import (
+    TaxMasterCRUD,
+    TaxMasterListwithPagination,
+    TaxMasterSearch,
+    TaxMasterlistwithoutpaginaton,
+    TaxMasterFilter,
+    TaxMasterExportAPI,
+    TaxRateCRUD,
+    TaxRateListwithPagination,
+    TaxRateSearch,
+    TaxRatelistwithoutpaginaton,
+    TaxRateFilter,
+    TaxRateExportAPI,
+    TaxRuleCRUD,
+    TaxRuleListwithPagination,
+    TaxRuleSearch,
+    TaxRulelistwithoutpaginaton,
+    TaxRuleFilter,
+    TaxRuleExportAPI,
+    TaxMappingCRUD,
+    TaxMappingListwithPagination,
+    TaxMappingSearch,
+    TaxMappinglistwithoutpaginaton,
+    TaxMappingFilter,
+    TaxMappingExportAPI,
+    TaxExemptionCRUD,
+    TaxExemptionListwithPagination,
+    TaxExemptionSearch,
+    TaxExemptionlistwithoutpaginaton,
+    TaxExemptionFilter,
+    TaxExemptionExportAPI,
+    InvoiceTaxDetailCRUD,
+    InvoiceTaxDetailListwithPagination,
+    InvoiceTaxDetailSearch,
+    InvoiceTaxDetaillistwithoutpaginaton,
+    InvoiceTaxDetailFilter,
+    InvoiceTaxDetailExportAPI,
+    TaxReportSummaryAPI,
+    TaxReportExportAPI,
+)
+
+
 
             
 

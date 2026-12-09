@@ -31,5 +31,6 @@ urlpatterns = [
     path('feed/', NotificationFeedView.as_view(), name='notification-feed'),
     path('feed/<int:pk>/read/', NotificationMarkReadView.as_view(), name='notification-mark-read'),
     path('feed/mark-all-read/', NotificationMarkAllReadView.as_view(), name='notification-mark-all-read'),
+    path('', include('sa_notifications.workflow_urls')),
     path('', include(router.urls)),
 ]
