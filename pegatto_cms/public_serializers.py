@@ -1,6 +1,7 @@
 """DRF serializers and public payload mappers for pegatto_cms public APIs."""
 
 from datetime import timezone as dt_timezone
+import math
 from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -24,6 +25,8 @@ from pegatto_cms.services.indexnow import build_landing_page_url
 
 _EMAIL_VALIDATOR = EmailValidator()
 _VALID_NEWSLETTER_SOURCES = {choice[0] for choice in NEWSLETTER_SOURCE_CHOICES}
+_MAX_PG_INT32 = 2_147_483_647
+_MAX_PG_BIGINT = 9_223_372_036_854_775_807
 
 
 def _clean_text(value: Any) -> str:
@@ -51,9 +54,69 @@ def _safe_int(value: Any, default: int = 0) -> int:
     if isinstance(value, str) and not value.strip():
         return default
     try:
-        return int(float(value))
-    except (TypeError, ValueError):
+        numeric = float(value)
+        if not math.isfinite(numeric):
+            return default
+        return int(numeric)
+    except (TypeError, ValueError, OverflowError):
         return default
+
+
+def _parse_validated_int32(
+    value: Any,
+    *,
+    field_name: str,
+    default: int,
+    min_value: int = 0,
+    max_value: int = _MAX_PG_INT32,
+) -> int:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    if isinstance(value, bool):
+        raise serializers.ValidationError(
+            {field_name: f"{field_name} must be an integer."}
+        )
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise serializers.ValidationError(
+            {field_name: f"{field_name} must be an integer."}
+        ) from exc
+    if not math.isfinite(numeric):
+        raise serializers.ValidationError(
+            {field_name: f"{field_name} must be a finite integer."}
+        )
+    parsed = int(numeric)
+    if parsed < min_value or parsed > max_value:
+        raise serializers.ValidationError(
+            {
+                field_name: (
+                    f"{field_name} must be between {min_value} and {max_value}."
+                )
+            }
+        )
+    return parsed
+
+
+def _parse_positive_bigint_id(raw_value: Any, *, field_name: str) -> int | None:
+    if raw_value is None or raw_value == "":
+        return None
+    if isinstance(raw_value, bool):
+        raise serializers.ValidationError(f"Invalid {field_name}.")
+    try:
+        parsed = int(str(raw_value).strip())
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise serializers.ValidationError(f"Invalid {field_name}.") from exc
+    if parsed < 1 or parsed > _MAX_PG_BIGINT:
+        raise serializers.ValidationError(f"Invalid {field_name}.")
+    return parsed
+
+
+def _enforce_max_length(
+    value: str, max_length: int, field_name: str, errors: dict[str, str]
+) -> None:
+    if len(value) > max_length:
+        errors[field_name] = f"{field_name} cannot exceed {max_length} characters."
 
 
 def resolve_assessment_band(score: int, raw_band: Any = None) -> str:
@@ -473,19 +536,13 @@ class PublicCommentCreateSerializer(serializers.Serializer):
         if not post_slug:
             errors["postSlug"] = "Missing blog post reference."
 
-        raw_parent = attrs.get("parentId")
         parent_id: int | None = None
-        if raw_parent is not None and raw_parent != "":
-            if isinstance(raw_parent, bool):
-                errors["parentId"] = "Invalid parent comment ID."
-            else:
-                try:
-                    parsed_parent = int(str(raw_parent).strip())
-                    if parsed_parent <= 0:
-                        raise ValueError
-                    parent_id = parsed_parent
-                except (TypeError, ValueError):
-                    errors["parentId"] = "Invalid parent comment ID."
+        try:
+            parent_id = _parse_positive_bigint_id(
+                attrs.get("parentId"), field_name="parentId"
+            )
+        except serializers.ValidationError as exc:
+            errors["parentId"] = str(exc.detail[0])
 
         if errors:
             raise serializers.ValidationError(errors)
@@ -591,6 +648,11 @@ class PublicNewsletterSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         clean_email = _validate_and_normalize_email(attrs.get("email"))
+        name = _clean_text(attrs.get("name"))
+        if len(name) > 200:
+            raise serializers.ValidationError(
+                {"name": "name cannot exceed 200 characters."}
+            )
         raw_source = _clean_text(attrs.get("source"))
         if not raw_source:
             source = "blog_cta"
@@ -601,7 +663,7 @@ class PublicNewsletterSerializer(serializers.Serializer):
 
         return {
             "email": clean_email,
-            "name": _clean_text(attrs.get("name")),
+            "name": name,
             "source": source,
         }
 
@@ -633,6 +695,7 @@ class PublicAssessmentSubmitSerializer(serializers.Serializer):
         phone = _clean_text(attrs.get("phone"))
         country_code = _clean_text(attrs.get("countryCode"))
         product_key = _clean_text(attrs.get("productKey"))
+        page_url = _clean_text(attrs.get("pageUrl"))
         raw_email = _clean_text(attrs.get("email"))
 
         if not all([full_name, raw_email, company_name, phone, country_code, product_key]):
@@ -646,8 +709,24 @@ class PublicAssessmentSubmitSerializer(serializers.Serializer):
                 f"Invalid productKey: {product_key}. Must be one of: {', '.join(VALID_PRODUCT_KEYS)}."
             )
 
-        numeric_score = _safe_int(attrs.get("score"), 0)
-        numeric_max_score = _safe_int(attrs.get("maxScore"), 10) or 10
+        length_errors: dict[str, str] = {}
+        _enforce_max_length(full_name, 200, "fullName", length_errors)
+        _enforce_max_length(company_name, 255, "companyName", length_errors)
+        _enforce_max_length(phone, 50, "phone", length_errors)
+        _enforce_max_length(country_code, 16, "countryCode", length_errors)
+        _enforce_max_length(page_url, 500, "pageUrl", length_errors)
+        if length_errors:
+            raise serializers.ValidationError(length_errors)
+
+        numeric_score = _parse_validated_int32(
+            attrs.get("score"), field_name="score", default=0
+        )
+        numeric_max_score = (
+            _parse_validated_int32(
+                attrs.get("maxScore"), field_name="maxScore", default=10
+            )
+            or 10
+        )
         resolved_band = resolve_assessment_band(numeric_score, attrs.get("band"))
 
         answers = attrs.get("answers")
@@ -661,8 +740,7 @@ class PublicAssessmentSubmitSerializer(serializers.Serializer):
             "phone": phone,
             "country_code": country_code,
             "product_key": product_key,
-            "page_url": _clean_text(attrs.get("pageUrl"))
-            or f"/industries/pegatto-{product_key}",
+            "page_url": page_url or f"/industries/pegatto-{product_key}",
             "score": numeric_score,
             "max_score": numeric_max_score,
             "band": resolved_band,
@@ -689,7 +767,7 @@ class PublicAssessmentBookDemoSerializer(serializers.Serializer):
         required=False, allow_blank=True, allow_null=True, default=""
     )
     countryCode = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True, default="+91"
+        required=False, allow_blank=True, allow_null=True, default=""
     )
     productKey = serializers.CharField(required=False, allow_blank=True, default="")
     pageUrl = serializers.CharField(
@@ -722,15 +800,26 @@ class PublicAssessmentBookDemoSerializer(serializers.Serializer):
                 f"Invalid productKey: {product_key}. Must be one of: {', '.join(VALID_PRODUCT_KEYS)}."
             )
 
-        submission_id: int | None = None
-        raw_sub_id = attrs.get("submissionId")
-        if raw_sub_id is not None and raw_sub_id != "" and not isinstance(raw_sub_id, bool):
-            try:
-                parsed = int(str(raw_sub_id).strip())
-                if parsed > 0:
-                    submission_id = parsed
-            except (TypeError, ValueError):
-                submission_id = None
+        try:
+            submission_id = _parse_positive_bigint_id(
+                attrs.get("submissionId"), field_name="submissionId"
+            )
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"submissionId": str(exc.detail[0])})
+
+        name = _clean_text(attrs.get("name") or attrs.get("fullName"))
+        phone = _clean_text(attrs.get("phone"))
+        country_code = _clean_text(attrs.get("countryCode"))
+        page_url = _clean_text(attrs.get("pageUrl"))
+
+        length_errors: dict[str, str] = {}
+        _enforce_max_length(name, 200, "name", length_errors)
+        _enforce_max_length(company_name, 255, "companyName", length_errors)
+        _enforce_max_length(phone, 50, "phone", length_errors)
+        _enforce_max_length(country_code, 16, "countryCode", length_errors)
+        _enforce_max_length(page_url, 500, "pageUrl", length_errors)
+        if length_errors:
+            raise serializers.ValidationError(length_errors)
 
         raw_score = attrs.get("score")
         raw_max_score = attrs.get("maxScore")
@@ -738,16 +827,25 @@ class PublicAssessmentBookDemoSerializer(serializers.Serializer):
         return {
             "submission_id": submission_id,
             "lead_id": attrs.get("leadId"),
-            "name": _clean_text(attrs.get("name") or attrs.get("fullName")),
+            "name": name,
             "email": clean_email,
             "company_name": company_name,
-            "phone": _clean_text(attrs.get("phone")),
-            "country_code": _clean_text(attrs.get("countryCode")) or "+91",
+            "phone": phone,
+            "country_code": country_code,
             "product_key": product_key,
-            "page_url": _clean_text(attrs.get("pageUrl")),
-            "score": _safe_int(raw_score, 0) if raw_score is not None else None,
+            "page_url": page_url,
+            "score": (
+                _parse_validated_int32(raw_score, field_name="score", default=0)
+                if raw_score is not None
+                else None
+            ),
             "max_score": (
-                (_safe_int(raw_max_score, 10) or 10)
+                (
+                    _parse_validated_int32(
+                        raw_max_score, field_name="maxScore", default=10
+                    )
+                    or 10
+                )
                 if raw_max_score is not None
                 else None
             ),

@@ -1408,3 +1408,190 @@ class PegattoPublicApiTests(APITestCase):
         self.assertEqual(rej_resp.data, {"success": False, "error": "Duplicate partner"})
         mock_confirm.assert_not_called()
         mock_admin_email.assert_not_called()
+
+    def test_public_assessment_book_demo_scopes_submission_id_and_preserves_country_code(self):
+        sub_a = PegattoAssessmentSubmission.objects.create(
+            submitter_name="Alice Secret",
+            submitter_email="alice@orga.com",
+            submitter_company="Org A",
+            submitter_phone="5550001111",
+            country_code="+1",
+            product="education",
+            score=7,
+            max_score=10,
+            band="PARTLY CONNECTED",
+        )
+        sub_blank_cc = PegattoAssessmentSubmission.objects.create(
+            submitter_name="Carl Blank",
+            submitter_email="carl@orgc.com",
+            submitter_company="Org C",
+            submitter_phone="4440002222",
+            country_code="",
+            product="education",
+            score=5,
+            max_score=10,
+            band="PARTLY CONNECTED",
+        )
+
+        # User B passes User A's submissionId with mismatched email -> MUST NOT mutate sub_a or leak Alice's PII
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": True, "crm_lead_id": None, "error": None, "status_code": 200},
+        ) as mock_crm, patch("pegatto_cms.public_views.send_notification_email") as mock_email:
+            resp = self.client.post(
+                f"{self.BASE}/assessment/book-demo/",
+                {
+                    "submissionId": sub_a.id,
+                    "email": "attacker@orgb.com",
+                    "companyName": "Org B",
+                    "productKey": "education",
+                },
+                format="json",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        sub_a.refresh_from_db()
+        self.assertFalse(sub_a.requested_demo)
+        self.assertIsNone(sub_a.demo_requested_at)
+        crm_payload = mock_crm.call_args.args[0]
+        self.assertEqual(crm_payload["EmailId"], "attacker@orgb.com")
+        self.assertEqual(crm_payload["PhoneNo"], "")
+        self.assertEqual(crm_payload["MobileCountry_Id"], "IN")
+        self.assertEqual(mock_email.call_args.args[1]["countryCode"], "+91")
+        self.assertIsNone(mock_email.call_args.args[1]["submissionId"])
+
+        # User A omits countryCode -> preserves submission.country_code ("+1")
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": True, "crm_lead_id": None, "error": None, "status_code": 200},
+        ) as mock_crm_a, patch("pegatto_cms.public_views.send_notification_email") as mock_email_a:
+            resp_a = self.client.post(
+                f"{self.BASE}/assessment/book-demo/",
+                {
+                    "submissionId": sub_a.id,
+                    "email": "ALICE@orga.com",
+                    "companyName": "Org A",
+                    "productKey": "education",
+                },
+                format="json",
+            )
+        self.assertEqual(resp_a.status_code, status.HTTP_200_OK)
+        sub_a.refresh_from_db()
+        self.assertTrue(sub_a.requested_demo)
+        self.assertEqual(mock_crm_a.call_args.args[0]["MobileCountry_Id"], "US")
+        self.assertEqual(mock_email_a.call_args.args[1]["countryCode"], "+1")
+
+        # Submission with blank country_code and omitted request countryCode -> falls back to "+91"
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": True, "crm_lead_id": None, "error": None, "status_code": 200},
+        ) as mock_crm_c, patch("pegatto_cms.public_views.send_notification_email") as mock_email_c:
+            resp_c = self.client.post(
+                f"{self.BASE}/assessment/book-demo/",
+                {
+                    "submissionId": sub_blank_cc.id,
+                    "email": "carl@orgc.com",
+                    "companyName": "Org C",
+                    "productKey": "education",
+                },
+                format="json",
+            )
+        self.assertEqual(resp_c.status_code, status.HTTP_200_OK)
+        self.assertEqual(mock_crm_c.call_args.args[0]["MobileCountry_Id"], "IN")
+        self.assertEqual(mock_email_c.call_args.args[1]["countryCode"], "+91")
+
+    def test_public_write_endpoints_reject_numeric_overflow_huge_ids_and_overlength_strings(self):
+        post = self._create_post("Bounds Post", slug="bounds-post", status_val="published")
+        base_assessment = {
+            "fullName": "Riya Sen",
+            "email": "riya@school.edu",
+            "companyName": "Sunrise Academy",
+            "phone": "9876543210",
+            "countryCode": "+91",
+            "productKey": "education",
+        }
+
+        # Numeric overflow / inf / negative on score & maxScore -> 400
+        for bad_payload in (
+            {**base_assessment, "score": "inf"},
+            {**base_assessment, "score": "1e309"},
+            {**base_assessment, "score": "99999999999999"},
+            {**base_assessment, "score": -1},
+            {**base_assessment, "maxScore": "inf"},
+            {**base_assessment, "maxScore": "99999999999999"},
+        ):
+            resp = self.client.post(f"{self.BASE}/assessment/", bad_payload, format="json")
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, bad_payload)
+
+        # Over-length CharField inputs on assessment & newsletter -> 400
+        for field, max_len in (
+            ("fullName", 200),
+            ("companyName", 255),
+            ("phone", 50),
+            ("countryCode", 16),
+            ("pageUrl", 500),
+        ):
+            resp = self.client.post(
+                f"{self.BASE}/assessment/",
+                {**base_assessment, field: "x" * (max_len + 1)},
+                format="json",
+            )
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, field)
+
+        self.assertEqual(
+            self.client.post(
+                f"{self.BASE}/newsletter/",
+                {"email": "valid@school.edu", "name": "n" * 201},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Huge BigInt IDs (> 2**63 - 1) on parentId and submissionId -> 400
+        huge_id = "9223372036854775808"
+        self.assertEqual(
+            self.client.post(
+                f"{self.BASE}/comments/",
+                {
+                    "postSlug": post.slug,
+                    "commenterName": "Valid User",
+                    "commenterEmail": "user@example.com",
+                    "content": "Valid comment text",
+                    "parentId": huge_id,
+                },
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"{self.BASE}/assessment/book-demo/",
+                {
+                    "submissionId": huge_id,
+                    "email": "riya@school.edu",
+                    "companyName": "Sunrise Academy",
+                    "productKey": "education",
+                },
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_public_comment_like_rejects_comment_on_draft_post(self):
+        draft_post = self._create_post("Draft Like Post", slug="draft-like-post", status_val="draft")
+        comment = PegattoComment.objects.create(
+            post=draft_post,
+            commenter_name="Reader",
+            commenter_email="reader@example.com",
+            content="Comment on draft post",
+            status="published",
+            likes_count=2,
+        )
+
+        resp = self.client.post(
+            f"{self.BASE}/comments/{comment.id}/like/",
+            {"action": "like"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+        comment.refresh_from_db()
+        self.assertEqual(comment.likes_count, 2)

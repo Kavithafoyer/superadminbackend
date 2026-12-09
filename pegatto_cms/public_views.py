@@ -6,6 +6,7 @@ from typing import Any
 from django.db import transaction
 from django.db.models import F, Value
 from django.db.models.functions import Greatest
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, status
@@ -132,6 +133,7 @@ def _safe_trigger_revalidation(tags: list[str]) -> None:
 
 def _upsert_newsletter_subscriber(email: str, name: str, source: str) -> None:
     """Create or reactivate a newsletter subscriber without failing lead submission."""
+    safe_name = (name or "")[:200]
     try:
         existing = PegattoNewsletterSubscriber.objects.filter(
             email__iexact=email
@@ -140,13 +142,13 @@ def _upsert_newsletter_subscriber(email: str, name: str, source: str) -> None:
             if existing.status != "active":
                 existing.status = "active"
                 existing.unsubscribed_at = None
-                if name:
-                    existing.name = name
+                if safe_name:
+                    existing.name = safe_name
                 existing.save()
         else:
             PegattoNewsletterSubscriber.objects.create(
                 email=email,
-                name=name,
+                name=safe_name,
                 status="active",
                 source=source,
             )
@@ -373,9 +375,17 @@ class PublicCommentLikeView(_PegattoPublicWriteMixin, APIView):
         if not serializer.is_valid():
             return _validation_error_response(serializer)
 
+        if pk < 1 or pk > 9_223_372_036_854_775_807:
+            raise Http404("Comment not found.")
+
         action = serializer.validated_data["action"]
         with transaction.atomic():
-            comment = get_object_or_404(PegattoComment, pk=pk, status="published")
+            comment = get_object_or_404(
+                PegattoComment,
+                pk=pk,
+                status="published",
+                post__status="published",
+            )
             if action == "like":
                 PegattoComment.objects.filter(pk=comment.pk).update(
                     likes_count=F("likes_count") + 1
@@ -636,7 +646,9 @@ class PublicAssessmentBookDemoView(_PegattoPublicWriteMixin, APIView):
         submission = None
         if data["submission_id"] is not None:
             submission = PegattoAssessmentSubmission.objects.filter(
-                pk=data["submission_id"]
+                pk=data["submission_id"],
+                submitter_email__iexact=data["email"],
+                product=data["product_key"],
             ).first()
         if submission is None:
             submission = (
@@ -659,8 +671,10 @@ class PublicAssessmentBookDemoView(_PegattoPublicWriteMixin, APIView):
         effective_phone = data["phone"] or (
             submission.submitter_phone if submission else ""
         )
-        effective_country = data["country_code"] or (
-            submission.country_code if submission else "+91"
+        effective_country = (
+            data["country_code"]
+            or (submission.country_code if submission else "")
+            or "+91"
         )
         effective_page_url = (
             data["page_url"]
@@ -732,7 +746,7 @@ class PublicAssessmentBookDemoView(_PegattoPublicWriteMixin, APIView):
                 "leadId": (
                     (submission.crm_lead_id or None) if submission else data["lead_id"]
                 ),
-                "submissionId": submission.id if submission else data["submission_id"],
+                "submissionId": submission.id if submission else None,
                 "name": effective_name or "Prospective Client",
                 "email": data["email"],
                 "phone": effective_phone,
