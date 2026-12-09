@@ -129,6 +129,7 @@ INSTALLED_APPS = [
     'channels',
     'sa_notifications',
     'foyertech_cms',
+    'pegatto_cms',
 ]
 
 AUTH_USER_MODEL = 'authapp.User'
