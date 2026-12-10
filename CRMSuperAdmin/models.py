@@ -1837,6 +1837,7 @@ class SubscriptionHistory(models.Model):
 
 
 
+
 class Invoice(models.Model):
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE)
     Subscription_Id = models.ForeignKey(Subscriptions, on_delete=models.CASCADE, blank=True, null=True)
@@ -4220,4 +4221,218 @@ class InvoiceTaxDetail(models.Model):
 
 
 
+def KnowledgeBaseSettings_I():
+    Task= KnowledgeBaseSettings.objects.all().order_by('id').last()
+    if not Task:
+        return "KBS" + "000000001"
+    Tasking = Task.Settings_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBS" + str(Tas).zfill(9)
+    return Configur
 
+
+class KnowledgeBaseSettings(models.Model):
+    Settings_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseSettings_I )
+    Is_Enabled = models.BooleanField(default=True)
+    Article_Approval_Required = models.BooleanField(default=True)
+    FAQ_Approval_Required = models.BooleanField(default=True)
+    Auto_Publish_After_Approval = models.BooleanField(default=False)
+    Default_Visibility = models.CharField(max_length=30, blank=True,null=True)
+    Allow_Attachments = models.BooleanField(default=True)
+    Max_Attachment_Size_MB = models.PositiveIntegerField(default=10)
+    Enable_Related_Articles = models.BooleanField(default=True)
+    Enable_Customer_Search = models.BooleanField(default=True)
+    Enable_Approval_Notifications = models.BooleanField(default=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_settings_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_settings_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseSettings'
+
+
+
+def KnowledgeBaseCategory_I():
+    Task= KnowledgeBaseCategory.objects.all().order_by('id').last()
+    if not Task:
+        return "KBC" + "000000001"
+    Tasking = Task.Category_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBC" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseCategory(models.Model):
+    Category_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseCategory_I)
+    Category_Code = models.CharField(max_length=50, unique=True)
+    Category_Name = models.CharField(max_length=250)
+    Parent_Category = models.ForeignKey('self', on_delete=models.PROTECT, blank=True, null=True, related_name='sub_categories')
+    Description = models.TextField(blank=True, null=True)
+    Products = models.ManyToManyField(ProductMaster, blank=True, related_name='kb_categories')
+    Category_Icon = models.CharField(max_length=100, blank=True, null=True)
+    Display_Order = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=20,  blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_categories_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_categories_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseCategory'
+
+
+
+def KnowledgeBaseContentType_I():
+    Task= KnowledgeBaseContentType.objects.all().order_by('id').last()
+    if not Task:
+        return "KBT" + "000000001"
+    Tasking = Task.ContentType_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBT" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseContentType(models.Model):
+    ContentType_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseContentType_I)
+    ContentType_Code = models.CharField(max_length=50, unique=True)
+    ContentType_Name = models.CharField(max_length=150,  blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Content_Kind = models.CharField(max_length=20,  blank=True, null=True)
+    ContentType_Icon = models.CharField(max_length=100, blank=True, null=True)
+    Display_Order = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=20,  blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_content_types_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_content_types_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseContentType'
+    
+
+
+
+
+def KnowledgeBaseArticle_I():
+    Task= KnowledgeBaseArticle.objects.all().order_by('id').last()
+    if not Task:
+        return "KBA" + "000000001"
+    Tasking = Task.Article_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBA" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseArticle(models.Model):
+    Article_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseArticle_I)
+    Article_Code = models.CharField(max_length=50, unique=True)
+    Article_Title = models.CharField(max_length=250, blank=True, null=True)
+    Slug = models.CharField(max_length=250, blank=True, null=True)
+    Content_Kind = models.CharField(max_length=20, blank=True, null=True)
+    Category = models.ForeignKey(KnowledgeBaseCategory, on_delete=models.PROTECT, related_name='articles',blank=True,null=True)
+    Content_Type = models.ForeignKey(KnowledgeBaseContentType, on_delete=models.PROTECT, related_name='articles',blank=True,null=True)
+    Products = models.ManyToManyField(ProductMaster, blank=True, related_name='kb_articles')
+    Tenants = models.ManyToManyField(Userorganizationmaster, blank=True, related_name='kb_articles')
+    Summary = models.TextField(blank=True, null=True)
+    Article_Content = models.TextField()
+    Tags = models.JSONField(default=list, blank=True,null=True)
+    Attachments = models.JSONField(default=list, blank=True,null=True)
+    Related_Articles = models.ManyToManyField('self', symmetrical=False, blank=True, related_name='referenced_articles')
+    Visibility = models.CharField(max_length=30,  blank=True, null=True)
+    Current_Version = models.ForeignKey('KnowledgeBaseVersion', on_delete=models.SET_NULL, blank=True, null=True, related_name='current_articles')
+    Published_Version = models.ForeignKey('KnowledgeBaseVersion', on_delete=models.SET_NULL, blank=True, null=True, related_name='published_articles')
+    Published_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_published')
+    Published_Date = models.DateTimeField(blank=True, null=True)
+    Display_Order = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=30, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseArticle'
+
+
+
+def KnowledgeBaseVersion_I():
+    Task= KnowledgeBaseVersion.objects.all().order_by('id').last()
+    if not Task:
+        return "KBV" + "000000001"
+    Tasking = Task.Version_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBV" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseVersion(models.Model):
+    Version_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseVersion_I)
+    Article = models.ForeignKey(KnowledgeBaseArticle, on_delete=models.PROTECT, related_name='versions')
+    Version_Number = models.CharField(max_length=20)
+    Version_Sequence = models.PositiveIntegerField(default=1)
+    Article_Title = models.CharField(max_length=250, blank=True, null=True)
+    Summary = models.TextField(blank=True, null=True)
+    Article_Content = models.TextField()
+    Content_Snapshot = models.JSONField(default=dict, blank=True)
+    Change_Description = models.TextField(blank=True, null=True)
+    Restored_From = models.ForeignKey('self', on_delete=models.SET_NULL, blank=True, null=True, related_name='restored_versions')
+    Status = models.CharField(max_length=30,  blank=True, null=True)
+    Published_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_versions_published')
+    Published_Date = models.DateTimeField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_versions_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_versions_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseVersion'
+
+
+
+
+def KnowledgeBaseApproval_I():
+    Task= KnowledgeBaseApproval.objects.all().order_by('id').last()
+    if not Task:
+        return "KBA" + "000000001"
+    Tasking = Task.Approval_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBA" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseApproval(models.Model):
+    Approval_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseApproval_I)
+    Version = models.ForeignKey(KnowledgeBaseVersion, on_delete=models.PROTECT, related_name='approvals')
+    Submitted_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_submitted')
+    Submitted_Date = models.DateTimeField(default=timezone.now)
+    Reviewer = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_assigned')
+    Reviewed_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_reviewed')
+    Reviewed_Date = models.DateTimeField(blank=True, null=True)
+    Submission_Remarks = models.TextField(blank=True, null=True)
+    Review_Remarks = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20,  blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseApproval'
+    

@@ -23,6 +23,8 @@ from sa_notifications.models import (
 )
 from sa_notifications.signals import approval_decision_recorded
 
+KNOWLEDGE_BASE_APPROVAL_EVENT = "knowledge_base.approval_submitted"
+
 try:
     from asgiref.sync import async_to_sync
     from channels.layers import get_channel_layer
@@ -384,6 +386,8 @@ class NotificationService:
         extra_data=None,
         content_type_id=None,
         object_id=None,
+        configured_approval=False,
+        notify=True,
     ):
         event = NotificationEvent.objects.filter(event_code=event_type, is_active=True).first()
         if not event:
@@ -403,6 +407,8 @@ class NotificationService:
             .order_by('priority', 'id')
         )
 
+        if configured_approval:
+            workflows = workflows.filter(workflow_type='APPROVAL')
         created_requests = []
         for wf in workflows:
             if not self.evaluate_conditions(wf.conditions.all(), eval_ctx):
@@ -424,6 +430,21 @@ class NotificationService:
                 if ct is None or object_id is None:
                     logger.warning("Approval workflow %s skipped: missing content_type/object_id", wf.pk)
                     continue
+
+                approval_extra = extra
+                if configured_approval:
+                    from sa_notifications.views import IsSuperAdminPermission
+                    from types import SimpleNamespace
+
+                    recipients = [r for r in wf.recipients.all() if r.is_active]
+                    first_reviewer = next((r for r in recipients if r.step_number == 1), None)
+                    if first_reviewer is None or any(
+                        not r.user.is_active or r.user_id == user_id
+                        or not IsSuperAdminPermission().has_permission(SimpleNamespace(user=r.user), None)
+                        for r in recipients
+                    ):
+                        continue
+                    approval_extra = {**extra, 'first_reviewer_id': first_reviewer.user_id}
 
                 prior_pending = ApprovalRequest.objects.filter(
                     content_type=ct,
@@ -448,7 +469,7 @@ class NotificationService:
                     status='PENDING',
                     current_step=1,
                     requested_by=actor,
-                    extra_data=extra,
+                    extra_data=approval_extra,
                 )
                 created_requests.append(approval_req)
                 self._update_target_approval_fields(target_obj, approvalflow=True, approvalstatus='PENDING')
@@ -466,15 +487,22 @@ class NotificationService:
                 step1_recipients = [
                     r for r in wf.recipients.all() if r.is_active and r.step_number == 1
                 ]
+                dispatch_kwargs = {
+                    'link': approval_link,
+                    'approval_request': approval_req,
+                    'extra_payload': {'secure_token': str(approval_req.secure_token)},
+                }
+                if configured_approval:
+                    if notify:
+                        transaction.on_commit(
+                            lambda: self._dispatch_to_recipients(
+                                wf, step1_recipients, subject, body, html_enabled, **dispatch_kwargs,
+                            ),
+                            robust=True,
+                        )
+                    break
                 self._dispatch_to_recipients(
-                    wf,
-                    step1_recipients,
-                    subject,
-                    body,
-                    html_enabled,
-                    link=approval_link,
-                    approval_request=approval_req,
-                    extra_payload={'secure_token': str(approval_req.secure_token)},
+                    wf, step1_recipients, subject, body, html_enabled, **dispatch_kwargs,
                 )
             else:
                 subject, body, html_enabled = self.render_template(wf, render_ctx)
@@ -526,6 +554,22 @@ class NotificationService:
                 is_active=True,
             ).select_related('user')
         )
+
+        managed_kb = req.content_type.app_label.lower() == 'crmsuperadmin' and (
+            req.content_type.model == 'knowledgebaseapproval'
+        )
+        if managed_kb:
+            from sa_notifications.views import IsSuperAdminPermission
+            from types import SimpleNamespace
+
+            if (actor is None or not actor.is_active or actor.pk == req.requested_by_id
+                    or not IsSuperAdminPermission().has_permission(SimpleNamespace(user=actor), None)):
+                raise PermissionError("Sign in as an authorized Knowledge Base reviewer.")
+            require_current_step_recipient = True
+            if decision == 'REJECTED' and not (comments or '').strip():
+                raise ValueError("A rejection reason is required.")
+            if len(comments or '') > 4000:
+                raise ValueError("Approval remarks must be at most 4000 characters.")
 
         if require_current_step_recipient:
             if actor is None or not any(r.user_id == actor.pk for r in step_recipients):
@@ -607,16 +651,23 @@ class NotificationService:
                 'current_step': next_step,
             }
             subject, body, html_enabled = self.render_template(req.workflow, render_ctx)
-            self._dispatch_to_recipients(
-                req.workflow,
-                next_recipients,
-                subject,
-                body,
-                html_enabled,
-                link=approval_link,
-                approval_request=req,
-                extra_payload={'secure_token': str(req.secure_token)},
-            )
+            dispatch_kwargs = {
+                'link': approval_link,
+                'approval_request': req,
+                'extra_payload': {'secure_token': str(req.secure_token)},
+            }
+            if managed_kb:
+                if (req.extra_data or {}).get('notify_reviewers', True):
+                    transaction.on_commit(
+                        lambda: self._dispatch_to_recipients(
+                            req.workflow, next_recipients, subject, body, html_enabled, **dispatch_kwargs,
+                        ),
+                        robust=True,
+                    )
+            else:
+                self._dispatch_to_recipients(
+                    req.workflow, next_recipients, subject, body, html_enabled, **dispatch_kwargs,
+                )
             return req
 
         # Final step approved

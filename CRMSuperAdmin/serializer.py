@@ -4911,3 +4911,94 @@ class InvoiceTaxDetailSerializers(serializers.ModelSerializer):
         model = InvoiceTaxDetail
         fields = '__all__'
         depth = 1
+
+
+# Knowledge base :-
+
+
+class KnowledgeBaseSettingsSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseSettings
+        fields = '__all__'
+
+class KnowledgeBaseSettingsSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseSettings
+        fields = '__all__'
+        depth = 1
+
+
+class KnowledgeBaseCategorySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseCategory
+        fields = '__all__'
+
+class KnowledgeBaseCategorySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseCategory
+        fields = '__all__'
+        depth = 1
+
+
+
+class KnowledgeBaseContentTypeSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseContentType
+        fields = '__all__'
+
+class KnowledgeBaseContentTypeSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseContentType
+        fields = '__all__'
+        depth = 1
+
+
+
+class KnowledgeBaseArticleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseArticle
+        fields = '__all__'
+
+class KnowledgeBaseArticleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseArticle
+        fields = '__all__'
+        depth = 1
+
+
+
+class KnowledgeBaseVersionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseVersion
+        fields = '__all__'
+
+class KnowledgeBaseVersionSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseVersion
+        fields = '__all__'
+        depth = 1
+
+
+
+class KnowledgeBaseApprovalSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseApproval
+        fields = '__all__'
+
+class KnowledgeBaseApprovalSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model =KnowledgeBaseApproval
+        fields = '__all__'
+        depth = 1
