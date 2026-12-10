@@ -263,7 +263,6 @@ DATABASES = {
 
 # Abdul Local DB
 # DATABASES = {
-
 #         'default': {
 #         'NAME': 'SUPERADMIN_DB',
 #         'ENGINE': 'django.db.backends.postgresql_psycopg2',

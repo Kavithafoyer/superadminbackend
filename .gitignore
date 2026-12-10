@@ -62,3 +62,8 @@ Thumbs.db
 !sa_notifications/migrations/*.py
 __pycache__/
 prometheus/local/
+
+# local workspace & generated docs by Abdul
+/.s*w*/
+/docs/s*w*/
+/.worktrees/
