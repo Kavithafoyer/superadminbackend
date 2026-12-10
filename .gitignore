@@ -60,6 +60,7 @@ Thumbs.db
 !CRMSuperAdmin/migrations/0054_subscription_lifecycle.py
 !CRMSuperAdmin/migrations/0055_activationqueuerequest_approval_fields.py
 !CRMSuperAdmin/migrations/0057_knowledgebase_models.py
+!CRMSuperAdmin/migrations/0065_incident_management.py
 !sa_notifications/migrations/*.py
 __pycache__/
 prometheus/local/

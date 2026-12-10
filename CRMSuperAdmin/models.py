@@ -4605,3 +4605,183 @@ class KnowledgeBaseApproval(models.Model):
     class Meta:
         db_table = 'KnowledgeBaseApproval'
     
+
+# Incident Management :--
+
+class IncidentConfiguration(models.Model):
+
+    # Configuration Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT, blank=True, null=True)
+    Configuration_Code = models.CharField(max_length=50, unique=True)
+    Configuration_Name = models.CharField(max_length=150)
+    Configuration_Type = models.CharField(max_length=100, blank=True ,null=True)
+    Description = models.TextField(blank=True, null=True)
+
+    # Team Details
+    Team_Lead = models.ForeignKey(UserAdmin, on_delete=models.PROTECT, related_name='incident_team_lead', blank=True, null=True)
+    Team_Members = models.ManyToManyField(UserAdmin, related_name='incident_team_members', blank=True)
+
+    # Review Policies
+    RCA_Required = models.BooleanField(default=False)
+    Post_Incident_Required = models.BooleanField(default=False)
+
+    # Configuration Status
+    Display_Order = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=20, blank=True ,null=True)
+
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident_configuration', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_incident_configuration', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IncidentConfiguration'
+    
+
+class IncidentSLAPolicy(models.Model):
+    # SLA Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    SLA_Code = models.CharField(max_length=50, unique=True)
+    SLA_Name = models.CharField(max_length=150)
+    Priority_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_sla_priority')
+
+    # SLA Timings (Minutes)
+    Response_Time = models.PositiveIntegerField()
+    Resolution_Time = models.PositiveIntegerField()
+
+    # SLA Status
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20, blank=True ,null=True)
+
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident_sla', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_incident_sla', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IncidentSLAPolicy'
+    
+
+class IncidentMaster(models.Model):
+
+    # Incident Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Incident_Id = models.CharField(max_length=50, unique=True)
+    Incident_Title = models.CharField(max_length=250)
+    Description = models.TextField()
+
+    # Product and Tenant Details
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.CASCADE, related_name='product_incidents')
+    Affected_Tenants = models.ManyToManyField(Userorganizationmaster, related_name='affected_incidents', blank=True)
+    All_Tenants_Affected = models.BooleanField(default=False)
+
+    # Incident Classification
+    Category_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_category')
+    Priority_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_priority')
+    Source_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_source')
+
+    # Manual Team Assignment
+    Assigned_Team = models.ForeignKey(IncidentConfiguration,on_delete=models.PROTECT,related_name='assigned_incidents',blank=True,null=True)
+    Assigned_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='incident_assigned_by', blank=True, null=True)
+    Assigned_Date = models.DateTimeField(blank=True, null=True)
+
+    # Manual Developer Allocation
+    Allocated_To = models.ForeignKey(UserAdmin, on_delete=models.PROTECT, related_name='allocated_incidents', blank=True, null=True)
+    Allocated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='incident_allocated_by', blank=True, null=True)
+    Allocated_Date = models.DateTimeField(blank=True, null=True)
+
+    # SLA Details
+    SLA_Policy_Id = models.ForeignKey(IncidentSLAPolicy, on_delete=models.PROTECT, related_name='sla_incidents')
+    Response_Due_Date = models.DateTimeField()
+    Resolution_Due_Date = models.DateTimeField()
+    Acknowledged_Date = models.DateTimeField(blank=True, null=True)
+
+    # Review Requirements
+    RCA_Required = models.BooleanField(default=False)
+    Post_Incident_Required = models.BooleanField(default=False)
+
+    # Incident Lifecycle
+    Status = models.CharField(max_length=100, blank=True ,null=True)
+    Incident_Start_Date = models.DateTimeField(blank=True, null=True)
+    Investigation_Start_Date = models.DateTimeField(blank=True, null=True)
+
+    # Escalation Details
+    Is_Escalated = models.BooleanField(default=False)
+
+    # Resolution Details
+    Resolution_Notes = models.TextField(blank=True, null=True)
+    Resolved_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='resolved_incidents', blank=True, null=True)
+    Resolved_Date = models.DateTimeField(blank=True, null=True)
+
+    # Closure Details
+    Closure_Notes = models.TextField(blank=True, null=True)
+    Closed_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='closed_incidents', blank=True, null=True)
+    Closed_Date = models.DateTimeField(blank=True, null=True)
+
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_incident', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IncidentMaster'
+
+
+class IncidentHistory(models.Model):
+
+
+    # Incident Details
+    Incident_Id = models.ForeignKey(IncidentMaster, on_delete=models.PROTECT, related_name='Incident_History')
+    Action = models.CharField(max_length=100, blank=True ,null=True)
+
+    # Activity Details
+    Old_Data = models.JSONField(default=dict, blank=True)
+    New_Data = models.JSONField(default=dict, blank=True)
+    Remarks = models.TextField(blank=True, null=True)
+
+    # Activity Audit Details
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident_history', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'IncidentHistory'
+      
+
+class IncidentReview(models.Model):
+    # Review Details
+    Incident_Id = models.ForeignKey(IncidentMaster, on_delete=models.CASCADE, related_name='Incident_Reviews')
+    Review_Type = models.CharField(max_length=100, blank=True ,null=True)
+    Review_Title = models.CharField(max_length=250, blank=True ,null=True)
+
+    # Root Cause Details
+    Root_Cause = models.TextField(blank=True, null=True)
+    Impact_Analysis = models.TextField(blank=True, null=True)
+    Corrective_Action = models.TextField(blank=True, null=True)
+
+    # Post Incident Details
+    Lessons_Learned = models.TextField(blank=True, null=True)
+    Preventive_Action = models.TextField(blank=True, null=True)
+
+    # Preventive Action Tracking
+    Action_Owner = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='incident_review_action_owner', blank=True, null=True)
+    Action_Due_Date = models.DateField(blank=True, null=True)
+    Action_Status = models.CharField(max_length=30, blank=True, null=True)
+
+    # Review Completion
+    Status = models.CharField(max_length=30, blank=True ,null=True)
+    Completed_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='completed_incident_review', blank=True, null=True)
+    Completed_Date = models.DateTimeField(blank=True, null=True)
+
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_incident_review', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_incident_review', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IncidentReview'
+       
+       

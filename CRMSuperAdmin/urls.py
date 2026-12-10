@@ -910,4 +910,61 @@ path('InvoiceTaxDetailExport/', InvoiceTaxDetailExportAPI.as_view(), name='invoi
 path('TaxReportSummary/', TaxReportSummaryAPI.as_view(), name='tax-report-summary'),
 path('TaxReportExport/', TaxReportExportAPI.as_view(), name='tax-report-export'),
 
+# Incident Management :-
+
+path('IncidentConfigurationCRUD/',IncidentConfigurationCRUD.as_view()),
+path('IncidentConfigurationListwithPagination/',IncidentConfigurationListwithPagination.as_view()),
+path('IncidentConfigurationSearch/',IncidentConfigurationSearch.as_view()),
+path('IncidentConfigurationlistwithoutpaginaton/',IncidentConfigurationlistwithoutpaginaton.as_view()),
+path('IncidentConfigurationFilter/',IncidentConfigurationFilter.as_view()),
+
+
+path('IncidentSLAPolicyCRUD/',IncidentSLAPolicyCRUD.as_view()),
+path('IncidentSLAPolicyListwithPagination/',IncidentSLAPolicyListwithPagination.as_view()),
+path('IncidentSLAPolicySearch/',IncidentSLAPolicySearch.as_view()),
+path('IncidentSLAPolicylistwithoutpaginaton/',IncidentSLAPolicylistwithoutpaginaton.as_view()),
+path('IncidentSLAPolicyFilter/',IncidentSLAPolicyFilter.as_view()),
+
+
+path('IncidentMasterCRUD/',IncidentMasterCRUD.as_view()),
+path('IncidentMasterListwithPagination/',IncidentMasterListwithPagination.as_view()),
+path('IncidentMasterSearch/',IncidentMasterSearch.as_view()),
+path('IncidentMasterlistwithoutpaginaton/',IncidentMasterlistwithoutpaginaton.as_view()),
+path('IncidentMasterFilter/',IncidentMasterFilter.as_view()),
+
+
+path('IncidentHistoryCRUD/',IncidentHistoryCRUD.as_view()),
+path('IncidentHistoryListwithPagination/',IncidentHistoryListwithPagination.as_view()),
+path('IncidentHistorySearch/',IncidentHistorySearch.as_view()),
+path('IncidentHistorylistwithoutpaginaton/',IncidentHistorylistwithoutpaginaton.as_view()),
+path('IncidentHistoryFilter/',IncidentHistoryFilter.as_view()),
+
+
+path('IncidentReviewCRUD/',IncidentReviewCRUD.as_view()),
+path('IncidentReviewListwithPagination/',IncidentReviewListwithPagination.as_view()),
+path('IncidentReviewSearch/',IncidentReviewSearch.as_view()),
+path('IncidentReviewlistwithoutpaginaton/',IncidentReviewlistwithoutpaginaton.as_view()),
+path('IncidentReviewFilter/',IncidentReviewFilter.as_view()),
+
+path('IncidentConfigurationDropdown/', IncidentConfigurationDropdown.as_view()),
+path('IncidentAffectedTenantDropdown/', IncidentAffectedTenantDropdown.as_view()),
+path('IncidentAssignTeam/', IncidentAssignTeam.as_view()),
+path('IncidentAllocateDeveloper/', IncidentAllocateDeveloper.as_view()),
+path('IncidentAcknowledge/', IncidentAcknowledge.as_view()),
+path('IncidentStartInvestigation/', IncidentStartInvestigation.as_view()),
+path('IncidentAddComment/', IncidentAddComment.as_view()),
+path('IncidentEscalate/', IncidentEscalate.as_view()),
+path('IncidentResolve/', IncidentResolve.as_view()),
+path('IncidentClose/', IncidentClose.as_view()),
+path('IncidentReopen/', IncidentReopen.as_view()),
+path('IncidentDetails/', IncidentDetails.as_view()),
+path('IncidentSLAOverview/', IncidentSLAOverview.as_view()),
+path('IncidentSLATracking/', IncidentSLATracking.as_view()),
+path('IncidentReviewComplete/', IncidentReviewComplete.as_view()),
+path('IncidentReviewActionUpdate/', IncidentReviewActionUpdate.as_view()),
+path('IncidentServiceHealth/', IncidentServiceHealth.as_view()),
+path('IncidentOverview/', IncidentOverview.as_view()),
+path('IncidentTrend/', IncidentTrend.as_view()),
+
+
 ]
