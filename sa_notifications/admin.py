@@ -5,6 +5,8 @@ from sa_notifications.models import (
     ApprovalLevel,
     ApprovalRequest,
     ApprovalRule,
+    AssignmentRule,
+    AutoTaskRule,
     Notification,
     NotificationCondition,
     NotificationEvent,
@@ -12,7 +14,11 @@ from sa_notifications.models import (
     NotificationRecipient,
     NotificationTemplate,
     NotificationWorkflow,
+    SLAEscalationLevel,
+    SLAPolicy,
+    TaskDefault,
     WorkflowApprovalAction,
+    WorkflowDefault,
     WorkflowInstance,
     WorkflowInstanceStage,
     WorkflowStage,
@@ -35,3 +41,9 @@ admin.site.register(ApprovalLevel)
 admin.site.register(WorkflowInstance)
 admin.site.register(WorkflowInstanceStage)
 admin.site.register(WorkflowApprovalAction)
+admin.site.register(SLAPolicy)
+admin.site.register(SLAEscalationLevel)
+admin.site.register(WorkflowDefault)
+admin.site.register(TaskDefault)
+admin.site.register(AutoTaskRule)
+admin.site.register(AssignmentRule)

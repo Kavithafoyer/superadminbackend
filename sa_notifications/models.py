@@ -407,7 +407,7 @@ class WorkflowTemplate(models.Model):
         null=True,
     )
     Template_Name = models.CharField(max_length=200)
-    Template_Code = models.CharField(max_length=100)
+    Template_Code = models.CharField(max_length=100,blank=True,null=True)
     Business_Process = models.CharField(max_length=50, choices=BUSINESS_PROCESS_CHOICES)
     Workflow_Type = models.CharField(max_length=50, choices=WORKFLOW_TYPE_CHOICES, default='Approval Workflow')
     Applies_To = models.JSONField(default=list, blank=True)
@@ -929,3 +929,524 @@ class WorkflowApprovalAction(models.Model):
 
     def __str__(self):
         return f"{self.WorkflowApprovalAction_Id} - {self.Action_Type}"
+
+
+# ==============================================================================
+# Phase 2 Workflow Settings & Automation:
+# SLAs & Escalations, Workflow Defaults, Task Defaults, Assignment Rules
+# ==============================================================================
+
+def SLAPolicy_I():
+    return _generate_workflow_code(SLAPolicy, 'SLAPolicy_Id', 'SLA', 9)
+
+
+def SLAEscalationLevel_I():
+    return _generate_workflow_code(SLAEscalationLevel, 'SLAEscalationLevel_Id', 'SLE', 9)
+
+
+def WorkflowDefault_I():
+    return _generate_workflow_code(WorkflowDefault, 'WorkflowDefault_Id', 'WFD', 9)
+
+
+def TaskDefault_I():
+    return _generate_workflow_code(TaskDefault, 'TaskDefault_Id', 'TDF', 9)
+
+
+def AutoTaskRule_I():
+    return _generate_workflow_code(AutoTaskRule, 'AutoTaskRule_Id', 'ATR', 9)
+
+
+def AssignmentRule_I():
+    return _generate_workflow_code(AssignmentRule, 'AssignmentRule_Id', 'ASR', 9)
+
+
+class SLAPolicy(models.Model):
+    PRIORITY_CHOICES = (
+        ('Critical', 'Critical'),
+        ('High', 'High'),
+        ('Medium', 'Medium'),
+        ('Low', 'Low'),
+    )
+    TIME_UNIT_CHOICES = (
+        ('Minutes', 'Minutes'),
+        ('Hours', 'Hours'),
+        ('Days', 'Days'),
+        ('Business Days', 'Business Days'),
+    )
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+        ('Archived', 'Archived'),
+    )
+
+    SLAPolicy_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=SLAPolicy_I,
+    )
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='sla_policies',
+        blank=True,
+        null=True,
+    )
+    Policy_Name = models.CharField(max_length=200)
+    Policy_Code = models.CharField(max_length=100, blank=True, null=True)
+    Module = models.CharField(max_length=100, blank=True, null=True)
+    Applies_To = models.CharField(max_length=100, blank=True, null=True)
+    Priority = models.CharField(max_length=30, choices=PRIORITY_CHOICES, default='Medium')
+    Response_Time = models.PositiveIntegerField(default=30)
+    Response_Unit = models.CharField(max_length=20, choices=TIME_UNIT_CHOICES, default='Minutes')
+    Resolution_Time = models.PositiveIntegerField(default=4)
+    Resolution_Unit = models.CharField(max_length=20, choices=TIME_UNIT_CHOICES, default='Hours')
+    Business_Hours_Label = models.CharField(max_length=150, blank=True, null=True)
+    Business_Hours_Id = models.ForeignKey(
+        'CRMUserAdmin.Business_Hours',
+        on_delete=models.SET_NULL,
+        related_name='sla_policies',
+        blank=True,
+        null=True,
+    )
+    Notify_On_SLA_Breach = models.BooleanField(default=True, blank=True, null=True)
+    Notify_Before_Breach = models.BooleanField(default=True, blank=True, null=True)
+    Warning_Minutes = models.PositiveIntegerField(default=15, blank=True, null=True)
+    Auto_Escalate_On_Breach = models.BooleanField(default=True, blank=True, null=True)
+    SLA_Compliance_Dashboard = models.BooleanField(default=True, blank=True, null=True)
+    Include_SLA_In_Reports = models.BooleanField(default=True, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_sla_policy_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_sla_policy_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'SLAPolicy'
+        ordering = ['-id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'SLAPolicy_Id', SLAPolicy_I, *args, **kwargs)
+
+    def __str__(self):
+        return self.Policy_Name or self.SLAPolicy_Id
+
+
+class SLAEscalationLevel(models.Model):
+    AFTER_BREACH_UNIT_CHOICES = (
+        ('Minutes', 'Minutes'),
+        ('Hours', 'Hours'),
+        ('Days', 'Days'),
+    )
+
+    SLAEscalationLevel_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=SLAEscalationLevel_I,
+    )
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='sla_escalation_levels',
+        blank=True,
+        null=True,
+    )
+    SLAPolicy_Id = models.ForeignKey(
+        SLAPolicy,
+        on_delete=models.CASCADE,
+        related_name='escalation_levels',
+    )
+    Level_No = models.PositiveIntegerField(default=1)
+    Level_Code = models.CharField(max_length=20, blank=True, null=True)
+    Escalate_To_Role = models.CharField(max_length=150, blank=True, null=True)
+    Escalate_To_User = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='sla_escalation_targets',
+        blank=True,
+        null=True,
+    )
+    After_Breach_Value = models.PositiveIntegerField(default=15)
+    After_Breach_Unit = models.CharField(max_length=20, choices=AFTER_BREACH_UNIT_CHOICES, default='Minutes')
+    Notify_Channels = models.JSONField(default=list, blank=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_sla_escalation_level_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_sla_escalation_level_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'SLAEscalationLevel'
+        ordering = ['Level_No', '-id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'SLAEscalationLevel_Id', SLAEscalationLevel_I, *args, **kwargs)
+
+    def __str__(self):
+        return f"{self.SLAPolicy_Id_id} - {self.Level_Code or self.Level_No}"
+
+
+class WorkflowDefault(models.Model):
+    APPROVAL_MODE_CHOICES = (
+        ('Sequential', 'Sequential'),
+        ('Parallel', 'Parallel'),
+        ('Conditional', 'Conditional'),
+    )
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Published', 'Published'),
+        ('Inactive', 'Inactive'),
+    )
+
+    WorkflowDefault_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=WorkflowDefault_I,
+    )
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='workflow_defaults',
+        blank=True,
+        null=True,
+    )
+    Default_Workflow_Id = models.ForeignKey(
+        WorkflowTemplate,
+        on_delete=models.SET_NULL,
+        related_name='default_configs',
+        blank=True,
+        null=True,
+    )
+    Fallback_Template_Id = models.ForeignKey(
+        WorkflowTemplate,
+        on_delete=models.SET_NULL,
+        related_name='fallback_default_configs',
+        blank=True,
+        null=True,
+    )
+    Default_Assignee_Type = models.CharField(max_length=100, blank=True, null=True)
+    Default_Assignee_Role = models.CharField(max_length=150, blank=True, null=True)
+    Default_Assignee_User = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='default_workflow_assignee_set',
+        blank=True,
+        null=True,
+    )
+    Approval_Mode = models.CharField(max_length=30, choices=APPROVAL_MODE_CHOICES, default='Sequential')
+    Auto_Start_Workflow = models.BooleanField(default=True, blank=True, null=True)
+    Auto_Task_Creation = models.BooleanField(default=True, blank=True, null=True)
+    Default_SLA_Id = models.ForeignKey(
+        SLAPolicy,
+        on_delete=models.SET_NULL,
+        related_name='workflow_default_configs',
+        blank=True,
+        null=True,
+    )
+    Reminder_Before_Due_Value = models.PositiveIntegerField(default=1, blank=True, null=True)
+    Reminder_Before_Due_Unit = models.CharField(max_length=20, blank=True, null=True)
+    Escalation_After_Due = models.CharField(max_length=150, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Draft', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_workflow_default_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_workflow_default_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'WorkflowDefault'
+        ordering = ['-id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'WorkflowDefault_Id', WorkflowDefault_I, *args, **kwargs)
+
+    def __str__(self):
+        return self.WorkflowDefault_Id
+
+
+class TaskDefault(models.Model):
+    PRIORITY_CHOICES = (
+        ('Critical', 'Critical'),
+        ('High', 'High'),
+        ('Medium', 'Medium'),
+        ('Normal', 'Normal'),
+        ('Low', 'Low'),
+    )
+    DUE_UNIT_CHOICES = (
+        ('Minutes', 'Minutes'),
+        ('Hours', 'Hours'),
+        ('Days', 'Days'),
+        ('Business Days', 'Business Days'),
+    )
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+        ('Archived', 'Archived'),
+    )
+
+    TaskDefault_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=TaskDefault_I,
+    )
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='task_defaults',
+        blank=True,
+        null=True,
+    )
+    Task_Type = models.CharField(max_length=150)
+    Task_Code = models.CharField(max_length=100, blank=True, null=True)
+    Module = models.CharField(max_length=100, blank=True, null=True)
+    Default_Owner_Type = models.CharField(max_length=100, blank=True, null=True)
+    Default_Owner_Role = models.CharField(max_length=150, blank=True, null=True)
+    Default_Owner_User = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='task_default_owner_set',
+        blank=True,
+        null=True,
+    )
+    Default_Priority = models.CharField(max_length=30, choices=PRIORITY_CHOICES, default='Medium')
+    Default_Due_In = models.PositiveIntegerField(default=3, blank=True, null=True)
+    Due_Unit = models.CharField(max_length=20, choices=DUE_UNIT_CHOICES, default='Days')
+    SLA_Enabled = models.BooleanField(default=True, blank=True, null=True)
+    SLA_Policy_Id = models.ForeignKey(
+        SLAPolicy,
+        on_delete=models.SET_NULL,
+        related_name='task_defaults',
+        blank=True,
+        null=True,
+    )
+    Default_Status_Flow = models.JSONField(default=list, blank=True)
+    Auto_Assign_On_Creation = models.BooleanField(default=True, blank=True, null=True)
+    Allow_Task_Reassignment = models.BooleanField(default=True, blank=True, null=True)
+    Time_Tracking = models.BooleanField(default=True, blank=True, null=True)
+    Default_Reminder_Value = models.PositiveIntegerField(default=1, blank=True, null=True)
+    Default_Reminder_Unit = models.CharField(max_length=20, blank=True, null=True)
+    Auto_Close_Task = models.BooleanField(default=True, blank=True, null=True)
+    Completion_Criteria = models.CharField(max_length=150, blank=True, null=True)
+    Allow_Reopen = models.BooleanField(default=True, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_task_default_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_task_default_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaskDefault'
+        ordering = ['-id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'TaskDefault_Id', TaskDefault_I, *args, **kwargs)
+
+    def __str__(self):
+        return self.Task_Type or self.TaskDefault_Id
+
+
+class AutoTaskRule(models.Model):
+    STATUS_CHOICES = TaskDefault.STATUS_CHOICES
+
+    AutoTaskRule_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=AutoTaskRule_I,
+    )
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='auto_task_rules',
+        blank=True,
+        null=True,
+    )
+    Rule_Name = models.CharField(max_length=200)
+    Rule_Code = models.CharField(max_length=100, blank=True, null=True)
+    Module = models.CharField(max_length=100, blank=True, null=True)
+    Trigger_Event = models.CharField(max_length=150)
+    Conditions = models.JSONField(default=list, blank=True)
+    TaskDefault_Id = models.ForeignKey(
+        TaskDefault,
+        on_delete=models.SET_NULL,
+        related_name='auto_task_rules',
+        blank=True,
+        null=True,
+    )
+    Task_To_Create = models.CharField(max_length=150, blank=True, null=True)
+    Assign_To_Type = models.CharField(max_length=100, blank=True, null=True)
+    Assign_To_Role = models.CharField(max_length=150, blank=True, null=True)
+    Assign_To_User = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='auto_task_rule_assignees',
+        blank=True,
+        null=True,
+    )
+    Priority = models.CharField(max_length=30, choices=TaskDefault.PRIORITY_CHOICES, default='Medium')
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_auto_task_rule_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_auto_task_rule_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'AutoTaskRule'
+        ordering = ['-id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'AutoTaskRule_Id', AutoTaskRule_I, *args, **kwargs)
+
+    def __str__(self):
+        return self.Rule_Name or self.AutoTaskRule_Id
+
+
+class AssignmentRule(models.Model):
+    ASSIGNMENT_TYPE_CHOICES = (
+        ('Round Robin', 'Round Robin'),
+        ('Load Balance', 'Load Balance'),
+        ('Criteria-based', 'Criteria-based'),
+    )
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+        ('Archived', 'Archived'),
+    )
+
+    AssignmentRule_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=AssignmentRule_I,
+    )
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='assignment_rules',
+        blank=True,
+        null=True,
+    )
+    Rule_Name = models.CharField(max_length=200)
+    Rule_Code = models.CharField(max_length=100, blank=True, null=True)
+    Applies_To = models.CharField(max_length=100)
+    Assignment_Type = models.CharField(max_length=30, choices=ASSIGNMENT_TYPE_CHOICES, default='Round Robin')
+    Criteria = models.JSONField(default=list, blank=True)
+    Criteria_Summary = models.CharField(max_length=250, blank=True, null=True)
+    Assign_To_Team = models.CharField(max_length=150, blank=True, null=True)
+    Assignee_Users = models.JSONField(default=list, blank=True)
+    Fallback_Assignee_Role = models.CharField(max_length=150, blank=True, null=True)
+    Fallback_User = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='assignment_rule_fallbacks',
+        blank=True,
+        null=True,
+    )
+    Last_Assigned_Index = models.IntegerField(default=-1, blank=True, null=True)
+    Priority = models.PositiveIntegerField(default=1)
+    Enable_Reassignment = models.BooleanField(default=True, blank=True, null=True)
+    Consider_User_Workload = models.BooleanField(default=True, blank=True, null=True)
+    Skip_Inactive_Users = models.BooleanField(default=True, blank=True, null=True)
+    Notify_Assignee = models.BooleanField(default=True, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_assignment_rule_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_assignment_rule_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'AssignmentRule'
+        ordering = ['Priority', '-id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'AssignmentRule_Id', AssignmentRule_I, *args, **kwargs)
+
+    def __str__(self):
+        return self.Rule_Name or self.AssignmentRule_Id
+

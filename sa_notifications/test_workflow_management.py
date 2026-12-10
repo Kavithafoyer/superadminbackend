@@ -26,7 +26,7 @@ from sa_notifications.models import (
     WorkflowTemplate_I,
 )
 from sa_notifications.workflow_engine import evaluate_conditions_payload, validate_conditions_payload
-from sa_notifications.workflow_serializers import (
+from sa_notifications.serializers import (
     ApprovalLevelSerializer,
     ApprovalLevelSerializers,
     ApprovalRuleSerializer,
@@ -42,7 +42,7 @@ from sa_notifications.workflow_serializers import (
     WorkflowTemplateSerializer,
     WorkflowTemplateSerializers,
 )
-from sa_notifications.workflow_views import (
+from sa_notifications.views import (
     ApprovalLevelBulkSave,
     ApprovalLevelCRUD,
     ApprovalLevelExportAPI,
