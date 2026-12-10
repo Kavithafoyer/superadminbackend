@@ -4,7 +4,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('CRMSuperAdmin', '0054_subscription_lifecycle'),
+        ('CRMSuperAdmin', '0053_purchase_payment_and_invoice'),
     ]
 
     operations = [

@@ -522,12 +522,20 @@ path('LeadsListWithoutPagination/', LeadsListWithoutPagination.as_view(), name='
 
 path('PartnerLeadsListwithPagination/',PartnerLeadsListwithPagination.as_view(), name='PartnerLeadsListwithPagination'),
 path('SuperAdminLeadsListwithPagination/',SuperAdminLeadsListwithPagination.as_view(), name='SuperAdminLeadsListwithPagination'),
+path('LeadsFilter/', LeadsFilter.as_view(), name='leads-filter'),
+path('LeadsKPI/', LeadsKPIAPI.as_view(), name='leads-kpi'),
+path('LeadsCharts/', LeadsChartsAPI.as_view(), name='leads-charts'),
+path('LeadsExport/', LeadsExportAPI.as_view(), name='leads-export'),
 
 
 path('DealCRUD/', DealCRUD.as_view(), name='DealCRUD'),
 path('DealListWithoutPagination/', DealListWithoutPagination.as_view(), name='DealListWithoutPagination'),
 path('DealListWithPagination/', DealListWithPagination.as_view(), name='DealListWithPagination'),
 path('DealSearch/', DealSearch.as_view(), name='DealSearch'),
+path('DealFilter/', DealFilter.as_view(), name='deal-filter'),
+path('DealKPI/', DealKPIAPI.as_view(), name='deal-kpi'),
+path('DealPipeline/', DealPipelineAPI.as_view(), name='deal-pipeline'),
+path('DealExport/', DealExportAPI.as_view(), name='deal-export'),
 path('PartnerDealListWithPagination/',PartnerDealListWithPagination.as_view()),
 
 
@@ -775,6 +783,39 @@ path('ProductUsageOverview/', ProductUsageOverview.as_view(), name='ProductUsage
 path('UserActivityOverview/', UserActivityOverview.as_view(), name='UserActivityOverview'),
 path('UsageOverview/', UsageOverview.as_view(), name='UsageOverview'),
 path('UsageTrend/', UsageTrend.as_view(), name='UsageTrend'),
+
+# Demo Requests
+path('DemoRequestCRUD/', DemoRequestCRUD.as_view(), name='demo-request-crud'),
+path('DemoRequestListwithPagination/', DemoRequestListwithPagination.as_view(), name='demo-request-list-paginated'),
+path('DemoRequestListWithoutPagination/', DemoRequestListWithoutPagination.as_view(), name='demo-request-list-without-pagination'),
+path('DemoRequestSearch/', DemoRequestSearch.as_view(), name='demo-request-search'),
+path('DemoRequestFilter/', DemoRequestFilter.as_view(), name='demo-request-filter'),
+path('DemoRequestKPI/', DemoRequestKPIAPI.as_view(), name='demo-request-kpi'),
+path('DemoRequestExport/', DemoRequestExportAPI.as_view(), name='demo-request-export'),
+
+# Campaign Management
+path('CampaignCRUD/', CampaignCRUD.as_view(), name='campaign-crud'),
+path('CampaignListwithPagination/', CampaignListwithPagination.as_view(), name='campaign-list-paginated'),
+path('CampaignListWithoutPagination/', CampaignListWithoutPagination.as_view(), name='campaign-list-without-pagination'),
+path('CampaignSearch/', CampaignSearch.as_view(), name='campaign-search'),
+path('CampaignFilter/', CampaignFilter.as_view(), name='campaign-filter'),
+path('CampaignKPI/', CampaignKPIAPI.as_view(), name='campaign-kpi'),
+path('CampaignExport/', CampaignExportAPI.as_view(), name='campaign-export'),
+
+# Referral Tracking
+path('ReferralTrackingCRUD/', ReferralTrackingCRUD.as_view(), name='referral-tracking-crud'),
+path('ReferralTrackingListwithPagination/', ReferralTrackingListwithPagination.as_view(), name='referral-tracking-list-paginated'),
+path('ReferralTrackingListWithoutPagination/', ReferralTrackingListWithoutPagination.as_view(), name='referral-tracking-list-without-pagination'),
+path('ReferralTrackingSearch/', ReferralTrackingSearch.as_view(), name='referral-tracking-search'),
+path('ReferralTrackingFilter/', ReferralTrackingFilter.as_view(), name='referral-tracking-filter'),
+path('ReferralTrackingKPI/', ReferralTrackingKPIAPI.as_view(), name='referral-tracking-kpi'),
+path('ReferralTrackingDashboard/', ReferralTrackingKPIAPI.as_view(), name='referral-tracking-dashboard'),
+path('ReferralTrackingExport/', ReferralTrackingExportAPI.as_view(), name='referral-tracking-export'),
+
+# Conversion Analytics
+path('ConversionAnalyticsOverview/', ConversionAnalyticsOverviewAPI.as_view(), name='conversion-analytics-overview'),
+path('ConversionAnalyticsBreakdown/', ConversionAnalyticsBreakdownAPI.as_view(), name='conversion-analytics-breakdown'),
+path('ConversionAnalyticsExport/', ConversionAnalyticsExportAPI.as_view(), name='conversion-analytics-export'),
 
 
 
