@@ -16845,6 +16845,320 @@ class SuperAdminLeadsListwithPagination(ListAPIView):
             return Leads.objects.none()
 
 
+class LeadsFilter(ListAPIView):
+    queryset = Leads.objects.all()
+    serializer_class = LeadsSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Lead_Status"):
+                filter_data["Lead_Status__icontains"] = data.get("Lead_Status")
+            if data.get("Lead_Stage"):
+                filter_data["Lead_Stage__icontains"] = data.get("Lead_Stage")
+            if data.get("Partner_Or_Customer_Leads"):
+                filter_data["Partner_Or_Customer_Leads__iexact"] = data.get("Partner_Or_Customer_Leads")
+            if data.get("LeadType"):
+                filter_data["LeadType__icontains"] = data.get("LeadType")
+            if data.get("LeadSource"):
+                filter_data["LeadSource__icontains"] = data.get("LeadSource")
+            if data.get("Product_Id"):
+                filter_data["Product_Id"] = data.get("Product_Id")
+            if data.get("Partner_Id"):
+                filter_data["Partner_Id"] = data.get("Partner_Id")
+            if data.get("Lead_Owner_Id"):
+                filter_data["Lead_Owner_Id"] = data.get("Lead_Owner_Id")
+            if "LeadQualifyStatus" in data and data.get("LeadQualifyStatus") is not None:
+                filter_data["LeadQualifyStatus"] = data.get("LeadQualifyStatus")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(
+                model=Leads,
+                serializer=LeadsSerializers,
+                data=filter_data,
+                page=data.get("page", 1),
+                Operator='and'
+            )
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+def _leads_filtered_queryset(params):
+    qs = Leads.objects.filter(Is_Deleted=False)
+
+    if params.get("Partner_Or_Customer_Leads"):
+        qs = qs.filter(Partner_Or_Customer_Leads__iexact=str(params.get("Partner_Or_Customer_Leads")).strip())
+    if params.get("Product_Id"):
+        qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+    if params.get("Partner_Id"):
+        qs = qs.filter(Partner_Id_id=params.get("Partner_Id"))
+    if params.get("Lead_Owner_Id"):
+        qs = qs.filter(Lead_Owner_Id_id=params.get("Lead_Owner_Id"))
+    if params.get("Organization_Id"):
+        qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
+    if params.get("Lead_Status"):
+        qs = qs.filter(Lead_Status__icontains=str(params.get("Lead_Status")).strip())
+    if params.get("Lead_Stage"):
+        qs = qs.filter(Lead_Stage__icontains=str(params.get("Lead_Stage")).strip())
+    if params.get("LeadType"):
+        qs = qs.filter(LeadType__icontains=str(params.get("LeadType")).strip())
+    if params.get("LeadSource"):
+        qs = qs.filter(LeadSource__icontains=str(params.get("LeadSource")).strip())
+    if params.get("fromdate") and params.get("todate"):
+        qs = qs.filter(Created_Date__range=[params.get("fromdate"), params.get("todate")])
+
+    return qs
+
+
+def _leads_chart_breakdowns(qs):
+    total_leads = qs.count()
+
+    # Dynamic Lead_Stage breakdown
+    stage_rows = (
+        qs.values("Lead_Stage")
+        .annotate(count=Count("id"))
+        .order_by("-count")
+    )
+    stage_counts = []
+    for row in stage_rows:
+        cnt = row["count"]
+        pct = round((cnt / total_leads) * 100, 1) if total_leads else 0.0
+        stage_counts.append({
+            "stage": row["Lead_Stage"] or "Unspecified",
+            "count": cnt,
+            "percentage": pct,
+        })
+
+    # Standard Lead Funnel stages
+    new_count = qs.filter(Q(Lead_Stage__iexact="New") | Q(Lead_Status__iexact="New") | Q(Lead_Status__iexact="open")).count()
+    contacted_count = qs.filter(
+        Q(Callconnected=True)
+        | Q(Lead_Status__icontains="contact")
+        | Q(Lead_Status__icontains="mail")
+        | Q(Lead_Stage__icontains="contact")
+        | Q(Lead_Stage__iexact="Warm")
+    ).count()
+    qualified_count = qs.filter(
+        Q(LeadQualifyStatus=True)
+        | Q(Lead_Stage__icontains="qualif")
+        | Q(Lead_Stage__iexact="Hot")
+    ).count()
+    proposal_count = qs.filter(
+        Q(Lead_Stage__icontains="proposal")
+        | Q(Lead_Status__icontains="proposal")
+    ).count()
+    converted_count = qs.filter(
+        Q(Deal_Created=True)
+        | Q(Lead_Stage__icontains="convert")
+        | Q(Lead_Stage__icontains="won")
+        | Q(Lead_Status__icontains="convert")
+        | Q(Lead_Status__icontains="won")
+    ).count()
+
+    lead_funnel = [
+        {"key": "total_leads", "label": "Total Leads", "count": total_leads, "percentage": 100.0 if total_leads else 0.0},
+        {"key": "new", "label": "New / Open", "count": new_count, "percentage": round((new_count / total_leads) * 100, 1) if total_leads else 0.0},
+        {"key": "contacted", "label": "Contacted", "count": contacted_count, "percentage": round((contacted_count / total_leads) * 100, 1) if total_leads else 0.0},
+        {"key": "qualified", "label": "Qualified", "count": qualified_count, "percentage": round((qualified_count / total_leads) * 100, 1) if total_leads else 0.0},
+        {"key": "proposal_sent", "label": "Proposal Sent", "count": proposal_count, "percentage": round((proposal_count / total_leads) * 100, 1) if total_leads else 0.0},
+        {"key": "converted", "label": "Converted / Deal Created", "count": converted_count, "percentage": round((converted_count / total_leads) * 100, 1) if total_leads else 0.0},
+    ]
+
+    # Leads by Source percentages
+    source_rows = (
+        qs.values("LeadSource")
+        .annotate(count=Count("id"))
+        .order_by("-count")
+    )
+    leads_by_source = []
+    for row in source_rows:
+        cnt = row["count"]
+        pct = round((cnt / total_leads) * 100, 1) if total_leads else 0.0
+        leads_by_source.append({
+            "source": row["LeadSource"] or "Other",
+            "count": cnt,
+            "percentage": pct,
+        })
+
+    return lead_funnel, stage_counts, leads_by_source
+
+
+class LeadsKPIAPI(APIView):
+    """Returns KPI summary counts and chart breakdowns for Leads & Enquiries."""
+
+    def _build_kpi_response(self, params):
+        qs = _leads_filtered_queryset(params)
+
+        total_leads = qs.count()
+        open_leads = qs.filter(Lead_Status__iexact="open").count()
+        qualified_leads = qs.filter(LeadQualifyStatus=True).count()
+        partner_leads = qs.filter(Partner_Or_Customer_Leads__iexact="Partner").count()
+        superadmin_leads = qs.filter(Partner_Or_Customer_Leads__iexact="Lead").count()
+        deal_created = qs.filter(Deal_Created=True).count()
+        lead_funnel, stage_counts, leads_by_source = _leads_chart_breakdowns(qs)
+
+        payload = {
+            "status": True,
+            "total_leads": total_leads,
+            "open_leads": open_leads,
+            "qualified_leads": qualified_leads,
+            "partner_leads": partner_leads,
+            "superadmin_leads": superadmin_leads,
+            "deal_created": deal_created,
+            "cards": [
+                {"key": "total_leads", "label": "Total Leads", "value": total_leads},
+                {"key": "open_leads", "label": "Open Leads", "value": open_leads},
+                {"key": "qualified_leads", "label": "Qualified Leads", "value": qualified_leads},
+                {"key": "partner_leads", "label": "Partner Leads", "value": partner_leads},
+            ],
+            "lead_funnel": lead_funnel,
+            "stage_counts": stage_counts,
+            "leads_by_source": leads_by_source,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class LeadsChartsAPI(APIView):
+    """Returns Lead Funnel stage counts and Leads by Source percentages."""
+
+    def _build_charts_response(self, params):
+        qs = _leads_filtered_queryset(params)
+        total_leads = qs.count()
+        lead_funnel, stage_counts, leads_by_source = _leads_chart_breakdowns(qs)
+
+        payload = {
+            "status": True,
+            "total_leads": total_leads,
+            "lead_funnel": lead_funnel,
+            "stage_counts": stage_counts,
+            "leads_by_source": leads_by_source,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_charts_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_charts_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class LeadsExportAPI(APIView):
+    """Exports filtered Leads rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = Leads.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
+
+        if params.get("Lead_Status"):
+            qs = qs.filter(Lead_Status__icontains=str(params.get("Lead_Status")).strip())
+        if params.get("Lead_Stage"):
+            qs = qs.filter(Lead_Stage__icontains=str(params.get("Lead_Stage")).strip())
+        if params.get("Partner_Or_Customer_Leads"):
+            qs = qs.filter(Partner_Or_Customer_Leads__iexact=str(params.get("Partner_Or_Customer_Leads")).strip())
+        if params.get("LeadType"):
+            qs = qs.filter(LeadType__icontains=str(params.get("LeadType")).strip())
+        if params.get("LeadSource"):
+            qs = qs.filter(LeadSource__icontains=str(params.get("LeadSource")).strip())
+        if params.get("Product_Id"):
+            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("Partner_Id"):
+            qs = qs.filter(Partner_Id_id=params.get("Partner_Id"))
+        if params.get("Lead_Owner_Id"):
+            qs = qs.filter(Lead_Owner_Id_id=params.get("Lead_Owner_Id"))
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Created_Date__range=[params.get("fromdate"), params.get("todate")])
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(LeadId__icontains=term)
+                | Q(LeadFirstName__icontains=term)
+                | Q(LeadLastName__icontains=term)
+                | Q(CompanyName__icontains=term)
+                | Q(EmailId__icontains=term)
+                | Q(PhoneNo__icontains=term)
+                | Q(Mobile_No__icontains=term)
+                | Q(LeadType__icontains=term)
+                | Q(Lead_Status__icontains=term)
+                | Q(Lead_Stage__icontains=term)
+                | Q(LeadSource__icontains=term)
+                | Q(Lead_Owner__icontains=term)
+                | Q(Partner_Or_Customer_Leads__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="leads_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Lead ID", "First Name", "Last Name", "Company Name",
+            "Email", "Mobile No", "Phone No", "Category", "Lead Type",
+            "Product", "Lead Source", "Status", "Stage",
+            "Lead Owner", "Next Follow-up Date", "Description", "Notes", "Created Date",
+        ])
+        for lead in qs:
+            product_name = lead.Product_Name or (lead.Product_Id.Product_Name if lead.Product_Id else "")
+            writer.writerow([
+                lead.LeadId or "",
+                lead.LeadFirstName or "",
+                lead.LeadLastName or "",
+                lead.CompanyName or "",
+                lead.EmailId or "",
+                lead.Mobile_No or "",
+                lead.PhoneNo or "",
+                lead.Partner_Or_Customer_Leads or "",
+                lead.LeadType or "",
+                product_name or "",
+                lead.LeadSource or "",
+                lead.Lead_Status or "",
+                lead.Lead_Stage or "",
+                lead.Lead_Owner or "",
+                lead.Next_Followup_Date.isoformat() if lead.Next_Followup_Date else "",
+                lead.LeadDescription or "",
+                lead.Notes or "",
+                lead.Created_Date.isoformat() if lead.Created_Date else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
 
 import logging
 
@@ -27627,6 +27941,1687 @@ from CRMSuperAdmin.tax_views import (
     TaxReportSummaryAPI,
     TaxReportExportAPI,
 )
+# ========================================== DemoRequest & Campaign Helpers =========================================== #
+
+def _prepare_product_payload(raw_data, name_field='Product'):
+    """Copy request data and auto-fill product name from Product_Id when omitted."""
+    payload = raw_data.copy() if hasattr(raw_data, 'copy') else dict(raw_data)
+    product_id = payload.get('Product_Id')
+    if product_id and not (payload.get(name_field) or '').strip():
+        prod = ProductMaster.objects.filter(id=product_id, Is_Deleted=False).first()
+        if prod and prod.Product_Name:
+            payload[name_field] = prod.Product_Name
+    return payload
+
+
+def _get_active_object(model_cls, data, code_field):
+    """Fetch a non-deleted record by primary id or human-readable reference code."""
+    obj_id = data.get('id')
+    if obj_id:
+        return model_cls.objects.get(id=obj_id, Is_Deleted=False)
+    code_val = data.get(code_field)
+    if code_val:
+        return model_cls.objects.get(**{code_field: code_val, 'Is_Deleted': False})
+    raise Exception(f"id or {code_field} is required")
+
+
+# ========================================== DemoRequest =========================================== #
+
+# CRUD API for DemoRequest (Create, Retrieve, Update, Partial Update, Soft Delete)
+class DemoRequestCRUD(APIView):
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            serialize = DemoRequestSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_201_CREATED)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = _get_active_object(DemoRequest, request.query_params, 'Demo_Request_ID')
+            serialize = DemoRequestSerializers(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            module = _get_active_object(DemoRequest, data, 'Demo_Request_ID')
+            serialize = DemoRequestSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            module = _get_active_object(DemoRequest, data, 'Demo_Request_ID')
+            serialize = DemoRequestSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params if (request.query_params.get('id') or request.query_params.get('Demo_Request_ID')) else request.data
+            module = _get_active_object(DemoRequest, data, 'Demo_Request_ID')
+            module.Is_Deleted = True
+            module.save(update_fields=['Is_Deleted'])
+            serialize = DemoRequestSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Paginated list of active DemoRequest records
+class DemoRequestListwithPagination(ListAPIView):
+    queryset = DemoRequest.objects.all()
+    serializer_class = DemoRequestSerializers
+    authentication_classes = [JWTAuthentication]
+
+    def get_queryset(self):
+        try:
+            return DemoRequest.objects.filter(Is_Deleted=False).order_by('-id')
+        except Exception:
+            return DemoRequest.objects.none()
+
+
+# Unpaginated list of active DemoRequest records
+class DemoRequestListWithoutPagination(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            module = DemoRequest.objects.filter(Is_Deleted=False).order_by('-id')
+            serialize = DemoRequestSerializers(module, many=True)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+# Search DemoRequest records across key text fields
+class DemoRequestSearch(ListAPIView):
+    queryset = DemoRequest.objects.all()
+    serializer_class = DemoRequestSerializers
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            return DemoRequest.objects.filter(
+                (
+                    Q(Demo_Request_ID__icontains=data) |
+                    Q(Company_Name__icontains=data) |
+                    Q(City__icontains=data) |
+                    Q(Contact_Name__icontains=data) |
+                    Q(Contact_Email__icontains=data) |
+                    Q(Phone_Number__icontains=data) |
+                    Q(Product__icontains=data) |
+                    Q(Request_Source__icontains=data) |
+                    Q(Demo_Mode__icontains=data) |
+                    Q(Status__icontains=data)
+                ) &
+                Q(Is_Deleted=False)
+            ).order_by('-id')
+        except Exception as e:
+            raise Exception(f"Error while searching DemoRequest: {str(e)}")
+
+
+# Filter DemoRequest records with pagination
+class DemoRequestFilter(ListAPIView):
+    queryset = DemoRequest.objects.all()
+    serializer_class = DemoRequestSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Demo_Mode"):
+                filter_data["Demo_Mode__icontains"] = data.get("Demo_Mode")
+            if data.get("Request_Source"):
+                filter_data["Request_Source__icontains"] = data.get("Request_Source")
+            if data.get("Product_Id"):
+                filter_data["Product_Id"] = data.get("Product_Id")
+            if data.get("Product"):
+                filter_data["Product__icontains"] = data.get("Product")
+            if data.get("Assigned_Specialist"):
+                filter_data["Assigned_Specialist"] = data.get("Assigned_Specialist")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Preferred_Demo_Date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(
+                model=DemoRequest,
+                serializer=DemoRequestSerializers,
+                data=filter_data,
+                page=data.get("page", 1),
+                Operator='and'
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+# KPI summary counts for DemoRequest dashboard cards
+class DemoRequestKPIAPI(APIView):
+
+    def _build_kpi_response(self, params):
+        qs = DemoRequest.objects.filter(Is_Deleted=False)
+
+        if params.get("Organization_Id"):
+            qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
+        if params.get("Product_Id"):
+            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("Assigned_Specialist"):
+            qs = qs.filter(Assigned_Specialist_id=params.get("Assigned_Specialist"))
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Preferred_Demo_Date__range=[params.get("fromdate"), params.get("todate")])
+
+        total_requests = qs.count()
+        new_requests = qs.filter(Status__iexact="New").count()
+        scheduled_requests = qs.filter(Status__iexact="Scheduled").count()
+        completed_requests = qs.filter(Status__iexact="Completed").count()
+        converted_requests = qs.filter(Status__iexact="Converted").count()
+
+        payload = {
+            "status": True,
+            "total_requests": total_requests,
+            "new_requests": new_requests,
+            "scheduled_requests": scheduled_requests,
+            "completed_requests": completed_requests,
+            "converted_requests": converted_requests,
+            "cards": [
+                {"key": "total_requests", "label": "Total Requests", "value": total_requests},
+                {"key": "new_requests", "label": "New", "value": new_requests},
+                {"key": "scheduled_requests", "label": "Scheduled", "value": scheduled_requests},
+                {"key": "completed_requests", "label": "Completed", "value": completed_requests},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV export for filtered DemoRequest records
+class DemoRequestExportAPI(APIView):
+
+    def _export_csv(self, params):
+        qs = DemoRequest.objects.filter(Is_Deleted=False).select_related("Product_Id", "Assigned_Specialist").order_by("-id")
+
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Demo_Mode"):
+            qs = qs.filter(Demo_Mode__icontains=str(params.get("Demo_Mode")).strip())
+        if params.get("Request_Source"):
+            qs = qs.filter(Request_Source__icontains=str(params.get("Request_Source")).strip())
+        if params.get("Product_Id"):
+            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("Assigned_Specialist"):
+            qs = qs.filter(Assigned_Specialist_id=params.get("Assigned_Specialist"))
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Preferred_Demo_Date__range=[params.get("fromdate"), params.get("todate")])
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Demo_Request_ID__icontains=term)
+                | Q(Company_Name__icontains=term)
+                | Q(Contact_Name__icontains=term)
+                | Q(Contact_Email__icontains=term)
+                | Q(Phone_Number__icontains=term)
+                | Q(Product__icontains=term)
+                | Q(Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="demo_requests_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Demo Request ID", "Company Name", "City", "Contact Name",
+            "Contact Email", "Phone Number", "Product", "Request Source",
+            "Demo Mode", "Preferred Demo Date", "Preferred Time Slot",
+            "Assigned Specialist", "Status", "Demo Notes", "Requested On",
+        ])
+        for req in qs:
+            product_name = req.Product or (req.Product_Id.Product_Name if req.Product_Id else "")
+            specialist = getattr(req.Assigned_Specialist, "email", None) or getattr(req.Assigned_Specialist, "username", "") if req.Assigned_Specialist else ""
+            writer.writerow([
+                req.Demo_Request_ID or "",
+                req.Company_Name or "",
+                req.City or "",
+                req.Contact_Name or "",
+                req.Contact_Email or "",
+                req.Phone_Number or "",
+                product_name or "",
+                req.Request_Source or "",
+                req.Demo_Mode or "",
+                req.Preferred_Demo_Date.isoformat() if req.Preferred_Demo_Date else "",
+                req.Preferred_Time_Slot or "",
+                specialist,
+                req.Status or "",
+                req.Demo_Notes or "",
+                req.Requested_On.isoformat() if req.Requested_On else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# ========================================== Campaign =========================================== #
+
+# Validate Campaign date range and channel list rules from SRS
+def _validate_campaign_rules(data, instance=None):
+    start_date = data.get('Start_Date') if 'Start_Date' in data else (instance.Start_Date if instance else None)
+    end_date = data.get('End_Date') if 'End_Date' in data else (instance.End_Date if instance else None)
+    if start_date and end_date and str(end_date) < str(start_date):
+        return {"End_Date": ["End_Date must be on or after Start_Date."]}
+    if 'Channels' in data or instance is None:
+        channels = data.get('Channels')
+        if not isinstance(channels, list) or len(channels) == 0:
+            return {"Channels": ["Channels must be a non-empty list of selected channels."]}
+    return None
+
+
+# CRUD API for Campaign (Create, Retrieve, Update, Partial Update, Soft Delete)
+class CampaignCRUD(APIView):
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            rule_err = _validate_campaign_rules(data)
+            if rule_err:
+                return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            serialize = CampaignSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_201_CREATED)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = _get_active_object(Campaign, request.query_params, 'Campaign_ID')
+            serialize = CampaignSerializers(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            module = _get_active_object(Campaign, data, 'Campaign_ID')
+            rule_err = _validate_campaign_rules(data)
+            if rule_err:
+                return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            serialize = CampaignSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            module = _get_active_object(Campaign, data, 'Campaign_ID')
+            rule_err = _validate_campaign_rules(data, instance=module)
+            if rule_err:
+                return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            serialize = CampaignSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params if (request.query_params.get('id') or request.query_params.get('Campaign_ID')) else request.data
+            module = _get_active_object(Campaign, data, 'Campaign_ID')
+            module.Is_Deleted = True
+            module.save(update_fields=['Is_Deleted'])
+            serialize = CampaignSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Paginated list of active Campaign records
+class CampaignListwithPagination(ListAPIView):
+    queryset = Campaign.objects.all()
+    serializer_class = CampaignSerializers
+    authentication_classes = [JWTAuthentication]
+
+    def get_queryset(self):
+        try:
+            return Campaign.objects.filter(Is_Deleted=False).order_by('-id')
+        except Exception:
+            return Campaign.objects.none()
+
+
+# Unpaginated list of active Campaign records
+class CampaignListWithoutPagination(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            module = Campaign.objects.filter(Is_Deleted=False).order_by('-id')
+            serialize = CampaignSerializers(module, many=True)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+# Search Campaign records across key text fields
+class CampaignSearch(ListAPIView):
+    queryset = Campaign.objects.all()
+    serializer_class = CampaignSerializers
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            return Campaign.objects.filter(
+                (
+                    Q(Campaign_ID__icontains=data) |
+                    Q(Campaign_Name__icontains=data) |
+                    Q(Product__icontains=data) |
+                    Q(Objective__icontains=data) |
+                    Q(Target_Audience__icontains=data) |
+                    Q(Status__icontains=data)
+                ) &
+                Q(Is_Deleted=False)
+            ).order_by('-id')
+        except Exception as e:
+            raise Exception(f"Error while searching Campaign: {str(e)}")
+
+
+# Filter Campaign records with pagination
+class CampaignFilter(ListAPIView):
+    queryset = Campaign.objects.all()
+    serializer_class = CampaignSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Objective"):
+                filter_data["Objective__icontains"] = data.get("Objective")
+            if data.get("Product_Id"):
+                filter_data["Product_Id"] = data.get("Product_Id")
+            if data.get("Product"):
+                filter_data["Product__icontains"] = data.get("Product")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Start_Date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(
+                model=Campaign,
+                serializer=CampaignSerializers,
+                data=filter_data,
+                page=data.get("page", 1),
+                Operator='and'
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+# KPI summary counts and budget totals for Campaign dashboard cards
+class CampaignKPIAPI(APIView):
+
+    def _build_kpi_response(self, params):
+        qs = Campaign.objects.filter(Is_Deleted=False)
+
+        if params.get("Organization_Id"):
+            qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
+        if params.get("Product_Id"):
+            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Start_Date__range=[params.get("fromdate"), params.get("todate")])
+
+        total_campaigns = qs.count()
+        draft_campaigns = qs.filter(Status__iexact="Draft").count()
+        scheduled_campaigns = qs.filter(Status__iexact="Scheduled").count()
+        running_campaigns = qs.filter(Status__iexact="Running").count()
+        completed_campaigns = qs.filter(Status__iexact="Completed").count()
+        total_budget = float(qs.aggregate(total=Sum("Budget")).get("total") or 0)
+        total_target_leads = int(qs.aggregate(total=Sum("Target_Leads")).get("total") or 0)
+
+        payload = {
+            "status": True,
+            "total_campaigns": total_campaigns,
+            "draft_campaigns": draft_campaigns,
+            "scheduled_campaigns": scheduled_campaigns,
+            "running_campaigns": running_campaigns,
+            "completed_campaigns": completed_campaigns,
+            "total_budget": round(total_budget, 2),
+            "total_target_leads": total_target_leads,
+            "cards": [
+                {"key": "total_campaigns", "label": "Total Campaigns", "value": total_campaigns},
+                {"key": "running_campaigns", "label": "Running", "value": running_campaigns},
+                {"key": "scheduled_campaigns", "label": "Scheduled", "value": scheduled_campaigns},
+                {"key": "total_target_leads", "label": "Target Leads", "value": total_target_leads},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV export for filtered Campaign records
+class CampaignExportAPI(APIView):
+
+    def _export_csv(self, params):
+        qs = Campaign.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
+
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Objective"):
+            qs = qs.filter(Objective__icontains=str(params.get("Objective")).strip())
+        if params.get("Product_Id"):
+            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Start_Date__range=[params.get("fromdate"), params.get("todate")])
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Campaign_ID__icontains=term)
+                | Q(Campaign_Name__icontains=term)
+                | Q(Product__icontains=term)
+                | Q(Objective__icontains=term)
+                | Q(Target_Audience__icontains=term)
+                | Q(Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="campaigns_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Campaign ID", "Campaign Name", "Product", "Objective",
+            "Target Audience", "Start Date", "End Date", "Budget",
+            "Target Leads", "Channels", "Status", "Campaign Notes", "Created At",
+        ])
+        for cam in qs:
+            product_name = cam.Product or (cam.Product_Id.Product_Name if cam.Product_Id else "")
+            channels_str = ", ".join(str(ch) for ch in cam.Channels) if isinstance(cam.Channels, list) else str(cam.Channels or "")
+            writer.writerow([
+                cam.Campaign_ID or "",
+                cam.Campaign_Name or "",
+                product_name or "",
+                cam.Objective or "",
+                cam.Target_Audience or "",
+                cam.Start_Date.isoformat() if cam.Start_Date else "",
+                cam.End_Date.isoformat() if cam.End_Date else "",
+                str(cam.Budget) if cam.Budget is not None else "",
+                str(cam.Target_Leads or 0),
+                channels_str,
+                cam.Status or "",
+                cam.Campaign_Notes or "",
+                cam.Created_At.isoformat() if cam.Created_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# ========================================== ReferralTracking =========================================== #
+
+def _prepare_referral_payload(raw_data):
+    """Normalize blank optional fields and auto-fill Product from Product_Id."""
+    payload = _prepare_product_payload(raw_data, 'Product')
+    for field_name in ('Product_Id', 'Organization_Id', 'Referred_Email', 'Referred_Phone'):
+        if field_name in payload and isinstance(payload[field_name], str) and not payload[field_name].strip():
+            payload[field_name] = None
+    return payload
+
+
+# CRUD API for ReferralTracking (Create, Retrieve, Update, Partial Update, Soft Delete)
+class ReferralTrackingCRUD(APIView):
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = _prepare_referral_payload(request.data)
+            serialize = ReferralTrackingSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_201_CREATED)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = _get_active_object(ReferralTracking, request.query_params, 'Referral_ID')
+            serialize = ReferralTrackingSerializers(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = _prepare_referral_payload(request.data)
+            module = _get_active_object(ReferralTracking, data, 'Referral_ID')
+            serialize = ReferralTrackingSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = _prepare_referral_payload(request.data)
+            module = _get_active_object(ReferralTracking, data, 'Referral_ID')
+            serialize = ReferralTrackingSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params if (request.query_params.get('id') or request.query_params.get('Referral_ID')) else request.data
+            module = _get_active_object(ReferralTracking, data, 'Referral_ID')
+            module.Is_Deleted = True
+            module.save(update_fields=['Is_Deleted'])
+            serialize = ReferralTrackingSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Paginated list of active ReferralTracking records
+class ReferralTrackingListwithPagination(ListAPIView):
+    queryset = ReferralTracking.objects.all()
+    serializer_class = ReferralTrackingSerializers
+    authentication_classes = [JWTAuthentication]
+
+    def get_queryset(self):
+        try:
+            return ReferralTracking.objects.filter(Is_Deleted=False).order_by('-id')
+        except Exception:
+            return ReferralTracking.objects.none()
+
+
+# Unpaginated list of active ReferralTracking records
+class ReferralTrackingListWithoutPagination(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            module = ReferralTracking.objects.filter(Is_Deleted=False).order_by('-id')
+            serialize = ReferralTrackingSerializers(module, many=True)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+# Search ReferralTracking records across referrer, referred prospect, and status fields
+class ReferralTrackingSearch(ListAPIView):
+    queryset = ReferralTracking.objects.all()
+    serializer_class = ReferralTrackingSerializers
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            return ReferralTracking.objects.filter(
+                (
+                    Q(Referral_ID__icontains=data) |
+                    Q(Referrer_Name__icontains=data) |
+                    Q(Referrer_Type__icontains=data) |
+                    Q(Referred_Company__icontains=data) |
+                    Q(Referred_Name__icontains=data) |
+                    Q(Referred_Email__icontains=data) |
+                    Q(Referred_Phone__icontains=data) |
+                    Q(Product__icontains=data) |
+                    Q(Status__icontains=data)
+                ) &
+                Q(Is_Deleted=False)
+            ).order_by('-id')
+        except Exception as e:
+            raise Exception(f"Error while searching ReferralTracking: {str(e)}")
+
+
+# Filter ReferralTracking records with pagination
+class ReferralTrackingFilter(ListAPIView):
+    queryset = ReferralTracking.objects.all()
+    serializer_class = ReferralTrackingSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Referrer_Type"):
+                filter_data["Referrer_Type__iexact"] = data.get("Referrer_Type")
+            if data.get("Product_Id"):
+                filter_data["Product_Id"] = data.get("Product_Id")
+            if data.get("Product"):
+                filter_data["Product__icontains"] = data.get("Product")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Referred_Date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(
+                model=ReferralTracking,
+                serializer=ReferralTrackingSerializers,
+                data=filter_data,
+                page=data.get("page", 1),
+                Operator='and'
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+# KPI summary counts, Referral Funnel, Referrals by Source, and Top Referrers for dashboard cards
+class ReferralTrackingKPIAPI(APIView):
+
+    def _build_kpi_response(self, params):
+        qs = ReferralTracking.objects.filter(Is_Deleted=False)
+
+        if params.get("Organization_Id"):
+            qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
+        if params.get("Product_Id"):
+            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("Referrer_Type"):
+            qs = qs.filter(Referrer_Type__iexact=str(params.get("Referrer_Type")).strip())
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Referred_Date__range=[params.get("fromdate"), params.get("todate")])
+
+        total_referrals = qs.count()
+        submitted_referrals = qs.filter(Status__iexact="Submitted").count()
+        qualified_referrals = qs.filter(Status__iexact="Qualified").count()
+        demo_scheduled_referrals = qs.filter(Status__iexact="Demo Scheduled").count()
+        proposal_sent_referrals = qs.filter(Status__iexact="Proposal Sent").count()
+        converted_referrals = qs.filter(Status__iexact="Converted").count()
+
+        total_deal_value = float(qs.aggregate(total=Sum("Deal_Value")).get("total") or 0)
+        converted_revenue = float(qs.filter(Status__iexact="Converted").aggregate(total=Sum("Deal_Value")).get("total") or 0)
+        total_reward_amount = float(qs.aggregate(total=Sum("Reward_Amount")).get("total") or 0)
+        rewards_paid = float(qs.filter(Status__iexact="Converted").aggregate(total=Sum("Reward_Amount")).get("total") or 0)
+
+        # Referral Funnel card
+        referral_funnel = [
+            {"key": "total_referrals", "label": "Total Referrals", "count": total_referrals},
+            {"key": "qualified", "label": "Qualified", "count": qualified_referrals},
+            {"key": "demo_scheduled", "label": "Demo Scheduled", "count": demo_scheduled_referrals},
+            {"key": "proposal_sent", "label": "Proposal Sent", "count": proposal_sent_referrals},
+            {"key": "converted", "label": "Converted", "count": converted_referrals},
+        ]
+
+        # Referrals by Source card
+        source_rows = (
+            qs.values("Referrer_Type")
+            .annotate(count=Count("id"))
+            .order_by("-count")
+        )
+        referrals_by_source_list = []
+        for row in source_rows:
+            cnt = row["count"]
+            pct = round((cnt / total_referrals) * 100, 1) if total_referrals else 0
+            referrals_by_source_list.append({
+                "source": row["Referrer_Type"] or "Other",
+                "count": cnt,
+                "percentage": pct,
+            })
+
+        # Top Referrers (This Quarter) card
+        today = timezone.localdate()
+        quarter_start_month = ((today.month - 1) // 3) * 3 + 1
+        quarter_start = today.replace(month=quarter_start_month, day=1)
+        quarter_qs = qs if (params.get("fromdate") and params.get("todate")) else qs.filter(Referred_Date__range=[quarter_start, today])
+
+        top_rows = (
+            quarter_qs.exclude(Referrer_Name__isnull=True)
+            .exclude(Referrer_Name__exact="")
+            .values("Referrer_Name", "Referrer_Type")
+            .annotate(
+                referrals=Count("id"),
+                conversions=Count("id", filter=Q(Status__iexact="Converted")),
+                rewards=Sum("Reward_Amount"),
+            )
+            .order_by("-referrals", "-conversions")[:5]
+        )
+        top_referrers = []
+        for idx, row in enumerate(top_rows, start=1):
+            top_referrers.append({
+                "rank": idx,
+                "referrer_name": row["Referrer_Name"],
+                "referrer_type": row["Referrer_Type"] or "",
+                "referrals": row["referrals"],
+                "conversions": row["conversions"],
+                "rewards": round(float(row["rewards"] or 0), 2),
+            })
+
+        payload = {
+            "status": True,
+            "total_referrals": total_referrals,
+            "submitted_referrals": submitted_referrals,
+            "qualified_referrals": qualified_referrals,
+            "demo_scheduled_referrals": demo_scheduled_referrals,
+            "proposal_sent_referrals": proposal_sent_referrals,
+            "converted_referrals": converted_referrals,
+            "total_deal_value": round(total_deal_value, 2),
+            "referral_revenue": round(converted_revenue, 2),
+            "total_reward_amount": round(total_reward_amount, 2),
+            "rewards_paid": round(rewards_paid, 2),
+            "cards": [
+                {"key": "total_referrals", "label": "Total Referrals", "value": total_referrals},
+                {"key": "qualified_referrals", "label": "Qualified", "value": qualified_referrals},
+                {"key": "demo_scheduled_referrals", "label": "Demos Scheduled", "value": demo_scheduled_referrals},
+                {"key": "converted_referrals", "label": "Converted (Won)", "value": converted_referrals},
+                {"key": "referral_revenue", "label": "Referral Revenue", "value": round(converted_revenue, 2)},
+                {"key": "rewards_paid", "label": "Rewards Paid", "value": round(rewards_paid, 2)},
+            ],
+            "referral_funnel": referral_funnel,
+            "referrals_by_source": {
+                "total": total_referrals,
+                "breakdown": referrals_by_source_list,
+            },
+            "top_referrers": top_referrers,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV export for filtered ReferralTracking records
+class ReferralTrackingExportAPI(APIView):
+
+    def _export_csv(self, params):
+        qs = ReferralTracking.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
+
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Referrer_Type"):
+            qs = qs.filter(Referrer_Type__iexact=str(params.get("Referrer_Type")).strip())
+        if params.get("Product_Id"):
+            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Referred_Date__range=[params.get("fromdate"), params.get("todate")])
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Referral_ID__icontains=term)
+                | Q(Referrer_Name__icontains=term)
+                | Q(Referrer_Type__icontains=term)
+                | Q(Referred_Company__icontains=term)
+                | Q(Referred_Name__icontains=term)
+                | Q(Referred_Email__icontains=term)
+                | Q(Product__icontains=term)
+                | Q(Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="referral_tracking_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Referral ID", "Referral Source", "Referrer Name", "Referred Company",
+            "Contact Person", "Contact Email", "Contact Phone", "Product",
+            "Status", "Referral Date", "Expected Deal Value", "Reward Amount", "Notes",
+        ])
+        for ref in qs:
+            product_name = ref.Product or (ref.Product_Id.Product_Name if ref.Product_Id else "")
+            writer.writerow([
+                ref.Referral_ID or "",
+                ref.Referrer_Type or "",
+                ref.Referrer_Name or "",
+                ref.Referred_Company or "",
+                ref.Referred_Name or "",
+                ref.Referred_Email or "",
+                ref.Referred_Phone or "",
+                product_name or "",
+                ref.Status or "",
+                ref.Referred_Date.isoformat() if ref.Referred_Date else "",
+                str(ref.Deal_Value or 0),
+                str(ref.Reward_Amount or 0),
+                ref.Notes or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# ========================================== Sales Pipeline (Deal) =========================================== #
+
+def _parse_deal_probability(raw_val):
+    """Parse probability like '60', '60%', or 60.0 into a float between 0 and 100."""
+    if raw_val in (None, ""):
+        return 0.0
+    txt = str(raw_val).replace("%", "").strip()
+    try:
+        val = float(txt)
+        return max(0.0, min(100.0, val))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _filter_deal_queryset(params, request=None):
+    """Apply shared Sales Pipeline tab, search, product, stage, and date filters."""
+    qs = Deal.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
+
+    tab = str(params.get("tab") or "").strip().lower()
+    if tab == "my":
+        owner = params.get("Deal_Owner")
+        if owner:
+            qs = qs.filter(Deal_Owner__icontains=str(owner).strip())
+        elif request and getattr(request, "user", None) and request.user.is_authenticated:
+            user_email = getattr(request.user, "email", None)
+            user_name = getattr(request.user, "username", None)
+            user_q = Q(Created_By=request.user)
+            if user_email:
+                user_q |= Q(Deal_Owner__iexact=user_email)
+            if user_name:
+                user_q |= Q(Deal_Owner__iexact=user_name)
+            qs = qs.filter(user_q)
+    elif tab == "open":
+        qs = qs.exclude(Deal_Stage__iexact="Won").exclude(Deal_Stage__iexact="Lost")
+    elif tab == "won":
+        qs = qs.filter(Deal_Stage__iexact="Won")
+    elif tab == "lost":
+        qs = qs.filter(Deal_Stage__iexact="Lost")
+
+    if params.get("Organization_Id"):
+        qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
+    if params.get("Product_Id"):
+        qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+    if params.get("Product_Name"):
+        qs = qs.filter(Product_Name__icontains=str(params.get("Product_Name")).strip())
+    if params.get("Deal_Stage") and str(params.get("Deal_Stage")).strip().lower() != "all":
+        qs = qs.filter(Deal_Stage__icontains=str(params.get("Deal_Stage")).strip())
+    if params.get("Current_Status"):
+        qs = qs.filter(Current_Status__icontains=str(params.get("Current_Status")).strip())
+    if params.get("Deal_Owner"):
+        qs = qs.filter(Deal_Owner__icontains=str(params.get("Deal_Owner")).strip())
+    if params.get("Lead_Source"):
+        qs = qs.filter(Lead_Source__icontains=str(params.get("Lead_Source")).strip())
+    if params.get("Partner_Id"):
+        qs = qs.filter(Partner_Id_id=params.get("Partner_Id"))
+    if params.get("fromdate") and params.get("todate"):
+        qs = qs.filter(ExpClosing_Date__date__range=[params.get("fromdate"), params.get("todate")])
+    if params.get("search"):
+        term = str(params.get("search")).strip()
+        qs = qs.filter(
+            Q(Deal_Id__icontains=term)
+            | Q(Deal_Name__icontains=term)
+            | Q(Account_Name__icontains=term)
+            | Q(Contact_Person__icontains=term)
+            | Q(Contact_Email__icontains=term)
+            | Q(Phoene__icontains=term)
+            | Q(Product_Name__icontains=term)
+            | Q(Deal_Owner__icontains=term)
+            | Q(Deal_Stage__icontains=term)
+        )
+    return qs
+
+
+# Filter Deal records with pagination for List View
+class DealFilter(ListAPIView):
+    queryset = Deal.objects.all()
+    serializer_class = DealSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            qs = _filter_deal_queryset(data, request=request)
+            page = int(data.get("page", 1) or 1)
+            page_size = REST_FRAMEWORK.get("PAGE_SIZE", 10)
+            startval = (page - 1) * page_size
+            endval = page * page_size
+            count = qs.count()
+            results = json.loads(JSONRenderer().render(DealSerializers(qs[startval:endval], many=True).data))
+            return HttpResponse(
+                JSONRenderer().render({"count": count, "page": page, "results": results}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Top KPI cards, Sales Pipeline Funnel, Pipeline by Product, and Key Insights
+class DealKPIAPI(APIView):
+
+    def _build_kpi_response(self, params, request=None):
+        qs = _filter_deal_queryset(params, request=request)
+        today = timezone.localdate()
+
+        # Current & next quarter date windows
+        q_start_month = ((today.month - 1) // 3) * 3 + 1
+        q_start = today.replace(month=q_start_month, day=1)
+        if q_start_month == 10:
+            next_q_start = today.replace(year=today.year + 1, month=1, day=1)
+            next_q_end = today.replace(year=today.year + 1, month=3, day=31)
+        else:
+            next_q_start = today.replace(month=q_start_month + 3, day=1)
+            if q_start_month + 5 == 12:
+                next_q_end = today.replace(month=12, day=31)
+            else:
+                after_next = today.replace(month=q_start_month + 6, day=1)
+                next_q_end = after_next - timedelta(days=1)
+        q_end = next_q_start - timedelta(days=1)
+        year_start = today.replace(month=1, day=1)
+
+        all_deals = list(qs)
+        total_pipeline_value = 0.0
+        weighted_value = 0.0
+        active_deals = 0
+        expected_closure_this_qtr = 0.0
+        forecast_next_qtr = 0.0
+        won_deals = []
+        lost_count = 0
+
+        for d in all_deals:
+            amt = float(d.Amount or 0)
+            prob = _parse_deal_probability(d.Deal_Probablity)
+            stage_l = (d.Deal_Stage or "").strip().lower()
+            total_pipeline_value += amt
+            weighted_value += amt * (prob / 100.0)
+
+            if stage_l == "won":
+                won_deals.append(d)
+            elif stage_l == "lost":
+                lost_count += 1
+            else:
+                active_deals += 1
+
+            exp_date = d.ExpClosing_Date.date() if hasattr(d.ExpClosing_Date, "date") else d.ExpClosing_Date
+            if exp_date:
+                if q_start <= exp_date <= q_end and stage_l != "lost":
+                    expected_closure_this_qtr += amt
+                if next_q_start <= exp_date <= next_q_end and stage_l != "lost":
+                    forecast_next_qtr += amt * (prob / 100.0) if prob else amt
+
+        deals_won_ytd = sum(1 for d in won_deals if d.Won_Deal_Date and d.Won_Deal_Date >= year_start)
+        won_count = len(won_deals)
+        closed_total = won_count + lost_count
+        win_rate = round((won_count / closed_total) * 100, 1) if closed_total else 0.0
+
+        cycle_days = [
+            max(0, (d.Won_Deal_Date - d.Created_Date).days)
+            for d in won_deals
+            if d.Won_Deal_Date and d.Created_Date
+        ]
+        avg_sales_cycle_days = round(sum(cycle_days) / len(cycle_days)) if cycle_days else 0
+        avg_deal_size = round(sum(float(d.Amount or 0) for d in won_deals) / won_count, 2) if won_count else 0.0
+
+        # Sales Pipeline Funnel card (Leads -> Qualified -> Proposal -> Negotiation -> Won)
+        leads_count = Leads.objects.filter(Is_Deleted=False).count()
+        qualified_count = qs.filter(Deal_Stage__iexact="Qualified").count()
+        proposal_count = qs.filter(Deal_Stage__iexact="Proposal").count()
+        negotiation_count = qs.filter(Deal_Stage__iexact="Negotiation").count()
+
+        def pct(val):
+            return round((val / leads_count) * 100, 1) if leads_count else 0.0
+
+        sales_pipeline_funnel = [
+            {"key": "leads", "label": "Leads / Enquiries", "count": leads_count, "percentage": 100.0 if leads_count else 0.0},
+            {"key": "qualified", "label": "Qualified", "count": qualified_count, "percentage": pct(qualified_count)},
+            {"key": "proposal", "label": "Proposal", "count": proposal_count, "percentage": pct(proposal_count)},
+            {"key": "negotiation", "label": "Negotiation", "count": negotiation_count, "percentage": pct(negotiation_count)},
+            {"key": "won", "label": "Won", "count": won_count, "percentage": pct(won_count)},
+        ]
+
+        # Pipeline by Product (Value) card
+        product_totals = {}
+        for d in all_deals:
+            p_name = d.Product_Name or (d.Product_Id.Product_Name if d.Product_Id else "Other")
+            if p_name not in product_totals:
+                product_totals[p_name] = {"product": p_name, "value": 0.0, "count": 0}
+            product_totals[p_name]["value"] += float(d.Amount or 0)
+            product_totals[p_name]["count"] += 1
+
+        pipeline_by_product_list = []
+        for item in sorted(product_totals.values(), key=lambda x: x["value"], reverse=True):
+            item["value"] = round(item["value"], 2)
+            item["percentage"] = round((item["value"] / total_pipeline_value) * 100, 1) if total_pipeline_value else 0.0
+            pipeline_by_product_list.append(item)
+
+        payload = {
+            "status": True,
+            "total_pipeline_value": round(total_pipeline_value, 2),
+            "active_deals": active_deals,
+            "weighted_value": round(weighted_value, 2),
+            "expected_closure_this_qtr": round(expected_closure_this_qtr, 2),
+            "deals_won_ytd": deals_won_ytd,
+            "cards": [
+                {"key": "total_pipeline_value", "label": "Total Pipeline Value", "value": round(total_pipeline_value, 2)},
+                {"key": "active_deals", "label": "Active Deals", "value": active_deals},
+                {"key": "weighted_value", "label": "Weighted Value", "value": round(weighted_value, 2)},
+                {"key": "expected_closure_this_qtr", "label": "Expected Closure (This Qtr)", "value": round(expected_closure_this_qtr, 2)},
+                {"key": "deals_won_ytd", "label": "Deals Won (YTD)", "value": deals_won_ytd},
+            ],
+            "sales_pipeline_funnel": {
+                "deal_value": round(total_pipeline_value, 2),
+                "stages": sales_pipeline_funnel,
+            },
+            "pipeline_by_product": {
+                "total": round(total_pipeline_value, 2),
+                "breakdown": pipeline_by_product_list,
+            },
+            "key_insights": {
+                "win_rate": win_rate,
+                "avg_sales_cycle_days": avg_sales_cycle_days,
+                "avg_deal_size": avg_deal_size,
+                "forecast_next_qtr": round(forecast_next_qtr, 2),
+            },
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {}, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Kanban Pipeline View (stage columns + tab counts)
+class DealPipelineAPI(APIView):
+
+    def _build_pipeline(self, params, request=None):
+        base_qs = Deal.objects.filter(Is_Deleted=False)
+        tab_counts = {
+            "all": base_qs.count(),
+            "open": base_qs.exclude(Deal_Stage__iexact="Won").exclude(Deal_Stage__iexact="Lost").count(),
+            "won": base_qs.filter(Deal_Stage__iexact="Won").count(),
+            "lost": base_qs.filter(Deal_Stage__iexact="Lost").count(),
+        }
+        if request and getattr(request, "user", None) and request.user.is_authenticated:
+            tab_counts["my"] = _filter_deal_queryset({"tab": "my"}, request=request).count()
+        else:
+            tab_counts["my"] = 0
+
+        qs = _filter_deal_queryset(params, request=request)
+        default_stages = ["Qualified", "Proposal", "Negotiation", "Won", "Lost"]
+        grouped = {s: {"stage": s, "count": 0, "total_amount": 0.0, "deals": []} for s in default_stages}
+
+        for deal in qs:
+            raw_stage = (deal.Deal_Stage or "Qualified").strip()
+            matched_key = next((s for s in grouped if s.lower() == raw_stage.lower()), None)
+            if not matched_key:
+                matched_key = raw_stage
+                grouped[matched_key] = {"stage": matched_key, "count": 0, "total_amount": 0.0, "deals": []}
+
+            grouped[matched_key]["count"] += 1
+            grouped[matched_key]["total_amount"] = round(grouped[matched_key]["total_amount"] + float(deal.Amount or 0), 2)
+            grouped[matched_key]["deals"].append({
+                "id": deal.id,
+                "Deal_Id": deal.Deal_Id,
+                "Deal_Name": deal.Deal_Name,
+                "Account_Name": deal.Account_Name,
+                "Contact_Person": deal.Contact_Person,
+                "Contact_Email": deal.Contact_Email,
+                "Phoene": deal.Phoene,
+                "Product_Id": deal.Product_Id_id,
+                "Product_Name": deal.Product_Name or (deal.Product_Id.Product_Name if deal.Product_Id else None),
+                "Amount": deal.Amount,
+                "Deal_Probablity": deal.Deal_Probablity,
+                "Deal_Stage": deal.Deal_Stage,
+                "Deal_Owner": deal.Deal_Owner,
+                "Lead_Source": deal.Lead_Source,
+                "ExpClosing_Date": deal.ExpClosing_Date.isoformat() if deal.ExpClosing_Date else None,
+            })
+
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "tab_counts": tab_counts,
+                "stages": list(grouped.values()),
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_pipeline(request.query_params, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_pipeline(request.data or {}, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV export for filtered Deal records
+class DealExportAPI(APIView):
+
+    def _export_csv(self, params, request=None):
+        qs = _filter_deal_queryset(params, request=request)
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="sales_pipeline_deals_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Deal ID", "Deal Name", "Company / Account", "Contact Person",
+            "Contact Email", "Phone", "Product", "Pipeline Stage",
+            "Deal Value", "Win Probability", "Expected Close Date",
+            "Deal Owner", "Lead Source", "Deal Notes", "Created Date",
+        ])
+        for d in qs:
+            product_name = d.Product_Name or (d.Product_Id.Product_Name if d.Product_Id else "")
+            writer.writerow([
+                d.Deal_Id or "",
+                d.Deal_Name or "",
+                d.Account_Name or "",
+                d.Contact_Person or "",
+                d.Contact_Email or "",
+                d.Phoene or "",
+                product_name or "",
+                d.Deal_Stage or "",
+                str(d.Amount or 0),
+                d.Deal_Probablity or "",
+                d.ExpClosing_Date.isoformat() if d.ExpClosing_Date else "",
+                d.Deal_Owner or "",
+                d.Lead_Source or "",
+                d.Deal_Note or "",
+                d.Created_Date.isoformat() if d.Created_Date else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {}, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# ========================================== Conversion Analytics =========================================== #
+
+def _ca_parse_date_window(params):
+    """Resolve current and previous date windows from fromdate/todate or days (default 90)."""
+    today = timezone.localdate()
+    from_raw = params.get("fromdate")
+    to_raw = params.get("todate")
+    if from_raw and to_raw:
+        start_d = datetime.strptime(str(from_raw)[:10], "%Y-%m-%d").date()
+        end_d = datetime.strptime(str(to_raw)[:10], "%Y-%m-%d").date()
+    else:
+        try:
+            days = int(params.get("days") or 90)
+        except (TypeError, ValueError):
+            days = 90
+        days = max(1, days)
+        end_d = today
+        start_d = today - timedelta(days=days - 1)
+    span_days = max(1, (end_d - start_d).days + 1)
+    prev_end = start_d - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=span_days - 1)
+    return start_d, end_d, prev_start, prev_end
+
+
+def _ca_rate(numerator, denominator):
+    return round((numerator / denominator) * 100, 1) if denominator else 0.0
+
+
+def _ca_base_querysets(params, start_d, end_d):
+    """Return filtered Leads, DemoRequest, Deal, and Account querysets for a date window."""
+    leads_qs = Leads.objects.filter(Is_Deleted=False, Created_Date__range=[start_d, end_d])
+    demos_qs = DemoRequest.objects.filter(Is_Deleted=False, Requested_On__date__range=[start_d, end_d])
+    deals_qs = Deal.objects.filter(Is_Deleted=False, Created_Date__range=[start_d, end_d])
+    accounts_qs = Account.objects.filter(Is_Deleted=False, Created_Date__range=[start_d, end_d])
+
+    org_id = params.get("Organization_Id")
+    if org_id:
+        leads_qs = leads_qs.filter(Organization_Id_id=org_id)
+        demos_qs = demos_qs.filter(Organization_Id_id=org_id)
+        deals_qs = deals_qs.filter(Organization_Id_id=org_id)
+        accounts_qs = accounts_qs.filter(Organization_Id_id=org_id)
+
+    product_id = params.get("Product_Id")
+    if product_id:
+        leads_qs = leads_qs.filter(Product_Id_id=product_id)
+        demos_qs = demos_qs.filter(Product_Id_id=product_id)
+        deals_qs = deals_qs.filter(Product_Id_id=product_id)
+        accounts_qs = accounts_qs.filter(Product_Id_id=product_id)
+
+    return leads_qs, demos_qs, deals_qs, accounts_qs
+
+
+def _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_end):
+    """Aggregate conversion metrics across Product, Channel, Campaign, Region, or Partner."""
+    leads_qs, demos_qs, deals_qs, accounts_qs = _ca_base_querysets(params, start_d, end_d)
+    prev_leads_qs, _, _, prev_accounts_qs = _ca_base_querysets(params, prev_start, prev_end)
+
+    dim = (dimension or "product").strip().lower()
+    buckets = {}
+
+    def ensure_bucket(label):
+        key = (label or "Other").strip() or "Other"
+        if key not in buckets:
+            buckets[key] = {
+                "name": key,
+                "leads": 0,
+                "qualified": 0,
+                "demos": 0,
+                "proposals": 0,
+                "customers": 0,
+                "deal_value": 0.0,
+                "prev_leads": 0,
+                "prev_customers": 0,
+            }
+        return buckets[key]
+
+    def lead_key(obj):
+        if dim == "product":
+            return obj.Product_Name or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
+        if dim == "channel":
+            return obj.LeadSource or "Other"
+        if dim == "campaign":
+            return obj.Campaign_Id or obj.LeadSource or "Direct"
+        if dim == "region":
+            return obj.State or obj.City or obj.Country or "Other"
+        if dim == "partner":
+            return (obj.Partner_Id.Trade_Name or obj.Partner_Id.Legal_Name) if obj.Partner_Id else "Direct"
+        return "Other"
+
+    def demo_key(obj):
+        if dim == "product":
+            return obj.Product or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
+        if dim == "channel":
+            return obj.Request_Source or "Other"
+        if dim == "region":
+            return obj.City or "Other"
+        return "Direct"
+
+    def deal_key(obj):
+        if dim == "product":
+            return obj.Product_Name or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
+        if dim == "channel":
+            return obj.Lead_Source or "Other"
+        if dim == "campaign":
+            return obj.Campaign_Name or obj.Lead_Source or "Direct"
+        if dim == "partner":
+            return (obj.Partner_Id.Trade_Name or obj.Partner_Id.Legal_Name) if obj.Partner_Id else "Direct"
+        return "Direct"
+
+    def account_key(obj):
+        if dim == "product":
+            return obj.Primary_Product or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
+        if dim == "channel":
+            return obj.Lead_Source or "Other"
+        if dim == "region":
+            return obj.State or obj.City or obj.Country or "Other"
+        if dim == "partner":
+            return (obj.Partner_Id.Trade_Name or obj.Partner_Id.Legal_Name) if obj.Partner_Id else "Direct"
+        return "Direct"
+
+    for l in leads_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(lead_key(l))
+        b["leads"] += 1
+        if l.LeadQualifyStatus or (l.Lead_Stage or "").strip().lower() == "qualified" or (l.Lead_Status or "").strip().lower() == "qualified":
+            b["qualified"] += 1
+
+    for d in demos_qs.select_related("Product_Id"):
+        b = ensure_bucket(demo_key(d))
+        b["demos"] += 1
+
+    for dl in deals_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(deal_key(dl))
+        stage_l = (dl.Deal_Stage or "").strip().lower()
+        if stage_l == "proposal":
+            b["proposals"] += 1
+        if stage_l == "won":
+            b["deal_value"] += float(dl.Amount or 0)
+
+    for acc in accounts_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(account_key(acc))
+        b["customers"] += 1
+
+    for l in prev_leads_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(lead_key(l))
+        b["prev_leads"] += 1
+
+    for acc in prev_accounts_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(account_key(acc))
+        b["prev_customers"] += 1
+
+    rows = []
+    for item in buckets.values():
+        conv = _ca_rate(item["customers"], item["leads"])
+        prev_conv = _ca_rate(item["prev_customers"], item["prev_leads"])
+        rows.append({
+            "name": item["name"],
+            "leads": item["leads"],
+            "qualified": item["qualified"],
+            "demos": item["demos"],
+            "proposals": item["proposals"],
+            "customers": item["customers"],
+            "conversion_rate": conv,
+            "deal_value": round(item["deal_value"], 2),
+            "trend_pp": round(conv - prev_conv, 1),
+        })
+
+    rows.sort(key=lambda r: (r["leads"], r["customers"], r["deal_value"]), reverse=True)
+    for idx, r in enumerate(rows, start=1):
+        r["rank"] = idx
+    return rows
+
+
+# Overview KPIs, Funnel, 6-Month Trend, Channel/Product Breakdown & Insights
+class ConversionAnalyticsOverviewAPI(APIView):
+
+    def _build_overview(self, params):
+        start_d, end_d, prev_start, prev_end = _ca_parse_date_window(params)
+        leads_qs, demos_qs, deals_qs, accounts_qs = _ca_base_querysets(params, start_d, end_d)
+
+        leads_count = leads_qs.count()
+        qualified_count = leads_qs.filter(
+            Q(LeadQualifyStatus=True) | Q(Lead_Stage__iexact="Qualified") | Q(Lead_Status__iexact="qualified")
+        ).count()
+        demos_count = demos_qs.count()
+        proposals_count = deals_qs.filter(Deal_Stage__iexact="Proposal").count()
+        customers_count = accounts_qs.count()
+        won_deals_qs = deals_qs.filter(Deal_Stage__iexact="Won")
+        converted_deal_value = float(won_deals_qs.aggregate(total=Sum("Amount")).get("total") or 0)
+        overall_conv = _ca_rate(customers_count, leads_count)
+
+        # 6-month conversion rate trend ending at end_d's month
+        trend = []
+        ref_first = end_d.replace(day=1)
+        for offset in range(5, -1, -1):
+            m_start = ref_first - relativedelta(months=offset)
+            m_end = (m_start + relativedelta(months=1)) - timedelta(days=1)
+            m_leads = Leads.objects.filter(Is_Deleted=False, Created_Date__range=[m_start, m_end]).count()
+            m_cust = Account.objects.filter(Is_Deleted=False, Created_Date__range=[m_start, m_end]).count()
+            trend.append({
+                "month": m_start.strftime("%b"),
+                "year": m_start.year,
+                "leads": m_leads,
+                "customers": m_cust,
+                "conversion_rate": _ca_rate(m_cust, m_leads),
+            })
+
+        mom_pp = round(trend[-1]["conversion_rate"] - trend[-2]["conversion_rate"], 1) if len(trend) >= 2 else 0.0
+
+        by_product = _ca_compute_breakdown("product", params, start_d, end_d, prev_start, prev_end)
+        by_channel = _ca_compute_breakdown("channel", params, start_d, end_d, prev_start, prev_end)
+
+        top_product = max(by_product, key=lambda x: x["conversion_rate"], default=None)
+        referral_row = next((c for c in by_channel if "referral" in c["name"].lower()), None)
+        demo_to_proposal = _ca_rate(proposals_count, demos_count)
+
+        insights = [
+            f"Overall conversion rate: {overall_conv}% ({'+' if mom_pp >= 0 else ''}{mom_pp} pp MoM).",
+        ]
+        if top_product:
+            insights.append(f"{top_product['name']} has the highest conversion ({top_product['conversion_rate']}%).")
+        if referral_row and overall_conv > 0:
+            diff_pct = round(((referral_row["conversion_rate"] - overall_conv) / overall_conv) * 100, 1)
+            insights.append(f"Referral leads convert {diff_pct}% vs average ({referral_row['conversion_rate']}%).")
+        insights.append(f"Demo -> Proposal conversion can be improved (current: {demo_to_proposal}%).")
+
+        payload = {
+            "status": True,
+            "date_range": {"fromdate": start_d.isoformat(), "todate": end_d.isoformat()},
+            "cards": [
+                {"key": "leads", "label": "Leads / Enquiries", "value": leads_count},
+                {"key": "demos", "label": "Demos", "value": demos_count},
+                {"key": "proposals", "label": "Proposals", "value": proposals_count},
+                {"key": "converted_customers", "label": "Converted Customers", "value": customers_count},
+                {"key": "overall_conversion_rate", "label": "Overall Conversion Rate", "value": overall_conv},
+                {"key": "converted_deal_value", "label": "Converted Deal Value", "value": round(converted_deal_value, 2)},
+            ],
+            "funnel": [
+                {"key": "leads", "label": "Leads / Enquiries", "count": leads_count, "percentage": 100.0 if leads_count else 0.0},
+                {"key": "qualified", "label": "Qualified", "count": qualified_count, "percentage": _ca_rate(qualified_count, leads_count)},
+                {"key": "demos", "label": "Demos", "count": demos_count, "percentage": _ca_rate(demos_count, leads_count)},
+                {"key": "proposals", "label": "Proposals", "count": proposals_count, "percentage": _ca_rate(proposals_count, leads_count)},
+                {"key": "customers", "label": "Customers", "count": customers_count, "percentage": overall_conv},
+            ],
+            "conversion_rate_trend": {
+                "current_rate": overall_conv,
+                "series": trend,
+            },
+            "conversion_by_product": by_product,
+            "key_conversion_metrics": {
+                "lead_to_qualified": _ca_rate(qualified_count, leads_count),
+                "qualified_to_demo": _ca_rate(demos_count, qualified_count),
+                "demo_to_proposal": demo_to_proposal,
+                "proposal_to_customer": _ca_rate(customers_count, proposals_count),
+            },
+            "conversion_by_channel": {
+                "overall": overall_conv,
+                "breakdown": by_channel,
+            },
+            "insights": insights,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_overview(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_overview(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Tabbed Breakdown Table (By Product, Channel, Campaign, Region, Partner)
+class ConversionAnalyticsBreakdownAPI(APIView):
+
+    def _build_breakdown(self, params):
+        dimension = str(params.get("by") or "product").strip().lower()
+        if dimension not in ("product", "channel", "campaign", "region", "partner"):
+            return HttpResponse(
+                JSONRenderer().render({"Error": "Invalid 'by' parameter. Use product, channel, campaign, region, or partner."}),
+                content_type="application/json",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        start_d, end_d, prev_start, prev_end = _ca_parse_date_window(params)
+        rows = _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_end)
+        payload = {
+            "status": True,
+            "by": dimension,
+            "date_range": {"fromdate": start_d.isoformat(), "todate": end_d.isoformat()},
+            "count": len(rows),
+            "results": rows,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_breakdown(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_breakdown(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV Export for Conversion Analytics Breakdown
+class ConversionAnalyticsExportAPI(APIView):
+
+    def _export_csv(self, params):
+        dimension = str(params.get("by") or "product").strip().lower()
+        start_d, end_d, prev_start, prev_end = _ca_parse_date_window(params)
+        rows = _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_end)
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = f'attachment; filename="conversion_analytics_{dimension}.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "#", dimension.title(), "Leads / Enquiries", "Qualified",
+            "Demos", "Proposals", "Customers", "Conversion Rate (%)",
+            "Deal Value", "Trend (pp)",
+        ])
+        for row in rows:
+            writer.writerow([
+                row["rank"],
+                row["name"],
+                row["leads"],
+                row["qualified"],
+                row["demos"],
+                row["proposals"],
+                row["customers"],
+                row["conversion_rate"],
+                row["deal_value"],
+                row["trend_pp"],
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
 
 
 

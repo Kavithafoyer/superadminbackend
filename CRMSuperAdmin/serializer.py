@@ -5002,3 +5002,45 @@ class KnowledgeBaseApprovalSerializers(serializers.ModelSerializer):
         model =KnowledgeBaseApproval
         fields = '__all__'
         depth = 1
+
+    
+class DemoRequestSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = DemoRequest
+        fields = '__all__'
+
+class DemoRequestSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = DemoRequest
+        fields = '__all__'
+        depth = 1
+
+
+class CampaignSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Campaign
+        fields = '__all__'
+
+class CampaignSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = Campaign
+        fields = '__all__'
+        depth = 1
+
+
+class ReferralTrackingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ReferralTracking
+        fields = '__all__'
+
+class ReferralTrackingSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = ReferralTracking
+        fields = '__all__'
+        depth = 1

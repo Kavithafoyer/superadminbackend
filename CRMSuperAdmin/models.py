@@ -133,6 +133,12 @@ class Leads(models.Model):
     Partner_Id = models.ForeignKey('partner.Partner', on_delete=models.CASCADE, blank=True, null=True)
     Customer_Id = models.IntegerField(default=1, blank=True, null=True)
     Partner_Or_Customer_Leads = models.CharField(max_length=250, blank=True, null=True)  # Partner Or Customer
+    
+    #
+    Product_Name = models.CharField(max_length=100, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='leads')
+    Next_Followup_Date = models.DateField(blank=True, null=True)
+    
 
     class Meta:
         db_table = 'Leads'
@@ -163,6 +169,7 @@ class Deal(models.Model):
     Lead_Name = models.CharField(max_length=100, blank=True, null=True)
     Contact_Person = models.CharField(max_length=100, blank=True, null=True)
     Phoene = models.CharField(max_length=100, blank=True, null=True)
+    Contact_Email = models.EmailField(blank=True, null=True)
     Amount = models.IntegerField(default=0, blank=True, null=True)
     Deal_Owner = models.CharField(max_length=100, blank=True, null=True)
     DealScore = models.FloatField(default=0, blank=True, null=True)
@@ -197,7 +204,7 @@ class Deal(models.Model):
     #shajitha
     Partner_Id = models.ForeignKey('partner.Partner', on_delete=models.CASCADE, blank=True, null=True)   # need because customer leads will be here and assigend to partner's by superadmin
     Product_Name = models.CharField(max_length=100, blank=True, null=True)
-    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='dealproduct')
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='deals')
 
     @property
     def Products(self):
@@ -3779,6 +3786,168 @@ class PurchaseInvoice(models.Model):
 
     def __str__(self):
         return self.Invoice_No or ''
+
+
+# ========================================== Demo Requests & Campaign Management =========================================== #
+
+
+def Demo_Request_ID_I():
+    year = timezone.localdate().year
+    prefix = f"DR-{year}-"
+    last_obj = DemoRequest.objects.filter(Demo_Request_ID__startswith=prefix).order_by('id').last()
+    if not last_obj or not last_obj.Demo_Request_ID:
+        return prefix + "0001"
+    try:
+        last_num = int(last_obj.Demo_Request_ID[len(prefix):])
+        return prefix + str(last_num + 1).zfill(4)
+    except Exception:
+        return prefix + "0001"
+
+
+class DemoRequest(models.Model):
+    STATUS_CHOICES = [
+        ('New', 'New'),
+        ('Scheduled', 'Scheduled'),
+        ('Completed', 'Completed'),
+        ('Converted', 'Converted'),
+        ('Cancelled / No-show', 'Cancelled / No-show'),
+    ]
+
+    Demo_Request_ID = models.CharField(max_length=30, unique=True, default=Demo_Request_ID_I, blank=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Company_Name = models.CharField(max_length=250)
+    City = models.CharField(max_length=100, blank=True, null=True)
+    Contact_Name = models.CharField(max_length=150)
+    Contact_Email = models.EmailField()
+    Phone_Number = models.CharField(max_length=20)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='demo_requests')
+    Product = models.CharField(max_length=150, blank=True, null=True)
+    Request_Source = models.CharField(max_length=100)
+    Demo_Mode = models.CharField(max_length=100)
+    Preferred_Demo_Date = models.DateField()
+    Preferred_Time_Slot = models.CharField(max_length=50)
+    Assigned_Specialist = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='assigned_demo_requests')
+    Status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='New')
+    Demo_Notes = models.TextField(blank=True, null=True)
+    Requested_On = models.DateTimeField(auto_now_add=True)
+    Updated_At = models.DateTimeField(auto_now=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_demo_request_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_demo_request_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Demo_Requests'
+        ordering = ['-id']
+
+
+def Campaign_ID_I():
+    year = timezone.localdate().year
+    prefix = f"CAM-{year}-"
+    last_obj = Campaign.objects.filter(Campaign_ID__startswith=prefix).order_by('id').last()
+    if not last_obj or not last_obj.Campaign_ID:
+        return prefix + "0001"
+    try:
+        last_num = int(last_obj.Campaign_ID[len(prefix):])
+        return prefix + str(last_num + 1).zfill(4)
+    except Exception:
+        return prefix + "0001"
+
+
+class Campaign(models.Model):
+    STATUS_CHOICES = [
+        ('Draft', 'Draft'),
+        ('Scheduled', 'Scheduled'),
+        ('Running', 'Running'),
+        ('Completed', 'Completed'),
+    ]
+
+    Campaign_ID = models.CharField(max_length=30, unique=True, default=Campaign_ID_I, blank=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Campaign_Name = models.CharField(max_length=250)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='campaigns')
+    Product = models.CharField(max_length=150, blank=True, null=True)
+    Objective = models.CharField(max_length=150)
+    Target_Audience = models.CharField(max_length=500)
+    Start_Date = models.DateField()
+    End_Date = models.DateField()
+    Budget = models.DecimalField(max_digits=12, decimal_places=2, blank=True, null=True, validators=[MinValueValidator(0)])
+    Target_Leads = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Channels = models.JSONField(default=list)
+    Status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Draft')
+    Campaign_Notes = models.TextField(blank=True, null=True)
+    Created_At = models.DateTimeField(auto_now_add=True)
+    Updated_At = models.DateTimeField(auto_now=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_campaign_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_campaign_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Campaign_Management'
+        ordering = ['-id']
+
+
+def Referral_ID_I():
+    year = timezone.localdate().year
+    prefix = f"REF-{year}-"
+    last_obj = ReferralTracking.objects.filter(Referral_ID__startswith=prefix).order_by('id').last()
+    if not last_obj or not last_obj.Referral_ID:
+        return prefix + "0001"
+    try:
+        last_num = int(last_obj.Referral_ID[len(prefix):])
+        return prefix + str(last_num + 1).zfill(4)
+    except Exception:
+        return prefix + "0001"
+
+
+class ReferralTracking(models.Model):
+    REFERRER_TYPE_CHOICES = [
+        ('Partner', 'Partner'),
+        ('Customer', 'Customer'),
+        ('Employee', 'Employee'),
+        ('Other', 'Other'),
+    ]
+
+    STATUS_CHOICES = [
+        ('Submitted', 'Submitted'),
+        ('Contacted', 'Contacted'),
+        ('Qualified', 'Qualified'),
+        ('Converted', 'Converted'),
+        ('Rejected', 'Rejected'),
+        ('Expired', 'Expired'),
+    ]
+
+    Referral_ID = models.CharField(max_length=1000, unique=True, default=Referral_ID_I, blank=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Referrer_Type = models.CharField(max_length=1000, choices=REFERRER_TYPE_CHOICES)
+    Referrer_Name = models.CharField(max_length=1000, blank=True, null=True)
+    Referred_Company = models.CharField(max_length=1000, blank=True, null=True)
+    Referred_Name = models.CharField(max_length=1000, blank=True, null=True)
+    Referred_Email = models.EmailField(blank=True, null=True)
+    Referred_Phone = models.CharField(max_length=1000, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='referral_trackings')
+    Product = models.CharField(max_length=1000, blank=True, null=True)
+    Status = models.CharField(max_length=1000, choices=STATUS_CHOICES, default='Submitted')
+    Referred_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
+    Deal_Value = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True, validators=[MinValueValidator(0)])
+    Reward_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True, validators=[MinValueValidator(0)])
+    Notes = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_referral_tracking_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_referral_tracking_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Referral_Tracking'
+        ordering = ['-id']
+
 
 
 # ==========================================

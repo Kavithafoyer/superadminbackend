@@ -17,8 +17,18 @@ from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
     _sub_monthly_amount,
     _to_aware_datetime,
 )
-from CRMSuperAdmin.models import InvoiceLineItem, Payments, ProductMaster, Renewal, Subscriptions
-from tenant_management.models import TenantLifecycleProfile
+from CRMSuperAdmin.models import (
+    Additionallicenserequest,
+    Additionalstoragerequest,
+    Addsubscriptionrequest,
+    Invoice,
+    InvoiceLineItem,
+    Payments,
+    ProductMaster,
+    Renewal,
+    Subscriptions,
+)
+from tenant_management.models import TenantApplication, TenantLifecycleProfile
 
 
 def _compute_subscription_revenue(filters, start_dt, end_dt, arr_fallback=0.0):
@@ -451,6 +461,77 @@ def build_revenue_subscription_analytics_dashboard(filters):
     sub_pct = round((sub_rev / total_rev) * 100, 1) if total_rev > 0 else 0.0
     addon_pct = round((addon_rev / total_rev) * 100, 1) if total_rev > 0 else 0.0
 
+    # Live invoicing & collections telemetry
+    inv_qs = Invoice.objects.filter(
+        Is_Deleted=False,
+        Invoice_Date__gte=filters["start_dt"],
+        Invoice_Date__lte=end_dt,
+    )
+    if filters["product_id"] is not None:
+        inv_qs = inv_qs.filter(
+            Q(Product_Id_id=filters["product_id"]) | Q(items__Product_Id_id=filters["product_id"])
+        ).distinct()
+    if filters["partner_id"] is not None:
+        inv_qs = inv_qs.filter(Customer_Id__Partner_Id_id=filters["partner_id"])
+    if filters["country"]:
+        inv_qs = inv_qs.filter(Customer_Id__Country__icontains=filters["country"])
+
+    total_invoiced = round(
+        float(inv_qs.aggregate(total=Coalesce(Sum("NetAmount"), 0.0, output_field=FloatField()))["total"] or 0.0),
+        2,
+    )
+    collections_received = round(
+        float(
+            inv_qs.filter(Payment_Status__icontains="paid").aggregate(
+                total=Coalesce(Sum("NetAmount"), 0.0, output_field=FloatField())
+            )["total"]
+            or 0.0
+        ),
+        2,
+    )
+    if collections_received == 0.0:
+        pay_qs = Payments.objects.filter(
+            Is_Deleted=False,
+            Is_Archived=False,
+            status__icontains="success",
+            Payment_Date__gte=filters["start_dt"].date(),
+            Payment_Date__lte=end_dt.date(),
+        )
+        if filters["product_id"] is not None:
+            pay_qs = pay_qs.filter(Product_Id_id=filters["product_id"])
+        collections_received = round(
+            float(pay_qs.aggregate(total=Coalesce(Sum("NetAmount"), 0.0, output_field=FloatField()))["total"] or 0.0),
+            2,
+        )
+        if total_invoiced == 0.0 and collections_received > 0.0:
+            total_invoiced = collections_received
+
+    pending_collections = round(max(0.0, total_invoiced - collections_received), 2)
+    collection_rate_pct = round((collections_received / total_invoiced) * 100, 1) if total_invoiced > 0 else 0.0
+
+    # Live operations & automated requests distribution
+    operations_distribution = [
+        {"module": "Tenant Applications", "count": TenantApplication.objects.filter(is_deleted=False).count()},
+        {"module": "Sales Invoices", "count": inv_qs.count()},
+        {"module": "Storage Add-ons", "count": Additionalstoragerequest.objects.count()},
+        {"module": "License Upgrades", "count": Additionallicenserequest.objects.count()},
+        {"module": "Add-on Requests", "count": Addsubscriptionrequest.objects.count()},
+    ]
+
+    # Live renewal lifecycle funnel
+    all_ren_qs = _filtered_renewals_qs(filters)
+    eligible_renewals = active_subscriptions + all_ren_qs.count()
+    pending_renewals_cnt = all_ren_qs.filter(Renewal_Status__icontains="pending").count()
+    approved_renewals_cnt = all_ren_qs.filter(_completed_renewals_q()).count()
+    retained_cnt = renewals_count if renewals_count > 0 else approved_renewals_cnt
+    renewal_funnel = {
+        "eligible_for_renewal": eligible_renewals,
+        "pending_renewals": pending_renewals_cnt,
+        "approved_renewals": approved_renewals_cnt,
+        "renewed_and_retained": retained_cnt,
+        "renewal_rate_pct": renewal_rate,
+    }
+
     return {
         "filters_applied": {
             "date_range": filters["date_range"],
@@ -510,6 +591,17 @@ def build_revenue_subscription_analytics_dashboard(filters):
             },
         },
         "tenant_details": _build_tenant_details_list(core, filters),
+        "financial_summary": {
+            "total_invoiced": total_invoiced,
+            "total_invoiced_formatted": _format_inr(total_invoiced),
+            "collections_received": collections_received,
+            "collections_received_formatted": _format_inr(collections_received),
+            "pending_collections": pending_collections,
+            "pending_collections_formatted": _format_inr(pending_collections),
+            "collection_rate_pct": collection_rate_pct,
+        },
+        "operations_distribution": operations_distribution,
+        "renewal_funnel": renewal_funnel,
         "charts": {
             "subscription_revenue_trend": {
                 "latest_mrr_lakhs": rev_trend[-1]["mrr_lakhs"] if rev_trend else 0.0,
