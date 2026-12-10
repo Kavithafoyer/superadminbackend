@@ -360,6 +360,15 @@ class Command(BaseCommand):
                     raise CommandError(
                         f"Media row {legacy_id} has neither cloudinary_url nor url."
                     )
+                if not source_url.lower().startswith(("http://", "https://")):
+                    self.stderr.write(
+                        self.style.WARNING(
+                            f"Skipping media {legacy_id} ({filename}): "
+                            f"unfetchable relative URL '{source_url}' (no Cloudinary URL)."
+                        )
+                    )
+                    stats["media"]["skipped"] += 1
+                    continue
                 try:
                     resp = requests.get(source_url, timeout=120)
                 except requests.RequestException as exc:

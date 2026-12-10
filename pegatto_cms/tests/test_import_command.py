@@ -1073,3 +1073,60 @@ class ImportPegattoPayloadCommandTests(TestCase):
         self.assertEqual(lp.slug, "k-12-schools")
         demo = PegattoProductDemo.objects.get(legacy_payload_id=41)
         self.assertEqual(demo.slug, "education-walkthrough")
+
+    def test_skips_unfetchable_relative_media_url_without_crashing(self):
+        tables = _build_full_source_tables()
+        tables["media"].append(
+            {
+                "id": 999,
+                "alt": "Dead local image",
+                "caption": "",
+                "notes": "",
+                "category_id": None,
+                "url": "/api/media/file/dead-local-file.jpg",
+                "filename": "dead-local-file.jpg",
+                "mime_type": "image/jpeg",
+                "filesize": 1234,
+                "width": 800,
+                "height": 600,
+                "cloudinary_url": None,
+                "cloudinary_public_id": None,
+                "resource_type": "image",
+                "created_at": tables["media"][0]["created_at"],
+                "updated_at": tables["media"][0]["updated_at"],
+            }
+        )
+        tables["posts"][0]["meta_image_id"] = 999
+        fake_conn = _FakeConnection(tables)
+        stdout = StringIO()
+        stderr = StringIO()
+
+        with (
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.psycopg2.connect",
+                return_value=fake_conn,
+            ),
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.requests.get",
+                side_effect=_mock_requests_get,
+            ) as mock_get,
+            patch(
+                "pegatto_cms.management.commands.import_pegatto_payload.upload_bytes_to_r2",
+                side_effect=_mock_upload_bytes_to_r2,
+            ),
+        ):
+            call_command(
+                "import_pegatto_payload",
+                source_db_url="postgresql://readonly:pw@host:5432/test",
+                stdout=stdout,
+                stderr=stderr,
+            )
+
+        self.assertFalse(PegattoMedia.objects.filter(legacy_payload_id=999).exists())
+        self.assertEqual(PegattoMedia.objects.count(), 4)
+        post = PegattoPost.objects.get(legacy_payload_id=21)
+        self.assertIsNone(post.meta_image)
+        called_urls = [c.args[0] for c in mock_get.call_args_list]
+        self.assertNotIn("/api/media/file/dead-local-file.jpg", called_urls)
+        self.assertIn("media: created=4, updated=0, skipped=1", stdout.getvalue())
+        self.assertIn("Skipping media 999", stderr.getvalue())
