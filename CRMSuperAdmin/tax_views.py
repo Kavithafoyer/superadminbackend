@@ -17,14 +17,7 @@ from CRMSuperAdmin.models import (
     TaxRate,
     TaxRule,
 )
-from CRMSuperAdmin.serializer import (
-    InvoiceTaxDetailSerializer,
-    TaxExemptionSerializer,
-    TaxMappingSerializer,
-    TaxMasterSerializer,
-    TaxRateSerializer,
-    TaxRuleSerializer,
-)
+from CRMSuperAdmin.serializer import *
 
 
 # ==============================================================================
@@ -295,7 +288,7 @@ class TaxRateCRUD(APIView):
 
 class TaxRateListwithPagination(ListAPIView):
     queryset = TaxRate.objects.all()
-    serializer_class = TaxRateSerializer
+    serializer_class = TaxRateSerializers
 
     def get_queryset(self):
         try:
