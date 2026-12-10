@@ -27941,6 +27941,1128 @@ from CRMSuperAdmin.tax_views import (
     TaxReportSummaryAPI,
     TaxReportExportAPI,
 )
+
+
+
+# Knowledge Base :--
+
+
+
+class KnowledgeBaseSettingsCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        return Response(KnowledgeBaseSettingsSerializer(kb_settings()).data)
+
+    @transaction.atomic
+    def patch(self, request, *args, **kwargs):
+        settings = KnowledgeBaseSettings.objects.select_for_update().order_by("pk").first()
+        if settings is None:
+            settings, _ = KnowledgeBaseSettings.objects.select_for_update().get_or_create(
+                Settings_Id="KBS000000001", defaults={"Default_Visibility": "Internal", "Created_By": request.user},
+            )
+        if not hasattr(request.data, "items"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        protected = {"id", "Settings_Id", "Is_Deleted", "Created_By", "Created_Date", "Updated_By", "Updated_Date"}
+        serializer = KnowledgeBaseSettingsSerializer(settings, data={
+            field: value for field, value in request.data.items() if field not in protected
+        }, partial=True)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        if values.get("Default_Visibility", "Internal") not in KB_VISIBILITIES:
+            raise ValidationError({"Default_Visibility": "Select a supported visibility."})
+        if values.get("Max_Attachment_Size_MB", 1) < 1:
+            raise ValidationError({"Max_Attachment_Size_MB": "Set a positive size limit."})
+        serializer.save(Updated_By=request.user)
+        return Response(serializer.data)
+
+    post = put = patch
+
+
+class KnowledgeBaseSettingsListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseSettings.objects.all()
+    serializer_class = KnowledgeBaseSettingsSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseSettings.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+        return module
+
+
+class KnowledgeBaseSettingsSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseSettings.objects.all()
+    serializer_class = KnowledgeBaseSettingsSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Default_Visibility__icontains=data)).order_by('-pk')
+        return module
+
+
+class KnowledgeBaseSettingslistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseSettings.objects.all()
+        serialize = KnowledgeBaseSettingsSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseSettingsFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseSettings.objects.all()
+    serializer_class=KnowledgeBaseSettingsSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data = {}
+
+        if data.get("Default_Visibility"):
+            filter_data["Default_Visibility__icontains"]=data.get("Default_Visibility")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ())
+
+
+
+
+# Knowledge base Category :-
+
+
+
+class KnowledgeBaseMasterCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+    serializer_class = None
+    model = None
+
+    def get(self, request, *args, **kwargs):
+        record = get_object_or_404(self.model, pk=kb_record_id(request.query_params), Is_Deleted=False)
+        return Response(self.serializer_class(record).data)
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        return self.save_record(request)
+
+    @transaction.atomic
+    def patch(self, request, *args, **kwargs):
+        return self.save_record(request, kb_record_id(request.data))
+
+    put = patch
+
+    def save_record(self, request, record_id=None):
+        # Lock each master table before checking hierarchy or generating its sequential ID.
+        kb_lock_ids(1 if self.model is KnowledgeBaseCategory else 2)
+        record = None
+        if record_id is not None:
+            record = get_object_or_404(self.model.objects.select_for_update(), pk=record_id, Is_Deleted=False)
+        if not hasattr(request.data, "items"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        protected = {
+            "id", "Category_Id", "ContentType_Id", "Is_Deleted",
+            "Created_By", "Updated_By", "Created_Date", "Updated_Date",
+        }
+        data = {field: value for field, value in request.data.items() if field not in protected}
+        serializer = self.serializer_class(record, data=data, partial=record is not None)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        status = values.get("Status", getattr(record, "Status", None)) or "Active"
+        if status.lower() not in ("active", "inactive"):
+            raise ValidationError({"Status": "Use Active or Inactive."})
+        if self.model is KnowledgeBaseCategory:
+            parent = values.get("Parent_Category", getattr(record, "Parent_Category", None))
+            kb_category_products(parent, record_id)
+            if status.lower() == "inactive" and record and record.sub_categories.filter(
+                Is_Deleted=False, Status__iexact="active",
+            ).exists():
+                raise ValidationError({"Status": "Deactivate or reassign active children first."})
+            products = values.get("Products", [])
+            if any(not product.Is_Active or product.Is_Deleted for product in products):
+                raise ValidationError({"Products": "Select active products."})
+        else:
+            kind = values.get("Content_Kind", getattr(record, "Content_Kind", None))
+            name = values.get("ContentType_Name", getattr(record, "ContentType_Name", None))
+            if not name:
+                raise ValidationError({"ContentType_Name": "Enter a content type name."})
+            if kind not in ("article", "faq"):
+                raise ValidationError({"Content_Kind": "Use article or faq."})
+            if record and kind != record.Content_Kind and record.articles.filter(Is_Deleted=False).exists():
+                raise ValidationError({"Content_Kind": "This content type is assigned to existing records."})
+        audit = {"Updated_By": request.user}
+        if record is None:
+            audit["Created_By"] = request.user
+        try:
+            with transaction.atomic():
+                saved = serializer.save(Status=status.capitalize(), **audit)
+                if self.model is KnowledgeBaseCategory and kb_active(saved):
+                    kb_validate_category_branch(saved)
+        except IntegrityError as exc:
+            raise ValidationError({"detail": "The code or identifier already exists."}) from exc
+        return Response(serializer.data)
+
+    @transaction.atomic
+    def delete(self, request, *args, **kwargs):
+        record = get_object_or_404(
+            self.model.objects.select_for_update(), pk=kb_record_id(request.query_params), Is_Deleted=False,
+        )
+        if record.articles.filter(Is_Deleted=False).exists() or (
+            isinstance(record, KnowledgeBaseCategory) and record.sub_categories.filter(Is_Deleted=False).exists()
+        ):
+            raise ValidationError({"id": "Reassign dependent records before deleting this record."})
+        record.Is_Deleted = True
+        record.Updated_By = request.user
+        record.save(update_fields=["Is_Deleted", "Updated_By", "Updated_Date"])
+        return Response(self.serializer_class(record).data)
+
+
+class KnowledgeBaseCategoryCRUD(KnowledgeBaseMasterCRUD):
+    serializer_class = KnowledgeBaseCategorySerializer
+    model = KnowledgeBaseCategory
+
+
+class KnowledgeBaseCategoryListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseCategorySerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseCategory.objects.filter(Is_Deleted=False).order_by('-id')
+        return kb_filter_query(module, self.request.query_params, ('Status', 'Parent_Category', 'Products'))
+
+
+class KnowledgeBaseCategorySearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseCategorySerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Category_Name__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Status', 'Parent_Category', 'Products'))
+
+
+class KnowledgeBaseCategorylistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
+        module = kb_filter_query(module, data, ('Status', 'Parent_Category', 'Products'))
+        serialize = KnowledgeBaseCategorySerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseCategoryFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
+    serializer_class=KnowledgeBaseCategorySerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("Category_Name"):
+            filter_data["Category_Name__icontains"]=data.get("Category_Name")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Status', 'Parent_Category', 'Products'))
+
+
+
+# Knowledge Base Content Type :-
+
+
+
+class KnowledgeBaseContentTypeCRUD(KnowledgeBaseMasterCRUD):
+    serializer_class = KnowledgeBaseContentTypeSerializer
+    model = KnowledgeBaseContentType
+
+
+class KnowledgeBaseContentTypeListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseContentTypeSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseContentType.objects.filter(Is_Deleted=False).order_by('-id')
+        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status'))
+
+
+class KnowledgeBaseContentTypeSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseContentTypeSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(ContentType_Name__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status'))
+
+
+class KnowledgeBaseContentTypelistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
+        module = kb_filter_query(module, data, ('Content_Kind', 'Status')).order_by('Display_Order', 'pk')
+        serialize = KnowledgeBaseContentTypeSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseContentTypeFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
+    serializer_class=KnowledgeBaseContentTypeSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("ContentType_Name"):
+            filter_data["ContentType_Name__icontains"]=data.get("ContentType_Name")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Content_Kind', 'Status'))
+
+
+
+
+# Knowledge base Article :-
+
+
+class KnowledgeBaseArticleCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        article = get_object_or_404(KnowledgeBaseArticle, pk=kb_record_id(request.query_params), Is_Deleted=False)
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        serializer = kb_article_serializer(request.data)
+        kb_lock_ids(3)
+        identifier = KnowledgeBaseArticle._meta.get_field("Article_Id").get_default()
+        title = slugify(serializer.validated_data["Article_Title"])[:200] or "article"
+        article = serializer.save(
+            Article_Id=identifier, Article_Code=identifier, Slug=f"{title}-{identifier.lower()}",
+            Created_By=request.user, Updated_By=request.user,
+        )
+        kb_save_draft(article, request.user)
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+    @transaction.atomic
+    def patch(self, request, *args, **kwargs):
+        article = get_object_or_404(
+            KnowledgeBaseArticle.objects.select_for_update(), pk=kb_record_id(request.data), Is_Deleted=False,
+        )
+        if article.versions.filter(pk=article.Current_Version_id, Status="Pending Approval", Is_Deleted=False).exists():
+            raise ValidationError({"id": "Resolve the pending review before editing this article."})
+        serializer = kb_article_serializer(request.data, article, partial=True)
+        serializer.save(Updated_By=request.user)
+        kb_save_draft(article, request.user)
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+    put = patch
+
+    @transaction.atomic
+    def delete(self, request, *args, **kwargs):
+        article = get_object_or_404(
+            KnowledgeBaseArticle.objects.select_for_update(), pk=kb_record_id(request.query_params), Is_Deleted=False,
+        )
+        if article.Published_Date or article.versions.filter(approvals__isnull=False).exists():
+            raise ValidationError({"id": "Archive articles with publication or approval history."})
+        article.Is_Deleted = True
+        article.Updated_By = request.user
+        article.save(update_fields=["Is_Deleted", "Updated_By", "Updated_Date"])
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+
+class KnowledgeBaseArticleListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseArticle.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseArticleSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseArticle.objects.filter(Is_Deleted=False).order_by('Display_Order', '-id')
+        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
+
+
+class KnowledgeBaseArticleSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseArticle.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseArticleSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Article_Title__icontains=data) | Q(Summary__icontains=data) | Q(Article_Content__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
+
+
+class KnowledgeBaseArticlelistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseArticle.objects.filter(Is_Deleted=False).order_by('Display_Order', '-pk')
+        module = kb_filter_query(module, data, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
+        serialize = KnowledgeBaseArticleSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseArticleFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseArticle.objects.filter(Is_Deleted=False)
+    serializer_class=KnowledgeBaseArticleSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("Article_Title"):
+            filter_data["Article_Title__icontains"]=data.get("Article_Title")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
+
+
+
+# Knowledge base Version :-
+
+
+class KnowledgeBaseVersionCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        record = get_object_or_404(
+            KnowledgeBaseVersion, pk=kb_record_id(request.query_params), Is_Deleted=False, Article__Is_Deleted=False,
+        )
+        return Response(KnowledgeBaseVersionSerializer(record).data)
+
+
+class KnowledgeBaseVersionListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
+    serializer_class = KnowledgeBaseVersionSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False).order_by('-id')
+        return kb_filter_query(module, self.request.query_params, ('Article', 'Status'))
+
+
+class KnowledgeBaseVersionSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
+    serializer_class = KnowledgeBaseVersionSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Version_Number__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Article', 'Status'))
+
+
+class KnowledgeBaseVersionlistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
+        module = kb_filter_query(module, data, ('Article', 'Status'))
+        serialize = KnowledgeBaseVersionSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseVersionFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
+    serializer_class=KnowledgeBaseVersionSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("Version_Number"):
+            filter_data["Version_Number__icontains"]=data.get("Version_Number")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Article', 'Status'))
+
+
+
+# Knowledge Base
+
+
+class KnowledgeBaseApprovalCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        record = get_object_or_404(
+            KnowledgeBaseApproval, pk=kb_record_id(request.query_params), Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False,
+        )
+        return Response(KnowledgeBaseApprovalSerializer(record).data)
+
+
+class KnowledgeBaseApprovalListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
+    serializer_class = KnowledgeBaseApprovalSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False).order_by('-id')
+        return kb_filter_query(module, self.request.query_params, ('Version', 'Reviewer', 'Version__Article'))
+
+
+class KnowledgeBaseApprovalSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
+    serializer_class = KnowledgeBaseApprovalSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Status__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Version', 'Reviewer', 'Version__Article'))
+
+
+class KnowledgeBaseApprovallistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
+        module = kb_filter_query(module, data, ('Version', 'Reviewer', 'Version__Article'))
+        serialize = KnowledgeBaseApprovalSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseApprovalFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
+    serializer_class=KnowledgeBaseApprovalSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("Status"):
+            filter_data["Status__icontains"]=data.get("Status")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Version', 'Reviewer', 'Version__Article'))
+
+
+
+
+
+
+
+
+# Knowledge Base workflow
+KB_SNAPSHOT_FIELDS = (
+    "Article_Title", "Summary", "Article_Content", "Category", "Content_Type",
+    "Content_Kind", "Products", "Tenants", "Visibility", "Tags", "Attachments",
+    "Related_Articles",
+)
+KB_VISIBILITIES = ("Internal", "Public", "All Customers", "Product Customers", "Selected Tenants")
+
+
+class KnowledgeBaseIdInput(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+
+
+def kb_lock_ids(table_key):
+    # The existing model defaults generate their IDs from the last database row.
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [57100, table_key])
+
+
+def kb_record_id(data):
+    serializer = KnowledgeBaseIdInput(data=data)
+    serializer.is_valid(raise_exception=True)
+    return serializer.validated_data["id"]
+
+
+def kb_settings():
+    return KnowledgeBaseSettings.objects.all().order_by("pk").first() or KnowledgeBaseSettings(
+        Settings_Id="KBS000000001", Default_Visibility="Internal",
+    )
+
+
+def kb_active(record):
+    return bool(record and not record.Is_Deleted and (record.Status or "").lower() == "active")
+
+
+def kb_category_products(category, excluded_id=None):
+    seen = {excluded_id}
+    effective = set()
+    while category:
+        if category.pk in seen or not kb_active(category):
+            raise ValidationError({"Category": "Select an active category with a valid parent hierarchy."})
+        seen.add(category.pk)
+        products = set(category.Products.values_list("pk", flat=True))
+        if products:
+            if effective and not effective <= products:
+                raise ValidationError({"Products": "Category products conflict with the parent category."})
+            effective = effective or products
+        category = category.Parent_Category
+    return effective
+
+
+def kb_validate_category_branch(category):
+    pending = [category]
+    visited = set()
+    while pending:
+        entry = pending.pop()
+        if entry.pk in visited:
+            raise ValidationError({"Parent_Category": "Category hierarchy cannot contain a cycle."})
+        visited.add(entry.pk)
+        effective = kb_category_products(entry)
+        if effective:
+            for article in entry.articles.filter(Is_Deleted=False).prefetch_related("Products"):
+                products = {product.pk for product in article.Products.all()}
+                if not products or not products <= effective:
+                    raise ValidationError({"Products": "The mapping conflicts with existing content in this category."})
+        pending.extend(entry.sub_categories.filter(Is_Deleted=False, Status__iexact="active"))
+
+
+
+def kb_article_serializer(data, article=None, partial=False):
+    if not hasattr(data, "get"):
+        raise ValidationError({"detail": "Provide a JSON object."})
+    fields = (*KB_SNAPSHOT_FIELDS, "Display_Order")
+    serializer = KnowledgeBaseArticleSerializer(
+        article, data={field: data[field] for field in fields if field in data},
+        partial=partial or article is None,
+    )
+    serializer.is_valid(raise_exception=True)
+    values = serializer.validated_data
+    config = kb_settings()
+
+    def value(field, default=None):
+        return values.get(field, getattr(article, field, default))
+
+    for field in ("Article_Title", "Article_Content", "Summary"):
+        text = value(field)
+        if text:
+            values[field] = strip_tags(text).strip()
+        if field != "Summary" and not values.get(field):
+            raise ValidationError({field: "This field is required."})
+    kind = value("Content_Kind")
+    if kind not in ("article", "faq") or (article and article.Content_Kind in ("article", "faq") and article.Content_Kind != kind):
+        raise ValidationError({"Content_Kind": "Use article or faq. An existing content kind is fixed."})
+    category = value("Category")
+    content_type = value("Content_Type")
+    if not kb_active(category):
+        raise ValidationError({"Category": "Select an active category."})
+    if not kb_active(content_type) or content_type.Content_Kind != kind:
+        raise ValidationError({"Content_Type": "Select an active type matching the content kind."})
+    products = values.get("Products", list(article.Products.all()) if article else [])
+    tenants = values.get("Tenants", list(article.Tenants.all()) if article else [])
+    effective_products = kb_category_products(category)
+    if any(not product.Is_Active or product.Is_Deleted for product in products):
+        raise ValidationError({"Products": "Select active products."})
+    if effective_products and (not products or not {product.pk for product in products} <= effective_products):
+        raise ValidationError({"Products": "Select products mapped to the category."})
+    if any(tenant.Is_Deleted for tenant in tenants):
+        raise ValidationError({"Tenants": "Select active tenants."})
+    visibility = value("Visibility") or config.Default_Visibility or "Internal"
+    if visibility not in KB_VISIBILITIES:
+        raise ValidationError({"Visibility": "Select a supported visibility."})
+    if visibility == "Product Customers" and not products:
+        raise ValidationError({"Products": "Select at least one product."})
+    if visibility == "Selected Tenants" and not tenants:
+        raise ValidationError({"Tenants": "Select at least one tenant."})
+    values["Visibility"] = visibility
+    tags = value("Tags")
+    if tags is None:
+        tags = []
+    if not isinstance(tags, list) or any(not isinstance(tag, str) or not tag.strip() or len(tag) > 100 for tag in tags):
+        raise ValidationError({"Tags": "Provide a list of non-empty text tags up to 100 characters each."})
+    if value("Attachments"):
+        message = ("Attachments require a configured private upload and download flow."
+                   if config.Allow_Attachments else "Attachments are disabled.")
+        raise ValidationError({"Attachments": message})
+    links = values.get("Related_Articles", [])
+    if links and not config.Enable_Related_Articles:
+        raise ValidationError({"Related_Articles": "Related articles are disabled."})
+    if any(link.Is_Deleted or link.Content_Kind != "article" or (article and link.pk == article.pk) for link in links):
+        raise ValidationError({"Related_Articles": "Select other existing article records."})
+    return serializer
+
+
+def kb_save_draft(article, user, restored_from=None, remarks=""):
+    data = KnowledgeBaseArticleSerializer(article).data
+    snapshot = {field: data[field] for field in KB_SNAPSHOT_FIELDS}
+    version = article.versions.filter(pk=article.Current_Version_id, Is_Deleted=False, Status="Draft").first()
+    if version is None or restored_from:
+        latest = article.versions.order_by("-Version_Sequence").first()
+        sequence = latest.Version_Sequence + 1 if latest else 1
+        kb_lock_ids(4)
+        version = KnowledgeBaseVersion(
+            Article=article,
+            Version_Sequence=sequence, Version_Number=f"1.{sequence - 1}",
+            Created_By=user, Status="Draft", Restored_From=restored_from,
+            Change_Description=remarks,
+        )
+    version.Content_Snapshot = snapshot
+    version.Article_Title = article.Article_Title
+    version.Summary = article.Summary
+    version.Article_Content = article.Article_Content
+    version.Updated_By = user
+    version.save()
+    article.Current_Version = version
+    article.Status = "Draft"
+    article.save(update_fields=["Current_Version", "Status", "Updated_Date"])
+
+
+def kb_publish(article, version, user):
+    now = timezone.now()
+    article.versions.filter(pk=article.Published_Version_id).exclude(pk=version.pk).update(
+        Status="Retired", Updated_By=user, Updated_Date=now,
+    )
+    version.Status = "Published"
+    version.Published_By = version.Updated_By = user
+    version.Published_Date = now
+    version.save(update_fields=["Status", "Published_By", "Published_Date", "Updated_By", "Updated_Date"])
+    article.Published_Version = version
+    article.Published_By = user
+    article.Published_Date = now
+    article.Status = "Published"
+
+
+class KnowledgeBaseWorkflowInput(KnowledgeBaseIdInput):
+    Action = serializers.ChoiceField(choices=("submit", "approve", "reject", "publish", "archive", "restore"))
+    Version = serializers.IntegerField(min_value=1, required=False)
+    Remarks = serializers.CharField(max_length=4000, required=False, allow_blank=True)
+
+
+class KnowledgeBaseArticleWorkflow(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        serializer = KnowledgeBaseWorkflowInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        article = get_object_or_404(
+            KnowledgeBaseArticle.objects.select_for_update(), pk=data["id"], Is_Deleted=False,
+        )
+        current = article.versions.filter(pk=article.Current_Version_id, Is_Deleted=False).first()
+        action = data["Action"]
+        user = request.user
+        config = kb_settings()
+        if action in ("restore", "archive"):
+            if current and current.Status == "Pending Approval":
+                raise ValidationError({"Action": "Resolve the pending review first."})
+            if action == "archive":
+                if article.Published_Version_id:
+                    article.versions.filter(pk=article.Published_Version_id).update(
+                        Status="Retired", Updated_By=user, Updated_Date=timezone.now(),
+                    )
+                article.Published_Version = None
+                article.Status = "Archived"
+            else:
+                source = get_object_or_404(article.versions, pk=data.get("Version"), Is_Deleted=False)
+                if not isinstance(source.Content_Snapshot, dict) or not all(
+                    field in source.Content_Snapshot for field in KB_SNAPSHOT_FIELDS
+                ):
+                    raise ValidationError({"Version": "This version has no complete snapshot."})
+                draft = kb_article_serializer(source.Content_Snapshot, article, partial=True)
+                draft.save(Updated_By=user)
+                kb_save_draft(article, user, source, data.get("Remarks", ""))
+        else:
+            if not current or current.pk != data.get("Version"):
+                raise ValidationError({"Version": "Supply the current version ID."})
+            if article.Status == "Archived":
+                raise ValidationError({"Action": "Save a draft to reopen an archived article."})
+            if action == "submit":
+                self.submit(request, current, data, config)
+                article.Status = "Pending Approval"
+            elif action in ("approve", "reject"):
+                self.review(article, current, user, action, data.get("Remarks", ""), config)
+            else:
+                kb_publish_current(article, current, user, config)
+        article.Updated_By = user
+        article.save()
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+    def submit(self, request, version, data, config):
+        if version.Status != "Draft" or version.approvals.filter(Is_Deleted=False, Status="Pending Approval").exists():
+            raise ValidationError({"Action": "Only a draft without a pending review can be submitted."})
+        kb_lock_ids(5)
+        approval = version.approvals.create(
+            Submitted_By=request.user, Submission_Remarks=data.get("Remarks", ""),
+            Created_By=request.user, Status="Pending Approval",
+        )
+        metadata = {
+            "article_id": version.Article_id,
+            "version_id": version.pk,
+            "content_kind": version.Article.Content_Kind,
+            "reference_code": version.Article.Article_Id,
+            "article_title": version.Article_Title,
+            "notify_reviewers": config.Enable_Approval_Notifications,
+        }
+        content_type, _ = ContentType.objects.get_or_create(
+            app_label=approval._meta.app_label, model=approval._meta.model_name,
+        )
+        requests = NotificationService().process_event(
+            KNOWLEDGE_BASE_APPROVAL_EVENT,
+            context_data=EventPublisher.serialize_instance(approval),
+            user_id=request.user.pk,
+            content_type_id=content_type.pk,
+            object_id=approval.pk,
+            extra_data=metadata,
+            configured_approval=True,
+            notify=config.Enable_Approval_Notifications,
+        )
+        if not requests:
+            raise ValidationError({"Action": "Configure a matching Knowledge Base approval workflow with active Superadmin reviewers other than the submitter."})
+        approval.Reviewer_id = requests[0].extra_data["first_reviewer_id"]
+        approval.save(update_fields=["Reviewer"])
+        version.Status = "Pending Approval"
+        version.Updated_By = request.user
+        version.save(update_fields=["Status", "Updated_By", "Updated_Date"])
+
+    def review(self, article, version, user, action, remarks, config):
+        approval = version.approvals.filter(Is_Deleted=False, Status="Pending Approval").first()
+        if version.Status != "Pending Approval" or not approval:
+            raise ValidationError({"Action": "There is no pending approval for this version."})
+        if ApprovalRequest.objects.filter(
+            content_type__app_label=approval._meta.app_label, content_type__model=approval._meta.model_name,
+            object_id=str(approval.pk),
+        ).exists():
+            raise ValidationError({"Action": "Use the shared Approval Inbox action API for this request."})
+        if approval.Reviewer_id != user.pk:
+            raise PermissionDenied("Only the assigned reviewer can decide this request.")
+        if action == "reject" and not remarks:
+            raise ValidationError({"Remarks": "Provide a rejection reason."})
+        kb_finish_approval(article, version, approval, user, action, remarks, config)
+
+def kb_finish_approval(article, version, approval, user, action, remarks, config):
+    version.Status = approval.Status = "Approved" if action == "approve" else "Rejected"
+    version.Updated_By = user
+    version.save(update_fields=["Status", "Updated_By", "Updated_Date"])
+    approval.Reviewed_By = approval.Updated_By = user
+    approval.Reviewed_Date = timezone.now()
+    approval.Review_Remarks = remarks
+    approval.save()
+    article.Status = version.Status
+    if version.Status == "Approved" and config.Auto_Publish_After_Approval:
+        kb_publish_current(article, version, user, config)
+    if config.Enable_Approval_Notifications:
+        EventPublisher.publish("knowledge_base.approval_decided", approval, user=user)
+
+
+def kb_publish_current(article, version, user, config):
+    if version.Status == "Published" and article.Published_Version_id == version.pk:
+        return
+    required = config.FAQ_Approval_Required if article.Content_Kind == "faq" else config.Article_Approval_Required
+    if version.Status != "Approved" and (required or version.Status != "Draft"):
+        raise ValidationError({"Action": "Publishing requires an eligible draft or an approved version."})
+    if not isinstance(version.Content_Snapshot, dict) or not all(
+        field in version.Content_Snapshot for field in KB_SNAPSHOT_FIELDS
+    ):
+        raise ValidationError({"Version": "Save a complete draft before publishing."})
+    kb_article_serializer(version.Content_Snapshot, article, partial=True)
+    kb_publish(article, version, user)
+
+
+class KnowledgeBaseVersionCompare(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        version = get_object_or_404(
+            KnowledgeBaseVersion, pk=kb_record_id(request.query_params), Is_Deleted=False, Article__Is_Deleted=False,
+        )
+        other_id = kb_record_id({"id": request.query_params.get("compare_id")})
+        other = get_object_or_404(version.Article.versions, pk=other_id, Is_Deleted=False)
+        before, after = version.Content_Snapshot or {}, other.Content_Snapshot or {}
+        return Response({field: {"before": before.get(field), "after": after.get(field)}
+                         for field in KB_SNAPSHOT_FIELDS if before.get(field) != after.get(field)})
+
+
+class KnowledgeBaseCategoryTree(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        categories = KnowledgeBaseCategory.objects.filter(Is_Deleted=False).prefetch_related("Products").annotate(
+            Article_Count=Count("articles", filter=Q(articles__Is_Deleted=False)),
+        ).order_by("Display_Order", "Category_Name", "pk")
+        nodes = {}
+        parents = {}
+        for category in categories:
+            node = dict(KnowledgeBaseCategorySerializer(category).data)
+            node.update(Article_Count=category.Article_Count, Children=[])
+            nodes[category.pk] = node
+            parents[category.pk] = category.Parent_Category_id
+        roots = []
+        for category_id, node in nodes.items():
+            parent = parents[category_id]
+            seen = {category_id}
+            ancestor = parent
+            while ancestor in nodes and ancestor not in seen:
+                seen.add(ancestor)
+                ancestor = parents[ancestor]
+            if parent in nodes and ancestor not in seen:
+                nodes[parent]["Children"].append(node)
+            else:
+                roots.append(node)
+        return Response(roots)
+
+
+class KnowledgeBaseFAQOrderInput(KnowledgeBaseIdInput):
+    Display_Order = serializers.IntegerField(min_value=0, max_value=2147483647)
+
+
+class KnowledgeBaseFAQReorder(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        serializer = KnowledgeBaseFAQOrderInput(data=request.data, many=True, allow_empty=False, max_length=200)
+        serializer.is_valid(raise_exception=True)
+        orders = {item["id"]: item["Display_Order"] for item in serializer.validated_data}
+        if len(orders) != len(serializer.validated_data):
+            raise ValidationError({"id": "Each FAQ may appear only once."})
+        faqs = list(KnowledgeBaseArticle.objects.select_for_update().filter(
+            pk__in=orders, Is_Deleted=False, Content_Kind="faq",
+        ).order_by("pk"))
+        if len(faqs) != len(orders):
+            raise ValidationError({"id": "Every ID must identify an existing FAQ."})
+        for faq in faqs:
+            faq.Display_Order = orders[faq.pk]
+            faq.Updated_By = request.user
+            faq.save(update_fields=["Display_Order", "Updated_By", "Updated_Date"])
+        return Response(KnowledgeBaseArticleSerializer(faqs, many=True).data)
+
+
+def kb_filter_query(queryset, data, fields):
+    for field in fields:
+        value = data.get(field)
+        if value in (None, ""):
+            continue
+        if field in ("Status", "Content_Kind"):
+            if not isinstance(value, str):
+                raise ValidationError({field: "Enter a text value."})
+            queryset = queryset.filter(**{f"{field}__iexact": value})
+        else:
+            queryset = queryset.filter(**{field: kb_record_id({"id": value})})
+    return queryset
+
+
+def kb_filter_response(view, data, filters, fields):
+    params = serializers.Serializer(data=data)
+    params.fields["page"] = serializers.IntegerField(min_value=1, default=1)
+    params.fields["fromdate"] = serializers.DateField(required=False)
+    params.fields["todate"] = serializers.DateField(required=False)
+    params.is_valid(raise_exception=True)
+    values = params.validated_data
+    if "Created_Date__date__range" in filters:
+        start, end = values["fromdate"], values["todate"]
+        if start > end:
+            raise ValidationError({"todate": "Use an end date on or after the start date."})
+        filters["Created_Date__date__range"] = (start, end)
+    if "Created_By" in filters:
+        filters["Created_By"] = kb_record_id({"id": filters["Created_By"]})
+    queryset = kb_filter_query(view.get_queryset().filter(**filters), data, fields)
+    if queryset.model == KnowledgeBaseArticle:
+        queryset = queryset.order_by("Display_Order", "-pk")
+    else:
+        queryset = queryset.order_by("-pk")
+    page = values["page"]
+    size = REST_FRAMEWORK["PAGE_SIZE"]
+    start = (page - 1) * size
+    return Response({
+        "count": queryset.count(), "page": page,
+        "results": view.serializer_class(queryset[start:start + size], many=True).data,
+    })
+
+
+def kb_customer_versions(user):
+    visibility = "Content_Snapshot__Visibility"
+    permissions = Q(**{visibility: "Public"})
+    if IsSuperAdminPermission().has_permission(SimpleNamespace(user=user), None):
+        permissions |= Q(**{visibility: "Internal"})
+    elif (
+        user.is_authenticated and user.UserType in ("Admin", "User")
+        and user.is_Tenantactive and not user.Partner_Id_id
+        and Userorganizationmaster.objects.filter(pk=user.Organization_Id, Is_Deleted=False).exists()
+    ):
+        today = timezone.localdate()
+        products = Subscriptions.objects.filter(
+            Organization_Id_id=user.Organization_Id, Is_Deleted=False, Is_Archived=False,
+            status__in=("active", "trial"), Product_Id__Is_Active=True, Product_Id__Is_Deleted=False,
+            Suspended_Date__isnull=True, Cancelled_Date__isnull=True,
+        ).filter(
+            Q(start_date__isnull=True) | Q(start_date__lte=today),
+            Q(end_date__isnull=True) | Q(end_date__gte=today),
+            Q(status="active") | Q(Trial_End_Date__isnull=True) | Q(Trial_End_Date__gte=today),
+        ).order_by().values_list("Product_Id_id", flat=True).distinct()
+        entitled = Q(pk__in=[])
+        for product in products:
+            entitled |= Q(Content_Snapshot__Products__contains=[product])
+        permissions |= Q(**{visibility: "All Customers"})
+        permissions |= Q(**{visibility: "Product Customers"}) & entitled
+        permissions |= (
+            Q(**{visibility: "Selected Tenants"}, Content_Snapshot__Tenants__contains=[user.Organization_Id])
+            & (Q(Content_Snapshot__Products=[]) | entitled)
+        )
+    return KnowledgeBaseVersion.objects.filter(
+        permissions, Is_Deleted=False, Status="Published", Article__Is_Deleted=False,
+        Article__Published_Version_id=F("pk"),
+    ).exclude(Article__Status="Archived").select_related("Article")
+
+
+def kb_customer_content(version):
+    snapshot = version.Content_Snapshot
+    return {
+        "id": version.Article_id, "Slug": version.Article.Slug,
+        "Version_Number": version.Version_Number,
+        "Article_Title": strip_tags(version.Article_Title or ""),
+        "Article_Content": strip_tags(version.Article_Content or ""),
+        "Summary": strip_tags(version.Summary or ""), "Content_Kind": snapshot.get("Content_Kind"),
+        "Category": snapshot.get("Category"), "Tags": snapshot.get("Tags") or [],
+    }
+
+
+class KnowledgeBaseCustomerInput(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1, required=False)
+    Category = serializers.IntegerField(min_value=1, required=False)
+    search = serializers.CharField(max_length=250, required=False, allow_blank=True, trim_whitespace=True)
+    view = serializers.ChoiceField(choices=("content", "categories"), default="content")
+
+
+class KnowledgeBaseCustomer(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, *args, **kwargs):
+        config = kb_settings()
+        if not config.Is_Enabled:
+            return Response({"detail": "Knowledge Base is disabled."}, status=404)
+        serializer = KnowledgeBaseCustomerInput(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        eligible = kb_customer_versions(request.user)
+        if "id" in data:
+            version = get_object_or_404(eligible, Article_id=data["id"])
+            result = kb_customer_content(version)
+            linked_ids = version.Content_Snapshot.get("Related_Articles") or []
+            result["Related_Articles"] = [
+                kb_customer_content(link) for link in eligible.filter(
+                    Article_id__in=linked_ids, Content_Snapshot__Content_Kind="article",
+                ).order_by("Article__Display_Order", "Article_id")
+            ] if config.Enable_Related_Articles else []
+            return Response(result)
+        if data["view"] == "categories":
+            category_ids = eligible.order_by().values_list("Content_Snapshot__Category", flat=True).distinct()
+            categories = KnowledgeBaseCategory.objects.filter(
+                pk__in=[category for category in category_ids if isinstance(category, int)], Is_Deleted=False,
+            ).order_by("Display_Order", "Category_Name", "pk")
+            return Response(list(categories.values("id", "Category_Name", "Category_Code")))
+        results = eligible
+        if "Category" in data:
+            results = results.filter(Content_Snapshot__Category=data["Category"])
+        query = data.get("search", "")
+        if "search" in data and not config.Enable_Customer_Search:
+            return Response({"detail": "Knowledge Base search is disabled."}, status=403)
+        if query:
+            terms = re.findall(r"[^\W_]+", query.casefold())[:16]
+            if not terms:
+                raise ValidationError({"search": "Enter a search term."})
+            normalized = " ".join(terms)
+            matches = Q(pk__in=[])
+            score = models.Value(0, output_field=models.IntegerField())
+            for term in dict.fromkeys(terms):
+                title = Q(Article_Title__icontains=term)
+                body = Q(Summary__icontains=term) | Q(Article_Content__icontains=term) | Q(Content_Snapshot__Tags__icontains=term)
+                matches |= title | body
+                score += Case(When(title, then=3), When(body, then=1), default=0, output_field=IntegerField())
+            results = results.annotate(
+                normalized_title=models.Func(
+                    models.functions.Lower("Article_Title"), models.Value(r"[^[:alnum:]]+"),
+                    models.Value(" "), models.Value("g"), function="REGEXP_REPLACE", output_field=models.CharField(),
+                ),
+            ).annotate(
+                search_rank=Case(When(normalized_title__regex=rf"^ *{re.escape(normalized)} *$", then=1000),
+                                 default=0, output_field=IntegerField()) + score,
+            ).filter(matches).order_by("-search_rank", "Article__Display_Order", "Article_id")
+        else:
+            results = results.order_by("Article__Display_Order", "Article_id")
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(results, request)
+        response = paginator.get_paginated_response([kb_customer_content(version) for version in page])
+        if query:
+            faq = results.filter(Content_Snapshot__Content_Kind="faq").first()
+            response.data["Quick_Answer"] = kb_customer_content(faq) if faq else None
+            link_ids = (faq.Content_Snapshot.get("Related_Articles") or []) if faq else []
+            response.data["Detailed_Guides"] = [
+                kb_customer_content(link) for link in eligible.filter(
+                    Article_id__in=link_ids, Content_Snapshot__Content_Kind="article",
+                ).order_by("Article__Display_Order", "Article_id")
+            ] if config.Enable_Related_Articles else []
+            response.data["Contact_Support"] = not response.data["count"]
+        return response
 # ========================================== DemoRequest & Campaign Helpers =========================================== #
 
 def _prepare_product_payload(raw_data, name_field='Product'):
@@ -29623,1126 +30745,11 @@ class ConversionAnalyticsExportAPI(APIView):
 
 
 
+            
 
 
-# Knowledge Base :--
 
 
 
-class KnowledgeBaseSettingsCRUD(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self, request, *args, **kwargs):
-        return Response(KnowledgeBaseSettingsSerializer(kb_settings()).data)
-
-    @transaction.atomic
-    def patch(self, request, *args, **kwargs):
-        settings = KnowledgeBaseSettings.objects.select_for_update().order_by("pk").first()
-        if settings is None:
-            settings, _ = KnowledgeBaseSettings.objects.select_for_update().get_or_create(
-                Settings_Id="KBS000000001", defaults={"Default_Visibility": "Internal", "Created_By": request.user},
-            )
-        if not hasattr(request.data, "items"):
-            raise ValidationError({"detail": "Provide a JSON object."})
-        protected = {"id", "Settings_Id", "Is_Deleted", "Created_By", "Created_Date", "Updated_By", "Updated_Date"}
-        serializer = KnowledgeBaseSettingsSerializer(settings, data={
-            field: value for field, value in request.data.items() if field not in protected
-        }, partial=True)
-        serializer.is_valid(raise_exception=True)
-        values = serializer.validated_data
-        if values.get("Default_Visibility", "Internal") not in KB_VISIBILITIES:
-            raise ValidationError({"Default_Visibility": "Select a supported visibility."})
-        if values.get("Max_Attachment_Size_MB", 1) < 1:
-            raise ValidationError({"Max_Attachment_Size_MB": "Set a positive size limit."})
-        serializer.save(Updated_By=request.user)
-        return Response(serializer.data)
-
-    post = put = patch
-
-
-class KnowledgeBaseSettingsListwithPagination(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset = KnowledgeBaseSettings.objects.all()
-    serializer_class = KnowledgeBaseSettingsSerializer
-    # pagination_class = CustomPagination
-    def get_queryset(self):
-        module=KnowledgeBaseSettings.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-        return module
-
-
-class KnowledgeBaseSettingsSearch(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseSettings.objects.all()
-    serializer_class = KnowledgeBaseSettingsSerializer
-
-    def get_queryset(self):
-        data = self.request.query_params.get('search', '').strip()
-        module = self.queryset.filter(Q(Default_Visibility__icontains=data)).order_by('-pk')
-        return module
-
-
-class KnowledgeBaseSettingslistwithoutpaginaton(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = KnowledgeBaseSettings.objects.all()
-        serialize = KnowledgeBaseSettingsSerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
-
-
-class KnowledgeBaseSettingsFilter(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseSettings.objects.all()
-    serializer_class=KnowledgeBaseSettingsSerializer
-
-    def post(self,request,*args,**kwargs):
-        data=request.data
-        if not hasattr(data, "get"):
-            raise ValidationError({"detail": "Provide a JSON object."})
-        filter_data = {}
-
-        if data.get("Default_Visibility"):
-            filter_data["Default_Visibility__icontains"]=data.get("Default_Visibility")
-
-        if data.get("Created_By"):
-            filter_data["Created_By"]=data.get("Created_By")
-        if data.get("fromdate") and data.get("todate"):
-            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
-
-        return kb_filter_response(self, data, filter_data, ())
-
-
-
-
-# Knowledge base Category :-
-
-
-
-class KnowledgeBaseMasterCRUD(APIView):
-    permission_classes = [IsSuperAdminPermission]
-    serializer_class = None
-    model = None
-
-    def get(self, request, *args, **kwargs):
-        record = get_object_or_404(self.model, pk=kb_record_id(request.query_params), Is_Deleted=False)
-        return Response(self.serializer_class(record).data)
-
-    @transaction.atomic
-    def post(self, request, *args, **kwargs):
-        return self.save_record(request)
-
-    @transaction.atomic
-    def patch(self, request, *args, **kwargs):
-        return self.save_record(request, kb_record_id(request.data))
-
-    put = patch
-
-    def save_record(self, request, record_id=None):
-        # Lock each master table before checking hierarchy or generating its sequential ID.
-        kb_lock_ids(1 if self.model is KnowledgeBaseCategory else 2)
-        record = None
-        if record_id is not None:
-            record = get_object_or_404(self.model.objects.select_for_update(), pk=record_id, Is_Deleted=False)
-        if not hasattr(request.data, "items"):
-            raise ValidationError({"detail": "Provide a JSON object."})
-        protected = {
-            "id", "Category_Id", "ContentType_Id", "Is_Deleted",
-            "Created_By", "Updated_By", "Created_Date", "Updated_Date",
-        }
-        data = {field: value for field, value in request.data.items() if field not in protected}
-        serializer = self.serializer_class(record, data=data, partial=record is not None)
-        serializer.is_valid(raise_exception=True)
-        values = serializer.validated_data
-        status = values.get("Status", getattr(record, "Status", None)) or "Active"
-        if status.lower() not in ("active", "inactive"):
-            raise ValidationError({"Status": "Use Active or Inactive."})
-        if self.model is KnowledgeBaseCategory:
-            parent = values.get("Parent_Category", getattr(record, "Parent_Category", None))
-            kb_category_products(parent, record_id)
-            if status.lower() == "inactive" and record and record.sub_categories.filter(
-                Is_Deleted=False, Status__iexact="active",
-            ).exists():
-                raise ValidationError({"Status": "Deactivate or reassign active children first."})
-            products = values.get("Products", [])
-            if any(not product.Is_Active or product.Is_Deleted for product in products):
-                raise ValidationError({"Products": "Select active products."})
-        else:
-            kind = values.get("Content_Kind", getattr(record, "Content_Kind", None))
-            name = values.get("ContentType_Name", getattr(record, "ContentType_Name", None))
-            if not name:
-                raise ValidationError({"ContentType_Name": "Enter a content type name."})
-            if kind not in ("article", "faq"):
-                raise ValidationError({"Content_Kind": "Use article or faq."})
-            if record and kind != record.Content_Kind and record.articles.filter(Is_Deleted=False).exists():
-                raise ValidationError({"Content_Kind": "This content type is assigned to existing records."})
-        audit = {"Updated_By": request.user}
-        if record is None:
-            audit["Created_By"] = request.user
-        try:
-            with transaction.atomic():
-                saved = serializer.save(Status=status.capitalize(), **audit)
-                if self.model is KnowledgeBaseCategory and kb_active(saved):
-                    kb_validate_category_branch(saved)
-        except IntegrityError as exc:
-            raise ValidationError({"detail": "The code or identifier already exists."}) from exc
-        return Response(serializer.data)
-
-    @transaction.atomic
-    def delete(self, request, *args, **kwargs):
-        record = get_object_or_404(
-            self.model.objects.select_for_update(), pk=kb_record_id(request.query_params), Is_Deleted=False,
-        )
-        if record.articles.filter(Is_Deleted=False).exists() or (
-            isinstance(record, KnowledgeBaseCategory) and record.sub_categories.filter(Is_Deleted=False).exists()
-        ):
-            raise ValidationError({"id": "Reassign dependent records before deleting this record."})
-        record.Is_Deleted = True
-        record.Updated_By = request.user
-        record.save(update_fields=["Is_Deleted", "Updated_By", "Updated_Date"])
-        return Response(self.serializer_class(record).data)
-
-
-class KnowledgeBaseCategoryCRUD(KnowledgeBaseMasterCRUD):
-    serializer_class = KnowledgeBaseCategorySerializer
-    model = KnowledgeBaseCategory
-
-
-class KnowledgeBaseCategoryListwithPagination(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset = KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
-    serializer_class = KnowledgeBaseCategorySerializer
-    # pagination_class = CustomPagination
-    def get_queryset(self):
-        module=KnowledgeBaseCategory.objects.filter(Is_Deleted=False).order_by('-id')
-        return kb_filter_query(module, self.request.query_params, ('Status', 'Parent_Category', 'Products'))
-
-
-class KnowledgeBaseCategorySearch(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
-    serializer_class = KnowledgeBaseCategorySerializer
-
-    def get_queryset(self):
-        data = self.request.query_params.get('search', '').strip()
-        module = self.queryset.filter(Q(Category_Name__icontains=data)).order_by('-pk')
-        return kb_filter_query(module, self.request.query_params, ('Status', 'Parent_Category', 'Products'))
-
-
-class KnowledgeBaseCategorylistwithoutpaginaton(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
-        module = kb_filter_query(module, data, ('Status', 'Parent_Category', 'Products'))
-        serialize = KnowledgeBaseCategorySerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
-
-
-class KnowledgeBaseCategoryFilter(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
-    serializer_class=KnowledgeBaseCategorySerializer
-
-    def post(self,request,*args,**kwargs):
-        data=request.data
-        if not hasattr(data, "get"):
-            raise ValidationError({"detail": "Provide a JSON object."})
-        filter_data={"Is_Deleted":False}
-
-        if data.get("Category_Name"):
-            filter_data["Category_Name__icontains"]=data.get("Category_Name")
-
-        if data.get("Created_By"):
-            filter_data["Created_By"]=data.get("Created_By")
-        if data.get("fromdate") and data.get("todate"):
-            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
-
-        return kb_filter_response(self, data, filter_data, ('Status', 'Parent_Category', 'Products'))
-
-
-
-# Knowledge Base Content Type :-
-
-
-
-class KnowledgeBaseContentTypeCRUD(KnowledgeBaseMasterCRUD):
-    serializer_class = KnowledgeBaseContentTypeSerializer
-    model = KnowledgeBaseContentType
-
-
-class KnowledgeBaseContentTypeListwithPagination(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset = KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
-    serializer_class = KnowledgeBaseContentTypeSerializer
-    # pagination_class = CustomPagination
-    def get_queryset(self):
-        module=KnowledgeBaseContentType.objects.filter(Is_Deleted=False).order_by('-id')
-        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status'))
-
-
-class KnowledgeBaseContentTypeSearch(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
-    serializer_class = KnowledgeBaseContentTypeSerializer
-
-    def get_queryset(self):
-        data = self.request.query_params.get('search', '').strip()
-        module = self.queryset.filter(Q(ContentType_Name__icontains=data)).order_by('-pk')
-        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status'))
-
-
-class KnowledgeBaseContentTypelistwithoutpaginaton(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
-        module = kb_filter_query(module, data, ('Content_Kind', 'Status')).order_by('Display_Order', 'pk')
-        serialize = KnowledgeBaseContentTypeSerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
-
-
-class KnowledgeBaseContentTypeFilter(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
-    serializer_class=KnowledgeBaseContentTypeSerializer
-
-    def post(self,request,*args,**kwargs):
-        data=request.data
-        if not hasattr(data, "get"):
-            raise ValidationError({"detail": "Provide a JSON object."})
-        filter_data={"Is_Deleted":False}
-
-        if data.get("ContentType_Name"):
-            filter_data["ContentType_Name__icontains"]=data.get("ContentType_Name")
-
-        if data.get("Created_By"):
-            filter_data["Created_By"]=data.get("Created_By")
-        if data.get("fromdate") and data.get("todate"):
-            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
-
-        return kb_filter_response(self, data, filter_data, ('Content_Kind', 'Status'))
-
-
-
-
-# Knowledge base Article :-
-
-
-class KnowledgeBaseArticleCRUD(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self, request, *args, **kwargs):
-        article = get_object_or_404(KnowledgeBaseArticle, pk=kb_record_id(request.query_params), Is_Deleted=False)
-        return Response(KnowledgeBaseArticleSerializer(article).data)
-
-    @transaction.atomic
-    def post(self, request, *args, **kwargs):
-        serializer = kb_article_serializer(request.data)
-        kb_lock_ids(3)
-        identifier = KnowledgeBaseArticle._meta.get_field("Article_Id").get_default()
-        title = slugify(serializer.validated_data["Article_Title"])[:200] or "article"
-        article = serializer.save(
-            Article_Id=identifier, Article_Code=identifier, Slug=f"{title}-{identifier.lower()}",
-            Created_By=request.user, Updated_By=request.user,
-        )
-        kb_save_draft(article, request.user)
-        return Response(KnowledgeBaseArticleSerializer(article).data)
-
-    @transaction.atomic
-    def patch(self, request, *args, **kwargs):
-        article = get_object_or_404(
-            KnowledgeBaseArticle.objects.select_for_update(), pk=kb_record_id(request.data), Is_Deleted=False,
-        )
-        if article.versions.filter(pk=article.Current_Version_id, Status="Pending Approval", Is_Deleted=False).exists():
-            raise ValidationError({"id": "Resolve the pending review before editing this article."})
-        serializer = kb_article_serializer(request.data, article, partial=True)
-        serializer.save(Updated_By=request.user)
-        kb_save_draft(article, request.user)
-        return Response(KnowledgeBaseArticleSerializer(article).data)
-
-    put = patch
-
-    @transaction.atomic
-    def delete(self, request, *args, **kwargs):
-        article = get_object_or_404(
-            KnowledgeBaseArticle.objects.select_for_update(), pk=kb_record_id(request.query_params), Is_Deleted=False,
-        )
-        if article.Published_Date or article.versions.filter(approvals__isnull=False).exists():
-            raise ValidationError({"id": "Archive articles with publication or approval history."})
-        article.Is_Deleted = True
-        article.Updated_By = request.user
-        article.save(update_fields=["Is_Deleted", "Updated_By", "Updated_Date"])
-        return Response(KnowledgeBaseArticleSerializer(article).data)
-
-
-class KnowledgeBaseArticleListwithPagination(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset = KnowledgeBaseArticle.objects.filter(Is_Deleted=False)
-    serializer_class = KnowledgeBaseArticleSerializer
-    # pagination_class = CustomPagination
-    def get_queryset(self):
-        module=KnowledgeBaseArticle.objects.filter(Is_Deleted=False).order_by('Display_Order', '-id')
-        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
-
-
-class KnowledgeBaseArticleSearch(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseArticle.objects.filter(Is_Deleted=False)
-    serializer_class = KnowledgeBaseArticleSerializer
-
-    def get_queryset(self):
-        data = self.request.query_params.get('search', '').strip()
-        module = self.queryset.filter(Q(Article_Title__icontains=data) | Q(Summary__icontains=data) | Q(Article_Content__icontains=data)).order_by('-pk')
-        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
-
-
-class KnowledgeBaseArticlelistwithoutpaginaton(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = KnowledgeBaseArticle.objects.filter(Is_Deleted=False).order_by('Display_Order', '-pk')
-        module = kb_filter_query(module, data, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
-        serialize = KnowledgeBaseArticleSerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
-
-
-class KnowledgeBaseArticleFilter(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseArticle.objects.filter(Is_Deleted=False)
-    serializer_class=KnowledgeBaseArticleSerializer
-
-    def post(self,request,*args,**kwargs):
-        data=request.data
-        if not hasattr(data, "get"):
-            raise ValidationError({"detail": "Provide a JSON object."})
-        filter_data={"Is_Deleted":False}
-
-        if data.get("Article_Title"):
-            filter_data["Article_Title__icontains"]=data.get("Article_Title")
-
-        if data.get("Created_By"):
-            filter_data["Created_By"]=data.get("Created_By")
-        if data.get("fromdate") and data.get("todate"):
-            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
-
-        return kb_filter_response(self, data, filter_data, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
-
-
-
-# Knowledge base Version :-
-
-
-class KnowledgeBaseVersionCRUD(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self, request, *args, **kwargs):
-        record = get_object_or_404(
-            KnowledgeBaseVersion, pk=kb_record_id(request.query_params), Is_Deleted=False, Article__Is_Deleted=False,
-        )
-        return Response(KnowledgeBaseVersionSerializer(record).data)
-
-
-class KnowledgeBaseVersionListwithPagination(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset = KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
-    serializer_class = KnowledgeBaseVersionSerializer
-    # pagination_class = CustomPagination
-    def get_queryset(self):
-        module=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False).order_by('-id')
-        return kb_filter_query(module, self.request.query_params, ('Article', 'Status'))
-
-
-class KnowledgeBaseVersionSearch(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
-    serializer_class = KnowledgeBaseVersionSerializer
-
-    def get_queryset(self):
-        data = self.request.query_params.get('search', '').strip()
-        module = self.queryset.filter(Q(Version_Number__icontains=data)).order_by('-pk')
-        return kb_filter_query(module, self.request.query_params, ('Article', 'Status'))
-
-
-class KnowledgeBaseVersionlistwithoutpaginaton(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
-        module = kb_filter_query(module, data, ('Article', 'Status'))
-        serialize = KnowledgeBaseVersionSerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
-
-
-class KnowledgeBaseVersionFilter(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
-    serializer_class=KnowledgeBaseVersionSerializer
-
-    def post(self,request,*args,**kwargs):
-        data=request.data
-        if not hasattr(data, "get"):
-            raise ValidationError({"detail": "Provide a JSON object."})
-        filter_data={"Is_Deleted":False}
-
-        if data.get("Version_Number"):
-            filter_data["Version_Number__icontains"]=data.get("Version_Number")
-
-        if data.get("Created_By"):
-            filter_data["Created_By"]=data.get("Created_By")
-        if data.get("fromdate") and data.get("todate"):
-            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
-
-        return kb_filter_response(self, data, filter_data, ('Article', 'Status'))
-
-
-
-# Knowledge Base
-
-
-class KnowledgeBaseApprovalCRUD(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self, request, *args, **kwargs):
-        record = get_object_or_404(
-            KnowledgeBaseApproval, pk=kb_record_id(request.query_params), Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False,
-        )
-        return Response(KnowledgeBaseApprovalSerializer(record).data)
-
-
-class KnowledgeBaseApprovalListwithPagination(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset = KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
-    serializer_class = KnowledgeBaseApprovalSerializer
-    # pagination_class = CustomPagination
-    def get_queryset(self):
-        module=KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False).order_by('-id')
-        return kb_filter_query(module, self.request.query_params, ('Version', 'Reviewer', 'Version__Article'))
-
-
-class KnowledgeBaseApprovalSearch(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
-    serializer_class = KnowledgeBaseApprovalSerializer
-
-    def get_queryset(self):
-        data = self.request.query_params.get('search', '').strip()
-        module = self.queryset.filter(Q(Status__icontains=data)).order_by('-pk')
-        return kb_filter_query(module, self.request.query_params, ('Version', 'Reviewer', 'Version__Article'))
-
-
-class KnowledgeBaseApprovallistwithoutpaginaton(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
-        module = kb_filter_query(module, data, ('Version', 'Reviewer', 'Version__Article'))
-        serialize = KnowledgeBaseApprovalSerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
-
-
-class KnowledgeBaseApprovalFilter(ListAPIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    queryset=KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
-    serializer_class=KnowledgeBaseApprovalSerializer
-
-    def post(self,request,*args,**kwargs):
-        data=request.data
-        if not hasattr(data, "get"):
-            raise ValidationError({"detail": "Provide a JSON object."})
-        filter_data={"Is_Deleted":False}
-
-        if data.get("Status"):
-            filter_data["Status__icontains"]=data.get("Status")
-
-        if data.get("Created_By"):
-            filter_data["Created_By"]=data.get("Created_By")
-        if data.get("fromdate") and data.get("todate"):
-            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
-
-        return kb_filter_response(self, data, filter_data, ('Version', 'Reviewer', 'Version__Article'))
-
-
-
-
-
-
-
-
-# Knowledge Base workflow
-KB_SNAPSHOT_FIELDS = (
-    "Article_Title", "Summary", "Article_Content", "Category", "Content_Type",
-    "Content_Kind", "Products", "Tenants", "Visibility", "Tags", "Attachments",
-    "Related_Articles",
-)
-KB_VISIBILITIES = ("Internal", "Public", "All Customers", "Product Customers", "Selected Tenants")
-
-
-class KnowledgeBaseIdInput(serializers.Serializer):
-    id = serializers.IntegerField(min_value=1)
-
-
-def kb_lock_ids(table_key):
-    # The existing model defaults generate their IDs from the last database row.
-    if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [57100, table_key])
-
-
-def kb_record_id(data):
-    serializer = KnowledgeBaseIdInput(data=data)
-    serializer.is_valid(raise_exception=True)
-    return serializer.validated_data["id"]
-
-
-def kb_settings():
-    return KnowledgeBaseSettings.objects.all().order_by("pk").first() or KnowledgeBaseSettings(
-        Settings_Id="KBS000000001", Default_Visibility="Internal",
-    )
-
-
-def kb_active(record):
-    return bool(record and not record.Is_Deleted and (record.Status or "").lower() == "active")
-
-
-def kb_category_products(category, excluded_id=None):
-    seen = {excluded_id}
-    effective = set()
-    while category:
-        if category.pk in seen or not kb_active(category):
-            raise ValidationError({"Category": "Select an active category with a valid parent hierarchy."})
-        seen.add(category.pk)
-        products = set(category.Products.values_list("pk", flat=True))
-        if products:
-            if effective and not effective <= products:
-                raise ValidationError({"Products": "Category products conflict with the parent category."})
-            effective = effective or products
-        category = category.Parent_Category
-    return effective
-
-
-def kb_validate_category_branch(category):
-    pending = [category]
-    visited = set()
-    while pending:
-        entry = pending.pop()
-        if entry.pk in visited:
-            raise ValidationError({"Parent_Category": "Category hierarchy cannot contain a cycle."})
-        visited.add(entry.pk)
-        effective = kb_category_products(entry)
-        if effective:
-            for article in entry.articles.filter(Is_Deleted=False).prefetch_related("Products"):
-                products = {product.pk for product in article.Products.all()}
-                if not products or not products <= effective:
-                    raise ValidationError({"Products": "The mapping conflicts with existing content in this category."})
-        pending.extend(entry.sub_categories.filter(Is_Deleted=False, Status__iexact="active"))
-
-
-
-def kb_article_serializer(data, article=None, partial=False):
-    if not hasattr(data, "get"):
-        raise ValidationError({"detail": "Provide a JSON object."})
-    fields = (*KB_SNAPSHOT_FIELDS, "Display_Order")
-    serializer = KnowledgeBaseArticleSerializer(
-        article, data={field: data[field] for field in fields if field in data},
-        partial=partial or article is None,
-    )
-    serializer.is_valid(raise_exception=True)
-    values = serializer.validated_data
-    config = kb_settings()
-
-    def value(field, default=None):
-        return values.get(field, getattr(article, field, default))
-
-    for field in ("Article_Title", "Article_Content", "Summary"):
-        text = value(field)
-        if text:
-            values[field] = strip_tags(text).strip()
-        if field != "Summary" and not values.get(field):
-            raise ValidationError({field: "This field is required."})
-    kind = value("Content_Kind")
-    if kind not in ("article", "faq") or (article and article.Content_Kind in ("article", "faq") and article.Content_Kind != kind):
-        raise ValidationError({"Content_Kind": "Use article or faq. An existing content kind is fixed."})
-    category = value("Category")
-    content_type = value("Content_Type")
-    if not kb_active(category):
-        raise ValidationError({"Category": "Select an active category."})
-    if not kb_active(content_type) or content_type.Content_Kind != kind:
-        raise ValidationError({"Content_Type": "Select an active type matching the content kind."})
-    products = values.get("Products", list(article.Products.all()) if article else [])
-    tenants = values.get("Tenants", list(article.Tenants.all()) if article else [])
-    effective_products = kb_category_products(category)
-    if any(not product.Is_Active or product.Is_Deleted for product in products):
-        raise ValidationError({"Products": "Select active products."})
-    if effective_products and (not products or not {product.pk for product in products} <= effective_products):
-        raise ValidationError({"Products": "Select products mapped to the category."})
-    if any(tenant.Is_Deleted for tenant in tenants):
-        raise ValidationError({"Tenants": "Select active tenants."})
-    visibility = value("Visibility") or config.Default_Visibility or "Internal"
-    if visibility not in KB_VISIBILITIES:
-        raise ValidationError({"Visibility": "Select a supported visibility."})
-    if visibility == "Product Customers" and not products:
-        raise ValidationError({"Products": "Select at least one product."})
-    if visibility == "Selected Tenants" and not tenants:
-        raise ValidationError({"Tenants": "Select at least one tenant."})
-    values["Visibility"] = visibility
-    tags = value("Tags")
-    if tags is None:
-        tags = []
-    if not isinstance(tags, list) or any(not isinstance(tag, str) or not tag.strip() or len(tag) > 100 for tag in tags):
-        raise ValidationError({"Tags": "Provide a list of non-empty text tags up to 100 characters each."})
-    if value("Attachments"):
-        message = ("Attachments require a configured private upload and download flow."
-                   if config.Allow_Attachments else "Attachments are disabled.")
-        raise ValidationError({"Attachments": message})
-    links = values.get("Related_Articles", [])
-    if links and not config.Enable_Related_Articles:
-        raise ValidationError({"Related_Articles": "Related articles are disabled."})
-    if any(link.Is_Deleted or link.Content_Kind != "article" or (article and link.pk == article.pk) for link in links):
-        raise ValidationError({"Related_Articles": "Select other existing article records."})
-    return serializer
-
-
-def kb_save_draft(article, user, restored_from=None, remarks=""):
-    data = KnowledgeBaseArticleSerializer(article).data
-    snapshot = {field: data[field] for field in KB_SNAPSHOT_FIELDS}
-    version = article.versions.filter(pk=article.Current_Version_id, Is_Deleted=False, Status="Draft").first()
-    if version is None or restored_from:
-        latest = article.versions.order_by("-Version_Sequence").first()
-        sequence = latest.Version_Sequence + 1 if latest else 1
-        kb_lock_ids(4)
-        version = KnowledgeBaseVersion(
-            Article=article,
-            Version_Sequence=sequence, Version_Number=f"1.{sequence - 1}",
-            Created_By=user, Status="Draft", Restored_From=restored_from,
-            Change_Description=remarks,
-        )
-    version.Content_Snapshot = snapshot
-    version.Article_Title = article.Article_Title
-    version.Summary = article.Summary
-    version.Article_Content = article.Article_Content
-    version.Updated_By = user
-    version.save()
-    article.Current_Version = version
-    article.Status = "Draft"
-    article.save(update_fields=["Current_Version", "Status", "Updated_Date"])
-
-
-def kb_publish(article, version, user):
-    now = timezone.now()
-    article.versions.filter(pk=article.Published_Version_id).exclude(pk=version.pk).update(
-        Status="Retired", Updated_By=user, Updated_Date=now,
-    )
-    version.Status = "Published"
-    version.Published_By = version.Updated_By = user
-    version.Published_Date = now
-    version.save(update_fields=["Status", "Published_By", "Published_Date", "Updated_By", "Updated_Date"])
-    article.Published_Version = version
-    article.Published_By = user
-    article.Published_Date = now
-    article.Status = "Published"
-
-
-class KnowledgeBaseWorkflowInput(KnowledgeBaseIdInput):
-    Action = serializers.ChoiceField(choices=("submit", "approve", "reject", "publish", "archive", "restore"))
-    Version = serializers.IntegerField(min_value=1, required=False)
-    Remarks = serializers.CharField(max_length=4000, required=False, allow_blank=True)
-
-
-class KnowledgeBaseArticleWorkflow(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    @transaction.atomic
-    def post(self, request, *args, **kwargs):
-        serializer = KnowledgeBaseWorkflowInput(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-        article = get_object_or_404(
-            KnowledgeBaseArticle.objects.select_for_update(), pk=data["id"], Is_Deleted=False,
-        )
-        current = article.versions.filter(pk=article.Current_Version_id, Is_Deleted=False).first()
-        action = data["Action"]
-        user = request.user
-        config = kb_settings()
-        if action in ("restore", "archive"):
-            if current and current.Status == "Pending Approval":
-                raise ValidationError({"Action": "Resolve the pending review first."})
-            if action == "archive":
-                if article.Published_Version_id:
-                    article.versions.filter(pk=article.Published_Version_id).update(
-                        Status="Retired", Updated_By=user, Updated_Date=timezone.now(),
-                    )
-                article.Published_Version = None
-                article.Status = "Archived"
-            else:
-                source = get_object_or_404(article.versions, pk=data.get("Version"), Is_Deleted=False)
-                if not isinstance(source.Content_Snapshot, dict) or not all(
-                    field in source.Content_Snapshot for field in KB_SNAPSHOT_FIELDS
-                ):
-                    raise ValidationError({"Version": "This version has no complete snapshot."})
-                draft = kb_article_serializer(source.Content_Snapshot, article, partial=True)
-                draft.save(Updated_By=user)
-                kb_save_draft(article, user, source, data.get("Remarks", ""))
-        else:
-            if not current or current.pk != data.get("Version"):
-                raise ValidationError({"Version": "Supply the current version ID."})
-            if article.Status == "Archived":
-                raise ValidationError({"Action": "Save a draft to reopen an archived article."})
-            if action == "submit":
-                self.submit(request, current, data, config)
-                article.Status = "Pending Approval"
-            elif action in ("approve", "reject"):
-                self.review(article, current, user, action, data.get("Remarks", ""), config)
-            else:
-                kb_publish_current(article, current, user, config)
-        article.Updated_By = user
-        article.save()
-        return Response(KnowledgeBaseArticleSerializer(article).data)
-
-    def submit(self, request, version, data, config):
-        if version.Status != "Draft" or version.approvals.filter(Is_Deleted=False, Status="Pending Approval").exists():
-            raise ValidationError({"Action": "Only a draft without a pending review can be submitted."})
-        kb_lock_ids(5)
-        approval = version.approvals.create(
-            Submitted_By=request.user, Submission_Remarks=data.get("Remarks", ""),
-            Created_By=request.user, Status="Pending Approval",
-        )
-        metadata = {
-            "article_id": version.Article_id,
-            "version_id": version.pk,
-            "content_kind": version.Article.Content_Kind,
-            "reference_code": version.Article.Article_Id,
-            "article_title": version.Article_Title,
-            "notify_reviewers": config.Enable_Approval_Notifications,
-        }
-        content_type, _ = ContentType.objects.get_or_create(
-            app_label=approval._meta.app_label, model=approval._meta.model_name,
-        )
-        requests = NotificationService().process_event(
-            KNOWLEDGE_BASE_APPROVAL_EVENT,
-            context_data=EventPublisher.serialize_instance(approval),
-            user_id=request.user.pk,
-            content_type_id=content_type.pk,
-            object_id=approval.pk,
-            extra_data=metadata,
-            configured_approval=True,
-            notify=config.Enable_Approval_Notifications,
-        )
-        if not requests:
-            raise ValidationError({"Action": "Configure a matching Knowledge Base approval workflow with active Superadmin reviewers other than the submitter."})
-        approval.Reviewer_id = requests[0].extra_data["first_reviewer_id"]
-        approval.save(update_fields=["Reviewer"])
-        version.Status = "Pending Approval"
-        version.Updated_By = request.user
-        version.save(update_fields=["Status", "Updated_By", "Updated_Date"])
-
-    def review(self, article, version, user, action, remarks, config):
-        approval = version.approvals.filter(Is_Deleted=False, Status="Pending Approval").first()
-        if version.Status != "Pending Approval" or not approval:
-            raise ValidationError({"Action": "There is no pending approval for this version."})
-        if ApprovalRequest.objects.filter(
-            content_type__app_label=approval._meta.app_label, content_type__model=approval._meta.model_name,
-            object_id=str(approval.pk),
-        ).exists():
-            raise ValidationError({"Action": "Use the shared Approval Inbox action API for this request."})
-        if approval.Reviewer_id != user.pk:
-            raise PermissionDenied("Only the assigned reviewer can decide this request.")
-        if action == "reject" and not remarks:
-            raise ValidationError({"Remarks": "Provide a rejection reason."})
-        kb_finish_approval(article, version, approval, user, action, remarks, config)
-
-def kb_finish_approval(article, version, approval, user, action, remarks, config):
-    version.Status = approval.Status = "Approved" if action == "approve" else "Rejected"
-    version.Updated_By = user
-    version.save(update_fields=["Status", "Updated_By", "Updated_Date"])
-    approval.Reviewed_By = approval.Updated_By = user
-    approval.Reviewed_Date = timezone.now()
-    approval.Review_Remarks = remarks
-    approval.save()
-    article.Status = version.Status
-    if version.Status == "Approved" and config.Auto_Publish_After_Approval:
-        kb_publish_current(article, version, user, config)
-    if config.Enable_Approval_Notifications:
-        EventPublisher.publish("knowledge_base.approval_decided", approval, user=user)
-
-
-def kb_publish_current(article, version, user, config):
-    if version.Status == "Published" and article.Published_Version_id == version.pk:
-        return
-    required = config.FAQ_Approval_Required if article.Content_Kind == "faq" else config.Article_Approval_Required
-    if version.Status != "Approved" and (required or version.Status != "Draft"):
-        raise ValidationError({"Action": "Publishing requires an eligible draft or an approved version."})
-    if not isinstance(version.Content_Snapshot, dict) or not all(
-        field in version.Content_Snapshot for field in KB_SNAPSHOT_FIELDS
-    ):
-        raise ValidationError({"Version": "Save a complete draft before publishing."})
-    kb_article_serializer(version.Content_Snapshot, article, partial=True)
-    kb_publish(article, version, user)
-
-
-class KnowledgeBaseVersionCompare(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self, request, *args, **kwargs):
-        version = get_object_or_404(
-            KnowledgeBaseVersion, pk=kb_record_id(request.query_params), Is_Deleted=False, Article__Is_Deleted=False,
-        )
-        other_id = kb_record_id({"id": request.query_params.get("compare_id")})
-        other = get_object_or_404(version.Article.versions, pk=other_id, Is_Deleted=False)
-        before, after = version.Content_Snapshot or {}, other.Content_Snapshot or {}
-        return Response({field: {"before": before.get(field), "after": after.get(field)}
-                         for field in KB_SNAPSHOT_FIELDS if before.get(field) != after.get(field)})
-
-
-class KnowledgeBaseCategoryTree(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    def get(self, request, *args, **kwargs):
-        categories = KnowledgeBaseCategory.objects.filter(Is_Deleted=False).prefetch_related("Products").annotate(
-            Article_Count=Count("articles", filter=Q(articles__Is_Deleted=False)),
-        ).order_by("Display_Order", "Category_Name", "pk")
-        nodes = {}
-        parents = {}
-        for category in categories:
-            node = dict(KnowledgeBaseCategorySerializer(category).data)
-            node.update(Article_Count=category.Article_Count, Children=[])
-            nodes[category.pk] = node
-            parents[category.pk] = category.Parent_Category_id
-        roots = []
-        for category_id, node in nodes.items():
-            parent = parents[category_id]
-            seen = {category_id}
-            ancestor = parent
-            while ancestor in nodes and ancestor not in seen:
-                seen.add(ancestor)
-                ancestor = parents[ancestor]
-            if parent in nodes and ancestor not in seen:
-                nodes[parent]["Children"].append(node)
-            else:
-                roots.append(node)
-        return Response(roots)
-
-
-class KnowledgeBaseFAQOrderInput(KnowledgeBaseIdInput):
-    Display_Order = serializers.IntegerField(min_value=0, max_value=2147483647)
-
-
-class KnowledgeBaseFAQReorder(APIView):
-    permission_classes = [IsSuperAdminPermission]
-
-    @transaction.atomic
-    def post(self, request, *args, **kwargs):
-        serializer = KnowledgeBaseFAQOrderInput(data=request.data, many=True, allow_empty=False, max_length=200)
-        serializer.is_valid(raise_exception=True)
-        orders = {item["id"]: item["Display_Order"] for item in serializer.validated_data}
-        if len(orders) != len(serializer.validated_data):
-            raise ValidationError({"id": "Each FAQ may appear only once."})
-        faqs = list(KnowledgeBaseArticle.objects.select_for_update().filter(
-            pk__in=orders, Is_Deleted=False, Content_Kind="faq",
-        ).order_by("pk"))
-        if len(faqs) != len(orders):
-            raise ValidationError({"id": "Every ID must identify an existing FAQ."})
-        for faq in faqs:
-            faq.Display_Order = orders[faq.pk]
-            faq.Updated_By = request.user
-            faq.save(update_fields=["Display_Order", "Updated_By", "Updated_Date"])
-        return Response(KnowledgeBaseArticleSerializer(faqs, many=True).data)
-
-
-def kb_filter_query(queryset, data, fields):
-    for field in fields:
-        value = data.get(field)
-        if value in (None, ""):
-            continue
-        if field in ("Status", "Content_Kind"):
-            if not isinstance(value, str):
-                raise ValidationError({field: "Enter a text value."})
-            queryset = queryset.filter(**{f"{field}__iexact": value})
-        else:
-            queryset = queryset.filter(**{field: kb_record_id({"id": value})})
-    return queryset
-
-
-def kb_filter_response(view, data, filters, fields):
-    params = serializers.Serializer(data=data)
-    params.fields["page"] = serializers.IntegerField(min_value=1, default=1)
-    params.fields["fromdate"] = serializers.DateField(required=False)
-    params.fields["todate"] = serializers.DateField(required=False)
-    params.is_valid(raise_exception=True)
-    values = params.validated_data
-    if "Created_Date__date__range" in filters:
-        start, end = values["fromdate"], values["todate"]
-        if start > end:
-            raise ValidationError({"todate": "Use an end date on or after the start date."})
-        filters["Created_Date__date__range"] = (start, end)
-    if "Created_By" in filters:
-        filters["Created_By"] = kb_record_id({"id": filters["Created_By"]})
-    queryset = kb_filter_query(view.get_queryset().filter(**filters), data, fields)
-    if queryset.model == KnowledgeBaseArticle:
-        queryset = queryset.order_by("Display_Order", "-pk")
-    else:
-        queryset = queryset.order_by("-pk")
-    page = values["page"]
-    size = REST_FRAMEWORK["PAGE_SIZE"]
-    start = (page - 1) * size
-    return Response({
-        "count": queryset.count(), "page": page,
-        "results": view.serializer_class(queryset[start:start + size], many=True).data,
-    })
-
-
-def kb_customer_versions(user):
-    visibility = "Content_Snapshot__Visibility"
-    permissions = Q(**{visibility: "Public"})
-    if IsSuperAdminPermission().has_permission(SimpleNamespace(user=user), None):
-        permissions |= Q(**{visibility: "Internal"})
-    elif (
-        user.is_authenticated and user.UserType in ("Admin", "User")
-        and user.is_Tenantactive and not user.Partner_Id_id
-        and Userorganizationmaster.objects.filter(pk=user.Organization_Id, Is_Deleted=False).exists()
-    ):
-        today = timezone.localdate()
-        products = Subscriptions.objects.filter(
-            Organization_Id_id=user.Organization_Id, Is_Deleted=False, Is_Archived=False,
-            status__in=("active", "trial"), Product_Id__Is_Active=True, Product_Id__Is_Deleted=False,
-            Suspended_Date__isnull=True, Cancelled_Date__isnull=True,
-        ).filter(
-            Q(start_date__isnull=True) | Q(start_date__lte=today),
-            Q(end_date__isnull=True) | Q(end_date__gte=today),
-            Q(status="active") | Q(Trial_End_Date__isnull=True) | Q(Trial_End_Date__gte=today),
-        ).order_by().values_list("Product_Id_id", flat=True).distinct()
-        entitled = Q(pk__in=[])
-        for product in products:
-            entitled |= Q(Content_Snapshot__Products__contains=[product])
-        permissions |= Q(**{visibility: "All Customers"})
-        permissions |= Q(**{visibility: "Product Customers"}) & entitled
-        permissions |= (
-            Q(**{visibility: "Selected Tenants"}, Content_Snapshot__Tenants__contains=[user.Organization_Id])
-            & (Q(Content_Snapshot__Products=[]) | entitled)
-        )
-    return KnowledgeBaseVersion.objects.filter(
-        permissions, Is_Deleted=False, Status="Published", Article__Is_Deleted=False,
-        Article__Published_Version_id=F("pk"),
-    ).exclude(Article__Status="Archived").select_related("Article")
-
-
-def kb_customer_content(version):
-    snapshot = version.Content_Snapshot
-    return {
-        "id": version.Article_id, "Slug": version.Article.Slug,
-        "Version_Number": version.Version_Number,
-        "Article_Title": strip_tags(version.Article_Title or ""),
-        "Article_Content": strip_tags(version.Article_Content or ""),
-        "Summary": strip_tags(version.Summary or ""), "Content_Kind": snapshot.get("Content_Kind"),
-        "Category": snapshot.get("Category"), "Tags": snapshot.get("Tags") or [],
-    }
-
-
-class KnowledgeBaseCustomerInput(serializers.Serializer):
-    id = serializers.IntegerField(min_value=1, required=False)
-    Category = serializers.IntegerField(min_value=1, required=False)
-    search = serializers.CharField(max_length=250, required=False, allow_blank=True, trim_whitespace=True)
-    view = serializers.ChoiceField(choices=("content", "categories"), default="content")
-
-
-class KnowledgeBaseCustomer(APIView):
-    permission_classes = [AllowAny]
-
-    def get(self, request, *args, **kwargs):
-        config = kb_settings()
-        if not config.Is_Enabled:
-            return Response({"detail": "Knowledge Base is disabled."}, status=404)
-        serializer = KnowledgeBaseCustomerInput(data=request.query_params)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-        eligible = kb_customer_versions(request.user)
-        if "id" in data:
-            version = get_object_or_404(eligible, Article_id=data["id"])
-            result = kb_customer_content(version)
-            linked_ids = version.Content_Snapshot.get("Related_Articles") or []
-            result["Related_Articles"] = [
-                kb_customer_content(link) for link in eligible.filter(
-                    Article_id__in=linked_ids, Content_Snapshot__Content_Kind="article",
-                ).order_by("Article__Display_Order", "Article_id")
-            ] if config.Enable_Related_Articles else []
-            return Response(result)
-        if data["view"] == "categories":
-            category_ids = eligible.order_by().values_list("Content_Snapshot__Category", flat=True).distinct()
-            categories = KnowledgeBaseCategory.objects.filter(
-                pk__in=[category for category in category_ids if isinstance(category, int)], Is_Deleted=False,
-            ).order_by("Display_Order", "Category_Name", "pk")
-            return Response(list(categories.values("id", "Category_Name", "Category_Code")))
-        results = eligible
-        if "Category" in data:
-            results = results.filter(Content_Snapshot__Category=data["Category"])
-        query = data.get("search", "")
-        if "search" in data and not config.Enable_Customer_Search:
-            return Response({"detail": "Knowledge Base search is disabled."}, status=403)
-        if query:
-            terms = re.findall(r"[^\W_]+", query.casefold())[:16]
-            if not terms:
-                raise ValidationError({"search": "Enter a search term."})
-            normalized = " ".join(terms)
-            matches = Q(pk__in=[])
-            score = models.Value(0, output_field=models.IntegerField())
-            for term in dict.fromkeys(terms):
-                title = Q(Article_Title__icontains=term)
-                body = Q(Summary__icontains=term) | Q(Article_Content__icontains=term) | Q(Content_Snapshot__Tags__icontains=term)
-                matches |= title | body
-                score += Case(When(title, then=3), When(body, then=1), default=0, output_field=IntegerField())
-            results = results.annotate(
-                normalized_title=models.Func(
-                    models.functions.Lower("Article_Title"), models.Value(r"[^[:alnum:]]+"),
-                    models.Value(" "), models.Value("g"), function="REGEXP_REPLACE", output_field=models.CharField(),
-                ),
-            ).annotate(
-                search_rank=Case(When(normalized_title__regex=rf"^ *{re.escape(normalized)} *$", then=1000),
-                                 default=0, output_field=IntegerField()) + score,
-            ).filter(matches).order_by("-search_rank", "Article__Display_Order", "Article_id")
-        else:
-            results = results.order_by("Article__Display_Order", "Article_id")
-        paginator = FlexiblePageNumberPagination()
-        page = paginator.paginate_queryset(results, request)
-        response = paginator.get_paginated_response([kb_customer_content(version) for version in page])
-        if query:
-            faq = results.filter(Content_Snapshot__Content_Kind="faq").first()
-            response.data["Quick_Answer"] = kb_customer_content(faq) if faq else None
-            link_ids = (faq.Content_Snapshot.get("Related_Articles") or []) if faq else []
-            response.data["Detailed_Guides"] = [
-                kb_customer_content(link) for link in eligible.filter(
-                    Article_id__in=link_ids, Content_Snapshot__Content_Kind="article",
-                ).order_by("Article__Display_Order", "Article_id")
-            ] if config.Enable_Related_Articles else []
-            response.data["Contact_Support"] = not response.data["count"]
-        return response
 
 
