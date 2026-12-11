@@ -314,3 +314,140 @@ class PublicApiTests(APITestCase):
                         status.HTTP_405_METHOD_NOT_ALLOWED,
                         f"Expected 405 for {method.upper()} {url}, got {resp.status_code}",
                     )
+
+
+class PublicContactNotifyTests(APITestCase):
+    API_URL = "/api/foyertech-cms/public/contact-notify/"
+    TENANT_URL = "/foyertech/foyertech-cms/public/contact-notify/"
+    API_KEY = "test-public-cms-key"
+
+    def setUp(self):
+        self.client = APIClient()
+
+    def _valid_payload(self, **overrides):
+        payload = {
+            "fullName": "Jane Doe",
+            "companyName": "Foyertech Client Ltd",
+            "email": "jane@client.com",
+            "phone": "+91 9876543210",
+            "interest": "custom-software",
+            "message": "Looking to build an internal platform.",
+            "timeline": "1-3 months",
+            "pageUrl": "https://foyertech.com/contact",
+            "crmLeadId": "SA-101",
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_public_contact_notify_requires_api_key_when_debug_false(self):
+        with override_settings(DEBUG=False), patch.dict(
+            os.environ, {"FOYERTECH_CMS_API_KEY": self.API_KEY}, clear=False
+        ):
+            missing_resp = self.client.post(
+                self.API_URL, data=self._valid_payload(), format="json"
+            )
+            self.assertEqual(missing_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+            wrong_resp = self.client.post(
+                self.API_URL,
+                data=self._valid_payload(),
+                format="json",
+                HTTP_X_FOYERTECH_CMS_KEY="wrong-key",
+            )
+            self.assertEqual(wrong_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+            tenant_missing_resp = self.client.post(
+                self.TENANT_URL, data=self._valid_payload(), format="json"
+            )
+            self.assertEqual(tenant_missing_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        with override_settings(DEBUG=False), patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FOYERTECH_CMS_API_KEY", None)
+            unset_resp = self.client.post(
+                self.API_URL, data=self._valid_payload(), format="json"
+            )
+            self.assertEqual(unset_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_public_contact_notify_validates_required_fields_and_email(self):
+        with patch.dict(
+            os.environ, {"FOYERTECH_CMS_API_KEY": self.API_KEY}, clear=False
+        ):
+            missing_name_payload = self._valid_payload()
+            missing_name_payload.pop("fullName")
+            resp_missing = self.client.post(
+                self.API_URL,
+                data=missing_name_payload,
+                format="json",
+                HTTP_X_FOYERTECH_CMS_KEY=self.API_KEY,
+            )
+            self.assertEqual(resp_missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+            bad_email_resp = self.client.post(
+                self.API_URL,
+                data=self._valid_payload(email="not-an-email"),
+                format="json",
+                HTTP_X_FOYERTECH_CMS_KEY=self.API_KEY,
+            )
+            self.assertEqual(bad_email_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+            get_resp = self.client.get(
+                self.API_URL,
+                HTTP_X_FOYERTECH_CMS_KEY=self.API_KEY,
+            )
+            self.assertEqual(get_resp.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+    def test_public_contact_notify_dispatches_notifications_with_optional_crm_lead_id(self):
+        admin_result = {"success": True, "skipped": False, "reason": None, "error": None}
+        visitor_result = {"success": True, "skipped": False, "reason": None, "error": None}
+
+        with patch.dict(
+            os.environ, {"FOYERTECH_CMS_API_KEY": self.API_KEY}, clear=False
+        ), patch(
+            "foyertech_cms.views.send_contact_admin_notification",
+            return_value=admin_result,
+        ) as mock_admin, patch(
+            "foyertech_cms.views.send_contact_visitor_confirmation",
+            return_value=visitor_result,
+        ) as mock_visitor:
+            resp_none = self.client.post(
+                self.API_URL,
+                data=self._valid_payload(crmLeadId=None),
+                format="json",
+                HTTP_X_FOYERTECH_CMS_KEY=self.API_KEY,
+            )
+            self.assertEqual(resp_none.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                resp_none.json(),
+                {
+                    "success": True,
+                    "adminNotification": admin_result,
+                    "visitorConfirmation": visitor_result,
+                },
+            )
+            mock_admin.assert_called_once()
+            mock_visitor.assert_called_once()
+            self.assertIsNone(mock_admin.call_args.args[0]["crmLeadId"])
+            self.assertIsNone(mock_visitor.call_args.args[0]["crmLeadId"])
+
+            mock_admin.reset_mock()
+            mock_visitor.reset_mock()
+
+            resp_id = self.client.post(
+                self.TENANT_URL,
+                data=self._valid_payload(crmLeadId="SA-101"),
+                format="json",
+                HTTP_X_FOYERTECH_CMS_KEY=self.API_KEY,
+            )
+            self.assertEqual(resp_id.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                resp_id.json(),
+                {
+                    "success": True,
+                    "adminNotification": admin_result,
+                    "visitorConfirmation": visitor_result,
+                },
+            )
+            mock_admin.assert_called_once()
+            mock_visitor.assert_called_once()
+            self.assertEqual(mock_admin.call_args.args[0]["crmLeadId"], "SA-101")
+            self.assertEqual(mock_visitor.call_args.args[0]["crmLeadId"], "SA-101")

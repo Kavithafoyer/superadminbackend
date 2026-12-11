@@ -1,8 +1,9 @@
-"""Public read-only URL routes for foyertech_cms."""
+"""Public URL routes for foyertech_cms."""
 
 from django.urls import path
 
 from foyertech_cms.views import (
+    PublicContactNotifyView,
     PublicIndustryDetailView,
     PublicIndustryListView,
     PublicPageDetailView,
@@ -35,5 +36,10 @@ urlpatterns = [
         "industries/<slug:slug>/",
         PublicIndustryDetailView.as_view(),
         name="public-industry-detail",
+    ),
+    path(
+        "contact-notify/",
+        PublicContactNotifyView.as_view(),
+        name="public-contact-notify",
     ),
 ]

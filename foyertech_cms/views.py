@@ -39,7 +39,12 @@ from foyertech_cms.serializers import (
     FoyertechPageListSerializer,
     FoyertechServiceDetailSerializer,
     FoyertechServiceListSerializer,
+    PublicContactNotifySerializer,
     TestEmailSerializer,
+)
+from foyertech_cms.services.email_service import (
+    send_contact_admin_notification,
+    send_contact_visitor_confirmation,
 )
 from foyertech_cms.services.email_tester import verify_and_send_test_email
 from foyertech_cms.services.media_resolver import (
@@ -427,3 +432,34 @@ class PublicIndustryDetailView(_BasePublicCollectionDetailView):
     permission_classes = [FoyertechCmsPublicApiKeyPermission]
     model = FoyertechIndustry
     schema = INDUSTRY_SCHEMA
+
+
+def _safe_send_email(sender_fn, payload: dict) -> dict:
+    try:
+        return sender_fn(payload)
+    except Exception as exc:
+        return {"success": False, "skipped": False, "reason": None, "error": str(exc)}
+
+
+class PublicContactNotifyView(APIView):
+    """Public endpoint dispatching contact admin & visitor notification emails."""
+
+    authentication_classes = []
+    permission_classes = [FoyertechCmsPublicApiKeyPermission]
+    http_method_names = ["post", "options"]
+
+    def post(self, request, *args, **kwargs):
+        serializer = PublicContactNotifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payload = dict(serializer.validated_data)
+
+        admin_result = _safe_send_email(send_contact_admin_notification, payload)
+        visitor_result = _safe_send_email(send_contact_visitor_confirmation, payload)
+        return Response(
+            {
+                "success": True,
+                "adminNotification": admin_result,
+                "visitorConfirmation": visitor_result,
+            },
+            status=status.HTTP_200_OK,
+        )

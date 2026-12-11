@@ -317,3 +317,23 @@ class FoyertechIndustryDetailSerializer(_BaseCmsDocumentDetailSerializer):
 
     def get_schema(self, instance):
         return INDUSTRY_SCHEMA
+
+
+class PublicContactNotifySerializer(serializers.Serializer):
+    """Validate public contact-notify payload for admin & visitor email dispatch."""
+
+    fullName = serializers.CharField(required=True, allow_blank=False, max_length=200)
+    companyName = serializers.CharField(required=True, allow_blank=False, max_length=255)
+    email = serializers.EmailField(required=True, max_length=254)
+    phone = serializers.CharField(required=True, allow_blank=False, max_length=50)
+    interest = serializers.CharField(required=True, allow_blank=False, max_length=120)
+    message = serializers.CharField(required=True, allow_blank=False, max_length=5000)
+    timeline = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default="", max_length=120
+    )
+    pageUrl = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default="", max_length=500
+    )
+    crmLeadId = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default=None, max_length=64
+    )
