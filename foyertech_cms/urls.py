@@ -6,6 +6,7 @@ from foyertech_cms.views import (
     EmailConfigDetailView,
     EmailConfigListCreateView,
     EmailConfigTestView,
+    EmailSettingsDetailView,
     IndustryDetailView,
     IndustryListView,
     MediaDetailView,
@@ -51,6 +52,11 @@ urlpatterns = [
         "admin/email-configs/<int:pk>/test/",
         EmailConfigTestView.as_view(),
         name="admin-email-config-test",
+    ),
+    path(
+        "admin/email-settings/",
+        EmailSettingsDetailView.as_view(),
+        name="admin-email-settings",
     ),
     path("public/", include("foyertech_cms.public_urls")),
 ]

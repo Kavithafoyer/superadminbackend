@@ -11,6 +11,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from CRM.pagination import FlexiblePageNumberPagination
 from foyertech_cms.models import (
     FoyertechEmailConfig,
+    FoyertechEmailSettings,
     FoyertechIndustry,
     FoyertechMedia,
     FoyertechPage,
@@ -28,6 +29,7 @@ from foyertech_cms.schemas import (
 )
 from foyertech_cms.serializers import (
     FoyertechEmailConfigSerializer,
+    FoyertechEmailSettingsSerializer,
     FoyertechIndustryDetailSerializer,
     FoyertechIndustryListSerializer,
     FoyertechMediaSerializer,
@@ -213,6 +215,20 @@ class EmailConfigTestView(APIView):
             {"ok": False, "error": result.get("error")},
             status=status.HTTP_400_BAD_REQUEST,
         )
+
+
+class EmailSettingsDetailView(generics.RetrieveUpdateAPIView):
+    """Retrieve or update the FoyertechEmailSettings singleton (pk=1)."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [FoyertechCmsAdminPermission]
+    serializer_class = FoyertechEmailSettingsSerializer
+
+    def get_object(self):
+        return FoyertechEmailSettings.get_solo()
+
+    def perform_update(self, serializer):
+        serializer.save(updated_by=self.request.user)
 
 
 class SchemaListView(APIView):
