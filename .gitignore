@@ -60,6 +60,24 @@ Thumbs.db
 !CRMSuperAdmin/migrations/0054_subscription_lifecycle.py
 !CRMSuperAdmin/migrations/0055_activationqueuerequest_approval_fields.py
 !CRMSuperAdmin/migrations/0057_knowledgebase_models.py
+# Growth migrations and their dependencies are required on a clean checkout.
+!CRMSuperAdmin/migrations/0045_sync_existing_schema_state.py
+!CRMSuperAdmin/migrations/0048_productpricing_and_history.py
+!CRMSuperAdmin/migrations/0049_productmaster_product_id.py
+!CRMSuperAdmin/migrations/0050_merge_20261130_1524.py
+!CRMSuperAdmin/migrations/0051_account_customer_fields.py
+!CRMSuperAdmin/migrations/0053_purchase_payment_and_invoice.py
+!CRMSuperAdmin/migrations/0056_subscription_suspension_and_statuses.py
+!CRMSuperAdmin/migrations/0057_demorequest_campaign.py
+!CRMSuperAdmin/migrations/0058_sync_existing_schema_state.py
+!CRMSuperAdmin/migrations/0059_leads_product_and_followup.py
+!CRMSuperAdmin/migrations/0060_alter_accounthistory_updated_time_and_more.py
+!CRMSuperAdmin/migrations/0061_remove_referraltracking_unwanted_fields.py
+!CRMSuperAdmin/migrations/0062_deal_contact_email.py
+!CRMSuperAdmin/migrations/0063_referral_tracking_stages.py
+!CRMSuperAdmin/migrations/0064_growth_dates_and_referral_payout.py
+!CRMSuperAdmin/migrations/0065_deal_owner_identity.py
+!partner/migrations/0014_sync_partnercommission_state.py
 !sa_notifications/migrations/*.py
 __pycache__/
 prometheus/local/

@@ -16573,6 +16573,7 @@ class AddonPriceHistoryExportAPI(APIView):
 # done by shajitha
 
 class LeadsCRUD(APIView):
+    permission_classes = [IsAuthenticated]
 
     def post(self, request, *args, **kwargs):
         try:
@@ -16736,6 +16737,7 @@ class LeadsCRUD(APIView):
 
 # done by shajitha
 class LeadsListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Leads.objects.all()
     serializer_class = LeadsSerializers
     authentication_classes = [JWTAuthentication]
@@ -16753,6 +16755,7 @@ class LeadsListwithPagination(ListAPIView):
 # done by shajitha
 
 class LeadsListWithoutPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     def get(self,request,*args,**kwargs):
         try:
             data=request.query_params
@@ -16769,51 +16772,39 @@ class LeadsListWithoutPagination(ListAPIView):
 
 # done by shajitha
 
-class LeadsSearch(ListAPIView):
+def _leads_search_query(term):
+    return (
+        Q(LeadId__icontains=term)
+        | Q(LeadFirstName__icontains=term)
+        | Q(LeadLastName__icontains=term)
+        | Q(CompanyName__icontains=term)
+        | Q(EmailId__icontains=term)
+        | Q(PhoneNo__icontains=term)
+        | Q(Mobile_No__icontains=term)
+        | Q(LeadType__icontains=term)
+        | Q(City__icontains=term)
+        | Q(State__icontains=term)
+        | Q(Country__icontains=term)
+        | Q(Lead_Status__icontains=term)
+        | Q(Lead_Stage__icontains=term)
+        | Q(LeadSource__icontains=term)
+        | Q(Lead_Owner__icontains=term)
+        | Q(Partner_Or_Customer_Leads__icontains=term)
+    )
 
+
+class LeadsSearch(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Leads.objects.all()
     serializer_class = LeadsSerializers
 
     def get_queryset(self):
-        try:
-            data = self.request.GET.get('search', '')
-
-            module = Leads.objects.filter(
-                (
-                    Q(LeadId__icontains=data) |
-                    Q(LeadFirstName__icontains=data) |
-                    Q(LeadLastName__icontains=data) |
-                    Q(CompanyName__icontains=data) |
-                    Q(EmailId__icontains=data) |
-                    Q(PhoneNo__icontains=data) |
-                    Q(Mobile_No__icontains=data) |
-                    Q(LeadType__icontains=data) |
-                    Q(City__icontains=data) |
-                    Q(State__icontains=data) |
-                    Q(Country__icontains=data) |
-                    Q(Lead_Status__icontains=data) |
-                    Q(Lead_Stage__icontains=data) |
-                    Q(LeadSource__icontains=data) |
-                    Q(Lead_Owner__icontains=data) |
-                    Q(Partner_Or_Customer_Leads__icontains=data)
-                ) &
-                Q(Is_Deleted=False)
-            ).order_by('-id')
-
-            return module
-
-        except Exception as e:
-            raise Exception(
-                f"Error while searching Leads: {str(e)}"
-            )
+        term = self.request.query_params.get("search", "").strip()
+        return self.queryset.filter(_leads_search_query(term), Is_Deleted=False).order_by("-id")
 
 
-# shajitha
-# partner leads dislay for the sales  manager to call
-
-
-# done by shajitha
 class PartnerLeadsListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Leads.objects.all()
     serializer_class = LeadsSerializers
     authentication_classes = [JWTAuthentication]
@@ -16831,6 +16822,7 @@ class PartnerLeadsListwithPagination(ListAPIView):
 
 # done by shajitha
 class SuperAdminLeadsListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Leads.objects.all()
     serializer_class = LeadsSerializers
     authentication_classes = [JWTAuthentication]
@@ -16845,53 +16837,27 @@ class SuperAdminLeadsListwithPagination(ListAPIView):
             return Leads.objects.none()
 
 
+def _growth_paginated_response(queryset, serializer_class, raw_page):
+    page = int(raw_page or 1)
+    if page < 1:
+        raise ValueError("page must be a positive integer.")
+    page_size = REST_FRAMEWORK["PAGE_SIZE"]
+    start = (page - 1) * page_size
+    rows = serializer_class(queryset.order_by("-id")[start:start + page_size], many=True).data
+    return json_response({"count": queryset.count(), "page": page, "results": rows}, status.HTTP_200_OK)
+
+
 class LeadsFilter(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Leads.objects.all()
     serializer_class = LeadsSerializers
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data
-            filter_data = {"Is_Deleted": False}
-
-            if data.get("Lead_Status"):
-                filter_data["Lead_Status__icontains"] = data.get("Lead_Status")
-            if data.get("Lead_Stage"):
-                filter_data["Lead_Stage__icontains"] = data.get("Lead_Stage")
-            if data.get("Partner_Or_Customer_Leads"):
-                filter_data["Partner_Or_Customer_Leads__iexact"] = data.get("Partner_Or_Customer_Leads")
-            if data.get("LeadType"):
-                filter_data["LeadType__icontains"] = data.get("LeadType")
-            if data.get("LeadSource"):
-                filter_data["LeadSource__icontains"] = data.get("LeadSource")
-            if data.get("Product_Id"):
-                filter_data["Product_Id"] = data.get("Product_Id")
-            if data.get("Partner_Id"):
-                filter_data["Partner_Id"] = data.get("Partner_Id")
-            if data.get("Lead_Owner_Id"):
-                filter_data["Lead_Owner_Id"] = data.get("Lead_Owner_Id")
-            if "LeadQualifyStatus" in data and data.get("LeadQualifyStatus") is not None:
-                filter_data["LeadQualifyStatus"] = data.get("LeadQualifyStatus")
-            if data.get("Organization_Id"):
-                filter_data["Organization_Id"] = data.get("Organization_Id")
-            if data.get("Created_By"):
-                filter_data["Created_By"] = data.get("Created_By")
-            if data.get("fromdate") and data.get("todate"):
-                filter_data["Created_Date__range"] = [data.get("fromdate"), data.get("todate")]
-
-            return requestget(
-                model=Leads,
-                serializer=LeadsSerializers,
-                data=filter_data,
-                page=data.get("page", 1),
-                Operator='and'
-            )
-        except Exception as e:
-            return HttpResponse(
-                JSONRenderer().render({"Error": str(e)}),
-                content_type='application/json',
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            data = request.data or {}
+            return _growth_paginated_response(_leads_filtered_queryset(data), self.serializer_class, data.get("page", 1))
+        except (ValueError, TypeError) as error:
+            return json_response({"Error": str(error)}, status.HTTP_400_BAD_REQUEST)
 
 
 def _leads_filtered_queryset(params):
@@ -16911,12 +16877,31 @@ def _leads_filtered_queryset(params):
         qs = qs.filter(Lead_Status__icontains=str(params.get("Lead_Status")).strip())
     if params.get("Lead_Stage"):
         qs = qs.filter(Lead_Stage__icontains=str(params.get("Lead_Stage")).strip())
+    if params.get("Lead_Industry"):
+        qs = qs.filter(Lead_Industry__icontains=str(params.get("Lead_Industry")).strip())
+    if str(params.get("Unassigned") or "").lower() in ("true", "1"):
+        qs = qs.filter(Q(Lead_Owner_Id__isnull=True) & (Q(Lead_Owner__isnull=True) | Q(Lead_Owner="")))
     if params.get("LeadType"):
         qs = qs.filter(LeadType__icontains=str(params.get("LeadType")).strip())
     if params.get("LeadSource"):
         qs = qs.filter(LeadSource__icontains=str(params.get("LeadSource")).strip())
     if params.get("fromdate") and params.get("todate"):
         qs = qs.filter(Created_Date__range=[params.get("fromdate"), params.get("todate")])
+
+    if params.get("Product_Name"):
+        qs = qs.filter(Product_Name__iexact=str(params["Product_Name"]).strip())
+    if params.get("Created_By"):
+        qs = qs.filter(Created_By_id=params["Created_By"])
+    qualified = params.get("LeadQualifyStatus")
+    if qualified is not None and qualified != "":
+        if isinstance(qualified, str):
+            if qualified.lower() not in ("true", "false", "1", "0"):
+                raise ValueError("LeadQualifyStatus must be a boolean.")
+            qualified = qualified.lower() in ("true", "1")
+        qs = qs.filter(LeadQualifyStatus=qualified)
+    term = str(params.get("search") or "").strip()
+    if term:
+        qs = qs.filter(_leads_search_query(term))
 
     return qs
 
@@ -16996,6 +16981,7 @@ def _leads_chart_breakdowns(qs):
 
 class LeadsKPIAPI(APIView):
     """Returns KPI summary counts and chart breakdowns for Leads & Enquiries."""
+    permission_classes = [IsAuthenticated]
 
     def _build_kpi_response(self, params):
         qs = _leads_filtered_queryset(params)
@@ -17043,6 +17029,7 @@ class LeadsKPIAPI(APIView):
 
 class LeadsChartsAPI(APIView):
     """Returns Lead Funnel stage counts and Leads by Source percentages."""
+    permission_classes = [IsAuthenticated]
 
     def _build_charts_response(self, params):
         qs = _leads_filtered_queryset(params)
@@ -17071,80 +17058,36 @@ class LeadsChartsAPI(APIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
+def _export_queryset_all_fields_csv(qs, filename):
+    """Export every concrete model field of a queryset to CSV."""
+    fields = list(qs.model._meta.fields)
+    response = HttpResponse(content_type="text/csv")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    writer = csv.writer(response)
+    writer.writerow([f.name for f in fields])
+    for obj in qs:
+        row = []
+        for f in fields:
+            val = getattr(obj, f.attname, None) if f.is_relation else getattr(obj, f.name, None)
+            if val is None:
+                row.append("")
+            elif hasattr(val, "isoformat"):
+                row.append(val.isoformat())
+            elif isinstance(val, (list, dict)):
+                row.append(json.dumps(val, ensure_ascii=False))
+            else:
+                row.append(val)
+        writer.writerow(row)
+    return response
+
+
 class LeadsExportAPI(APIView):
     """Exports filtered Leads rows to CSV."""
+    permission_classes = [IsAuthenticated]
 
     def _export_csv(self, params):
-        qs = Leads.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
-
-        if params.get("Lead_Status"):
-            qs = qs.filter(Lead_Status__icontains=str(params.get("Lead_Status")).strip())
-        if params.get("Lead_Stage"):
-            qs = qs.filter(Lead_Stage__icontains=str(params.get("Lead_Stage")).strip())
-        if params.get("Partner_Or_Customer_Leads"):
-            qs = qs.filter(Partner_Or_Customer_Leads__iexact=str(params.get("Partner_Or_Customer_Leads")).strip())
-        if params.get("LeadType"):
-            qs = qs.filter(LeadType__icontains=str(params.get("LeadType")).strip())
-        if params.get("LeadSource"):
-            qs = qs.filter(LeadSource__icontains=str(params.get("LeadSource")).strip())
-        if params.get("Product_Id"):
-            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
-        if params.get("Partner_Id"):
-            qs = qs.filter(Partner_Id_id=params.get("Partner_Id"))
-        if params.get("Lead_Owner_Id"):
-            qs = qs.filter(Lead_Owner_Id_id=params.get("Lead_Owner_Id"))
-        if params.get("fromdate") and params.get("todate"):
-            qs = qs.filter(Created_Date__range=[params.get("fromdate"), params.get("todate")])
-        if params.get("search"):
-            term = str(params.get("search")).strip()
-            qs = qs.filter(
-                Q(LeadId__icontains=term)
-                | Q(LeadFirstName__icontains=term)
-                | Q(LeadLastName__icontains=term)
-                | Q(CompanyName__icontains=term)
-                | Q(EmailId__icontains=term)
-                | Q(PhoneNo__icontains=term)
-                | Q(Mobile_No__icontains=term)
-                | Q(LeadType__icontains=term)
-                | Q(Lead_Status__icontains=term)
-                | Q(Lead_Stage__icontains=term)
-                | Q(LeadSource__icontains=term)
-                | Q(Lead_Owner__icontains=term)
-                | Q(Partner_Or_Customer_Leads__icontains=term)
-            )
-
-        response = HttpResponse(content_type="text/csv")
-        response["Content-Disposition"] = 'attachment; filename="leads_export.csv"'
-        writer = csv.writer(response)
-        writer.writerow([
-            "Lead ID", "First Name", "Last Name", "Company Name",
-            "Email", "Mobile No", "Phone No", "Category", "Lead Type",
-            "Product", "Lead Source", "Status", "Stage",
-            "Lead Owner", "Next Follow-up Date", "Description", "Notes", "Created Date",
-        ])
-        for lead in qs:
-            product_name = lead.Product_Name or (lead.Product_Id.Product_Name if lead.Product_Id else "")
-            writer.writerow([
-                lead.LeadId or "",
-                lead.LeadFirstName or "",
-                lead.LeadLastName or "",
-                lead.CompanyName or "",
-                lead.EmailId or "",
-                lead.Mobile_No or "",
-                lead.PhoneNo or "",
-                lead.Partner_Or_Customer_Leads or "",
-                lead.LeadType or "",
-                product_name or "",
-                lead.LeadSource or "",
-                lead.Lead_Status or "",
-                lead.Lead_Stage or "",
-                lead.Lead_Owner or "",
-                lead.Next_Followup_Date.isoformat() if lead.Next_Followup_Date else "",
-                lead.LeadDescription or "",
-                lead.Notes or "",
-                lead.Created_Date.isoformat() if lead.Created_Date else "",
-            ])
-        return response
+        qs = _leads_filtered_queryset(params).select_related("Product_Id").order_by("-id")
+        return _export_queryset_all_fields_csv(qs, "leads_export.csv")
 
     def get(self, request, *args, **kwargs):
         try:
@@ -17155,6 +17098,75 @@ class LeadsExportAPI(APIView):
     def post(self, request, *args, **kwargs):
         try:
             return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class LeadsLookupsAPI(APIView):
+    """Returns lookup dropdown options (statuses, stages, sources, industries, products, owners) for Leads & Enquiries."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMUserAdmin.growth_lookups import growth_lookup_values
+
+            lookup_queryset = Userlookup.objects.filter(Is_Deleted=False).order_by("id")
+            lookups = list(lookup_queryset)
+            growth = growth_lookup_values(lookups, lookup_queryset.db)
+            leads_qs = Leads.objects.filter(Is_Deleted=False)
+
+            def merge_unique(*lists):
+                seen = []
+                for lst in lists:
+                    for v in lst:
+                        s = str(v or "").strip()
+                        if s and s not in seen:
+                            seen.append(s)
+                return seen
+
+            statuses = merge_unique(
+                growth["lead_statuses"],
+                leads_qs.exclude(Lead_Status__isnull=True).exclude(Lead_Status="").values_list("Lead_Status", flat=True).distinct(),
+                ["open", "Contacted", "Qualified", "Demo Scheduled", "Proposal", "Converted", "Lost"],
+            )
+            stages = merge_unique(
+                growth["lead_stages"],
+                leads_qs.exclude(Lead_Stage__isnull=True).exclude(Lead_Stage="").values_list("Lead_Stage", flat=True).distinct(),
+                ["New", "Contacted", "Qualified", "Demo Scheduled", "Proposal Sent", "Converted"],
+            )
+            sources = merge_unique(
+                growth["lead_sources"],
+                leads_qs.exclude(LeadSource__isnull=True).exclude(LeadSource="").values_list("LeadSource", flat=True).distinct(),
+                ["Website", "Partner", "Advertisement", "Expo", "Referral", "Campaign"],
+            )
+            industries = merge_unique(
+                growth["lead_industries"],
+                leads_qs.exclude(Lead_Industry__isnull=True).exclude(Lead_Industry="").values_list("Lead_Industry", flat=True).distinct(),
+            )
+            products = list(
+                ProductMaster.objects.filter(Is_Deleted=False, Is_Active=True)
+                .values("id", "Product_Code", "Product_Name")
+                .order_by("id")
+            )
+            owners = [
+                {
+                    "id": u.id,
+                    "name": f"{u.first_name or ''} {u.last_name or ''}".strip() or u.username or u.email,
+                }
+                for u in User.objects.filter(is_active=True).order_by("id")
+            ]
+
+            payload = {
+                "status": True,
+                "statuses": statuses,
+                "stages": stages,
+                "sources": sources,
+                "industries": industries,
+                "products": products,
+                "owners": owners,
+                "growth": growth,
+            }
+            return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
@@ -17766,7 +17778,7 @@ def create_or_update_customer(deal):
 
     lead = deal.Lead_Id
 
-    email = get_lead_email(lead)
+    email = get_lead_email(lead) or (deal.Contact_Email or "").strip() or None
 
     account = None
 
@@ -17888,6 +17900,7 @@ def handle_won_transition(
 # ---------------------------------------------------------------------
 
 class DealCRUD(APIView):
+    permission_classes = [IsAuthenticated]
 
     # Enable this only when frontend/Postman sends a valid JWT token.
     # If enabled, unauthenticated requests will return 401.
@@ -17915,7 +17928,12 @@ class DealCRUD(APIView):
 
             with transaction.atomic():
 
-                deal = serialize.save()
+                if request.user.is_authenticated and "Created_By" not in serialize.validated_data:
+                    deal = serialize.save(Created_By=request.user)
+                else:
+                    deal = serialize.save()
+
+                handle_won_transition(False, deal, logged_in_email)
 
                 # Send mail after DB transaction commits.
                 transaction.on_commit(
@@ -18889,6 +18907,7 @@ class DealCRUD(APIView):
 
 # done by shajitha
 class DealListWithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
 
     queryset = Deal.objects.all()
     serializer_class = DealSerializers
@@ -18907,6 +18926,7 @@ class DealListWithPagination(ListAPIView):
             return Deal.objects.none()
 
 class PartnerDealListWithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     serializer_class = DealSerializers
 
     def get_queryset(self):
@@ -18921,6 +18941,7 @@ class PartnerDealListWithPagination(ListAPIView):
 
 
 class DealListWithoutPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     def get(self,request,*args,**kwargs):
         try:
             data=request.query_params
@@ -18936,43 +18957,37 @@ class DealListWithoutPagination(ListAPIView):
 
 
 # done by shajitha
-class DealSearch(ListAPIView):
+def _deal_search_query(term):
+    return (
+        Q(Deal_Id__icontains=term)
+        | Q(Deal_Code__icontains=term)
+        | Q(Deal_Name__icontains=term)
+        | Q(Deal_Type__icontains=term)
+        | Q(Account_Name__icontains=term)
+        | Q(Lead_Name__icontains=term)
+        | Q(Contact_Person__icontains=term)
+        | Q(Contact_Email__icontains=term)
+        | Q(Phoene__icontains=term)
+        | Q(Deal_Owner__icontains=term)
+        | Q(Current_Status__icontains=term)
+        | Q(Deal_Stage__icontains=term)
+        | Q(Lost_Reason__icontains=term)
+        | Q(Lead_Source__icontains=term)
+        | Q(Next_Step__icontains=term)
+        | Q(Pipeline_Name__icontains=term)
+        | Q(Campaign_Name__icontains=term)
+        | Q(Product_Name__icontains=term)
+    )
 
+
+class DealSearch(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Deal.objects.all()
     serializer_class = DealSerializers
 
     def get_queryset(self):
-        try:
-            data = self.request.GET.get('search', '')
-
-            module = Deal.objects.filter(
-                (
-                    Q(Deal_Id__icontains=data) |
-                    Q(Deal_Code__icontains=data) |
-                    Q(Deal_Name__icontains=data) |
-                    Q(Deal_Type__icontains=data) |
-                    Q(Account_Name__icontains=data) |
-                    Q(Lead_Name__icontains=data) |
-                    Q(Contact_Person__icontains=data) |
-                    Q(Phoene__icontains=data) |
-                    Q(Deal_Owner__icontains=data) |
-                    Q(Current_Status__icontains=data) |
-                    Q(Deal_Stage__icontains=data) |
-                    Q(Lost_Reason__icontains=data) |
-                    Q(Lead_Source__icontains=data) |
-                    Q(Next_Step__icontains=data) |
-                    Q(Pipeline_Name__icontains=data) |
-                    Q(Campaign_Name__icontains=data) |
-                    Q(Product_Name__icontains=data)
-                ) &
-                Q(Is_Deleted=False)
-            ).order_by('-id')
-
-            return module
-
-        except Exception as e:
-            raise Exception(f"Error while searching Deal: {str(e)}")
-
+        term = self.request.query_params.get('search', '').strip()
+        return Deal.objects.filter(_deal_search_query(term), Is_Deleted=False).order_by('-id')
 
 
 # done by shajitha
@@ -26389,7 +26404,7 @@ from rest_framework import status
 
 from CRM.prometheus_service import PrometheusService
 
-from django.db.models.functions import TruncDate, TruncMonth
+from django.db.models.functions import TruncDate, TruncMonth, TruncYear
 from django.db.models import Count, Max, Q
 from datetime import timedelta
 from django.utils import timezone
@@ -28926,6 +28941,22 @@ def kb_filter_response(view, data, filters, fields):
     if "Created_By" in filters:
         filters["Created_By"] = kb_record_id({"id": filters["Created_By"]})
     queryset = kb_filter_query(view.get_queryset().filter(**filters), data, fields)
+    term = data.get("search") or ""
+    if not isinstance(term, str):
+        raise ValidationError({"search": "Enter a text value."})
+    term = term.strip()
+    if term:
+        search_fields = {
+            KnowledgeBaseArticle: ("Article_Title", "Summary", "Article_Content"),
+            KnowledgeBaseCategory: ("Category_Name",),
+            KnowledgeBaseContentType: ("ContentType_Name",),
+            KnowledgeBaseVersion: ("Version_Number",),
+            KnowledgeBaseApproval: ("Status",),
+        }
+        search = Q()
+        for field in search_fields.get(queryset.model, ()):
+            search |= Q(**{f"{field}__icontains": term})
+        queryset = queryset.filter(search)
     if queryset.model == KnowledgeBaseArticle:
         queryset = queryset.order_by("Display_Order", "-pk")
     else:
@@ -29087,10 +29118,122 @@ def _get_active_object(model_cls, data, code_field):
     raise Exception(f"id or {code_field} is required")
 
 
+class LeadScheduleDemoAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, lead_id, *args, **kwargs):
+        from django.db import router
+
+        database = router.db_for_write(Leads)
+        with transaction.atomic(using=database):
+            lead = Leads.objects.using(database).select_for_update().filter(pk=lead_id, Is_Deleted=False).first()
+            if lead is None:
+                return json_response({"Error": "Lead not found."}, status.HTTP_404_NOT_FOUND)
+
+            name = " ".join(part for part in (lead.LeadFirstName, lead.LeadLastName) if part)
+            serializer = DemoRequestSerializer(data={
+                "Company_Name": lead.CompanyName or name,
+                "City": lead.City,
+                "Contact_Name": name or lead.CompanyName,
+                "Contact_Email": request.data.get("Contact_Email") or lead.EmailId,
+                "Phone_Number": request.data.get("Phone_Number") or lead.Mobile_No or lead.PhoneNo,
+                "Product_Id": lead.Product_Id_id,
+                "Product": lead.Product_Name,
+                "Organization_Id": lead.Organization_Id_id,
+                "Request_Source": lead.LeadSource or "Unspecified",
+                "Demo_Mode": request.data.get("Demo_Mode"),
+                "Preferred_Demo_Date": request.data.get("Preferred_Demo_Date"),
+                "Preferred_Time_Slot": request.data.get("Preferred_Time_Slot"),
+                "Status": "Scheduled",
+                "Demo_Notes": request.data.get("Demo_Notes"),
+                "Created_By": request.user.pk,
+            })
+            if not serializer.is_valid():
+                return json_response(serializer.errors, status.HTTP_400_BAD_REQUEST)
+
+            # A retry of the same schedule can reuse the record created on the first attempt.
+            matching = dict(serializer.validated_data)
+            matching.pop("Demo_Notes", None)
+            matching.pop("Created_By", None)
+            demo = DemoRequest.objects.using(database).filter(Is_Deleted=False, **matching).order_by("-id").first()
+            created = demo is None
+            if created:
+                demo = serializer.save()
+            if not lead.Deal_Created and (lead.Lead_Stage or "").casefold() != "converted":
+                lead.Lead_Stage = lead.Lead_Status = "Demo Scheduled"
+                lead.save(update_fields=["Lead_Stage", "Lead_Status"])
+            return json_response(
+                DemoRequestSerializer(demo).data,
+                status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            )
+
+
+class LeadConvertDealAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, lead_id, *args, **kwargs):
+        from django.db import router
+        from CRMUserAdmin.growth_lookups import pipeline_stage_values
+
+        database = router.db_for_write(Leads)
+        with transaction.atomic(using=database):
+            lead = Leads.objects.using(database).select_for_update().filter(pk=lead_id, Is_Deleted=False).first()
+            if lead is None:
+                return json_response({"Error": "Lead not found."}, status.HTTP_404_NOT_FOUND)
+            if lead.Deal_Created:
+                return json_response({"Error": "This lead already has a deal."}, status.HTTP_409_CONFLICT)
+
+            deal_name = str(request.data.get("Deal_Name") or "").strip()
+            if not deal_name:
+                return json_response({"Deal_Name": ["This field is required."]}, status.HTTP_400_BAD_REQUEST)
+            stage = request.data.get("Deal_Stage") or "Qualified"
+            stages = {value.casefold(): value for value in pipeline_stage_values(database)
+                      if value.casefold() not in ("won", "lost")}
+            if not isinstance(stage, str) or stage.strip().casefold() not in stages:
+                return json_response({"Deal_Stage": ["Choose an open pipeline stage."]}, status.HTTP_400_BAD_REQUEST)
+            stage = stages[stage.strip().casefold()]
+
+            name = " ".join(part for part in (lead.LeadFirstName, lead.LeadLastName) if part)
+            serializer = DealSerializer(data={
+                "Deal_Name": deal_name,
+                "Account_Name": lead.CompanyName or name,
+                "Lead_Name": name or lead.CompanyName,
+                "Contact_Person": name or None,
+                "Contact_Email": lead.EmailId or None,
+                "Phoene": lead.Mobile_No or lead.PhoneNo,
+                "Organization_Id": lead.Organization_Id_id,
+                "Product_Id": lead.Product_Id_id,
+                "Product_Name": lead.Product_Name,
+                "Partner_Id": lead.Partner_Id_id,
+                "Lead_Source": lead.LeadSource,
+                "Deal_Owner": lead.Lead_Owner,
+                "Deal_Owner_Id": lead.Lead_Owner_Id_id if lead.Lead_Owner_Id and lead.Lead_Owner_Id.is_active else None,
+                "Deal_Stage": stage,
+                "Amount": request.data.get("Amount", 0),
+                "Current_Status": "Open",
+                "Won_Deal_Date": None,
+                "Created_By": request.user.pk,
+            })
+            if not serializer.is_valid():
+                return json_response(serializer.errors, status.HTTP_400_BAD_REQUEST)
+
+            deal = serializer.save()
+            lead.Deal_Created = True
+            lead.Lead_Stage = lead.Lead_Status = "Converted"
+            lead.save(update_fields=["Deal_Created", "Lead_Stage", "Lead_Status"])
+            transaction.on_commit(
+                lambda: send_deal_created_mail(deal, get_logged_in_email(request.user)),
+                using=database,
+                robust=True,
+            )
+            return json_response(serializer.data, status.HTTP_201_CREATED)
+
+
 # ========================================== DemoRequest =========================================== #
 
 # CRUD API for DemoRequest (Create, Retrieve, Update, Partial Update, Soft Delete)
 class DemoRequestCRUD(APIView):
+    permission_classes = [IsAuthenticated]
 
     def post(self, request, *args, **kwargs):
         try:
@@ -29162,6 +29305,7 @@ class DemoRequestCRUD(APIView):
 
 # Paginated list of active DemoRequest records
 class DemoRequestListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = DemoRequest.objects.all()
     serializer_class = DemoRequestSerializers
     authentication_classes = [JWTAuthentication]
@@ -29175,6 +29319,7 @@ class DemoRequestListwithPagination(ListAPIView):
 
 # Unpaginated list of active DemoRequest records
 class DemoRequestListWithoutPagination(APIView):
+    permission_classes = [IsAuthenticated]
     def get(self, request, *args, **kwargs):
         try:
             module = DemoRequest.objects.filter(Is_Deleted=False).order_by('-id')
@@ -29187,92 +29332,79 @@ class DemoRequestListWithoutPagination(APIView):
 
 
 # Search DemoRequest records across key text fields
+def _demorequest_search_query(term):
+    return (
+        Q(Demo_Request_ID__icontains=term)
+        | Q(Company_Name__icontains=term)
+        | Q(City__icontains=term)
+        | Q(Contact_Name__icontains=term)
+        | Q(Contact_Email__icontains=term)
+        | Q(Phone_Number__icontains=term)
+        | Q(Product__icontains=term)
+        | Q(Request_Source__icontains=term)
+        | Q(Demo_Mode__icontains=term)
+        | Q(Status__icontains=term)
+    )
+
+
 class DemoRequestSearch(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = DemoRequest.objects.all()
     serializer_class = DemoRequestSerializers
 
     def get_queryset(self):
-        try:
-            data = self.request.GET.get('search', '')
-            return DemoRequest.objects.filter(
-                (
-                    Q(Demo_Request_ID__icontains=data) |
-                    Q(Company_Name__icontains=data) |
-                    Q(City__icontains=data) |
-                    Q(Contact_Name__icontains=data) |
-                    Q(Contact_Email__icontains=data) |
-                    Q(Phone_Number__icontains=data) |
-                    Q(Product__icontains=data) |
-                    Q(Request_Source__icontains=data) |
-                    Q(Demo_Mode__icontains=data) |
-                    Q(Status__icontains=data)
-                ) &
-                Q(Is_Deleted=False)
-            ).order_by('-id')
-        except Exception as e:
-            raise Exception(f"Error while searching DemoRequest: {str(e)}")
+        term = self.request.query_params.get("search", "").strip()
+        return self.queryset.filter(_demorequest_search_query(term), Is_Deleted=False).order_by("-id")
 
 
-# Filter DemoRequest records with pagination
+def _demorequest_filtered_queryset(params):
+    qs = DemoRequest.objects.filter(Is_Deleted=False)
+    if params.get("Status"):
+        qs = qs.filter(Status__icontains=str(params["Status"]).strip())
+    if params.get("Demo_Mode"):
+        qs = qs.filter(Demo_Mode__icontains=str(params["Demo_Mode"]).strip())
+    if params.get("Request_Source"):
+        qs = qs.filter(Request_Source__icontains=str(params["Request_Source"]).strip())
+    if params.get("Product"):
+        qs = qs.filter(Product__icontains=str(params["Product"]).strip())
+    for field in ("Product_Id", "Organization_Id", "Created_By", "Assigned_Specialist"):
+        if params.get(field):
+            qs = qs.filter(**{field + "_id": params[field]})
+    if params.get("fromdate") and params.get("todate"):
+        qs = qs.filter(Preferred_Demo_Date__range=[params["fromdate"], params["todate"]])
+    term = str(params.get("search") or "").strip()
+    if term:
+        qs = qs.filter(_demorequest_search_query(term))
+    return qs
+
+
 class DemoRequestFilter(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = DemoRequest.objects.all()
     serializer_class = DemoRequestSerializers
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data
-            filter_data = {"Is_Deleted": False}
-
-            if data.get("Status"):
-                filter_data["Status__icontains"] = data.get("Status")
-            if data.get("Demo_Mode"):
-                filter_data["Demo_Mode__icontains"] = data.get("Demo_Mode")
-            if data.get("Request_Source"):
-                filter_data["Request_Source__icontains"] = data.get("Request_Source")
-            if data.get("Product_Id"):
-                filter_data["Product_Id"] = data.get("Product_Id")
-            if data.get("Product"):
-                filter_data["Product__icontains"] = data.get("Product")
-            if data.get("Assigned_Specialist"):
-                filter_data["Assigned_Specialist"] = data.get("Assigned_Specialist")
-            if data.get("Organization_Id"):
-                filter_data["Organization_Id"] = data.get("Organization_Id")
-            if data.get("Created_By"):
-                filter_data["Created_By"] = data.get("Created_By")
-            if data.get("fromdate") and data.get("todate"):
-                filter_data["Preferred_Demo_Date__range"] = [data.get("fromdate"), data.get("todate")]
-
-            return requestget(
-                model=DemoRequest,
-                serializer=DemoRequestSerializers,
-                data=filter_data,
-                page=data.get("page", 1),
-                Operator='and'
-            )
-        except Exception as e:
-            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+            data = request.data or {}
+            return _growth_paginated_response(_demorequest_filtered_queryset(data), self.serializer_class, data.get("page", 1))
+        except (ValueError, TypeError) as error:
+            return json_response({"Error": str(error)}, status.HTTP_400_BAD_REQUEST)
 
 
-# KPI summary counts for DemoRequest dashboard cards
 class DemoRequestKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _build_kpi_response(self, params):
-        qs = DemoRequest.objects.filter(Is_Deleted=False)
-
-        if params.get("Organization_Id"):
-            qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
-        if params.get("Product_Id"):
-            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
-        if params.get("Assigned_Specialist"):
-            qs = qs.filter(Assigned_Specialist_id=params.get("Assigned_Specialist"))
-        if params.get("fromdate") and params.get("todate"):
-            qs = qs.filter(Preferred_Demo_Date__range=[params.get("fromdate"), params.get("todate")])
+        scope = {key: value for key, value in params.items() if key != "Status"}
+        qs = _demorequest_filtered_queryset(scope)
 
         total_requests = qs.count()
         new_requests = qs.filter(Status__iexact="New").count()
         scheduled_requests = qs.filter(Status__iexact="Scheduled").count()
         completed_requests = qs.filter(Status__iexact="Completed").count()
         converted_requests = qs.filter(Status__iexact="Converted").count()
+
+        cancelled_requests = qs.filter(Status__iexact="Cancelled / No-show").count()
 
         payload = {
             "status": True,
@@ -29281,6 +29413,7 @@ class DemoRequestKPIAPI(APIView):
             "scheduled_requests": scheduled_requests,
             "completed_requests": completed_requests,
             "converted_requests": converted_requests,
+            "cancelled_requests": cancelled_requests,
             "cards": [
                 {"key": "total_requests", "label": "Total Requests", "value": total_requests},
                 {"key": "new_requests", "label": "New", "value": new_requests},
@@ -29305,64 +29438,11 @@ class DemoRequestKPIAPI(APIView):
 
 # CSV export for filtered DemoRequest records
 class DemoRequestExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _export_csv(self, params):
-        qs = DemoRequest.objects.filter(Is_Deleted=False).select_related("Product_Id", "Assigned_Specialist").order_by("-id")
-
-        if params.get("Status"):
-            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
-        if params.get("Demo_Mode"):
-            qs = qs.filter(Demo_Mode__icontains=str(params.get("Demo_Mode")).strip())
-        if params.get("Request_Source"):
-            qs = qs.filter(Request_Source__icontains=str(params.get("Request_Source")).strip())
-        if params.get("Product_Id"):
-            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
-        if params.get("Assigned_Specialist"):
-            qs = qs.filter(Assigned_Specialist_id=params.get("Assigned_Specialist"))
-        if params.get("fromdate") and params.get("todate"):
-            qs = qs.filter(Preferred_Demo_Date__range=[params.get("fromdate"), params.get("todate")])
-        if params.get("search"):
-            term = str(params.get("search")).strip()
-            qs = qs.filter(
-                Q(Demo_Request_ID__icontains=term)
-                | Q(Company_Name__icontains=term)
-                | Q(Contact_Name__icontains=term)
-                | Q(Contact_Email__icontains=term)
-                | Q(Phone_Number__icontains=term)
-                | Q(Product__icontains=term)
-                | Q(Status__icontains=term)
-            )
-
-        response = HttpResponse(content_type="text/csv")
-        response["Content-Disposition"] = 'attachment; filename="demo_requests_export.csv"'
-        writer = csv.writer(response)
-        writer.writerow([
-            "Demo Request ID", "Company Name", "City", "Contact Name",
-            "Contact Email", "Phone Number", "Product", "Request Source",
-            "Demo Mode", "Preferred Demo Date", "Preferred Time Slot",
-            "Assigned Specialist", "Status", "Demo Notes", "Requested On",
-        ])
-        for req in qs:
-            product_name = req.Product or (req.Product_Id.Product_Name if req.Product_Id else "")
-            specialist = getattr(req.Assigned_Specialist, "email", None) or getattr(req.Assigned_Specialist, "username", "") if req.Assigned_Specialist else ""
-            writer.writerow([
-                req.Demo_Request_ID or "",
-                req.Company_Name or "",
-                req.City or "",
-                req.Contact_Name or "",
-                req.Contact_Email or "",
-                req.Phone_Number or "",
-                product_name or "",
-                req.Request_Source or "",
-                req.Demo_Mode or "",
-                req.Preferred_Demo_Date.isoformat() if req.Preferred_Demo_Date else "",
-                req.Preferred_Time_Slot or "",
-                specialist,
-                req.Status or "",
-                req.Demo_Notes or "",
-                req.Requested_On.isoformat() if req.Requested_On else "",
-            ])
-        return response
+        qs = _demorequest_filtered_queryset(params).select_related("Product_Id").order_by("-id")
+        return _export_queryset_all_fields_csv(qs, "demo_requests_export.csv")
 
     def get(self, request, *args, **kwargs):
         try:
@@ -29387,13 +29467,14 @@ def _validate_campaign_rules(data, instance=None):
         return {"End_Date": ["End_Date must be on or after Start_Date."]}
     if 'Channels' in data or instance is None:
         channels = data.get('Channels')
-        if not isinstance(channels, list) or len(channels) == 0:
-            return {"Channels": ["Channels must be a non-empty list of selected channels."]}
+        if not isinstance(channels, list) or not channels or any(not isinstance(channel, str) or not channel.strip() for channel in channels):
+            return {"Channels": ["Channels must be a non-empty list of non-blank names."]}
     return None
 
 
 # CRUD API for Campaign (Create, Retrieve, Update, Partial Update, Soft Delete)
 class CampaignCRUD(APIView):
+    permission_classes = [IsAuthenticated]
 
     def post(self, request, *args, **kwargs):
         try:
@@ -29474,6 +29555,7 @@ class CampaignCRUD(APIView):
 
 # Paginated list of active Campaign records
 class CampaignListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Campaign.objects.all()
     serializer_class = CampaignSerializers
     authentication_classes = [JWTAuthentication]
@@ -29487,6 +29569,7 @@ class CampaignListwithPagination(ListAPIView):
 
 # Unpaginated list of active Campaign records
 class CampaignListWithoutPagination(APIView):
+    permission_classes = [IsAuthenticated]
     def get(self, request, *args, **kwargs):
         try:
             module = Campaign.objects.filter(Is_Deleted=False).order_by('-id')
@@ -29499,76 +29582,74 @@ class CampaignListWithoutPagination(APIView):
 
 
 # Search Campaign records across key text fields
+def _campaign_search_query(term):
+    return (
+        Q(Campaign_ID__icontains=term)
+        | Q(Campaign_Name__icontains=term)
+        | Q(Product__icontains=term)
+        | Q(Objective__icontains=term)
+        | Q(Target_Audience__icontains=term)
+        | Q(Status__icontains=term)
+    )
+
+
 class CampaignSearch(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Campaign.objects.all()
     serializer_class = CampaignSerializers
 
     def get_queryset(self):
-        try:
-            data = self.request.GET.get('search', '')
-            return Campaign.objects.filter(
-                (
-                    Q(Campaign_ID__icontains=data) |
-                    Q(Campaign_Name__icontains=data) |
-                    Q(Product__icontains=data) |
-                    Q(Objective__icontains=data) |
-                    Q(Target_Audience__icontains=data) |
-                    Q(Status__icontains=data)
-                ) &
-                Q(Is_Deleted=False)
-            ).order_by('-id')
-        except Exception as e:
-            raise Exception(f"Error while searching Campaign: {str(e)}")
+        term = self.request.query_params.get("search", "").strip()
+        return self.queryset.filter(_campaign_search_query(term), Is_Deleted=False).order_by("-id")
 
 
-# Filter Campaign records with pagination
+def _campaign_filtered_queryset(params):
+    qs = Campaign.objects.filter(Is_Deleted=False)
+    if params.get("Status"):
+        qs = qs.filter(Status__icontains=str(params["Status"]).strip())
+    if params.get("Objective"):
+        qs = qs.filter(Objective__icontains=str(params["Objective"]).strip())
+    if params.get("Product"):
+        qs = qs.filter(Product__icontains=str(params["Product"]).strip())
+    for field in ("Product_Id", "Organization_Id", "Created_By"):
+        if params.get(field):
+            qs = qs.filter(**{field + "_id": params[field]})
+    if params.get("fromdate") and params.get("todate"):
+        qs = qs.filter(Start_Date__range=[params["fromdate"], params["todate"]])
+    channel = str(params.get("Channel") or "").strip()
+    if channel:
+        # Channels are stored as JSON string arrays, including legacy mixed-case values.
+        from django.db.models import TextField
+        from django.db.models.functions import Cast
+
+        qs = qs.alias(channel_json=Cast("Channels", TextField())).filter(
+            channel_json__iregex=re.escape(json.dumps(channel, ensure_ascii=False))
+        )
+    term = str(params.get("search") or "").strip()
+    if term:
+        qs = qs.filter(_campaign_search_query(term))
+    return qs
+
+
 class CampaignFilter(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Campaign.objects.all()
     serializer_class = CampaignSerializers
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data
-            filter_data = {"Is_Deleted": False}
-
-            if data.get("Status"):
-                filter_data["Status__icontains"] = data.get("Status")
-            if data.get("Objective"):
-                filter_data["Objective__icontains"] = data.get("Objective")
-            if data.get("Product_Id"):
-                filter_data["Product_Id"] = data.get("Product_Id")
-            if data.get("Product"):
-                filter_data["Product__icontains"] = data.get("Product")
-            if data.get("Organization_Id"):
-                filter_data["Organization_Id"] = data.get("Organization_Id")
-            if data.get("Created_By"):
-                filter_data["Created_By"] = data.get("Created_By")
-            if data.get("fromdate") and data.get("todate"):
-                filter_data["Start_Date__range"] = [data.get("fromdate"), data.get("todate")]
-
-            return requestget(
-                model=Campaign,
-                serializer=CampaignSerializers,
-                data=filter_data,
-                page=data.get("page", 1),
-                Operator='and'
-            )
-        except Exception as e:
-            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+            data = request.data or {}
+            return _growth_paginated_response(_campaign_filtered_queryset(data), self.serializer_class, data.get("page", 1))
+        except (ValueError, TypeError) as error:
+            return json_response({"Error": str(error)}, status.HTTP_400_BAD_REQUEST)
 
 
-# KPI summary counts and budget totals for Campaign dashboard cards
 class CampaignKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _build_kpi_response(self, params):
-        qs = Campaign.objects.filter(Is_Deleted=False)
-
-        if params.get("Organization_Id"):
-            qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
-        if params.get("Product_Id"):
-            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
-        if params.get("fromdate") and params.get("todate"):
-            qs = qs.filter(Start_Date__range=[params.get("fromdate"), params.get("todate")])
+        scope = {key: value for key, value in params.items() if key != "Status"}
+        qs = _campaign_filtered_queryset(scope)
 
         total_campaigns = qs.count()
         draft_campaigns = qs.filter(Status__iexact="Draft").count()
@@ -29611,56 +29692,11 @@ class CampaignKPIAPI(APIView):
 
 # CSV export for filtered Campaign records
 class CampaignExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _export_csv(self, params):
-        qs = Campaign.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
-
-        if params.get("Status"):
-            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
-        if params.get("Objective"):
-            qs = qs.filter(Objective__icontains=str(params.get("Objective")).strip())
-        if params.get("Product_Id"):
-            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
-        if params.get("fromdate") and params.get("todate"):
-            qs = qs.filter(Start_Date__range=[params.get("fromdate"), params.get("todate")])
-        if params.get("search"):
-            term = str(params.get("search")).strip()
-            qs = qs.filter(
-                Q(Campaign_ID__icontains=term)
-                | Q(Campaign_Name__icontains=term)
-                | Q(Product__icontains=term)
-                | Q(Objective__icontains=term)
-                | Q(Target_Audience__icontains=term)
-                | Q(Status__icontains=term)
-            )
-
-        response = HttpResponse(content_type="text/csv")
-        response["Content-Disposition"] = 'attachment; filename="campaigns_export.csv"'
-        writer = csv.writer(response)
-        writer.writerow([
-            "Campaign ID", "Campaign Name", "Product", "Objective",
-            "Target Audience", "Start Date", "End Date", "Budget",
-            "Target Leads", "Channels", "Status", "Campaign Notes", "Created At",
-        ])
-        for cam in qs:
-            product_name = cam.Product or (cam.Product_Id.Product_Name if cam.Product_Id else "")
-            channels_str = ", ".join(str(ch) for ch in cam.Channels) if isinstance(cam.Channels, list) else str(cam.Channels or "")
-            writer.writerow([
-                cam.Campaign_ID or "",
-                cam.Campaign_Name or "",
-                product_name or "",
-                cam.Objective or "",
-                cam.Target_Audience or "",
-                cam.Start_Date.isoformat() if cam.Start_Date else "",
-                cam.End_Date.isoformat() if cam.End_Date else "",
-                str(cam.Budget) if cam.Budget is not None else "",
-                str(cam.Target_Leads or 0),
-                channels_str,
-                cam.Status or "",
-                cam.Campaign_Notes or "",
-                cam.Created_At.isoformat() if cam.Created_At else "",
-            ])
-        return response
+        qs = _campaign_filtered_queryset(params).select_related("Product_Id").order_by("-id")
+        return _export_queryset_all_fields_csv(qs, "campaigns_export.csv")
 
     def get(self, request, *args, **kwargs):
         try:
@@ -29688,6 +29724,7 @@ def _prepare_referral_payload(raw_data):
 
 # CRUD API for ReferralTracking (Create, Retrieve, Update, Partial Update, Soft Delete)
 class ReferralTrackingCRUD(APIView):
+    permission_classes = [IsAuthenticated]
 
     def post(self, request, *args, **kwargs):
         try:
@@ -29759,6 +29796,7 @@ class ReferralTrackingCRUD(APIView):
 
 # Paginated list of active ReferralTracking records
 class ReferralTrackingListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = ReferralTracking.objects.all()
     serializer_class = ReferralTrackingSerializers
     authentication_classes = [JWTAuthentication]
@@ -29772,6 +29810,7 @@ class ReferralTrackingListwithPagination(ListAPIView):
 
 # Unpaginated list of active ReferralTracking records
 class ReferralTrackingListWithoutPagination(APIView):
+    permission_classes = [IsAuthenticated]
     def get(self, request, *args, **kwargs):
         try:
             module = ReferralTracking.objects.filter(Is_Deleted=False).order_by('-id')
@@ -29783,34 +29822,36 @@ class ReferralTrackingListWithoutPagination(APIView):
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
+def _referral_search_query(term):
+    return (
+        Q(Referral_ID__icontains=term)
+        | Q(Referrer_Name__icontains=term)
+        | Q(Referrer_Type__icontains=term)
+        | Q(Referred_Company__icontains=term)
+        | Q(Referred_Name__icontains=term)
+        | Q(Referred_Email__icontains=term)
+        | Q(Referred_Phone__icontains=term)
+        | Q(Product__icontains=term)
+        | Q(Status__icontains=term)
+    )
+
+
 # Search ReferralTracking records across referrer, referred prospect, and status fields
 class ReferralTrackingSearch(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = ReferralTracking.objects.all()
     serializer_class = ReferralTrackingSerializers
 
     def get_queryset(self):
-        try:
-            data = self.request.GET.get('search', '')
-            return ReferralTracking.objects.filter(
-                (
-                    Q(Referral_ID__icontains=data) |
-                    Q(Referrer_Name__icontains=data) |
-                    Q(Referrer_Type__icontains=data) |
-                    Q(Referred_Company__icontains=data) |
-                    Q(Referred_Name__icontains=data) |
-                    Q(Referred_Email__icontains=data) |
-                    Q(Referred_Phone__icontains=data) |
-                    Q(Product__icontains=data) |
-                    Q(Status__icontains=data)
-                ) &
-                Q(Is_Deleted=False)
-            ).order_by('-id')
-        except Exception as e:
-            raise Exception(f"Error while searching ReferralTracking: {str(e)}")
+        term = self.request.query_params.get('search', '').strip()
+        return ReferralTracking.objects.filter(
+            _referral_search_query(term), Is_Deleted=False
+        ).order_by('-id')
 
 
 # Filter ReferralTracking records with pagination
 class ReferralTrackingFilter(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = ReferralTracking.objects.all()
     serializer_class = ReferralTrackingSerializers
 
@@ -29832,12 +29873,17 @@ class ReferralTrackingFilter(ListAPIView):
             if data.get("fromdate") and data.get("todate"):
                 filter_data["Referred_Date__range"] = [data.get("fromdate"), data.get("todate")]
 
+            paid = str(data.get("payout_status") or "").strip().lower()
+            if paid in ("paid", "unpaid"):
+                filter_data["Payout_Date__isnull"] = paid == "unpaid"
+
+            term = str(data.get("search") or "").strip()
             return requestget(
                 model=ReferralTracking,
                 serializer=ReferralTrackingSerializers,
-                data=filter_data,
+                data=Q(**filter_data) & _referral_search_query(term) if term else filter_data,
                 page=data.get("page", 1),
-                Operator='and'
+                Operator='or' if term else 'and'
             )
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
@@ -29845,6 +29891,7 @@ class ReferralTrackingFilter(ListAPIView):
 
 # KPI summary counts, Referral Funnel, Referrals by Source, and Top Referrers for dashboard cards
 class ReferralTrackingKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _build_kpi_response(self, params):
         qs = ReferralTracking.objects.filter(Is_Deleted=False)
@@ -29853,10 +29900,17 @@ class ReferralTrackingKPIAPI(APIView):
             qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
         if params.get("Product_Id"):
             qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("Product"):
+            qs = qs.filter(Product__icontains=str(params["Product"]).strip())
         if params.get("Referrer_Type"):
             qs = qs.filter(Referrer_Type__iexact=str(params.get("Referrer_Type")).strip())
+        paid_qs = qs.filter(Payout_Date__isnull=False)
         if params.get("fromdate") and params.get("todate"):
             qs = qs.filter(Referred_Date__range=[params.get("fromdate"), params.get("todate")])
+
+        paid = str(params.get("payout_status") or "").strip().lower()
+        if paid in ("paid", "unpaid"):
+            qs = qs.filter(Payout_Date__isnull=paid == "unpaid")
 
         total_referrals = qs.count()
         submitted_referrals = qs.filter(Status__iexact="Submitted").count()
@@ -29868,7 +29922,13 @@ class ReferralTrackingKPIAPI(APIView):
         total_deal_value = float(qs.aggregate(total=Sum("Deal_Value")).get("total") or 0)
         converted_revenue = float(qs.filter(Status__iexact="Converted").aggregate(total=Sum("Deal_Value")).get("total") or 0)
         total_reward_amount = float(qs.aggregate(total=Sum("Reward_Amount")).get("total") or 0)
-        rewards_paid = float(qs.filter(Status__iexact="Converted").aggregate(total=Sum("Reward_Amount")).get("total") or 0)
+        converted_reward_amount = float(qs.filter(Status__iexact="Converted").aggregate(total=Sum("Reward_Amount")).get("total") or 0)
+
+        if params.get("fromdate") and params.get("todate"):
+            paid_qs = paid_qs.filter(Payout_Date__range=[params["fromdate"], params["todate"]])
+        if paid == "unpaid":
+            paid_qs = paid_qs.none()
+        rewards_paid = float(paid_qs.aggregate(total=Sum("Reward_Amount")).get("total") or 0)
 
         # Referral Funnel card
         referral_funnel = [
@@ -29935,13 +29995,14 @@ class ReferralTrackingKPIAPI(APIView):
             "referral_revenue": round(converted_revenue, 2),
             "total_reward_amount": round(total_reward_amount, 2),
             "rewards_paid": round(rewards_paid, 2),
+            "converted_reward_amount": round(converted_reward_amount, 2),
             "cards": [
                 {"key": "total_referrals", "label": "Total Referrals", "value": total_referrals},
                 {"key": "qualified_referrals", "label": "Qualified", "value": qualified_referrals},
                 {"key": "demo_scheduled_referrals", "label": "Demos Scheduled", "value": demo_scheduled_referrals},
                 {"key": "converted_referrals", "label": "Converted (Won)", "value": converted_referrals},
                 {"key": "referral_revenue", "label": "Referral Revenue", "value": round(converted_revenue, 2)},
-                {"key": "rewards_paid", "label": "Rewards Paid", "value": round(rewards_paid, 2)},
+                {"key": "rewards_paid", "label": "Recorded Rewards Paid", "value": round(rewards_paid, 2)},
             ],
             "referral_funnel": referral_funnel,
             "referrals_by_source": {
@@ -29967,6 +30028,7 @@ class ReferralTrackingKPIAPI(APIView):
 
 # CSV export for filtered ReferralTracking records
 class ReferralTrackingExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _export_csv(self, params):
         qs = ReferralTracking.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
@@ -29977,47 +30039,18 @@ class ReferralTrackingExportAPI(APIView):
             qs = qs.filter(Referrer_Type__iexact=str(params.get("Referrer_Type")).strip())
         if params.get("Product_Id"):
             qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("Product"):
+            qs = qs.filter(Product__icontains=params.get("Product"))
         if params.get("fromdate") and params.get("todate"):
             qs = qs.filter(Referred_Date__range=[params.get("fromdate"), params.get("todate")])
-        if params.get("search"):
-            term = str(params.get("search")).strip()
-            qs = qs.filter(
-                Q(Referral_ID__icontains=term)
-                | Q(Referrer_Name__icontains=term)
-                | Q(Referrer_Type__icontains=term)
-                | Q(Referred_Company__icontains=term)
-                | Q(Referred_Name__icontains=term)
-                | Q(Referred_Email__icontains=term)
-                | Q(Product__icontains=term)
-                | Q(Status__icontains=term)
-            )
+        paid = str(params.get("payout_status") or "").strip().lower()
+        if paid in ("paid", "unpaid"):
+            qs = qs.filter(Payout_Date__isnull=paid == "unpaid")
+        term = str(params.get("search") or "").strip()
+        if term:
+            qs = qs.filter(_referral_search_query(term))
 
-        response = HttpResponse(content_type="text/csv")
-        response["Content-Disposition"] = 'attachment; filename="referral_tracking_export.csv"'
-        writer = csv.writer(response)
-        writer.writerow([
-            "Referral ID", "Referral Source", "Referrer Name", "Referred Company",
-            "Contact Person", "Contact Email", "Contact Phone", "Product",
-            "Status", "Referral Date", "Expected Deal Value", "Reward Amount", "Notes",
-        ])
-        for ref in qs:
-            product_name = ref.Product or (ref.Product_Id.Product_Name if ref.Product_Id else "")
-            writer.writerow([
-                ref.Referral_ID or "",
-                ref.Referrer_Type or "",
-                ref.Referrer_Name or "",
-                ref.Referred_Company or "",
-                ref.Referred_Name or "",
-                ref.Referred_Email or "",
-                ref.Referred_Phone or "",
-                product_name or "",
-                ref.Status or "",
-                ref.Referred_Date.isoformat() if ref.Referred_Date else "",
-                str(ref.Deal_Value or 0),
-                str(ref.Reward_Amount or 0),
-                ref.Notes or "",
-            ])
-        return response
+        return _export_queryset_all_fields_csv(qs, "referral_tracking_export.csv")
 
     def get(self, request, *args, **kwargs):
         try:
@@ -30056,14 +30089,24 @@ def _filter_deal_queryset(params, request=None):
         if owner:
             qs = qs.filter(Deal_Owner__icontains=str(owner).strip())
         elif request and getattr(request, "user", None) and request.user.is_authenticated:
-            user_email = getattr(request.user, "email", None)
-            user_name = getattr(request.user, "username", None)
-            user_q = Q(Created_By=request.user)
-            if user_email:
-                user_q |= Q(Deal_Owner__iexact=user_email)
-            if user_name:
-                user_q |= Q(Deal_Owner__iexact=user_name)
+            user = request.user
+            from django.db.models import Value
+            from django.db.models.functions import Concat, Trim
+
+            user_q = Q(Created_By=user) | Q(Deal_Owner_Id=user)
+            owner_names = {user.email, user.get_username(), user.get_full_name()} - {"", None}
+            other_users = User.objects.using(qs.db).exclude(pk=user.pk).annotate(
+                display_name=Trim(Concat("first_name", Value(" "), "last_name"))
+            )
+            for owner_name in owner_names:
+                duplicate = other_users.filter(
+                    Q(email__iexact=owner_name) | Q(username__iexact=owner_name) | Q(display_name__iexact=owner_name)
+                ).exists()
+                if not duplicate:
+                    user_q |= Q(Deal_Owner_Id__isnull=True, Deal_Owner__iexact=owner_name)
             qs = qs.filter(user_q)
+        else:
+            return qs.none()
     elif tab == "open":
         qs = qs.exclude(Deal_Stage__iexact="Won").exclude(Deal_Stage__iexact="Lost")
     elif tab == "won":
@@ -30089,24 +30132,15 @@ def _filter_deal_queryset(params, request=None):
         qs = qs.filter(Partner_Id_id=params.get("Partner_Id"))
     if params.get("fromdate") and params.get("todate"):
         qs = qs.filter(ExpClosing_Date__date__range=[params.get("fromdate"), params.get("todate")])
-    if params.get("search"):
-        term = str(params.get("search")).strip()
-        qs = qs.filter(
-            Q(Deal_Id__icontains=term)
-            | Q(Deal_Name__icontains=term)
-            | Q(Account_Name__icontains=term)
-            | Q(Contact_Person__icontains=term)
-            | Q(Contact_Email__icontains=term)
-            | Q(Phoene__icontains=term)
-            | Q(Product_Name__icontains=term)
-            | Q(Deal_Owner__icontains=term)
-            | Q(Deal_Stage__icontains=term)
-        )
+    term = str(params.get("search") or "").strip()
+    if term:
+        qs = qs.filter(_deal_search_query(term))
     return qs
 
 
 # Filter Deal records with pagination for List View
 class DealFilter(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = Deal.objects.all()
     serializer_class = DealSerializers
 
@@ -30131,6 +30165,7 @@ class DealFilter(ListAPIView):
 
 # Top KPI cards, Sales Pipeline Funnel, Pipeline by Product, and Key Insights
 class DealKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _build_kpi_response(self, params, request=None):
         qs = _filter_deal_queryset(params, request=request)
@@ -30180,9 +30215,9 @@ class DealKPIAPI(APIView):
                 if q_start <= exp_date <= q_end and stage_l != "lost":
                     expected_closure_this_qtr += amt
                 if next_q_start <= exp_date <= next_q_end and stage_l != "lost":
-                    forecast_next_qtr += amt * (prob / 100.0) if prob else amt
+                    forecast_next_qtr += amt * (prob / 100.0)
 
-        deals_won_ytd = sum(1 for d in won_deals if d.Won_Deal_Date and d.Won_Deal_Date >= year_start)
+        deals_won_ytd = sum(1 for d in won_deals if d.Won_Deal_Date and year_start <= d.Won_Deal_Date <= today)
         won_count = len(won_deals)
         closed_total = won_count + lost_count
         win_rate = round((won_count / closed_total) * 100, 1) if closed_total else 0.0
@@ -30273,6 +30308,7 @@ class DealKPIAPI(APIView):
 
 # Kanban Pipeline View (stage columns + tab counts)
 class DealPipelineAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _build_pipeline(self, params, request=None):
         base_qs = Deal.objects.filter(Is_Deleted=False)
@@ -30288,7 +30324,9 @@ class DealPipelineAPI(APIView):
             tab_counts["my"] = 0
 
         qs = _filter_deal_queryset(params, request=request)
-        default_stages = ["Qualified", "Proposal", "Negotiation", "Won", "Lost"]
+        from CRMUserAdmin.growth_lookups import pipeline_stage_values
+
+        default_stages = pipeline_stage_values(qs.db)
         grouped = {s: {"stage": s, "count": 0, "total_amount": 0.0, "deals": []} for s in default_stages}
 
         for deal in qs:
@@ -30314,6 +30352,7 @@ class DealPipelineAPI(APIView):
                 "Deal_Probablity": deal.Deal_Probablity,
                 "Deal_Stage": deal.Deal_Stage,
                 "Deal_Owner": deal.Deal_Owner,
+                "Deal_Owner_Id": deal.Deal_Owner_Id_id,
                 "Lead_Source": deal.Lead_Source,
                 "ExpClosing_Date": deal.ExpClosing_Date.isoformat() if deal.ExpClosing_Date else None,
             })
@@ -30343,39 +30382,12 @@ class DealPipelineAPI(APIView):
 
 # CSV export for filtered Deal records
 class DealExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _export_csv(self, params, request=None):
         qs = _filter_deal_queryset(params, request=request)
 
-        response = HttpResponse(content_type="text/csv")
-        response["Content-Disposition"] = 'attachment; filename="sales_pipeline_deals_export.csv"'
-        writer = csv.writer(response)
-        writer.writerow([
-            "Deal ID", "Deal Name", "Company / Account", "Contact Person",
-            "Contact Email", "Phone", "Product", "Pipeline Stage",
-            "Deal Value", "Win Probability", "Expected Close Date",
-            "Deal Owner", "Lead Source", "Deal Notes", "Created Date",
-        ])
-        for d in qs:
-            product_name = d.Product_Name or (d.Product_Id.Product_Name if d.Product_Id else "")
-            writer.writerow([
-                d.Deal_Id or "",
-                d.Deal_Name or "",
-                d.Account_Name or "",
-                d.Contact_Person or "",
-                d.Contact_Email or "",
-                d.Phoene or "",
-                product_name or "",
-                d.Deal_Stage or "",
-                str(d.Amount or 0),
-                d.Deal_Probablity or "",
-                d.ExpClosing_Date.isoformat() if d.ExpClosing_Date else "",
-                d.Deal_Owner or "",
-                d.Lead_Source or "",
-                d.Deal_Note or "",
-                d.Created_Date.isoformat() if d.Created_Date else "",
-            ])
-        return response
+        return _export_queryset_all_fields_csv(qs, "sales_pipeline_deals_export.csv")
 
     def get(self, request, *args, **kwargs):
         try:
@@ -30390,6 +30402,63 @@ class DealExportAPI(APIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
+class GrowthBulkAssignAPI(APIView):
+    """Assign visible growth records in one transaction."""
+    permission_classes = [IsAuthenticated]
+    resources = {"leads": Leads, "demo-requests": DemoRequest, "deals": Deal}
+
+    def post(self, request, resource, *args, **kwargs):
+        from django.db import router
+        from rest_framework import serializers
+
+        model = self.resources.get(resource)
+        if model is None:
+            return json_response({"Error": "This resource does not support bulk assignment."}, status.HTTP_404_NOT_FOUND)
+        permission = f"{model._meta.app_label}.change_{model._meta.model_name}"
+        if not request.user.has_perm(permission):
+            return json_response({"Error": "You do not have permission to assign these records."}, status.HTTP_403_FORBIDDEN)
+
+        class AssignmentSerializer(serializers.Serializer):
+            ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False)
+            assignee_id = serializers.IntegerField(min_value=1)
+
+        serializer = AssignmentSerializer(data=request.data)
+        if not serializer.is_valid():
+            return json_response(serializer.errors, status.HTTP_400_BAD_REQUEST)
+
+        ids = sorted(set(serializer.validated_data["ids"]))
+        database = router.db_for_write(model)
+        with transaction.atomic(using=database):
+            assignee = User.objects.using(database).filter(
+                pk=serializer.validated_data["assignee_id"], is_active=True
+            ).first()
+            if assignee is None:
+                return json_response({"Error": "Choose an active user."}, status.HTTP_400_BAD_REQUEST)
+
+            target = model.objects.using(database).filter(pk__in=ids, Is_Deleted=False)
+            found = list(target.order_by("pk").select_for_update().values_list("pk", flat=True))
+            if found != ids:
+                return json_response(
+                    {"Error": "Some selected records are no longer available. Refresh and try again."},
+                    status.HTTP_409_CONFLICT,
+                )
+            updates = {"Updated_By_id": request.user.pk, "Updated_Date": timezone.localdate()}
+            display_name = assignee.get_full_name().strip() or assignee.get_username()
+            if model is Leads:
+                updates.update(Lead_Owner_Id_id=assignee.pk, Lead_Owner=display_name)
+            elif model is DemoRequest:
+                now = timezone.now()
+                updates.update(Assigned_Specialist_id=assignee.pk, Updated_At=now, Updated_Date=now)
+            else:
+                updates.update(Deal_Owner_Id_id=assignee.pk, Deal_Owner=display_name)
+
+            owner_field = "Lead_Owner" if model is Leads else "Deal_Owner"
+            if model is not DemoRequest and len(display_name) > model._meta.get_field(owner_field).max_length:
+                return json_response({"Error": "This user's display name is too long for the owner field."}, status.HTTP_400_BAD_REQUEST)
+            updated = target.update(**updates)
+        return json_response({"updated_count": updated}, status.HTTP_200_OK)
+
+
 # ========================================== Conversion Analytics =========================================== #
 
 def _ca_parse_date_window(params):
@@ -30397,6 +30466,8 @@ def _ca_parse_date_window(params):
     today = timezone.localdate()
     from_raw = params.get("fromdate")
     to_raw = params.get("todate")
+    if bool(from_raw) != bool(to_raw):
+        raise ValueError("Provide both fromdate and todate.")
     if from_raw and to_raw:
         start_d = datetime.strptime(str(from_raw)[:10], "%Y-%m-%d").date()
         end_d = datetime.strptime(str(to_raw)[:10], "%Y-%m-%d").date()
@@ -30408,7 +30479,9 @@ def _ca_parse_date_window(params):
         days = max(1, days)
         end_d = today
         start_d = today - timedelta(days=days - 1)
-    span_days = max(1, (end_d - start_d).days + 1)
+    if end_d < start_d:
+        raise ValueError("todate must be on or after fromdate.")
+    span_days = (end_d - start_d).days + 1
     prev_end = start_d - timedelta(days=1)
     prev_start = prev_end - timedelta(days=span_days - 1)
     return start_d, end_d, prev_start, prev_end
@@ -30419,11 +30492,13 @@ def _ca_rate(numerator, denominator):
 
 
 def _ca_base_querysets(params, start_d, end_d):
-    """Return filtered Leads, DemoRequest, Deal, and Account querysets for a date window."""
+    """Use event dates and count each customer at their first linked win in scope."""
+    from django.db.models import OuterRef, Subquery
+
     leads_qs = Leads.objects.filter(Is_Deleted=False, Created_Date__range=[start_d, end_d])
     demos_qs = DemoRequest.objects.filter(Is_Deleted=False, Requested_On__date__range=[start_d, end_d])
-    deals_qs = Deal.objects.filter(Is_Deleted=False, Created_Date__range=[start_d, end_d])
-    accounts_qs = Account.objects.filter(Is_Deleted=False, Created_Date__range=[start_d, end_d])
+    deals_qs = Deal.objects.filter(Is_Deleted=False)
+    accounts_qs = Account.objects.filter(Is_Deleted=False)
 
     org_id = params.get("Organization_Id")
     if org_id:
@@ -30437,8 +30512,17 @@ def _ca_base_querysets(params, start_d, end_d):
         leads_qs = leads_qs.filter(Product_Id_id=product_id)
         demos_qs = demos_qs.filter(Product_Id_id=product_id)
         deals_qs = deals_qs.filter(Product_Id_id=product_id)
-        accounts_qs = accounts_qs.filter(Product_Id_id=product_id)
 
+    first_win = deals_qs.filter(
+        Deal_Stage__iexact="Won", Won_Deal_Date__isnull=False, account__pk=OuterRef("pk")
+    ).order_by("Won_Deal_Date", "pk").values("Won_Deal_Date")[:1]
+    accounts_qs = accounts_qs.annotate(conversion_date=Subquery(first_win)).filter(
+        conversion_date__range=[start_d, end_d]
+    )
+    deals_qs = deals_qs.filter(
+        Q(Deal_Stage__iexact="Proposal", Created_Date__range=[start_d, end_d])
+        | Q(Deal_Stage__iexact="Won", Won_Deal_Date__range=[start_d, end_d])
+    )
     return leads_qs, demos_qs, deals_qs, accounts_qs
 
 
@@ -30449,6 +30533,34 @@ def _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_en
 
     dim = (dimension or "product").strip().lower()
     buckets = {}
+    campaign_names = {}
+    if dim == "region":
+        city_accounts = Account.objects.filter(Is_Deleted=False).exclude(City__isnull=True).exclude(City="")
+        if params.get("Organization_Id"):
+            city_accounts = city_accounts.filter(Organization_Id_id=params["Organization_Id"])
+        deals_qs = deals_qs.select_related("Lead_Id").prefetch_related(
+            Prefetch("account_set", queryset=city_accounts.only("id", "City"), to_attr="conversion_city_accounts")
+        )
+
+    def city_label(value):
+        return " ".join((value or "").split()).title() or "Unattributed"
+
+    if dim == "campaign":
+        campaign_names = dict(
+            Campaign.objects.filter(Is_Deleted=False).values_list("Campaign_ID", "Campaign_Name")
+        )
+        campaign_deals = Prefetch(
+            "Deal_Id",
+            queryset=Deal.objects.filter(Is_Deleted=False, Deal_Stage__iexact="Won")
+            .exclude(Campaign_Name__isnull=True).exclude(Campaign_Name="")
+            .only("id", "Campaign_Name", "Won_Deal_Date").order_by("Won_Deal_Date", "id"),
+            to_attr="conversion_campaign_deals",
+        )
+        accounts_qs = accounts_qs.prefetch_related(campaign_deals)
+        prev_accounts_qs = prev_accounts_qs.prefetch_related(campaign_deals)
+
+    def campaign_label(value, fallback):
+        return campaign_names.get(value, value) or fallback or "Direct"
 
     def ensure_bucket(label):
         key = (label or "Other").strip() or "Other"
@@ -30472,9 +30584,9 @@ def _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_en
         if dim == "channel":
             return obj.LeadSource or "Other"
         if dim == "campaign":
-            return obj.Campaign_Id or obj.LeadSource or "Direct"
+            return campaign_label(obj.Campaign_Id, obj.LeadSource)
         if dim == "region":
-            return obj.State or obj.City or obj.Country or "Other"
+            return city_label(obj.City)
         if dim == "partner":
             return (obj.Partner_Id.Trade_Name or obj.Partner_Id.Legal_Name) if obj.Partner_Id else "Direct"
         return "Other"
@@ -30485,27 +30597,36 @@ def _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_en
         if dim == "channel":
             return obj.Request_Source or "Other"
         if dim == "region":
-            return obj.City or "Other"
+            return city_label(obj.City)
         return "Direct"
 
     def deal_key(obj):
+        if dim == "region":
+            lead_city = obj.Lead_Id.city if obj.Lead_Id and not obj.Lead_Id.Is_Deleted else None
+            if lead_city and lead_city.strip():
+                return city_label(lead_city)
+            cities = {city_label(account.City) for account in obj.conversion_city_accounts if account.City.strip()}
+            return next(iter(cities)) if len(cities) == 1 else "Unattributed"
         if dim == "product":
             return obj.Product_Name or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
         if dim == "channel":
             return obj.Lead_Source or "Other"
         if dim == "campaign":
-            return obj.Campaign_Name or obj.Lead_Source or "Direct"
+            return campaign_label(obj.Campaign_Name, obj.Lead_Source)
         if dim == "partner":
             return (obj.Partner_Id.Trade_Name or obj.Partner_Id.Legal_Name) if obj.Partner_Id else "Direct"
         return "Direct"
 
     def account_key(obj):
+        if dim == "campaign":
+            deal = next((deal for deal in obj.conversion_campaign_deals if deal.Won_Deal_Date == obj.conversion_date), None)
+            return campaign_label(deal.Campaign_Name, None) if deal else "Direct"
         if dim == "product":
             return obj.Primary_Product or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
         if dim == "channel":
             return obj.Lead_Source or "Other"
         if dim == "region":
-            return obj.State or obj.City or obj.Country or "Other"
+            return city_label(obj.City)
         if dim == "partner":
             return (obj.Partner_Id.Trade_Name or obj.Partner_Id.Legal_Name) if obj.Partner_Id else "Direct"
         return "Direct"
@@ -30562,39 +30683,136 @@ def _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_en
     return rows
 
 
+def _ca_metrics(querysets):
+    leads, demos, deals, accounts = querysets
+    lead_counts = leads.aggregate(
+        total=Count("pk"),
+        qualified=Count("pk", filter=(
+            Q(LeadQualifyStatus=True) | Q(Lead_Stage__iexact="Qualified") | Q(Lead_Status__iexact="qualified")
+        )),
+    )
+    deal_counts = deals.aggregate(
+        proposals=Count("pk", filter=Q(Deal_Stage__iexact="Proposal")),
+        won_value=Sum("Amount", filter=Q(Deal_Stage__iexact="Won")),
+    )
+    customers = accounts.count()
+    return {
+        "leads": lead_counts["total"],
+        "qualified": lead_counts["qualified"],
+        "demos": demos.count(),
+        "proposals": deal_counts["proposals"],
+        "converted_customers": customers,
+        "overall_conversion_rate": _ca_rate(customers, lead_counts["total"]),
+        "converted_deal_value": round(float(deal_counts["won_value"] or 0), 2),
+    }
+
+
+def _ca_date_range(start, end):
+    return {"fromdate": start.isoformat(), "todate": end.isoformat()}
+
+
+def _ca_trend_series(params, start, end, granularity):
+    leads, _, _, accounts = _ca_base_querysets(params, start, end)
+
+    def counts(queryset, date_field):
+        if granularity != "day":
+            trunc = TruncMonth if granularity == "month" else TruncYear
+            queryset = queryset.annotate(bucket=trunc(date_field)).values("bucket")
+            field = "bucket"
+        else:
+            queryset = queryset.values(date_field)
+            field = date_field
+        return {row[field]: row["count"] for row in queryset.order_by().annotate(count=Count("pk"))}
+
+    lead_counts = counts(leads, "Created_Date")
+    customer_counts = counts(accounts, "conversion_date")
+    if granularity == "year":
+        bucket = start.replace(month=1, day=1)
+        last_bucket = end.replace(month=1, day=1)
+        step = relativedelta(years=1)
+    elif granularity == "month":
+        bucket = start.replace(day=1)
+        last_bucket = end.replace(day=1)
+        step = relativedelta(months=1)
+    else:
+        bucket = start
+        last_bucket = end
+        step = timedelta(days=1)
+
+    series = []
+    while bucket <= last_bucket:
+        lead_count = lead_counts.get(bucket, 0)
+        customer_count = customer_counts.get(bucket, 0)
+        series.append({
+            "date": max(bucket, start).isoformat(),
+            "month": bucket.strftime("%b"),
+            "year": bucket.year,
+            "leads": lead_count,
+            "customers": customer_count,
+            "conversion_rate": _ca_rate(customer_count, lead_count),
+        })
+        if bucket == last_bucket:
+            break
+        bucket += step
+    return series
+
+
+class _ConversionAnalyticsReadAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request, *args, **kwargs):
+        try:
+            return json_response(self.build_payload(request.query_params), status.HTTP_200_OK)
+        except (ValueError, OverflowError) as error:
+            return json_response({"Error": str(error)}, status.HTTP_400_BAD_REQUEST)
+
+
+class ConversionAnalyticsTrendAPI(_ConversionAnalyticsReadAPI):
+    def build_payload(self, params):
+        start, end, _, _ = _ca_parse_date_window(params)
+        span = (end - start).days + 1
+        granularity = "day" if span <= 31 else "month" if span <= 730 else "year"
+        return {
+            "status": True,
+            "date_range": _ca_date_range(start, end),
+            "granularity": granularity,
+            "series": _ca_trend_series(params, start, end, granularity),
+        }
+
+
+class ConversionAnalyticsComparisonAPI(_ConversionAnalyticsReadAPI):
+    def build_payload(self, params):
+        start, end, previous_start, previous_end = _ca_parse_date_window(params)
+        current = _ca_metrics(_ca_base_querysets(params, start, end))
+        previous = _ca_metrics(_ca_base_querysets(params, previous_start, previous_end))
+        return {
+            "status": True,
+            "date_range": _ca_date_range(start, end),
+            "previous_date_range": _ca_date_range(previous_start, previous_end),
+            "metrics": {
+                key: {"current": value, "previous": previous[key], "delta": round(value - previous[key], 2)}
+                for key, value in current.items()
+            },
+        }
+
+
 # Overview KPIs, Funnel, 6-Month Trend, Channel/Product Breakdown & Insights
 class ConversionAnalyticsOverviewAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _build_overview(self, params):
         start_d, end_d, prev_start, prev_end = _ca_parse_date_window(params)
-        leads_qs, demos_qs, deals_qs, accounts_qs = _ca_base_querysets(params, start_d, end_d)
+        metrics = _ca_metrics(_ca_base_querysets(params, start_d, end_d))
+        leads_count = metrics["leads"]
+        qualified_count = metrics["qualified"]
+        demos_count = metrics["demos"]
+        proposals_count = metrics["proposals"]
+        customers_count = metrics["converted_customers"]
+        converted_deal_value = metrics["converted_deal_value"]
+        overall_conv = metrics["overall_conversion_rate"]
 
-        leads_count = leads_qs.count()
-        qualified_count = leads_qs.filter(
-            Q(LeadQualifyStatus=True) | Q(Lead_Stage__iexact="Qualified") | Q(Lead_Status__iexact="qualified")
-        ).count()
-        demos_count = demos_qs.count()
-        proposals_count = deals_qs.filter(Deal_Stage__iexact="Proposal").count()
-        customers_count = accounts_qs.count()
-        won_deals_qs = deals_qs.filter(Deal_Stage__iexact="Won")
-        converted_deal_value = float(won_deals_qs.aggregate(total=Sum("Amount")).get("total") or 0)
-        overall_conv = _ca_rate(customers_count, leads_count)
-
-        # 6-month conversion rate trend ending at end_d's month
-        trend = []
-        ref_first = end_d.replace(day=1)
-        for offset in range(5, -1, -1):
-            m_start = ref_first - relativedelta(months=offset)
-            m_end = (m_start + relativedelta(months=1)) - timedelta(days=1)
-            m_leads = Leads.objects.filter(Is_Deleted=False, Created_Date__range=[m_start, m_end]).count()
-            m_cust = Account.objects.filter(Is_Deleted=False, Created_Date__range=[m_start, m_end]).count()
-            trend.append({
-                "month": m_start.strftime("%b"),
-                "year": m_start.year,
-                "leads": m_leads,
-                "customers": m_cust,
-                "conversion_rate": _ca_rate(m_cust, m_leads),
-            })
+        # Retain the six-month overview series for existing clients.
+        trend_start = end_d.replace(day=1) - relativedelta(months=5)
+        trend = _ca_trend_series(params, trend_start, end_d, "month")
 
         mom_pp = round(trend[-1]["conversion_rate"] - trend[-2]["conversion_rate"], 1) if len(trend) >= 2 else 0.0
 
@@ -30665,17 +30883,19 @@ class ConversionAnalyticsOverviewAPI(APIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
+def _ca_dimension(params):
+    dimension = str(params.get("by") or "product").strip().lower()
+    if dimension not in ("product", "channel", "campaign", "region", "partner"):
+        raise ValueError("Invalid 'by' parameter. Use product, channel, campaign, region, or partner.")
+    return dimension
+
+
 # Tabbed Breakdown Table (By Product, Channel, Campaign, Region, Partner)
 class ConversionAnalyticsBreakdownAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _build_breakdown(self, params):
-        dimension = str(params.get("by") or "product").strip().lower()
-        if dimension not in ("product", "channel", "campaign", "region", "partner"):
-            return HttpResponse(
-                JSONRenderer().render({"Error": "Invalid 'by' parameter. Use product, channel, campaign, region, or partner."}),
-                content_type="application/json",
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        dimension = _ca_dimension(params)
         start_d, end_d, prev_start, prev_end = _ca_parse_date_window(params)
         rows = _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_end)
         payload = {
@@ -30702,9 +30922,10 @@ class ConversionAnalyticsBreakdownAPI(APIView):
 
 # CSV Export for Conversion Analytics Breakdown
 class ConversionAnalyticsExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
 
     def _export_csv(self, params):
-        dimension = str(params.get("by") or "product").strip().lower()
+        dimension = _ca_dimension(params)
         start_d, end_d, prev_start, prev_end = _ca_parse_date_window(params)
         rows = _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_end)
 

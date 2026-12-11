@@ -516,6 +516,8 @@ path('AddonPriceHistoryExport/',AddonPriceHistoryExportAPI.as_view()),
 
 
 path('LeadsCRUD/', LeadsCRUD.as_view(), name='LeadsCRUD'),
+path('Leads/<int:lead_id>/ScheduleDemo/', LeadScheduleDemoAPI.as_view(), name='lead-schedule-demo'),
+path('Leads/<int:lead_id>/ConvertDeal/', LeadConvertDealAPI.as_view(), name='lead-convert-deal'),
 path('LeadsListwithPagination/', LeadsListwithPagination.as_view(), name='LeadsListwithPagination'),
 path('LeadsSearch/', LeadsSearch.as_view(), name='LeadsSearch'),
 path('LeadsListWithoutPagination/', LeadsListWithoutPagination.as_view(), name='LeadsListWithoutPagination'),
@@ -525,6 +527,7 @@ path('SuperAdminLeadsListwithPagination/',SuperAdminLeadsListwithPagination.as_v
 path('LeadsFilter/', LeadsFilter.as_view(), name='leads-filter'),
 path('LeadsKPI/', LeadsKPIAPI.as_view(), name='leads-kpi'),
 path('LeadsCharts/', LeadsChartsAPI.as_view(), name='leads-charts'),
+path('LeadsLookups/', LeadsLookupsAPI.as_view(), name='leads-lookups'),
 path('LeadsExport/', LeadsExportAPI.as_view(), name='leads-export'),
 
 
@@ -536,6 +539,7 @@ path('DealFilter/', DealFilter.as_view(), name='deal-filter'),
 path('DealKPI/', DealKPIAPI.as_view(), name='deal-kpi'),
 path('DealPipeline/', DealPipelineAPI.as_view(), name='deal-pipeline'),
 path('DealExport/', DealExportAPI.as_view(), name='deal-export'),
+path('GrowthBulkAssign/<str:resource>/', GrowthBulkAssignAPI.as_view(), name='growth-bulk-assign'),
 path('PartnerDealListWithPagination/',PartnerDealListWithPagination.as_view()),
 
 
@@ -815,6 +819,8 @@ path('ReferralTrackingExport/', ReferralTrackingExportAPI.as_view(), name='refer
 # Conversion Analytics
 path('ConversionAnalyticsOverview/', ConversionAnalyticsOverviewAPI.as_view(), name='conversion-analytics-overview'),
 path('ConversionAnalyticsBreakdown/', ConversionAnalyticsBreakdownAPI.as_view(), name='conversion-analytics-breakdown'),
+path('ConversionAnalyticsTrend/', ConversionAnalyticsTrendAPI.as_view(), name='conversion-analytics-trend'),
+path('ConversionAnalyticsComparison/', ConversionAnalyticsComparisonAPI.as_view(), name='conversion-analytics-comparison'),
 path('ConversionAnalyticsExport/', ConversionAnalyticsExportAPI.as_view(), name='conversion-analytics-export'),
 
 # Knowledge base :-
