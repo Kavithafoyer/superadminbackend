@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('CRMSuperAdmin', '0057_knowledgebase_models'),
-        ('CRMSuperAdmin', '0064_growth_dates_and_referral_payout'),
+        ('CRMSuperAdmin', '0059_merge_20261210_1208'),
         ('CRMUserAdmin', '0003_alter_crmuserautoresponse_template_id_and_more'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
