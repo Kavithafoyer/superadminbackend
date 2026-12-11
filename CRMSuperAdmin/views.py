@@ -11194,6 +11194,7 @@ class Nonproject_TaskManagementAdditional(ListAPIView):
         module=Nonproject_TaskManagement.objects.all().order_by('-id')
         return module
 
+
 def TicketManagement_I():
     last_note = TicketManagement.objects.order_by('id').last()
     if not last_note:
@@ -11204,6 +11205,7 @@ def TicketManagement_I():
     new_id = int(numeric_part) + 1
 
     return "TKM" + str(new_id).zfill(9)
+
 
 class TicketManagementCRUD(ListAPIView):
     queryset=TicketManagement.objects.all()
@@ -11398,6 +11400,7 @@ class TicketManagementAssignedToSearch(ListAPIView):
                 Q(Created_By__last_name__icontains=search)
             )
         return module.order_by('-id')
+
 
 from django.db.models.functions import Concat
 from django.db.models import  Value
