@@ -2,7 +2,11 @@ from rest_framework import serializers
 
 from sa_notifications.models import (
     ApprovalHistory,
+    ApprovalLevel,
     ApprovalRequest,
+    ApprovalRule,
+    AssignmentRule,
+    AutoTaskRule,
     Notification,
     NotificationCondition,
     NotificationEvent,
@@ -10,6 +14,15 @@ from sa_notifications.models import (
     NotificationRecipient,
     NotificationTemplate,
     NotificationWorkflow,
+    SLAEscalationLevel,
+    SLAPolicy,
+    TaskDefault,
+    WorkflowApprovalAction,
+    WorkflowDefault,
+    WorkflowInstance,
+    WorkflowInstanceStage,
+    WorkflowStage,
+    WorkflowTemplate,
 )
 
 
@@ -114,19 +127,200 @@ class NotificationLogSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 
-from sa_notifications.workflow_serializers import (  # noqa: E402, F401
-    ApprovalLevelSerializer,
-    ApprovalLevelSerializers,
-    ApprovalRuleSerializer,
-    ApprovalRuleSerializers,
-    WorkflowApprovalActionSerializer,
-    WorkflowApprovalActionSerializers,
-    WorkflowInstanceSerializer,
-    WorkflowInstanceSerializers,
-    WorkflowInstanceStageSerializer,
-    WorkflowInstanceStageSerializers,
-    WorkflowStageSerializer,
-    WorkflowStageSerializers,
-    WorkflowTemplateSerializer,
-    WorkflowTemplateSerializers,
-)
+# ==============================================================================
+# Workflow Management & Automation Serializers (Phase 1 & Phase 2)
+# ==============================================================================
+
+class WorkflowTemplateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowTemplate
+        fields = '__all__'
+
+
+class WorkflowTemplateSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowTemplate
+        fields = '__all__'
+        depth = 1
+
+
+class WorkflowStageSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowStage
+        fields = '__all__'
+
+
+class WorkflowStageSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowStage
+        fields = '__all__'
+        depth = 1
+
+
+class ApprovalRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ApprovalRule
+        fields = '__all__'
+
+
+class ApprovalRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = ApprovalRule
+        fields = '__all__'
+        depth = 1
+
+
+class ApprovalLevelSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ApprovalLevel
+        fields = '__all__'
+
+
+class ApprovalLevelSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = ApprovalLevel
+        fields = '__all__'
+        depth = 1
+
+
+class WorkflowInstanceSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowInstance
+        fields = '__all__'
+
+
+class WorkflowInstanceSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowInstance
+        fields = '__all__'
+        depth = 1
+
+
+class WorkflowInstanceStageSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowInstanceStage
+        fields = '__all__'
+
+
+class WorkflowInstanceStageSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowInstanceStage
+        fields = '__all__'
+        depth = 1
+
+
+class WorkflowApprovalActionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowApprovalAction
+        fields = '__all__'
+
+
+class WorkflowApprovalActionSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowApprovalAction
+        fields = '__all__'
+        depth = 1
+
+
+class SLAPolicySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLAPolicy
+        fields = '__all__'
+
+
+class SLAPolicySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLAPolicy
+        fields = '__all__'
+        depth = 1
+
+
+class SLAEscalationLevelSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLAEscalationLevel
+        fields = '__all__'
+
+
+class SLAEscalationLevelSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLAEscalationLevel
+        fields = '__all__'
+        depth = 1
+
+
+class WorkflowDefaultSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowDefault
+        fields = '__all__'
+
+
+class WorkflowDefaultSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = WorkflowDefault
+        fields = '__all__'
+        depth = 1
+
+
+class TaskDefaultSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaskDefault
+        fields = '__all__'
+
+
+class TaskDefaultSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaskDefault
+        fields = '__all__'
+        depth = 1
+
+
+class AutoTaskRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AutoTaskRule
+        fields = '__all__'
+
+
+class AutoTaskRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = AutoTaskRule
+        fields = '__all__'
+        depth = 1
+
+
+class AssignmentRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AssignmentRule
+        fields = '__all__'
+
+
+class AssignmentRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = AssignmentRule
+        fields = '__all__'
+        depth = 1

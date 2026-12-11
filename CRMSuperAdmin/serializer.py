@@ -5078,3 +5078,188 @@ class ReferralTrackingSerializers(serializers.ModelSerializer):
         model = ReferralTracking
         fields = '__all__'
         depth = 1
+
+
+# ==========================================
+# Country & Currency Serializers
+# ==========================================
+
+class CountrySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Country
+        fields = '__all__'
+
+
+class CountrySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = Country
+        fields = '__all__'
+        depth = 1
+
+
+class CurrencySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Currency
+        fields = '__all__'
+
+
+class CurrencySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = Currency
+        fields = '__all__'
+        depth = 1
+
+
+class ExchangeRateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ExchangeRate
+        fields = '__all__'
+
+
+class ExchangeRateSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = ExchangeRate
+        fields = '__all__'
+        depth = 1
+
+
+class CountryCurrencyMappingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CountryCurrencyMapping
+        fields = '__all__'
+
+
+class CountryCurrencyMappingSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CountryCurrencyMapping
+        fields = '__all__'
+        depth = 1
+
+
+class CountryCurrencySettingsSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CountryCurrencySettings
+        fields = '__all__'
+
+
+class CountryCurrencySettingsSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CountryCurrencySettings
+        fields = '__all__'
+        depth = 1
+
+
+
+# Incident Management :-
+
+
+class IncidentConfigurationSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentConfiguration
+        fields = '__all__'
+        read_only_fields = ('Created_By', 'Created_Date', 'Updated_By', 'Updated_Date', 'Is_Deleted')
+
+class IncidentConfigurationSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentConfiguration
+        fields = '__all__'
+        depth = 1
+
+
+class IncidentSLAPolicySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentSLAPolicy
+        fields = '__all__'
+        read_only_fields = ('Created_By', 'Created_Date', 'Updated_By', 'Updated_Date', 'Is_Deleted')
+
+class IncidentSLAPolicySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentSLAPolicy
+        fields = '__all__'
+        depth = 1
+
+
+
+class IncidentMasterSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentMaster
+        fields = '__all__'
+        read_only_fields = (
+            'Incident_Id', 'Created_By', 'Created_Date', 'Updated_By', 'Updated_Date', 'Is_Deleted',
+            'Assigned_Team', 'Assigned_By', 'Assigned_Date', 'Allocated_To', 'Allocated_By',
+            'Allocated_Date', 'SLA_Policy_Id', 'Response_Due_Date', 'Resolution_Due_Date',
+            'Acknowledged_Date', 'RCA_Required', 'Post_Incident_Required', 'Status',
+            'Incident_Start_Date', 'Investigation_Start_Date', 'Is_Escalated', 'Resolution_Notes',
+            'Resolved_By', 'Resolved_Date', 'Closure_Notes', 'Closed_By', 'Closed_Date',
+        )
+
+    def validate(self, attrs):
+        protected = set(self.Meta.read_only_fields) - {
+            'Incident_Id', 'Created_By', 'Created_Date', 'Updated_By', 'Updated_Date', 'Is_Deleted',
+        }
+        supplied = protected.intersection(self.initial_data)
+        if supplied:
+            raise serializers.ValidationError({
+                field: 'Use the incident workflow API for this field.' for field in sorted(supplied)
+            })
+        return attrs
+
+class IncidentMasterSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentMaster
+        fields = '__all__'
+        depth = 1
+
+
+class IncidentHistorySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentHistory
+        fields = '__all__'
+
+class IncidentHistorySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentHistory
+        fields = '__all__'
+        depth = 1
+
+
+class IncidentReviewSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentReview
+        fields = '__all__'
+        read_only_fields = (
+            'Status', 'Completed_By', 'Completed_Date', 'Created_By', 'Created_Date',
+            'Updated_By', 'Updated_Date', 'Is_Deleted',
+        )
+        extra_kwargs = {'Review_Type': {'required': True, 'allow_null': False, 'allow_blank': False}}
+
+    def validate_Action_Status(self, value):
+        if value in (None, ''):
+            return None
+        return serializers.ChoiceField(choices=('Pending', 'In Progress', 'Completed')).run_validation(value.title())
+
+class IncidentReviewSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IncidentReview
+        fields = '__all__'
+        depth = 1

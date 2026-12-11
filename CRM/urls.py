@@ -24,6 +24,7 @@ from django.views.static import serve
 from CRMUserAdmin import urls
 from CRMSuperAdmin import urls
 from CRMSuperAdmin.views import PartnerAssignMailAPI
+from sa_notifications.urls import workflow_urlpatterns as sa_notifications_workflow_urls
 
 
 
@@ -67,6 +68,7 @@ from django.views.static import serve
 from CRMUserAdmin import urls
 from CRMSuperAdmin import urls
 from CRMSuperAdmin.views import PartnerAssignMailAPI
+from sa_notifications.urls import workflow_urlpatterns as sa_notifications_workflow_urls
 
 
 
@@ -97,7 +99,8 @@ urlpatterns = [
                 path("tenant-management/",include('tenant_management.urls')),
                 path("api/sa/notifications/", include("sa_notifications.urls")),
                 path("api/foyertech-cms/public/", include("foyertech_cms.public_urls")),
-                path("api/", include("sa_notifications.workflow_urls")),
+                path("api/", include(sa_notifications_workflow_urls)),
+                path("api/pegatto-cms/public/", include("pegatto_cms.public_urls")),
                 path("<str:tenant_name>/auth/",include('authapp.urls')),
                 path('<str:tenant_name>/token/', TokenObtainPairView.as_view()),
                 # path('<str:tenant_name>/token/', CustomTokenObtainPairView.as_view()),
@@ -108,4 +111,5 @@ urlpatterns = [
                 path("<str:tenant_name>/partneracademy/",include('partneracademy.urls')),
                 path("<str:tenant_name>/partner/",include('partner.urls')),
                 path("<str:tenant_name>/foyertech-cms/", include("foyertech_cms.urls")),
+                path("<str:tenant_name>/pegatto-cms/", include("pegatto_cms.urls")),
               ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT) + static(settings.STATIC_URL,document_root=settings.STATIC_ROOT)

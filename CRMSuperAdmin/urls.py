@@ -916,4 +916,101 @@ path('InvoiceTaxDetailExport/', InvoiceTaxDetailExportAPI.as_view(), name='invoi
 path('TaxReportSummary/', TaxReportSummaryAPI.as_view(), name='tax-report-summary'),
 path('TaxReportExport/', TaxReportExportAPI.as_view(), name='tax-report-export'),
 
+# Country & Currency - Countries
+path('CountryCRUD/', CountryCRUD.as_view(), name='country-crud'),
+path('CountryListwithPagination/', CountryListwithPagination.as_view(), name='country-list-paginated'),
+path('CountrySearch/', CountrySearch.as_view(), name='country-search'),
+path('Countrylistwithoutpaginaton/', Countrylistwithoutpaginaton.as_view(), name='country-list-without-pagination'),
+path('CountryFilter/', CountryFilter.as_view(), name='country-filter'),
+path('CountryExport/', CountryExportAPI.as_view(), name='country-export'),
+
+# Country & Currency - Currencies
+path('CurrencyCRUD/', CurrencyCRUD.as_view(), name='currency-crud'),
+path('CurrencyListwithPagination/', CurrencyListwithPagination.as_view(), name='currency-list-paginated'),
+path('CurrencySearch/', CurrencySearch.as_view(), name='currency-search'),
+path('Currencylistwithoutpaginaton/', Currencylistwithoutpaginaton.as_view(), name='currency-list-without-pagination'),
+path('CurrencyFilter/', CurrencyFilter.as_view(), name='currency-filter'),
+path('CurrencyExport/', CurrencyExportAPI.as_view(), name='currency-export'),
+
+# Country & Currency - Exchange Rates
+path('ExchangeRateCRUD/', ExchangeRateCRUD.as_view(), name='exchange-rate-crud'),
+path('ExchangeRateListwithPagination/', ExchangeRateListwithPagination.as_view(), name='exchange-rate-list-paginated'),
+path('ExchangeRateSearch/', ExchangeRateSearch.as_view(), name='exchange-rate-search'),
+path('ExchangeRatelistwithoutpaginaton/', ExchangeRatelistwithoutpaginaton.as_view(), name='exchange-rate-list-without-pagination'),
+path('ExchangeRateFilter/', ExchangeRateFilter.as_view(), name='exchange-rate-filter'),
+path('ExchangeRateExport/', ExchangeRateExportAPI.as_view(), name='exchange-rate-export'),
+
+# Country & Currency - Country-Currency Mapping
+path('CountryCurrencyMappingCRUD/', CountryCurrencyMappingCRUD.as_view(), name='country-currency-mapping-crud'),
+path('CountryCurrencyMappingListwithPagination/', CountryCurrencyMappingListwithPagination.as_view(), name='country-currency-mapping-list-paginated'),
+path('CountryCurrencyMappingSearch/', CountryCurrencyMappingSearch.as_view(), name='country-currency-mapping-search'),
+path('CountryCurrencyMappinglistwithoutpaginaton/', CountryCurrencyMappinglistwithoutpaginaton.as_view(), name='country-currency-mapping-list-without-pagination'),
+path('CountryCurrencyMappingFilter/', CountryCurrencyMappingFilter.as_view(), name='country-currency-mapping-filter'),
+path('CountryCurrencyMappingExport/', CountryCurrencyMappingExportAPI.as_view(), name='country-currency-mapping-export'),
+
+# Country & Currency - Settings
+path('CountryCurrencySettingsCRUD/', CountryCurrencySettingsCRUD.as_view(), name='country-currency-settings-crud'),
+path('CountryCurrencySettingsListwithPagination/', CountryCurrencySettingsListwithPagination.as_view(), name='country-currency-settings-list-paginated'),
+path('CountryCurrencySettingsSearch/', CountryCurrencySettingsSearch.as_view(), name='country-currency-settings-search'),
+path('CountryCurrencySettingslistwithoutpaginaton/', CountryCurrencySettingslistwithoutpaginaton.as_view(), name='country-currency-settings-list-without-pagination'),
+path('CountryCurrencySettingsFilter/', CountryCurrencySettingsFilter.as_view(), name='country-currency-settings-filter'),
+path('CountryCurrencySettingsExport/', CountryCurrencySettingsExportAPI.as_view(), name='country-currency-settings-export'),
+
+# Incident Management :-
+
+path('IncidentConfigurationCRUD/',IncidentConfigurationCRUD.as_view()),
+path('IncidentConfigurationListwithPagination/',IncidentConfigurationListwithPagination.as_view()),
+path('IncidentConfigurationSearch/',IncidentConfigurationSearch.as_view()),
+path('IncidentConfigurationlistwithoutpaginaton/',IncidentConfigurationlistwithoutpaginaton.as_view()),
+path('IncidentConfigurationFilter/',IncidentConfigurationFilter.as_view()),
+
+
+path('IncidentSLAPolicyCRUD/',IncidentSLAPolicyCRUD.as_view()),
+path('IncidentSLAPolicyListwithPagination/',IncidentSLAPolicyListwithPagination.as_view()),
+path('IncidentSLAPolicySearch/',IncidentSLAPolicySearch.as_view()),
+path('IncidentSLAPolicylistwithoutpaginaton/',IncidentSLAPolicylistwithoutpaginaton.as_view()),
+path('IncidentSLAPolicyFilter/',IncidentSLAPolicyFilter.as_view()),
+
+
+path('IncidentMasterCRUD/',IncidentMasterCRUD.as_view()),
+path('IncidentMasterListwithPagination/',IncidentMasterListwithPagination.as_view()),
+path('IncidentMasterSearch/',IncidentMasterSearch.as_view()),
+path('IncidentMasterlistwithoutpaginaton/',IncidentMasterlistwithoutpaginaton.as_view()),
+path('IncidentMasterFilter/',IncidentMasterFilter.as_view()),
+
+
+path('IncidentHistoryCRUD/',IncidentHistoryCRUD.as_view()),
+path('IncidentHistoryListwithPagination/',IncidentHistoryListwithPagination.as_view()),
+path('IncidentHistorySearch/',IncidentHistorySearch.as_view()),
+path('IncidentHistorylistwithoutpaginaton/',IncidentHistorylistwithoutpaginaton.as_view()),
+path('IncidentHistoryFilter/',IncidentHistoryFilter.as_view()),
+
+
+path('IncidentReviewCRUD/',IncidentReviewCRUD.as_view()),
+path('IncidentReviewListwithPagination/',IncidentReviewListwithPagination.as_view()),
+path('IncidentReviewSearch/',IncidentReviewSearch.as_view()),
+path('IncidentReviewlistwithoutpaginaton/',IncidentReviewlistwithoutpaginaton.as_view()),
+path('IncidentReviewFilter/',IncidentReviewFilter.as_view()),
+
+path('IncidentConfigurationDropdown/', IncidentConfigurationDropdown.as_view()),
+path('IncidentAffectedTenantDropdown/', IncidentAffectedTenantDropdown.as_view()),
+path('IncidentAssignTeam/', IncidentAssignTeam.as_view()),
+path('IncidentAllocateDeveloper/', IncidentAllocateDeveloper.as_view()),
+path('IncidentAcknowledge/', IncidentAcknowledge.as_view()),
+path('IncidentStartInvestigation/', IncidentStartInvestigation.as_view()),
+path('IncidentAddComment/', IncidentAddComment.as_view()),
+path('IncidentEscalate/', IncidentEscalate.as_view()),
+path('IncidentResolve/', IncidentResolve.as_view()),
+path('IncidentClose/', IncidentClose.as_view()),
+path('IncidentReopen/', IncidentReopen.as_view()),
+path('IncidentDetails/', IncidentDetails.as_view()),
+path('IncidentSLAOverview/', IncidentSLAOverview.as_view()),
+path('IncidentSLATracking/', IncidentSLATracking.as_view()),
+path('IncidentReviewComplete/', IncidentReviewComplete.as_view()),
+path('IncidentReviewActionUpdate/', IncidentReviewActionUpdate.as_view()),
+path('IncidentServiceHealth/', IncidentServiceHealth.as_view()),
+path('IncidentOverview/', IncidentOverview.as_view()),
+path('IncidentTrend/', IncidentTrend.as_view()),
+
+
 ]

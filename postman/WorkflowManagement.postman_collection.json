@@ -1,0 +1,875 @@
+{
+  "info": {
+    "name": "Workflow & Automation — Full Integration Order (Start to Finish)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Ordered step-by-step Postman collection matching your exact frontend integration sequence:\n\n1. Notifications (Tab 5)\n2. SLAs & Escalations (Tab 6)\n3. Task Defaults & Auto Task Rules (Tab 3)\n4. Assignment Rules (Tab 4)\n5. Approval Rules & Levels (Tab 2)\n6. Workflow Templates & Stages 6-Tab Wizard (Tab 7)\n7. Workflow Defaults (Tab 1)\n8. Runtime Execution (Phase 2 Start, Pending Inbox, Approve / Request Changes / Resume / Delegate / Reassign / Reject)\n9. Monitoring, Stage Snapshots & Append-Only Audit History\n\nConfigure base_url, token, organization_id, and user IDs in Collection Variables. POST requests automatically save created record IDs into collection variables for subsequent steps."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8000", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "organization_id", "value": "1", "type": "string" },
+    { "key": "user_id", "value": "1", "type": "string" },
+    { "key": "dept_approver_id", "value": "2", "type": "string" },
+    { "key": "delegate_user_id", "value": "3", "type": "string" },
+    { "key": "notif_event_id", "value": "1", "type": "string" },
+    { "key": "notif_workflow_id", "value": "1", "type": "string" },
+    { "key": "notification_id", "value": "1", "type": "string" },
+    { "key": "sla_policy_id", "value": "1", "type": "string" },
+    { "key": "sla_escalation_level_id", "value": "1", "type": "string" },
+    { "key": "task_default_id", "value": "1", "type": "string" },
+    { "key": "auto_task_rule_id", "value": "1", "type": "string" },
+    { "key": "assignment_rule_id", "value": "1", "type": "string" },
+    { "key": "approval_rule_id", "value": "1", "type": "string" },
+    { "key": "approval_level_id", "value": "1", "type": "string" },
+    { "key": "workflow_template_id", "value": "1", "type": "string" },
+    { "key": "workflow_stage_id", "value": "1", "type": "string" },
+    { "key": "workflow_default_id", "value": "1", "type": "string" },
+    { "key": "workflow_instance_id", "value": "1", "type": "string" },
+    { "key": "workflow_instance_stage_id", "value": "1", "type": "string" },
+    { "key": "workflow_approval_action_id", "value": "1", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Step 1 — Notifications Setup & Feed (Tab 5)",
+      "item": [
+        {
+          "name": "1.1 Create NotificationEvent (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201 || pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('notif_event_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/sa/notifications/events/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_code\": \"APPROVAL_INITIATED\",\n  \"event_name\": \"Approval Request Initiated\",\n  \"app_name\": \"sa_notifications\",\n  \"model_name\": \"WorkflowInstance\",\n  \"is_active\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "1.2 List NotificationEvents (GET)",
+          "request": { "method": "GET", "url": "{{base_url}}/api/sa/notifications/events/" }
+        },
+        {
+          "name": "1.3 Create NotificationWorkflow (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201 || pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('notif_workflow_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/sa/notifications/workflows/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": {{notif_event_id}},\n  \"workflow_name\": \"Approval Request Email & In-App Alert\",\n  \"workflow_type\": \"NOTIFICATION\",\n  \"priority\": 1,\n  \"is_active\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "1.4 List NotificationWorkflows (GET)",
+          "request": { "method": "GET", "url": "{{base_url}}/api/sa/notifications/workflows/" }
+        },
+        {
+          "name": "1.5 Create NotificationCondition (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/sa/notifications/conditions/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflow\": {{notif_workflow_id}},\n  \"field_name\": \"Amount\",\n  \"operator\": \">\",\n  \"value\": \"100000\",\n  \"logical_operator\": \"AND\",\n  \"display_order\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "1.6 Create NotificationRecipient (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/sa/notifications/recipients/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflow\": {{notif_workflow_id}},\n  \"user\": {{dept_approver_id}},\n  \"recipient_type\": \"TO\",\n  \"step_number\": 1,\n  \"is_active\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "1.7 Create NotificationTemplate (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/sa/notifications/templates/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflow\": {{notif_workflow_id}},\n  \"subject\": \"Approval Required: {{record_id}}\",\n  \"body_template\": \"A workflow approval request {{record_id}} is waiting for your review.\",\n  \"html_enabled\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "1.8 NotificationFeed — Get Bell Inbox (GET)",
+          "request": { "method": "GET", "url": "{{base_url}}/api/sa/notifications/feed/" }
+        },
+        {
+          "name": "1.9 NotificationMarkRead (PATCH)",
+          "request": { "method": "PATCH", "url": "{{base_url}}/api/sa/notifications/feed/{{notification_id}}/read/" }
+        },
+        {
+          "name": "1.10 NotificationMarkAllRead (POST)",
+          "request": { "method": "POST", "url": "{{base_url}}/api/sa/notifications/feed/mark-all-read/" }
+        }
+      ]
+    },
+    {
+      "name": "2. Step 2 — SLAs & Escalations (Tab 6)",
+      "item": [
+        {
+          "name": "2.1 SLAPolicyCRUD — Create Policy (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('sla_policy_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/SLAPolicyCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Policy_Name\": \"Approval Turnaround SLA\",\n  \"Policy_Code\": \"SLA_APPR_STD\",\n  \"Module\": \"Workflow\",\n  \"Applies_To\": \"Approval Task\",\n  \"Priority\": \"High\",\n  \"Response_Time\": 30,\n  \"Response_Unit\": \"Minutes\",\n  \"Resolution_Time\": 24,\n  \"Resolution_Unit\": \"Hours\",\n  \"Business_Hours_Label\": \"Mon-Fri, 9:00 AM-6:00 PM\",\n  \"Notify_On_SLA_Breach\": true,\n  \"Notify_Before_Breach\": true,\n  \"Warning_Minutes\": 15,\n  \"Auto_Escalate_On_Breach\": true,\n  \"SLA_Compliance_Dashboard\": true,\n  \"Include_SLA_In_Reports\": true,\n  \"Status\": \"Active\"\n}"
+            }
+          }
+        },
+        {
+          "name": "2.2 SLAEscalationBulkSave — Save L1/L2/L3 Matrix (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (Array.isArray(data) && data.length > 0 && data[0].id) {",
+                  "        pm.collectionVariables.set('sla_escalation_level_id', String(data[0].id));",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/SLAEscalationBulkSave/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"SLAPolicy_Id\": {{sla_policy_id}},\n  \"levels\": [\n    { \"Level_No\": 1, \"Level_Code\": \"L1\", \"Escalate_To_Role\": \"Team Lead\", \"After_Breach_Value\": 15, \"After_Breach_Unit\": \"Minutes\", \"Notify_Channels\": [\"Email\", \"In-App\"] },\n    { \"Level_No\": 2, \"Level_Code\": \"L2\", \"Escalate_To_Role\": \"Department Head\", \"After_Breach_Value\": 30, \"After_Breach_Unit\": \"Minutes\", \"Notify_Channels\": [\"Email\", \"In-App\"] },\n    { \"Level_No\": 3, \"Level_Code\": \"L3\", \"Escalate_To_Role\": \"Operations Head\", \"After_Breach_Value\": 1, \"After_Breach_Unit\": \"Hours\", \"Notify_Channels\": [\"Email\"] }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "2.3 SLAEscalationEvaluate — Calculate Deadlines Preview (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/SLAEscalationEvaluate/",
+            "body": { "mode": "raw", "raw": "{\n  \"SLAPolicy_Id\": {{sla_policy_id}}\n}" }
+          }
+        },
+        { "name": "SLAPolicyCRUD — Retrieve (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/SLAPolicyCRUD/?id={{sla_policy_id}}" } },
+        {
+          "name": "SLAPolicyCRUD — Partial Update (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/SLAPolicyCRUD/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{sla_policy_id}},\n  \"Warning_Minutes\": 20\n}" }
+          }
+        },
+        { "name": "SLAPolicyListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/SLAPolicyListwithPagination/?page=1" } },
+        { "name": "SLAPolicySearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/SLAPolicySearch/?search=Approval" } },
+        { "name": "SLAPolicylistwithoutpaginaton — Dropdown (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/SLAPolicylistwithoutpaginaton/" } },
+        {
+          "name": "SLAPolicyFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/SLAPolicyFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"Module\": \"Workflow\",\n  \"Status\": \"Active\",\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "SLAPolicyExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/SLAPolicyExport/" } },
+        { "name": "SLAPolicyCRUD — Soft Delete (DELETE)", "request": { "method": "DELETE", "url": "{{base_url}}/api/SLAPolicyCRUD/?id={{sla_policy_id}}" } },
+        { "name": "SLAEscalationLevelCRUD — Retrieve (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/SLAEscalationLevelCRUD/?id={{sla_escalation_level_id}}" } },
+        { "name": "SLAEscalationLevelListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/SLAEscalationLevelListwithPagination/?page=1" } },
+        { "name": "SLAEscalationLevellistwithoutpaginaton (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/SLAEscalationLevellistwithoutpaginaton/" } },
+        { "name": "SLAEscalationLevelExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/SLAEscalationLevelExport/" } }
+      ]
+    },
+    {
+      "name": "3. Step 3 — Task Defaults & Auto Task Rules (Tab 3)",
+      "item": [
+        {
+          "name": "3.1 TaskDefaultCRUD — Create Task Type Default (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('task_default_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/TaskDefaultCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Task_Type\": \"Approval Task\",\n  \"Task_Code\": \"TASK_APPR\",\n  \"Module\": \"Workflow\",\n  \"Default_Owner_Type\": \"Role Based\",\n  \"Default_Owner_Role\": \"Approver (Role)\",\n  \"Default_Priority\": \"High\",\n  \"Default_Due_In\": 3,\n  \"Due_Unit\": \"Days\",\n  \"SLA_Enabled\": true,\n  \"SLA_Policy_Id\": {{sla_policy_id}},\n  \"Default_Status_Flow\": [\"To Do\", \"In Progress\", \"Review\", \"Completed\"],\n  \"Auto_Assign_On_Creation\": true,\n  \"Allow_Task_Reassignment\": true,\n  \"Time_Tracking\": true,\n  \"Default_Reminder_Value\": 1,\n  \"Default_Reminder_Unit\": \"Days\",\n  \"Auto_Close_Task\": true,\n  \"Completion_Criteria\": \"All Subtasks Completed\",\n  \"Allow_Reopen\": true,\n  \"Status\": \"Active\"\n}"
+            }
+          }
+        },
+        {
+          "name": "3.2 AutoTaskRuleCRUD — Create Auto Task Rule (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('auto_task_rule_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/AutoTaskRuleCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Rule_Name\": \"Create Approval Review Task\",\n  \"Rule_Code\": \"ATR_APPR_REV\",\n  \"Module\": \"Procurement\",\n  \"Trigger_Event\": \"Approval Initiated\",\n  \"Conditions\": [{ \"field\": \"Amount\", \"operator\": \"Greater Than\", \"value\": 100000 }],\n  \"TaskDefault_Id\": {{task_default_id}},\n  \"Task_To_Create\": \"Approval Task\",\n  \"Assign_To_Type\": \"Role Based\",\n  \"Assign_To_Role\": \"Department Manager\",\n  \"Priority\": \"High\",\n  \"Status\": \"Active\"\n}"
+            }
+          }
+        },
+        { "name": "TaskDefaultCRUD — Retrieve (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/TaskDefaultCRUD/?id={{task_default_id}}" } },
+        {
+          "name": "TaskDefaultCRUD — Partial Update (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/TaskDefaultCRUD/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{task_default_id}},\n  \"Default_Due_In\": 2\n}" }
+          }
+        },
+        { "name": "TaskDefaultListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/TaskDefaultListwithPagination/?page=1" } },
+        { "name": "TaskDefaultSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/TaskDefaultSearch/?search=Approval" } },
+        { "name": "TaskDefaultlistwithoutpaginaton — Dropdown (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/TaskDefaultlistwithoutpaginaton/" } },
+        {
+          "name": "TaskDefaultFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/TaskDefaultFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"Module\": \"Workflow\",\n  \"Status\": \"Active\",\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "TaskDefaultExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/TaskDefaultExport/" } },
+        { "name": "TaskDefaultCRUD — Soft Delete (DELETE)", "request": { "method": "DELETE", "url": "{{base_url}}/api/TaskDefaultCRUD/?id={{task_default_id}}" } },
+        { "name": "AutoTaskRuleCRUD — Retrieve (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AutoTaskRuleCRUD/?id={{auto_task_rule_id}}" } },
+        { "name": "AutoTaskRuleListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AutoTaskRuleListwithPagination/?page=1" } },
+        { "name": "AutoTaskRuleSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AutoTaskRuleSearch/?search=Approval" } },
+        { "name": "AutoTaskRulelistwithoutpaginaton (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AutoTaskRulelistwithoutpaginaton/" } },
+        {
+          "name": "AutoTaskRuleFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/AutoTaskRuleFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"Module\": \"Procurement\",\n  \"Status\": \"Active\",\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "AutoTaskRuleExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AutoTaskRuleExport/" } }
+      ]
+    },
+    {
+      "name": "4. Step 4 — Assignment Rules (Tab 4)",
+      "item": [
+        {
+          "name": "4.1 AssignmentRuleCRUD — Create Round Robin / Criteria Rule (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('assignment_rule_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/AssignmentRuleCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Rule_Name\": \"Procurement Approval Routing\",\n  \"Rule_Code\": \"ASR_PROC_IT\",\n  \"Applies_To\": \"Purchase Request\",\n  \"Assignment_Type\": \"Round Robin\",\n  \"Criteria\": [{ \"field\": \"Category\", \"operator\": \"Equals\", \"value\": \"IT Assets\" }],\n  \"Criteria_Summary\": \"Category = IT Assets\",\n  \"Assign_To_Team\": \"IT Procurement Approvers\",\n  \"Assignee_Users\": [{{dept_approver_id}}, {{delegate_user_id}}],\n  \"Fallback_Assignee_Role\": \"Department Head\",\n  \"Fallback_User\": {{dept_approver_id}},\n  \"Priority\": 1,\n  \"Enable_Reassignment\": true,\n  \"Consider_User_Workload\": true,\n  \"Skip_Inactive_Users\": true,\n  \"Notify_Assignee\": true,\n  \"Status\": \"Active\"\n}"
+            }
+          }
+        },
+        {
+          "name": "4.2 AssignmentRuleResolve — Preview Next Resolved Assignee (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/AssignmentRuleResolve/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Applies_To\": \"Purchase Request\",\n  \"Context_Data\": {\n    \"Category\": \"IT Assets\"\n  }\n}"
+            }
+          }
+        },
+        { "name": "AssignmentRuleCRUD — Retrieve (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AssignmentRuleCRUD/?id={{assignment_rule_id}}" } },
+        {
+          "name": "AssignmentRuleCRUD — Partial Update (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/AssignmentRuleCRUD/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{assignment_rule_id}},\n  \"Assignment_Type\": \"Load Balance\"\n}" }
+          }
+        },
+        { "name": "AssignmentRuleListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AssignmentRuleListwithPagination/?page=1" } },
+        { "name": "AssignmentRuleSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AssignmentRuleSearch/?search=Procurement" } },
+        { "name": "AssignmentRulelistwithoutpaginaton — Dropdown (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AssignmentRulelistwithoutpaginaton/" } },
+        {
+          "name": "AssignmentRuleFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/AssignmentRuleFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"Applies_To\": \"Purchase Request\",\n  \"Status\": \"Active\",\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "AssignmentRuleExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/AssignmentRuleExport/" } },
+        { "name": "AssignmentRuleCRUD — Soft Delete (DELETE)", "request": { "method": "DELETE", "url": "{{base_url}}/api/AssignmentRuleCRUD/?id={{assignment_rule_id}}" } }
+      ]
+    },
+    {
+      "name": "5. Step 5 — Approval Rules & Levels (Tab 2)",
+      "item": [
+        {
+          "name": "5.1 ApprovalRuleCRUD — Create Draft Rule (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('approval_rule_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/ApprovalRuleCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Rule_Name\": \"Purchase Approval - IT\",\n  \"Rule_Code\": \"PUR_IT_1L\",\n  \"Applicable_Module\": \"Procurement\",\n  \"Transaction_Type\": \"Purchase Request\",\n  \"Description\": \"IT purchases above 1,00,000 require sequential manager and finance head approval.\",\n  \"Approval_Type\": \"Sequential\",\n  \"Conditions\": [\n    { \"field\": \"Amount\", \"operator\": \"Greater Than\", \"value\": 100000, \"logical_operator\": \"AND\" },\n    { \"field\": \"Category\", \"operator\": \"Equals\", \"value\": \"IT Assets\", \"logical_operator\": \"AND\" }\n  ],\n  \"Priority\": 1,\n  \"Effective_From\": \"2026-01-01\",\n  \"Effective_To\": \"2027-12-31\",\n  \"Status\": \"Draft\"\n}"
+            }
+          }
+        },
+        {
+          "name": "5.2 ApprovalLevelBulkSave — Save Levels (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (Array.isArray(data) && data.length > 0 && data[0].id) {",
+                  "        pm.collectionVariables.set('approval_level_id', String(data[0].id));",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/ApprovalLevelBulkSave/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ApprovalRule_Id\": {{approval_rule_id}},\n  \"levels\": [\n    {\n      \"Level_Name\": \"Level 1 - Department Manager\",\n      \"Level_No\": 1,\n      \"Approver_Type\": \"Specific User\",\n      \"Approver_User\": {{dept_approver_id}},\n      \"Can_Delegate\": true,\n      \"Can_Reject\": true,\n      \"Can_Request_Changes\": true,\n      \"Approval_Timeout\": 24,\n      \"Timeout_Unit\": \"Hours\"\n    },\n    {\n      \"Level_Name\": \"Level 2 - Finance Manager\",\n      \"Level_No\": 2,\n      \"Approver_Type\": \"Role Based\",\n      \"Approver_Role\": \"Finance Manager\",\n      \"Can_Delegate\": false,\n      \"Can_Reject\": true,\n      \"Can_Request_Changes\": true,\n      \"Approval_Timeout\": 48,\n      \"Timeout_Unit\": \"Hours\"\n    }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "5.3 ApprovalRuleActivate — Publish Rule (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/ApprovalRuleActivate/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{approval_rule_id}}\n}" }
+          }
+        },
+        {
+          "name": "ApprovalRuleDeactivate (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/ApprovalRuleDeactivate/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{approval_rule_id}}\n}" }
+          }
+        },
+        { "name": "ApprovalRuleCRUD — Retrieve (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalRuleCRUD/?id={{approval_rule_id}}" } },
+        { "name": "ApprovalRuleListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalRuleListwithPagination/?page=1" } },
+        { "name": "ApprovalRuleSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalRuleSearch/?search=Purchase" } },
+        { "name": "ApprovalRulelistwithoutpaginaton — Dropdown (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalRulelistwithoutpaginaton/" } },
+        {
+          "name": "ApprovalRuleFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/ApprovalRuleFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"Applicable_Module\": \"Procurement\",\n  \"Status\": \"Active\",\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "ApprovalRuleExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalRuleExport/" } },
+        { "name": "ApprovalLevelCRUD — Retrieve (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalLevelCRUD/?id={{approval_level_id}}" } },
+        { "name": "ApprovalLevelListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalLevelListwithPagination/?page=1" } },
+        { "name": "ApprovalLevelSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalLevelSearch/?search=Finance" } },
+        { "name": "ApprovalLevellistwithoutpaginaton (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalLevellistwithoutpaginaton/" } },
+        {
+          "name": "ApprovalLevelFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/ApprovalLevelFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"ApprovalRule_Id\": {{approval_rule_id}},\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "ApprovalLevelExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/ApprovalLevelExport/" } }
+      ]
+    },
+    {
+      "name": "6. Step 6 — Workflow Templates & Stages 6-Tab Wizard (Tab 7)",
+      "item": [
+        {
+          "name": "6.1 Wizard Tab 1 (Basic Details) -> Create Draft Template (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('workflow_template_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowTemplateCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Template_Name\": \"Purchase Approval Workflow\",\n  \"Template_Code\": \"PUR_APPR_01\",\n  \"Business_Process\": \"Procurement\",\n  \"Workflow_Type\": \"Approval Workflow\",\n  \"Applies_To\": [\"Purchase Request\", \"Vendor Onboarding\"],\n  \"Description\": \"Multi-level approval workflow for purchase requests based on amount and category.\",\n  \"Is_Reusable\": true,\n  \"Version\": 1,\n  \"Effective_From\": \"2026-01-01\",\n  \"Effective_To\": \"2027-12-31\",\n  \"Tags\": [\"Purchase\", \"Approval\", \"Finance\"],\n  \"Status\": \"Draft\"\n}"
+            }
+          }
+        },
+        {
+          "name": "6.2 Wizard Tabs 2 & 3 (Design + Stage Config) -> Bulk Save Stages (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (Array.isArray(data) && data.length > 0 && data[0].id) {",
+                  "        pm.collectionVariables.set('workflow_stage_id', String(data[0].id));",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowStageBulkSave/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"WorkflowTemplate_Id\": {{workflow_template_id}},\n  \"stages\": [\n    {\n      \"Stage_Name\": \"Submit Request\",\n      \"Stage_Code\": \"SUBMIT\",\n      \"Sequence_No\": 1,\n      \"Stage_Type\": \"Start\",\n      \"Is_Approval_Required\": false\n    },\n    {\n      \"Stage_Name\": \"Dept. Approval\",\n      \"Stage_Code\": \"DEPT_APP\",\n      \"Sequence_No\": 2,\n      \"Stage_Type\": \"Approval\",\n      \"Assigned_User\": {{dept_approver_id}},\n      \"Is_Approval_Required\": true,\n      \"Can_Reject\": true,\n      \"SLA_Duration\": 1,\n      \"SLA_Unit\": \"Days\",\n      \"Stage_Settings\": { \"sla_policy_id\": {{sla_policy_id}}, \"task_default_id\": {{task_default_id}} }\n    },\n    {\n      \"Stage_Name\": \"Finance Approval\",\n      \"Stage_Code\": \"FIN_APP\",\n      \"Sequence_No\": 3,\n      \"Stage_Type\": \"Final Approval\",\n      \"Assigned_Role\": \"Finance Manager\",\n      \"Is_Approval_Required\": true,\n      \"Can_Reject\": true,\n      \"SLA_Duration\": 2,\n      \"SLA_Unit\": \"Days\"\n    },\n    {\n      \"Stage_Name\": \"Completed\",\n      \"Stage_Code\": \"END\",\n      \"Sequence_No\": 4,\n      \"Stage_Type\": \"End\",\n      \"Is_Approval_Required\": false\n    }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "6.3 Wizard Tab 6 (Create Template) -> Activate Template (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowTemplateActivate/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_template_id}}\n}" }
+          }
+        },
+        { "name": "WorkflowTemplateCRUD — Retrieve (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowTemplateCRUD/?id={{workflow_template_id}}" } },
+        {
+          "name": "WorkflowTemplateDuplicate — Create v2 Draft (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowTemplateDuplicate/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_template_id}},\n  \"Template_Name\": \"Purchase Approval Workflow v2\"\n}" }
+          }
+        },
+        {
+          "name": "WorkflowTemplateDeactivate (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowTemplateDeactivate/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_template_id}}\n}" }
+          }
+        },
+        {
+          "name": "WorkflowTemplateArchive (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowTemplateArchive/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_template_id}}\n}" }
+          }
+        },
+        { "name": "WorkflowTemplateListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowTemplateListwithPagination/?page=1" } },
+        { "name": "WorkflowTemplateSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowTemplateSearch/?search=Purchase" } },
+        { "name": "WorkflowTemplatelistwithoutpaginaton — Dropdown (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowTemplatelistwithoutpaginaton/" } },
+        {
+          "name": "WorkflowTemplateFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowTemplateFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"Business_Process\": \"Procurement\",\n  \"Status\": \"Active\",\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "WorkflowTemplateExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowTemplateExport/" } },
+        { "name": "WorkflowStageListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowStageListwithPagination/?page=1" } },
+        { "name": "WorkflowStageSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowStageSearch/?search=Approval" } },
+        { "name": "WorkflowStagelistwithoutpaginaton (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowStagelistwithoutpaginaton/" } },
+        {
+          "name": "WorkflowStageFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowStageFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"WorkflowTemplate_Id\": {{workflow_template_id}},\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "WorkflowStageExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowStageExport/" } }
+      ]
+    },
+    {
+      "name": "7. Step 7 — Workflow Defaults (Tab 1)",
+      "item": [
+        {
+          "name": "7.1 WorkflowDefaultCRUD — Save Draft Defaults (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('workflow_default_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowDefaultCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Default_Workflow_Id\": {{workflow_template_id}},\n  \"Fallback_Template_Id\": {{workflow_template_id}},\n  \"Default_Assignee_Type\": \"Role Based\",\n  \"Default_Assignee_Role\": \"Manager\",\n  \"Approval_Mode\": \"Sequential\",\n  \"Auto_Start_Workflow\": true,\n  \"Auto_Task_Creation\": true,\n  \"Default_SLA_Id\": {{sla_policy_id}},\n  \"Reminder_Before_Due_Value\": 1,\n  \"Reminder_Before_Due_Unit\": \"Days\",\n  \"Escalation_After_Due\": \"To Next Level Manager\",\n  \"Status\": \"Draft\"\n}"
+            }
+          }
+        },
+        {
+          "name": "7.2 WorkflowDefaultPublish — Save & Publish Defaults (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowDefaultPublish/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_default_id}}\n}" }
+          }
+        },
+        { "name": "7.3 WorkflowDefaultResolve — Fetch Active Org Defaults (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowDefaultResolve/?Organization_Id={{organization_id}}" } },
+        { "name": "WorkflowDefaultCRUD — Retrieve (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowDefaultCRUD/?id={{workflow_default_id}}" } },
+        { "name": "WorkflowDefaultListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowDefaultListwithPagination/?page=1" } },
+        { "name": "WorkflowDefaultSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowDefaultSearch/?search=Sequential" } },
+        { "name": "WorkflowDefaultlistwithoutpaginaton (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowDefaultlistwithoutpaginaton/" } },
+        {
+          "name": "WorkflowDefaultFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowDefaultFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"Status\": \"Published\",\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "WorkflowDefaultExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowDefaultExport/" } },
+        { "name": "WorkflowDefaultCRUD — Soft Delete (DELETE)", "request": { "method": "DELETE", "url": "{{base_url}}/api/WorkflowDefaultCRUD/?id={{workflow_default_id}}" } }
+      ]
+    },
+    {
+      "name": "8. Step 8 — Runtime Execution, Pending Inbox & Actions",
+      "item": [
+        {
+          "name": "8.1 WorkflowInstancePhase2Start — Orchestrated Start (Defaults + Rule + Assignment + SLA) (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('workflow_instance_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstancePhase2Start/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Organization_Id\": {{organization_id}},\n  \"Source_Module\": \"Procurement\",\n  \"Source_Record_Id\": \"PR-000123\",\n  \"Source_Record_Display\": \"PR-000123 (IT Laptops)\",\n  \"Transaction_Type\": \"Purchase Request\",\n  \"Context_Data\": {\n    \"Amount\": 200000,\n    \"Category\": \"IT Assets\",\n    \"Department\": \"Engineering\"\n  },\n  \"Remarks\": \"Urgent laptop procurement for Q2 hires\"\n}"
+            }
+          }
+        },
+        {
+          "name": "8.2 WorkflowInstanceStart — Explicit Template Start (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data && data.id) { pm.collectionVariables.set('workflow_instance_id', String(data.id)); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceStart/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"WorkflowTemplate_Id\": {{workflow_template_id}},\n  \"Organization_Id\": {{organization_id}},\n  \"Source_Module\": \"Procurement\",\n  \"Source_Record_Id\": \"PR-000124\",\n  \"Transaction_Type\": \"Purchase Request\",\n  \"Context_Data\": {\n    \"Amount\": 200000,\n    \"Category\": \"IT Assets\"\n  },\n  \"Remarks\": \"Started with explicit template\"\n}"
+            }
+          }
+        },
+        { "name": "8.3 WorkflowInstanceMyPendingApprovals — Approver Inbox (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceMyPendingApprovals/" } },
+        { "name": "8.4 WorkflowInstanceMyInitiated — Requester Submissions (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceMyInitiated/" } },
+        { "name": "8.5 WorkflowInstanceCRUD — Get Instance Status (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceCRUD/?id={{workflow_instance_id}}" } },
+        {
+          "name": "8.6 WorkflowInstanceRequestChanges — Put On Hold (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceRequestChanges/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_instance_id}},\n  \"remarks\": \"Please attach updated vendor quote PDF.\"\n}" }
+          }
+        },
+        {
+          "name": "8.7 WorkflowInstanceResume — Requester Resubmits (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceResume/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_instance_id}},\n  \"remarks\": \"Vendor quote attached; resubmitting for review.\"\n}" }
+          }
+        },
+        {
+          "name": "8.8 WorkflowInstanceApprove — Approve Level / Stage (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceApprove/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_instance_id}},\n  \"remarks\": \"Approved after verification.\"\n}" }
+          }
+        },
+        {
+          "name": "8.9 WorkflowInstanceDelegate — Delegate Level (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceDelegate/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_instance_id}},\n  \"target_user_id\": {{delegate_user_id}},\n  \"remarks\": \"Delegating while out of office.\"\n}" }
+          }
+        },
+        {
+          "name": "8.10 WorkflowInstanceReassign — Reassign Stage Approver (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceReassign/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_instance_id}},\n  \"target_role\": \"Finance Manager\",\n  \"remarks\": \"Reassigning to Finance Manager role.\"\n}" }
+          }
+        },
+        {
+          "name": "8.11 WorkflowInstanceHold — Put Instance On Hold (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceHold/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_instance_id}},\n  \"remarks\": \"Paused pending budget confirmation.\"\n}" }
+          }
+        },
+        {
+          "name": "8.12 WorkflowInstanceReject — Reject With Remarks (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceReject/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_instance_id}},\n  \"remarks\": \"Exceeded quarterly IT hardware budget.\"\n}" }
+          }
+        },
+        {
+          "name": "8.13 WorkflowInstanceCancel — Cancel Instance (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceCancel/",
+            "body": { "mode": "raw", "raw": "{\n  \"id\": {{workflow_instance_id}},\n  \"remarks\": \"Purchase request withdrawn by requester.\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Step 9 — Runtime Tracking, Stage Snapshots & Audit History",
+      "item": [
+        { "name": "WorkflowInstanceListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceListwithPagination/?page=1" } },
+        { "name": "WorkflowInstanceSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceSearch/?search=PR-000123" } },
+        { "name": "WorkflowInstancelistwithoutpaginaton (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstancelistwithoutpaginaton/" } },
+        {
+          "name": "WorkflowInstanceFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"Source_Module\": \"Procurement\",\n  \"Workflow_Status\": \"In Progress\",\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "WorkflowInstanceExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceExport/" } },
+        { "name": "WorkflowInstanceStageCRUD — Retrieve Snapshot (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceStageCRUD/?id={{workflow_instance_stage_id}}" } },
+        { "name": "WorkflowInstanceStageListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceStageListwithPagination/?page=1" } },
+        { "name": "WorkflowInstanceStageSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceStageSearch/?search=Approval" } },
+        { "name": "WorkflowInstanceStagelistwithoutpaginaton — By Instance (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceStagelistwithoutpaginaton/?WorkflowInstance_Id={{workflow_instance_id}}" } },
+        {
+          "name": "WorkflowInstanceStageFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowInstanceStageFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"WorkflowInstance_Id\": {{workflow_instance_id}},\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "WorkflowInstanceStageExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowInstanceStageExport/?WorkflowInstance_Id={{workflow_instance_id}}" } },
+        { "name": "WorkflowApprovalActionCRUD — Retrieve Action (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowApprovalActionCRUD/?id={{workflow_approval_action_id}}" } },
+        { "name": "WorkflowApprovalActionListwithPagination (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowApprovalActionListwithPagination/?page=1" } },
+        { "name": "WorkflowApprovalActionSearch (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowApprovalActionSearch/?search=Approved" } },
+        { "name": "WorkflowApprovalActionlistwithoutpaginaton — Instance Audit Trail (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowApprovalActionlistwithoutpaginaton/?WorkflowInstance_Id={{workflow_instance_id}}" } },
+        {
+          "name": "WorkflowApprovalActionFilter (POST)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/WorkflowApprovalActionFilter/",
+            "body": { "mode": "raw", "raw": "{\n  \"WorkflowInstance_Id\": {{workflow_instance_id}},\n  \"page\": 1\n}" }
+          }
+        },
+        { "name": "WorkflowApprovalActionExport (GET)", "request": { "method": "GET", "url": "{{base_url}}/api/WorkflowApprovalActionExport/?WorkflowInstance_Id={{workflow_instance_id}}" } }
+      ]
+    }
+  ]
+}

@@ -1,16 +1,23 @@
 import re
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 from sa_notifications.models import (
     ApprovalLevel,
     ApprovalRule,
+    AssignmentRule,
+    AutoTaskRule,
+    SLAEscalationLevel,
+    SLAPolicy,
+    TaskDefault,
     WorkflowApprovalAction,
+    WorkflowDefault,
     WorkflowInstance,
     WorkflowInstanceStage,
     WorkflowStage,
@@ -1104,3 +1111,273 @@ def transition_workflow_instance(instance_id, actor, target_status, remarks=''):
         return instance
 
     raise ValueError(f'Unsupported workflow transition target "{target_status}".')
+
+
+# ==============================================================================
+# Phase 2 Workflow Settings & Automation Engine Helpers
+# ==============================================================================
+
+def _duration_to_timedelta(value, unit):
+    qty = int(value or 0)
+    if qty <= 0:
+        return timedelta(0)
+    norm = str(unit or 'Hours').strip().lower()
+    if norm == 'minutes':
+        return timedelta(minutes=qty)
+    if norm == 'hours':
+        return timedelta(hours=qty)
+    if norm == 'business days':
+        days_added = 0
+        cursor = timezone.now()
+        delta_days = 0
+        while days_added < qty:
+            delta_days += 1
+            if (cursor + timedelta(days=delta_days)).weekday() < 5:
+                days_added += 1
+        return timedelta(days=delta_days)
+    return timedelta(days=qty)
+
+
+def compute_sla_deadlines(policy, start_dt=None):
+    """Calculate response, warning, resolution, and escalation timestamps for an SLA policy."""
+    base_dt = start_dt or timezone.now()
+    response_due = base_dt + _duration_to_timedelta(policy.Response_Time, policy.Response_Unit)
+    resolution_due = base_dt + _duration_to_timedelta(policy.Resolution_Time, policy.Resolution_Unit)
+    warning_at = (
+        resolution_due - timedelta(minutes=int(policy.Warning_Minutes or 0))
+        if policy.Notify_Before_Breach and policy.Warning_Minutes
+        else None
+    )
+
+    escalations = []
+    for lvl in policy.escalation_levels.filter(Is_Deleted=False, Is_Active=True).order_by('Level_No', 'id'):
+        trigger_at = resolution_due + _duration_to_timedelta(lvl.After_Breach_Value, lvl.After_Breach_Unit)
+        escalations.append({
+            'level_no': lvl.Level_No,
+            'level_code': lvl.Level_Code or f'L{lvl.Level_No}',
+            'escalate_to_role': lvl.Escalate_To_Role or '',
+            'escalate_to_user_id': lvl.Escalate_To_User_id,
+            'trigger_at': trigger_at.isoformat(),
+            'breached': timezone.now() >= trigger_at,
+        })
+
+    return {
+        'policy_id': policy.id,
+        'policy_name': policy.Policy_Name,
+        'started_at': base_dt.isoformat(),
+        'response_due': response_due.isoformat(),
+        'resolution_due': resolution_due.isoformat(),
+        'warning_at': warning_at.isoformat() if warning_at else None,
+        'is_breached': timezone.now() >= resolution_due,
+        'escalations': escalations,
+    }
+
+
+def resolve_workflow_default_config(organization_id=None):
+    """Return active published WorkflowDefault for organization or global fallback."""
+    qs = WorkflowDefault.objects.filter(Is_Deleted=False, Is_Active=True).select_related(
+        'Default_Workflow_Id', 'Fallback_Template_Id', 'Default_SLA_Id', 'Default_Assignee_User'
+    )
+    if organization_id is not None:
+        org_default = qs.filter(Organization_Id_id=organization_id, Status='Published').first()
+        if org_default:
+            return org_default
+        org_any = qs.filter(Organization_Id_id=organization_id).first()
+        if org_any:
+            return org_any
+    return qs.filter(Organization_Id__isnull=True, Status='Published').first() or qs.filter(Organization_Id__isnull=True).first()
+
+
+@transaction.atomic
+def resolve_assignee_by_rule(organization_id, applies_to, context_data=None):
+    """Evaluate AssignmentRule by criteria and pick assignee via Round Robin, Load Balance, or Criteria."""
+    ctx = dict(context_data or {})
+    qs = AssignmentRule.objects.select_for_update().filter(
+        Is_Deleted=False,
+        Is_Active=True,
+        Status='Active',
+        Applies_To__iexact=str(applies_to or '').strip(),
+    )
+    if organization_id is not None:
+        qs = qs.filter(Q(Organization_Id_id=organization_id) | Q(Organization_Id__isnull=True))
+
+    for rule in qs.order_by('Priority', 'id'):
+        if rule.Criteria and not evaluate_conditions_payload(rule.Criteria, ctx):
+            continue
+
+        candidate_ids = [int(uid) for uid in (rule.Assignee_Users or []) if str(uid).isdigit()]
+        if candidate_ids:
+            users_qs = User.objects.filter(pk__in=candidate_ids)
+            if rule.Skip_Inactive_Users:
+                users_qs = users_qs.filter(is_active=True)
+            valid_users = {u.pk: u for u in users_qs}
+            ordered_ids = [uid for uid in candidate_ids if uid in valid_users]
+
+            if ordered_ids:
+                if rule.Assignment_Type == 'Load Balance' and rule.Consider_User_Workload:
+                    loads = dict(
+                        WorkflowInstanceStage.objects.filter(
+                            Assigned_To_id__in=ordered_ids,
+                            Is_Deleted=False,
+                            Stage_Status__in=('Pending', 'In Progress'),
+                        )
+                        .values('Assigned_To_id')
+                        .annotate(c=Count('id'))
+                        .values_list('Assigned_To_id', 'c')
+                    )
+                    chosen_id = min(ordered_ids, key=lambda uid: loads.get(uid, 0))
+                else:
+                    next_idx = (int(rule.Last_Assigned_Index if rule.Last_Assigned_Index is not None else -1) + 1) % len(ordered_ids)
+                    chosen_id = ordered_ids[next_idx]
+                    rule.Last_Assigned_Index = next_idx
+                    rule.Updated_Date = timezone.now()
+                    rule.save(update_fields=['Last_Assigned_Index', 'Updated_Date'])
+
+                return {
+                    'rule_id': rule.id,
+                    'rule_name': rule.Rule_Name,
+                    'assignment_type': rule.Assignment_Type,
+                    'assigned_user_id': chosen_id,
+                    'assigned_role': rule.Fallback_Assignee_Role or None,
+                    'team': rule.Assign_To_Team or None,
+                    'notify_assignee': bool(rule.Notify_Assignee),
+                }
+
+        return {
+            'rule_id': rule.id,
+            'rule_name': rule.Rule_Name,
+            'assignment_type': rule.Assignment_Type,
+            'assigned_user_id': rule.Fallback_User_id,
+            'assigned_role': rule.Fallback_Assignee_Role or rule.Assign_To_Team or None,
+            'team': rule.Assign_To_Team or None,
+            'notify_assignee': bool(rule.Notify_Assignee),
+        }
+
+    return None
+
+
+@transaction.atomic
+def start_workflow_with_phase2_defaults(
+    *,
+    source_module,
+    source_record_id,
+    actor,
+    organization=None,
+    template=None,
+    approval_rule=None,
+    transaction_type='',
+    context_data=None,
+    instance_name='',
+    source_record_display='',
+    source_model_key=None,
+    remarks='',
+    allow_multiple=False,
+):
+    """Phase 2 runtime orchestrator combining WorkflowDefaults, ApprovalRules, AssignmentRules, and SLAPolicies."""
+    ctx = dict(context_data or {})
+    org_id = organization.id if organization else (template.Organization_Id_id if template else None)
+    default_cfg = resolve_workflow_default_config(org_id)
+
+    matched_rule = _find_matching_approval_rule(
+        organization_id=org_id,
+        source_module=source_module,
+        transaction_type=transaction_type,
+        context_data=ctx,
+        explicit_rule=approval_rule,
+    )
+
+    resolved_template = template
+    if resolved_template is None and default_cfg:
+        resolved_template = (
+            default_cfg.Default_Workflow_Id
+            if matched_rule is not None
+            else (default_cfg.Fallback_Template_Id or default_cfg.Default_Workflow_Id)
+        )
+    if resolved_template is None:
+        resolved_template = WorkflowTemplate.objects.filter(
+            Q(Organization_Id_id=org_id) | Q(Organization_Id__isnull=True),
+            Business_Process=source_module,
+            Status='Active',
+            Is_Deleted=False,
+            Is_Active=True,
+        ).order_by('-Version', '-id').first()
+    if resolved_template is None:
+        raise ValueError('No WorkflowTemplate specified and no active WorkflowDefault template found.')
+
+    assignment_result = resolve_assignee_by_rule(org_id, transaction_type or source_module, ctx)
+    if assignment_result and assignment_result.get('assigned_user_id') and 'assigned_user_id' not in ctx:
+        ctx['assigned_user_id'] = assignment_result['assigned_user_id']
+
+    instance = start_workflow_instance(
+        template=resolved_template,
+        source_module=source_module,
+        source_record_id=source_record_id,
+        actor=actor,
+        organization=organization,
+        approval_rule=matched_rule,
+        instance_name=instance_name,
+        source_record_display=source_record_display,
+        source_model_key=source_model_key,
+        transaction_type=transaction_type,
+        context_data=ctx,
+        remarks=remarks,
+        allow_multiple=allow_multiple,
+    )
+
+    curr_stage = instance.instance_stages.filter(Is_Deleted=False, Stage_Status='In Progress').first()
+    if curr_stage is not None:
+        update_fields = []
+        if assignment_result:
+            if curr_stage.Assigned_To_id is None and assignment_result.get('assigned_user_id'):
+                curr_stage.Assigned_To_id = assignment_result['assigned_user_id']
+                update_fields.append('Assigned_To')
+            if not curr_stage.Assigned_Role and assignment_result.get('assigned_role'):
+                curr_stage.Assigned_Role = assignment_result['assigned_role']
+                update_fields.append('Assigned_Role')
+
+        sla_policy = (default_cfg.Default_SLA_Id if default_cfg else None) or SLAPolicy.objects.filter(
+            Q(Organization_Id_id=org_id) | Q(Organization_Id__isnull=True),
+            Module__in=(source_module, 'Workflow', 'All', ''),
+            Status='Active',
+            Is_Deleted=False,
+            Is_Active=True,
+        ).first()
+        if sla_policy and curr_stage.Due_Date is None:
+            deadlines = compute_sla_deadlines(sla_policy, start_dt=curr_stage.Started_Date or timezone.now())
+            curr_stage.Due_Date = datetime.fromisoformat(deadlines['resolution_due'])
+            update_fields.append('Due_Date')
+
+        if update_fields:
+            curr_stage.save(update_fields=update_fields)
+
+    return instance
+
+
+def evaluate_auto_task_rules(organization_id, trigger_event, context_data=None):
+    """Return matching active AutoTaskRule templates to create for a trigger event."""
+    ctx = dict(context_data or {})
+    qs = AutoTaskRule.objects.filter(
+        Is_Deleted=False,
+        Is_Active=True,
+        Status='Active',
+        Trigger_Event__iexact=str(trigger_event or '').strip(),
+    ).select_related('TaskDefault_Id', 'Assign_To_User')
+    if organization_id is not None:
+        qs = qs.filter(Q(Organization_Id_id=organization_id) | Q(Organization_Id__isnull=True))
+
+    matched = []
+    for rule in qs.order_by('-id'):
+        if rule.Conditions and not evaluate_conditions_payload(rule.Conditions, ctx):
+            continue
+        td = rule.TaskDefault_Id
+        matched.append({
+            'rule_id': rule.id,
+            'rule_name': rule.Rule_Name,
+            'task_type': rule.Task_To_Create or (td.Task_Type if td else 'Approval Task'),
+            'priority': rule.Priority or (td.Default_Priority if td else 'Medium'),
+            'assign_to_role': rule.Assign_To_Role or (td.Default_Owner_Role if td else ''),
+            'assign_to_user_id': rule.Assign_To_User_id or (td.Default_Owner_User_id if td else None),
+            'due_in': td.Default_Due_In if td else None,
+            'due_unit': td.Due_Unit if td else 'Days',
+        })
+    return matched

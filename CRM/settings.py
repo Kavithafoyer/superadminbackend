@@ -129,6 +129,7 @@ INSTALLED_APPS = [
     'channels',
     'sa_notifications',
     'foyertech_cms',
+    'pegatto_cms',
 ]
 
 AUTH_USER_MODEL = 'authapp.User'
@@ -262,7 +263,6 @@ DATABASES = {
 
 # Abdul Local DB
 # DATABASES = {
-
 #         'default': {
 #         'NAME': 'SUPERADMIN_DB',
 #         'ENGINE': 'django.db.backends.postgresql_psycopg2',

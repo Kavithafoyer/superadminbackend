@@ -60,6 +60,7 @@ Thumbs.db
 !CRMSuperAdmin/migrations/0054_subscription_lifecycle.py
 !CRMSuperAdmin/migrations/0055_activationqueuerequest_approval_fields.py
 !CRMSuperAdmin/migrations/0057_knowledgebase_models.py
+<<<<<<< HEAD
 # Growth migrations and their dependencies are required on a clean checkout.
 !CRMSuperAdmin/migrations/0045_sync_existing_schema_state.py
 !CRMSuperAdmin/migrations/0048_productpricing_and_history.py
@@ -78,6 +79,14 @@ Thumbs.db
 !CRMSuperAdmin/migrations/0064_growth_dates_and_referral_payout.py
 !CRMSuperAdmin/migrations/0065_deal_owner_identity.py
 !partner/migrations/0014_sync_partnercommission_state.py
+=======
+!CRMSuperAdmin/migrations/0065_incident_management.py
+>>>>>>> 2596858165077e439ea1944622c1f0e7fefd512c
 !sa_notifications/migrations/*.py
 __pycache__/
 prometheus/local/
+
+# local workspace & generated docs by Abdul
+/.s*w*/
+/docs/s*w*/
+/.worktrees/
