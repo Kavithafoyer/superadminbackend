@@ -3109,6 +3109,31 @@ class DealSerializer(serializers.ModelSerializer):
     Updated_Date = SafeDateField(required=False, allow_null=True)
     Products = serializers.CharField(source='Product_Name', required=False, allow_null=True, allow_blank=True)
 
+    def validate(self, attrs):
+        stage = attrs.get("Deal_Stage", self.instance.Deal_Stage if self.instance else None)
+        was_won = bool(self.instance and (self.instance.Deal_Stage or "").strip().casefold() == "won")
+        is_won = (stage or "").strip().casefold() == "won"
+        if is_won and not was_won and not attrs.get("Won_Deal_Date"):
+            from django.utils import timezone
+
+            attrs["Won_Deal_Date"] = timezone.localdate()
+        elif not is_won and (was_won or "Won_Deal_Date" in attrs):
+            attrs["Won_Deal_Date"] = None
+        if "Deal_Owner_Id" in attrs:
+            owner = attrs["Deal_Owner_Id"]
+            if owner is not None:
+                if not owner.is_active:
+                    raise serializers.ValidationError({"Deal_Owner_Id": "Choose an active owner."})
+                name = owner.get_full_name().strip() or owner.get_username()
+                if len(name) > Deal._meta.get_field("Deal_Owner").max_length:
+                    raise serializers.ValidationError({"Deal_Owner_Id": "This user's name is too long for the owner field."})
+                attrs["Deal_Owner"] = name
+            elif "Deal_Owner" not in attrs:
+                attrs["Deal_Owner"] = None
+        elif self.instance and "Deal_Owner" in attrs and attrs["Deal_Owner"] != self.instance.Deal_Owner:
+            attrs["Deal_Owner_Id"] = None
+        return attrs
+
     class Meta:
         model = Deal
         fields = '__all__'
@@ -5033,6 +5058,15 @@ class CampaignSerializers(serializers.ModelSerializer):
 
 
 class ReferralTrackingSerializer(serializers.ModelSerializer):
+
+    def validate(self, attrs):
+        payout_date = attrs.get("Payout_Date", getattr(self.instance, "Payout_Date", None))
+        if payout_date:
+            status_value = attrs.get("Status", getattr(self.instance, "Status", "Submitted"))
+            reward = attrs.get("Reward_Amount", getattr(self.instance, "Reward_Amount", None))
+            if status_value != "Converted" or not reward or reward <= 0:
+                raise serializers.ValidationError({"Payout_Date": "A payout requires a converted referral and a positive reward amount."})
+        return attrs
 
     class Meta:
         model = ReferralTracking

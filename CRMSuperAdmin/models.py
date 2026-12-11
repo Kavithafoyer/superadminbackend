@@ -115,7 +115,7 @@ class Leads(models.Model):
     MQL_Qualified_Date = models.DateField(default=date.today(), null=True, blank=True)
     SQL_Qualified_Date = models.DateField(default=date.today(), null=True, blank=True)
     Created_By = models.ForeignKey(User, on_delete=models.CASCADE, blank=True, null=True)
-    Created_Date = models.DateField(default=date.today(), blank=True, null=True)
+    Created_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
     Updated_By = models.ForeignKey(User, on_delete=models.CASCADE, related_name='Userupdatedqualifiedlead', blank=True, null=True)
     Updated_Date = models.DateField(default=date.today(), blank=True, null=True)
     Ratings = models.CharField(max_length=250, blank=True, null=True)
@@ -172,6 +172,7 @@ class Deal(models.Model):
     Contact_Email = models.EmailField(blank=True, null=True)
     Amount = models.IntegerField(default=0, blank=True, null=True)
     Deal_Owner = models.CharField(max_length=100, blank=True, null=True)
+    Deal_Owner_Id = models.ForeignKey(User, on_delete=models.SET_NULL, blank=True, null=True, related_name="owned_deals")
     DealScore = models.FloatField(default=0, blank=True, null=True)
     ApproxDealAmount = models.FloatField(default=0, blank=True, null=True)
     ActualDealAmount = models.FloatField(default=0, blank=True, null=True)
@@ -193,9 +194,9 @@ class Deal(models.Model):
     Active_Flag = models.BooleanField(default=False, blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
     Deal_Json = models.JSONField(default=dict, blank=True, null=True)
-    Won_Deal_Date = models.DateField(default=date.today(), blank=True, null=True)
+    Won_Deal_Date = models.DateField(blank=True, null=True)
     Created_By = models.ForeignKey(User, on_delete=models.CASCADE, blank=True, null=True)
-    Created_Date = models.DateField(default=date.today(), blank=True, null=True)
+    Created_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
     Updated_By = models.ForeignKey(User, on_delete=models.CASCADE, related_name="updateDeal", blank=True, null=True)
     Updated_Date = models.DateField(default=date.today(), blank=True, null=True)
     Attachfile = models.FileField(blank=True, null=True)
@@ -3930,6 +3931,8 @@ class ReferralTracking(models.Model):
         ('Submitted', 'Submitted'),
         ('Contacted', 'Contacted'),
         ('Qualified', 'Qualified'),
+        ('Demo Scheduled', 'Demo Scheduled'),
+        ('Proposal Sent', 'Proposal Sent'),
         ('Converted', 'Converted'),
         ('Rejected', 'Rejected'),
         ('Expired', 'Expired'),
@@ -3949,6 +3952,7 @@ class ReferralTracking(models.Model):
     Referred_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
     Deal_Value = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True, validators=[MinValueValidator(0)])
     Reward_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True, validators=[MinValueValidator(0)])
+    Payout_Date = models.DateField(blank=True, null=True)
     Notes = models.TextField(blank=True, null=True)
     Is_Active = models.BooleanField(default=True, blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
@@ -4543,7 +4547,7 @@ class KnowledgeBaseArticle(models.Model):
     Created_Date = models.DateTimeField(default=timezone.now)
     Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_updated')
     Updated_Date = models.DateTimeField(auto_now=True)
-
+    Version = models.CharField(max_length=50, blank=True, null=True)
     class Meta:
         db_table = 'KnowledgeBaseArticle'
 
