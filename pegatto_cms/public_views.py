@@ -52,6 +52,7 @@ from pegatto_cms.services.crm_sync import (
 from pegatto_cms.services.email_service import (
     send_notification_email,
     send_partner_confirmation_email,
+    send_visitor_confirmation_email,
 )
 from pegatto_cms.services.revalidation import trigger_revalidation
 
@@ -125,6 +126,17 @@ def _safe_send_notification_email(event_type: str, data: dict[str, Any]) -> None
 
 def _safe_send_partner_confirmation_email(data: dict[str, Any]) -> None:
     _run_safely("Partner confirmation email", send_partner_confirmation_email, data)
+
+
+def _safe_send_visitor_confirmation_email(
+    event_type: str, data: dict[str, Any]
+) -> None:
+    _run_safely(
+        f"Pegatto {event_type} visitor confirmation email",
+        send_visitor_confirmation_email,
+        event_type,
+        data,
+    )
 
 
 def _safe_trigger_revalidation(tags: list[str]) -> None:
@@ -458,25 +470,27 @@ class PublicContactView(_PegattoPublicWriteMixin, APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        _safe_send_notification_email(
-            event_type,
-            {
-                "source": "product_enquiry" if is_enquiry else "contact_page",
-                "name": data["name"],
-                "email": data["email"],
-                "phone": data["phone"] or None,
-                "countryCode": data["country_code"] or None,
-                "company": data["company"],
-                "teamSize": data["team_size"],
-                "topic": data["topic"] or data["interest"] or None,
-                "product": product_key,
-                "pageUrl": page_url,
-                "message": data["message"],
-            },
-        )
+        crm_lead_id = crm_result.get("crm_lead_id")
+        notification_data: dict[str, Any] = {
+            "source": "product_enquiry" if is_enquiry else "contact_page",
+            "name": data["name"],
+            "email": data["email"],
+            "phone": data["phone"] or None,
+            "countryCode": data["country_code"] or None,
+            "company": data["company"],
+            "teamSize": data["team_size"],
+            "topic": data["topic"] or data["interest"] or None,
+            "product": product_key,
+            "pageUrl": page_url,
+            "message": data["message"],
+        }
+        if crm_lead_id:
+            notification_data["leadId"] = crm_lead_id
+
+        _safe_send_notification_email(event_type, notification_data)
 
         if crm_result.get("success"):
-            crm_lead_id = crm_result.get("crm_lead_id")
+            _safe_send_visitor_confirmation_email(event_type, notification_data)
             return Response(
                 {
                     "success": True,
@@ -755,26 +769,25 @@ class PublicAssessmentBookDemoView(_PegattoPublicWriteMixin, APIView):
         )
         _run_safely("Assessment book-demo CRM sync", send_lead_to_crm, crm_payload)
 
-        _safe_send_notification_email(
-            "assessment_demo",
-            {
-                "leadId": (
-                    (submission.crm_lead_id or None) if submission else data["lead_id"]
-                ),
-                "submissionId": submission.id if submission else None,
-                "name": effective_name or "Prospective Client",
-                "email": data["email"],
-                "phone": effective_phone,
-                "countryCode": effective_country,
-                "companyName": data["company_name"],
-                "productKey": data["product_key"],
-                "pageUrl": effective_page_url,
-                "score": effective_score,
-                "maxScore": effective_max_score,
-                "band": effective_band,
-                "gapFindings": effective_gaps,
-            },
-        )
+        notification_data: dict[str, Any] = {
+            "leadId": (
+                (submission.crm_lead_id or None) if submission else data["lead_id"]
+            ),
+            "submissionId": submission.id if submission else None,
+            "name": effective_name or "Prospective Client",
+            "email": data["email"],
+            "phone": effective_phone,
+            "countryCode": effective_country,
+            "companyName": data["company_name"],
+            "productKey": data["product_key"],
+            "pageUrl": effective_page_url,
+            "score": effective_score,
+            "maxScore": effective_max_score,
+            "band": effective_band,
+            "gapFindings": effective_gaps,
+        }
+        _safe_send_notification_email("assessment_demo", notification_data)
+        _safe_send_visitor_confirmation_email("assessment_demo", notification_data)
 
         return Response(
             {"success": True, "message": "Demo request received"},
