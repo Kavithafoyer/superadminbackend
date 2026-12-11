@@ -956,6 +956,7 @@ path('CountryCurrencySettingslistwithoutpaginaton/', CountryCurrencySettingslist
 path('CountryCurrencySettingsFilter/', CountryCurrencySettingsFilter.as_view(), name='country-currency-settings-filter'),
 path('CountryCurrencySettingsExport/', CountryCurrencySettingsExportAPI.as_view(), name='country-currency-settings-export'),
 
+
 # Incident Management :-
 
 path('IncidentConfigurationCRUD/',IncidentConfigurationCRUD.as_view()),
