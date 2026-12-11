@@ -910,4 +910,44 @@ path('InvoiceTaxDetailExport/', InvoiceTaxDetailExportAPI.as_view(), name='invoi
 path('TaxReportSummary/', TaxReportSummaryAPI.as_view(), name='tax-report-summary'),
 path('TaxReportExport/', TaxReportExportAPI.as_view(), name='tax-report-export'),
 
+# Country & Currency - Countries
+path('CountryCRUD/', CountryCRUD.as_view(), name='country-crud'),
+path('CountryListwithPagination/', CountryListwithPagination.as_view(), name='country-list-paginated'),
+path('CountrySearch/', CountrySearch.as_view(), name='country-search'),
+path('Countrylistwithoutpaginaton/', Countrylistwithoutpaginaton.as_view(), name='country-list-without-pagination'),
+path('CountryFilter/', CountryFilter.as_view(), name='country-filter'),
+path('CountryExport/', CountryExportAPI.as_view(), name='country-export'),
+
+# Country & Currency - Currencies
+path('CurrencyCRUD/', CurrencyCRUD.as_view(), name='currency-crud'),
+path('CurrencyListwithPagination/', CurrencyListwithPagination.as_view(), name='currency-list-paginated'),
+path('CurrencySearch/', CurrencySearch.as_view(), name='currency-search'),
+path('Currencylistwithoutpaginaton/', Currencylistwithoutpaginaton.as_view(), name='currency-list-without-pagination'),
+path('CurrencyFilter/', CurrencyFilter.as_view(), name='currency-filter'),
+path('CurrencyExport/', CurrencyExportAPI.as_view(), name='currency-export'),
+
+# Country & Currency - Exchange Rates
+path('ExchangeRateCRUD/', ExchangeRateCRUD.as_view(), name='exchange-rate-crud'),
+path('ExchangeRateListwithPagination/', ExchangeRateListwithPagination.as_view(), name='exchange-rate-list-paginated'),
+path('ExchangeRateSearch/', ExchangeRateSearch.as_view(), name='exchange-rate-search'),
+path('ExchangeRatelistwithoutpaginaton/', ExchangeRatelistwithoutpaginaton.as_view(), name='exchange-rate-list-without-pagination'),
+path('ExchangeRateFilter/', ExchangeRateFilter.as_view(), name='exchange-rate-filter'),
+path('ExchangeRateExport/', ExchangeRateExportAPI.as_view(), name='exchange-rate-export'),
+
+# Country & Currency - Country-Currency Mapping
+path('CountryCurrencyMappingCRUD/', CountryCurrencyMappingCRUD.as_view(), name='country-currency-mapping-crud'),
+path('CountryCurrencyMappingListwithPagination/', CountryCurrencyMappingListwithPagination.as_view(), name='country-currency-mapping-list-paginated'),
+path('CountryCurrencyMappingSearch/', CountryCurrencyMappingSearch.as_view(), name='country-currency-mapping-search'),
+path('CountryCurrencyMappinglistwithoutpaginaton/', CountryCurrencyMappinglistwithoutpaginaton.as_view(), name='country-currency-mapping-list-without-pagination'),
+path('CountryCurrencyMappingFilter/', CountryCurrencyMappingFilter.as_view(), name='country-currency-mapping-filter'),
+path('CountryCurrencyMappingExport/', CountryCurrencyMappingExportAPI.as_view(), name='country-currency-mapping-export'),
+
+# Country & Currency - Settings
+path('CountryCurrencySettingsCRUD/', CountryCurrencySettingsCRUD.as_view(), name='country-currency-settings-crud'),
+path('CountryCurrencySettingsListwithPagination/', CountryCurrencySettingsListwithPagination.as_view(), name='country-currency-settings-list-paginated'),
+path('CountryCurrencySettingsSearch/', CountryCurrencySettingsSearch.as_view(), name='country-currency-settings-search'),
+path('CountryCurrencySettingslistwithoutpaginaton/', CountryCurrencySettingslistwithoutpaginaton.as_view(), name='country-currency-settings-list-without-pagination'),
+path('CountryCurrencySettingsFilter/', CountryCurrencySettingsFilter.as_view(), name='country-currency-settings-filter'),
+path('CountryCurrencySettingsExport/', CountryCurrencySettingsExportAPI.as_view(), name='country-currency-settings-export'),
+
 ]

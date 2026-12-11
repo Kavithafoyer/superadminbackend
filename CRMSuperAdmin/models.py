@@ -4604,4 +4604,284 @@ class KnowledgeBaseApproval(models.Model):
 
     class Meta:
         db_table = 'KnowledgeBaseApproval'
+
+
+# ==========================================
+# Country & Currency Masters (5 Tabs)
+# ==========================================
+
+def _generate_country_currency_code(model_cls, field_name, prefix, width=9):
+    values = model_cls.objects.filter(**{f'{field_name}__startswith': prefix}).values_list(field_name, flat=True)
+    max_num = 0
+    prefix_len = len(prefix)
+    for raw_val in values:
+        suffix = str(raw_val or '')[prefix_len:]
+        if suffix.isdigit():
+            num = int(suffix)
+            if num > max_num:
+                max_num = num
+    next_num = max_num + 1
+    candidate = f"{prefix}{str(next_num).zfill(width)}"
+    while model_cls.objects.filter(**{field_name: candidate}).exists():
+        next_num += 1
+        candidate = f"{prefix}{str(next_num).zfill(width)}"
+    return candidate
+
+
+def Country_I():
+    return _generate_country_currency_code(Country, 'Country_Id', 'CNT')
+
+
+def Currency_I():
+    return _generate_country_currency_code(Currency, 'Currency_Id', 'CUR')
+
+
+def ExchangeRate_I():
+    return _generate_country_currency_code(ExchangeRate, 'ExchangeRate_Id', 'EXR')
+
+
+def CountryCurrencyMapping_I():
+    return _generate_country_currency_code(CountryCurrencyMapping, 'Mapping_Id', 'CCM')
+
+
+def CountryCurrencySettings_I():
+    return _generate_country_currency_code(CountryCurrencySettings, 'Settings_Id', 'CCS')
+
+
+class Country(models.Model):
+    Country_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=Country_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Country_Name = models.CharField(max_length=150)
+    ISO_Code = models.CharField(max_length=10)
+    ISO3_Code = models.CharField(max_length=10, blank=True, null=True)
+    Phone_Code = models.CharField(max_length=20, blank=True, null=True)
+    Region = models.CharField(max_length=100, blank=True, null=True)
+    Default_Currency_Code = models.CharField(max_length=10, blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_country_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_country_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Country'
+        ordering = ['-id']
+
+
+class Currency(models.Model):
+    Currency_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=Currency_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Currency_Name = models.CharField(max_length=150)
+    Currency_Code = models.CharField(max_length=10)
+    Symbol = models.CharField(max_length=20, blank=True, null=True)
+    Decimal_Places = models.PositiveIntegerField(default=2, blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_currency_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_currency_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Currency'
+        ordering = ['-id']
+
+
+class ExchangeRate(models.Model):
+    ExchangeRate_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=ExchangeRate_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    From_Currency_Id = models.ForeignKey(
+        Currency,
+        on_delete=models.CASCADE,
+        related_name='outgoing_exchange_rates',
+    )
+    To_Currency_Id = models.ForeignKey(
+        Currency,
+        on_delete=models.CASCADE,
+        related_name='incoming_exchange_rates',
+    )
+    Rate = models.DecimalField(max_digits=18, decimal_places=6)
+    Effective_Date = models.DateField(blank=True, null=True)
+    Source = models.CharField(max_length=100, blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_exchange_rate_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_exchange_rate_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ExchangeRate'
+        ordering = ['-id']
+
+
+class CountryCurrencyMapping(models.Model):
+    Mapping_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=CountryCurrencyMapping_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Country_Id = models.ForeignKey(
+        Country,
+        on_delete=models.CASCADE,
+        related_name='currency_mappings',
+    )
+    Currency_Id = models.ForeignKey(
+        Currency,
+        on_delete=models.CASCADE,
+        related_name='country_mappings',
+    )
+    Is_Default = models.BooleanField(default=True, blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_country_currency_mapping_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_country_currency_mapping_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CountryCurrencyMapping'
+        ordering = ['-id']
+
+
+class CountryCurrencySettings(models.Model):
+    Settings_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=CountryCurrencySettings_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Default_Country_Id = models.ForeignKey(
+        Country,
+        on_delete=models.SET_NULL,
+        related_name='default_settings',
+        blank=True,
+        null=True,
+    )
+    Default_Currency_Id = models.ForeignKey(
+        Currency,
+        on_delete=models.SET_NULL,
+        related_name='default_settings',
+        blank=True,
+        null=True,
+    )
+    Exchange_Rate_Source = models.CharField(max_length=100, default='Manual', blank=True, null=True)
+    Auto_Update_Rates = models.BooleanField(default=False, blank=True, null=True)
+    Date_Format = models.CharField(max_length=50, default='DD-MM-YYYY', blank=True, null=True)
+    Number_Format = models.CharField(max_length=50, default='1,00,000.00', blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Published', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_country_currency_settings_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_country_currency_settings_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CountryCurrencySettings'
+        ordering = ['-id']
+
     

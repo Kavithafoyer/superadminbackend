@@ -5044,3 +5044,82 @@ class ReferralTrackingSerializers(serializers.ModelSerializer):
         model = ReferralTracking
         fields = '__all__'
         depth = 1
+
+
+# ==========================================
+# Country & Currency Serializers
+# ==========================================
+
+class CountrySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Country
+        fields = '__all__'
+
+
+class CountrySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = Country
+        fields = '__all__'
+        depth = 1
+
+
+class CurrencySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Currency
+        fields = '__all__'
+
+
+class CurrencySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = Currency
+        fields = '__all__'
+        depth = 1
+
+
+class ExchangeRateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ExchangeRate
+        fields = '__all__'
+
+
+class ExchangeRateSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = ExchangeRate
+        fields = '__all__'
+        depth = 1
+
+
+class CountryCurrencyMappingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CountryCurrencyMapping
+        fields = '__all__'
+
+
+class CountryCurrencyMappingSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CountryCurrencyMapping
+        fields = '__all__'
+        depth = 1
+
+
+class CountryCurrencySettingsSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CountryCurrencySettings
+        fields = '__all__'
+
+
+class CountryCurrencySettingsSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CountryCurrencySettings
+        fields = '__all__'
+        depth = 1

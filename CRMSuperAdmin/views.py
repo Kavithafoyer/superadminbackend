@@ -17160,6 +17160,8 @@ class LeadsExportAPI(APIView):
 
 
 
+
+
 import logging
 
 from partner.models import *
@@ -25958,6 +25960,8 @@ class SubscriptionLifecycleExportAPI(APIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
+
+
 class SubscriptionLifecycleDetailAPI(APIView):
     """Unified subscription detail endpoint covering Overview, Lifecycle, Usage, Invoices, and History."""
 
@@ -29377,6 +29381,8 @@ class DemoRequestExportAPI(APIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
+
+
 # ========================================== Campaign =========================================== #
 
 # Validate Campaign date range and channel list rules from SRS
@@ -29673,6 +29679,8 @@ class CampaignExportAPI(APIView):
             return self._export_csv(request.data or {})
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
 
 
 # ========================================== ReferralTracking =========================================== #
@@ -30030,6 +30038,8 @@ class ReferralTrackingExportAPI(APIView):
             return self._export_csv(request.data or {})
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
 
 
 # ========================================== Sales Pipeline (Deal) =========================================== #
@@ -30742,6 +30752,678 @@ class ConversionAnalyticsExportAPI(APIView):
             return self._export_csv(request.data or {})
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# ==============================================================================
+# Country & Currency APIs (5 Tabs)
+# ==============================================================================
+
+class CountryCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = CountrySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = Country.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountrySerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = Country.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountrySerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = Country.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountrySerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = Country.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountrySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryListwithPagination(ListAPIView):
+    queryset = Country.objects.all()
+    serializer_class = CountrySerializer
+
+    def get_queryset(self):
+        return Country.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class CountrySearch(ListAPIView):
+    queryset = Country.objects.all()
+    serializer_class = CountrySerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return Country.objects.filter(
+            (
+                Q(Country_Name__icontains=data) |
+                Q(ISO_Code__icontains=data) |
+                Q(Country_Id__icontains=data) |
+                Q(Region__icontains=data) |
+                Q(Default_Currency_Code__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class Countrylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = Country.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = CountrySerializer(module, many=True)
+        return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CountryFilter(ListAPIView):
+    queryset = Country.objects.all()
+    serializer_class = CountrySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("Country_Name"):
+                filter_data["Country_Name__icontains"] = data.get("Country_Name")
+            if data.get("ISO_Code"):
+                filter_data["ISO_Code__icontains"] = data.get("ISO_Code")
+            if data.get("Region"):
+                filter_data["Region__icontains"] = data.get("Region")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=Country, serializer=CountrySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = Country.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Region"):
+            qs = qs.filter(Region__icontains=str(params.get("Region")).strip())
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="countries_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Country Id", "Country Name", "ISO Code", "Region", "Default Currency", "Status"])
+        for obj in qs:
+            writer.writerow([obj.Country_Id or "", obj.Country_Name or "", obj.ISO_Code or "", obj.Region or "", obj.Default_Currency_Code or "", obj.Status or ""])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CurrencyCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = CurrencySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = Currency.objects.get(id=data['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CurrencySerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = Currency.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CurrencySerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = Currency.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CurrencySerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = Currency.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CurrencySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CurrencyListwithPagination(ListAPIView):
+    queryset = Currency.objects.all()
+    serializer_class = CurrencySerializer
+
+    def get_queryset(self):
+        return Currency.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class CurrencySearch(ListAPIView):
+    queryset = Currency.objects.all()
+    serializer_class = CurrencySerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return Currency.objects.filter(
+            (
+                Q(Currency_Name__icontains=data) |
+                Q(Currency_Code__icontains=data) |
+                Q(Symbol__icontains=data) |
+                Q(Currency_Id__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class Currencylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = Currency.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CurrencySerializer(module, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CurrencyFilter(ListAPIView):
+    queryset = Currency.objects.all()
+    serializer_class = CurrencySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("Currency_Name"):
+                filter_data["Currency_Name__icontains"] = data.get("Currency_Name")
+            if data.get("Currency_Code"):
+                filter_data["Currency_Code__icontains"] = data.get("Currency_Code")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=Currency, serializer=CurrencySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CurrencyExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = Currency.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="currencies_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Currency Id", "Currency Name", "Code", "Symbol", "Decimal Places", "Status"])
+        for obj in qs:
+            writer.writerow([obj.Currency_Id or "", obj.Currency_Name or "", obj.Currency_Code or "", obj.Symbol or "", str(obj.Decimal_Places or 2), obj.Status or ""])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class ExchangeRateCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = ExchangeRateSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = ExchangeRate.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(ExchangeRateSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = ExchangeRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = ExchangeRateSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = ExchangeRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = ExchangeRateSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = ExchangeRate.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = ExchangeRateSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ExchangeRateListwithPagination(ListAPIView):
+    queryset = ExchangeRate.objects.all()
+    serializer_class = ExchangeRateSerializer
+
+    def get_queryset(self):
+        return ExchangeRate.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class ExchangeRateSearch(ListAPIView):
+    queryset = ExchangeRate.objects.all()
+    serializer_class = ExchangeRateSerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return ExchangeRate.objects.filter(
+            (
+                Q(ExchangeRate_Id__icontains=data) |
+                Q(Source__icontains=data) |
+                Q(From_Currency_Id__Currency_Code__icontains=data) |
+                Q(To_Currency_Id__Currency_Code__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class ExchangeRatelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = ExchangeRate.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(ExchangeRateSerializer(module, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class ExchangeRateFilter(ListAPIView):
+    queryset = ExchangeRate.objects.all()
+    serializer_class = ExchangeRateSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("From_Currency_Id"):
+                filter_data["From_Currency_Id"] = data.get("From_Currency_Id")
+            if data.get("To_Currency_Id"):
+                filter_data["To_Currency_Id"] = data.get("To_Currency_Id")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=ExchangeRate, serializer=ExchangeRateSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class ExchangeRateExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = ExchangeRate.objects.select_related('From_Currency_Id', 'To_Currency_Id').filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="exchange_rates_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["ExchangeRate Id", "From Currency", "To Currency", "Rate", "Effective Date", "Source", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.ExchangeRate_Id or "",
+                obj.From_Currency_Id.Currency_Code if obj.From_Currency_Id else "",
+                obj.To_Currency_Id.Currency_Code if obj.To_Currency_Id else "",
+                str(obj.Rate),
+                obj.Effective_Date.isoformat() if obj.Effective_Date else "",
+                obj.Source or "",
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CountryCurrencyMappingCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CountryCurrencyMappingSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CountryCurrencyMapping.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CountryCurrencyMappingSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CountryCurrencyMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountryCurrencyMappingSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CountryCurrencyMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountryCurrencyMappingSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CountryCurrencyMapping.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CountryCurrencyMappingSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencyMappingListwithPagination(ListAPIView):
+    queryset = CountryCurrencyMapping.objects.all()
+    serializer_class = CountryCurrencyMappingSerializer
+
+    def get_queryset(self):
+        return CountryCurrencyMapping.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class CountryCurrencyMappingSearch(ListAPIView):
+    queryset = CountryCurrencyMapping.objects.all()
+    serializer_class = CountryCurrencyMappingSerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return CountryCurrencyMapping.objects.filter(
+            (
+                Q(Mapping_Id__icontains=data) |
+                Q(Country_Id__Country_Name__icontains=data) |
+                Q(Currency_Id__Currency_Code__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CountryCurrencyMappinglistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = CountryCurrencyMapping.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CountryCurrencyMappingSerializer(module, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CountryCurrencyMappingFilter(ListAPIView):
+    queryset = CountryCurrencyMapping.objects.all()
+    serializer_class = CountryCurrencyMappingSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("Country_Id"):
+                filter_data["Country_Id"] = data.get("Country_Id")
+            if data.get("Currency_Id"):
+                filter_data["Currency_Id"] = data.get("Currency_Id")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=CountryCurrencyMapping, serializer=CountryCurrencyMappingSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencyMappingExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CountryCurrencyMapping.objects.select_related('Country_Id', 'Currency_Id').filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="country_currency_mappings_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Mapping Id", "Country", "Currency", "Is Default", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.Mapping_Id or "",
+                obj.Country_Id.Country_Name if obj.Country_Id else "",
+                obj.Currency_Id.Currency_Code if obj.Currency_Id else "",
+                str(bool(obj.Is_Default)),
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CountryCurrencySettingsCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CountryCurrencySettingsSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CountryCurrencySettings.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CountryCurrencySettingsSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CountryCurrencySettings.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountryCurrencySettingsSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CountryCurrencySettings.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountryCurrencySettingsSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CountryCurrencySettings.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CountryCurrencySettingsSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencySettingsListwithPagination(ListAPIView):
+    queryset = CountryCurrencySettings.objects.all()
+    serializer_class = CountryCurrencySettingsSerializer
+
+    def get_queryset(self):
+        return CountryCurrencySettings.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class CountryCurrencySettingsSearch(ListAPIView):
+    queryset = CountryCurrencySettings.objects.all()
+    serializer_class = CountryCurrencySettingsSerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return CountryCurrencySettings.objects.filter(
+            (
+                Q(Settings_Id__icontains=data) |
+                Q(Exchange_Rate_Source__icontains=data) |
+                Q(Status__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CountryCurrencySettingslistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = CountryCurrencySettings.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CountryCurrencySettingsSerializer(module, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CountryCurrencySettingsFilter(ListAPIView):
+    queryset = CountryCurrencySettings.objects.all()
+    serializer_class = CountryCurrencySettingsSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=CountryCurrencySettings, serializer=CountryCurrencySettingsSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencySettingsExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CountryCurrencySettings.objects.select_related('Default_Country_Id', 'Default_Currency_Id').filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="country_currency_settings_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Settings Id", "Default Country", "Default Currency", "Exchange Rate Source", "Auto Update", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.Settings_Id or "",
+                obj.Default_Country_Id.Country_Name if obj.Default_Country_Id else "",
+                obj.Default_Currency_Id.Currency_Code if obj.Default_Currency_Id else "",
+                obj.Exchange_Rate_Source or "",
+                str(bool(obj.Auto_Update_Rates)),
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
 
 
 
