@@ -3687,3 +3687,180 @@ class WorkflowInstancePhase2Start(APIView):
             return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
         except Exception as e:
             return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+
+class NotificationWorkflowSaveAPI(APIView):
+    """Single atomic Create/Edit/Retrieve API for NotificationWorkflow + Conditions + Recipients + Template."""
+
+    permission_classes = [IsSuperAdminPermission]
+
+    @staticmethod
+    def _resolve_event_id(data):
+        if data.get('event') not in (None, ''):
+            return data.get('event')
+        event_code = (data.get('event_code') or '').strip()
+        if event_code:
+            ev = NotificationEvent.objects.filter(event_code=event_code).first()
+            if ev is None:
+                raise ValueError(f'NotificationEvent with event_code "{event_code}" not found.')
+            return ev.pk
+        return None
+
+    def _save_bundle(self, data, workflow=None, partial=False):
+        with transaction.atomic():
+            wf_data = {}
+            event_id = self._resolve_event_id(data)
+            if event_id is not None:
+                wf_data['event'] = event_id
+            for field in ('workflow_name', 'workflow_type', 'priority', 'stop_after_match', 'is_active'):
+                if field in data:
+                    wf_data[field] = data[field]
+            if workflow is None:
+                wf_data.setdefault('workflow_type', 'NOTIFICATION')
+                wf_data.setdefault('priority', 1)
+                wf_data.setdefault('stop_after_match', False)
+                wf_data.setdefault('is_active', True)
+
+            wf_ser = NotificationWorkflowSerializer(instance=workflow, data=wf_data, partial=partial)
+            if not wf_ser.is_valid():
+                return None, wf_ser.errors
+            workflow = wf_ser.save()
+
+            # Conditions (optional list under 'conditions' or single object under 'condition')
+            if 'conditions' in data or 'condition' in data:
+                raw_conditions = data.get('conditions') if 'conditions' in data else data.get('condition')
+                if raw_conditions is None:
+                    cond_list = []
+                elif isinstance(raw_conditions, dict):
+                    cond_list = [raw_conditions] if raw_conditions.get('field_name') else []
+                elif isinstance(raw_conditions, list):
+                    cond_list = [c for c in raw_conditions if isinstance(c, dict) and c.get('field_name')]
+                else:
+                    return None, {'conditions': 'conditions must be a list or condition object.'}
+
+                if workflow.pk:
+                    workflow.conditions.all().delete()
+                for idx, cond in enumerate(cond_list, start=1):
+                    cond_payload = {
+                        'workflow': workflow.pk,
+                        'field_name': cond.get('field_name'),
+                        'operator': cond.get('operator', '='),
+                        'value': cond.get('value', ''),
+                        'logical_operator': cond.get('logical_operator', 'AND'),
+                        'display_order': cond.get('display_order', idx),
+                    }
+                    cond_ser = NotificationConditionSerializer(data=cond_payload)
+                    if not cond_ser.is_valid():
+                        raise ValueError(cond_ser.errors)
+                    cond_ser.save()
+
+            # Recipients (optional list under 'recipients' or shorthand 'recipient_ids')
+            if 'recipients' in data or 'recipient_ids' in data:
+                rec_list = []
+                if 'recipients' in data and isinstance(data.get('recipients'), list):
+                    rec_list = data.get('recipients')
+                elif 'recipient_ids' in data and isinstance(data.get('recipient_ids'), list):
+                    rec_list = [{'user': uid} for uid in data.get('recipient_ids') if uid not in (None, '')]
+
+                if workflow.pk:
+                    workflow.recipients.all().delete()
+                for rec in rec_list:
+                    rec_payload = {
+                        'workflow': workflow.pk,
+                        'user': rec.get('user') if isinstance(rec, dict) else rec,
+                        'recipient_type': rec.get('recipient_type', 'TO') if isinstance(rec, dict) else 'TO',
+                        'step_number': rec.get('step_number', 1) if isinstance(rec, dict) else 1,
+                        'is_active': rec.get('is_active', True) if isinstance(rec, dict) else True,
+                    }
+                    rec_ser = NotificationRecipientSerializer(data=rec_payload)
+                    if not rec_ser.is_valid():
+                        raise ValueError(rec_ser.errors)
+                    rec_ser.save()
+
+            # Template (nested 'template' dict or flat 'subject' / 'body_template' / 'html_enabled')
+            tpl_input = data.get('template') if isinstance(data.get('template'), dict) else None
+            has_flat_tpl = any(k in data for k in ('subject', 'body_template', 'html_enabled'))
+            if tpl_input is not None or has_flat_tpl:
+                src_tpl = tpl_input if tpl_input is not None else data
+                existing_tpl = NotificationTemplate.objects.filter(workflow=workflow).first()
+                tpl_payload = {'workflow': workflow.pk}
+                for key in ('subject', 'body_template', 'html_enabled'):
+                    if key in src_tpl:
+                        tpl_payload[key] = src_tpl[key]
+                tpl_ser = NotificationTemplateSerializer(
+                    instance=existing_tpl,
+                    data=tpl_payload,
+                    partial=(existing_tpl is not None and partial),
+                )
+                if not tpl_ser.is_valid():
+                    raise ValueError(tpl_ser.errors)
+                tpl_ser.save()
+
+            workflow = (
+                NotificationWorkflow.objects.select_related('event', 'template')
+                .prefetch_related('conditions', 'recipients__user')
+                .get(pk=workflow.pk)
+            )
+            return NotificationWorkflowSerializer(workflow).data, None
+
+    def get(self, request, *args, **kwargs):
+        try:
+            wf_id = request.query_params.get('id')
+            qs = NotificationWorkflow.objects.select_related('event', 'template').prefetch_related('conditions', 'recipients__user')
+            if wf_id not in (None, ''):
+                workflow = qs.get(pk=wf_id)
+                return _json_response(NotificationWorkflowSerializer(workflow).data, status.HTTP_200_OK)
+            return _json_response(NotificationWorkflowSerializer(qs.order_by('-id'), many=True).data, status.HTTP_200_OK)
+        except NotificationWorkflow.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            result, errors = self._save_bundle(request.data or {}, workflow=None, partial=False)
+            if errors:
+                return _json_response(errors, status.HTTP_400_BAD_REQUEST)
+            return _json_response(result, status.HTTP_200_OK)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            wf_id = data.get('id') or request.query_params.get('id')
+            workflow = NotificationWorkflow.objects.get(pk=wf_id)
+            result, errors = self._save_bundle(data, workflow=workflow, partial=False)
+            if errors:
+                return _json_response(errors, status.HTTP_400_BAD_REQUEST)
+            return _json_response(result, status.HTTP_200_OK)
+        except NotificationWorkflow.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            wf_id = data.get('id') or request.query_params.get('id')
+            workflow = NotificationWorkflow.objects.get(pk=wf_id)
+            result, errors = self._save_bundle(data, workflow=workflow, partial=True)
+            if errors:
+                return _json_response(errors, status.HTTP_400_BAD_REQUEST)
+            return _json_response(result, status.HTTP_200_OK)
+        except NotificationWorkflow.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            wf_id = request.query_params.get('id') or (request.data or {}).get('id')
+            workflow = NotificationWorkflow.objects.get(pk=wf_id)
+            workflow.is_active = False
+            workflow.save(update_fields=['is_active', 'updated_at'])
+            return _json_response(NotificationWorkflowSerializer(workflow).data, status.HTTP_200_OK)
+        except NotificationWorkflow.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)

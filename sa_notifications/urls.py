@@ -41,6 +41,7 @@ from sa_notifications.views import (
     NotificationMarkReadView,
     NotificationRecipientViewSet,
     NotificationTemplateViewSet,
+    NotificationWorkflowSaveAPI,
     NotificationWorkflowViewSet,
     SLAEscalationBulkSave,
     SLAEscalationEvaluate,
@@ -260,6 +261,7 @@ workflow_urlpatterns = [
     path('SLAEscalationLevelExport/', SLAEscalationLevelExportAPI.as_view(), name='sla-escalation-level-export'),
     path('SLAEscalationBulkSave/', SLAEscalationBulkSave.as_view(), name='sla-escalation-bulk-save'),
     path('SLAEscalationEvaluate/', SLAEscalationEvaluate.as_view(), name='sla-escalation-evaluate'),
+    path('NotificationWorkflowSave/', NotificationWorkflowSaveAPI.as_view(), name='notification-workflow-save'),
 ]
 
 urlpatterns = [

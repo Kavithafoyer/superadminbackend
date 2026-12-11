@@ -54,6 +54,7 @@ from sa_notifications.views import (
     AutoTaskRuleListwithPagination,
     AutoTaskRuleSearch,
     AutoTaskRulelistwithoutpaginaton,
+    NotificationWorkflowSaveAPI,
     SLAEscalationBulkSave,
     SLAEscalationEvaluate,
     SLAEscalationLevelCRUD,
@@ -167,6 +168,8 @@ class WorkflowPhase2UnitTests(SimpleTestCase):
             ('/api/WorkflowInstancePhase2Start/', WorkflowInstancePhase2Start),
             ('/api/sa/notifications/WorkflowDefaultCRUD/', WorkflowDefaultCRUD),
             ('/api/sa/notifications/SLAPolicyCRUD/', SLAPolicyCRUD),
+            ('/api/NotificationWorkflowSave/', NotificationWorkflowSaveAPI),
+            ('/api/sa/notifications/NotificationWorkflowSave/', NotificationWorkflowSaveAPI),
         ]
         for url_path, view_cls in routes:
             self.assertEqual(resolve(url_path).func.view_class, view_cls)
