@@ -3698,7 +3698,7 @@ class PurchaseInvoice(models.Model):
     Invoice_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
     Due_Date = models.DateField(blank=True, null=True)
     Amount_Excl_Tax = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
-    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18, blank=True, null=True)
+    Tax_Percentage = models.DecimalField(max_digits=7, decimal_places=4, default=18, blank=True, null=True)
     Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
     Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
     Currency = models.CharField(max_length=10, default='INR', blank=True, null=True)

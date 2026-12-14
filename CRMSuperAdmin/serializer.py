@@ -1898,6 +1898,7 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
 
         return super().to_internal_value(data)
 
+    @transaction.atomic
     def create(self, validated_data):
         items_data = self.initial_data.get('items', [])
 
@@ -1982,7 +1983,17 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
                 if sub_obj:
                     invoice.Subscriptions.add(sub_obj)
 
+        from .views import apply_invoice
+        apply_invoice(invoice, items_data)
         return invoice
+
+    def update(self, instance, validated_data):
+        locked = ('InvoiceAmount', 'TaxAmount', 'NetAmount', 'Invoice_Date', 'Customer_Id',
+                  'Subscription_Id', 'Product_Id', 'InvoiceFor', 'Organization_Id')
+        if instance.tax_details.exists() and any(
+                key in validated_data and validated_data[key] != getattr(instance, key) for key in locked):
+            raise serializers.ValidationError('Issued invoice tax details are locked.')
+        return super().update(instance, validated_data)
 
 
 class Invoiceserializerdepth(ProductMasterSerializerMixin, serializers.ModelSerializer):
@@ -4667,8 +4678,12 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
     @transaction.atomic
     def create(self, validated_data):
         purchase = validated_data.get('Purchase_Id')
+        from .views import apply_purchase, snapshot
         if not purchase:
-            return super().create(validated_data)
+            result = apply_purchase(validated_data, None)
+            invoice = super().create(validated_data)
+            snapshot(invoice, result, purchase=True)
+            return invoice
         purchase = PurchaseActivation.objects.select_for_update().get(pk=purchase.pk)
         if purchase.Is_Deleted or (purchase.Activation_Status or '').lower() == 'cancelled':
             raise serializers.ValidationError('This purchase cannot be invoiced.')
@@ -4679,12 +4694,14 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
             raise serializers.ValidationError('The purchase belongs to a different customer.')
         if (validated_data.get('Status') or 'Pending') not in ('Draft', 'Pending'):
             raise serializers.ValidationError('Record a payment to mark an invoice as paid.')
-        if validated_data.get('Total_Amount') != purchase.Amount:
-            raise serializers.ValidationError('The invoice total must match the purchase amount.')
+        result = apply_purchase(validated_data, purchase)
+        from .views import check_preview
+        check_preview(self.initial_data, validated_data)
         for field in ('Organization_Id', 'Customer_Id', 'Customer_Name', 'Product_Id', 'Product_Name',
                       'Plan_Id', 'Edition_Id', 'Plan_Edition_Name', 'Currency', 'Currency_Symbol'):
             validated_data[field] = getattr(purchase, field)
         invoice = super().create(validated_data)
+        snapshot(invoice, result, purchase=True)
         from .purchase_billing import settle_zero_invoice
         settle_zero_invoice(invoice, purchase)
         return invoice
@@ -4715,8 +4732,9 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
                 raise serializers.ValidationError('The selected purchase already has an invoice.')
             if validated_data.get('Customer_Id') != target_purchase.Customer_Id:
                 raise serializers.ValidationError('The selected purchase belongs to another customer.')
-            if validated_data.get('Total_Amount') != target_purchase.Amount:
-                raise serializers.ValidationError('The invoice total must match the selected purchase.')
+            validated_data.setdefault('Invoice_Date', instance.Invoice_Date)
+            from .views import apply_purchase
+            result = apply_purchase(validated_data, target_purchase)
             for field in ('Organization_Id', 'Customer_Id', 'Customer_Name', 'Product_Id', 'Product_Name',
                           'Plan_Id', 'Edition_Id', 'Plan_Edition_Name', 'Currency', 'Currency_Symbol'):
                 validated_data[field] = getattr(target_purchase, field)
@@ -4737,7 +4755,31 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
                 for key in ('Invoice_Date', 'Due_Date', 'Payment_Method', 'Payment_Ref_No')
             ):
                 raise serializers.ValidationError('Invoice dates and payment details are locked after settlement or cancellation.')
+        reprice = changing_purchase or (purchase and instance.Status == 'Draft' and not has_payments and (
+            validated_data.get('Status') == 'Pending' or 'Invoice_Date' in validated_data))
+        if reprice and not changing_purchase:
+            from .views import apply_purchase
+            validated_data.setdefault('Invoice_Date', instance.Invoice_Date)
+            validated_data.setdefault('Total_Amount', instance.Total_Amount)
+            result = apply_purchase(validated_data, purchase)
+            if not result and instance.tax_details.exists():
+                raise serializers.ValidationError('The draft tax mapping is no longer applicable. Review billing.')
+        if reprice:
+            from .views import check_preview
+            validated_data.setdefault('Tax_Amount', instance.Tax_Amount)
+            check_preview(self.initial_data, validated_data)
+        if not reprice and instance.tax_details.exists():
+            locked_fields = ('Tax_Amount', 'Tax_Percentage', 'Amount_Excl_Tax', 'Total_Amount', 'Invoice_Date',
+                             'Customer_Id', 'Plan_Id', 'Product_Id', 'Currency')
+            if any(k in validated_data and validated_data[k] != getattr(instance, k) for k in locked_fields):
+                raise serializers.ValidationError('Issued invoice tax details are locked.')
         invoice = super().update(instance, validated_data)
+        if reprice:
+            from .views import snapshot
+            if changing_purchase and not result:
+                # Only an unsent, unpaid draft can change purchase.
+                invoice.tax_details.all().delete()
+            snapshot(invoice, result, purchase=True)
         from .purchase_billing import settle_zero_invoice
         if not invoice.Is_Deleted:
             settle_zero_invoice(invoice, purchase)

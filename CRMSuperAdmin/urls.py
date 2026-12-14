@@ -915,6 +915,14 @@ path('InvoiceTaxDetailFilter/', InvoiceTaxDetailFilter.as_view(), name='invoice-
 path('InvoiceTaxDetailExport/', InvoiceTaxDetailExportAPI.as_view(), name='invoice-tax-detail-export'),
 path('TaxReportSummary/', TaxReportSummaryAPI.as_view(), name='tax-report-summary'),
 path('TaxReportExport/', TaxReportExportAPI.as_view(), name='tax-report-export'),
+path('TaxRateKPI/', TaxRateKPIAPI.as_view(), name='tax-rate-kpi'),
+path('TaxRuleKPI/', TaxRuleKPIAPI.as_view(), name='tax-rule-kpi'),
+path('TaxUnmappedItems/', TaxUnmappedItemsAPI.as_view(), name='tax-unmapped-items'),
+path('TaxPurchaseMapping/', TaxPurchaseMappingAPI.as_view(), name='tax-purchase-mapping'),
+path('TaxMappingKPI/', TaxMappingKPIAPI.as_view(), name='tax-mapping-kpi'),
+path('TaxExemptionKPI/', TaxExemptionKPIAPI.as_view(), name='tax-exemption-kpi'),
+path('TaxMasterKPI/', TaxMasterKPIAPI.as_view(), name='tax-master-kpi'),
+path('TaxMasterLookups/', TaxMasterLookupsAPI.as_view(), name='tax-master-lookups'),
 
 # Country & Currency - Countries
 path('CountryCRUD/', CountryCRUD.as_view(), name='country-crud'),
@@ -955,6 +963,8 @@ path('CountryCurrencySettingsSearch/', CountryCurrencySettingsSearch.as_view(), 
 path('CountryCurrencySettingslistwithoutpaginaton/', CountryCurrencySettingslistwithoutpaginaton.as_view(), name='country-currency-settings-list-without-pagination'),
 path('CountryCurrencySettingsFilter/', CountryCurrencySettingsFilter.as_view(), name='country-currency-settings-filter'),
 path('CountryCurrencySettingsExport/', CountryCurrencySettingsExportAPI.as_view(), name='country-currency-settings-export'),
+path('CountryCurrencyKPI/', CountryCurrencyKPIAPI.as_view(), name='country-currency-kpi'),
+path('CountryCurrencyLookups/', CountryCurrencyLookupsAPI.as_view(), name='country-currency-lookups'),
 
 
 # Incident Management :-
