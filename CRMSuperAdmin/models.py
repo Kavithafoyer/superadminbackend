@@ -5083,6 +5083,364 @@ class IncidentReview(models.Model):
         db_table = 'IncidentReview'
 
 
+def IntegrationCategory_I():
+    return _generate_prefixed_code(IntegrationCategory, 'Category_Id', 'ICT', 9)
+
+
+def IntegrationProvider_I():
+    return _generate_prefixed_code(IntegrationProvider, 'Integration_Id', 'IPR', 9)
+
+
+def IntegrationCredential_I():
+    return _generate_prefixed_code(IntegrationCredential, 'Credential_Id', 'ICR', 9)
+
+
+def IntegrationLog_I():
+    return _generate_prefixed_code(IntegrationLog, 'Log_Id', 'ILG', 9)
+
+
+def mask_integration_secret(value):
+    if value in (None, ''):
+        return ''
+    s = str(value).strip()
+    if len(s) <= 4:
+        return '*' * len(s)
+    return ('*' * min(12, len(s) - 4)) + s[-4:]
+
+
+class IntegrationCategory(models.Model):
+    Category_Id = models.CharField(max_length=50, unique=True, default=IntegrationCategory_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='integration_categories', blank=True, null=True)
+    Category_Name = models.CharField(max_length=150)
+    Category_Code = models.CharField(max_length=100, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_integration_category_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_integration_category_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IntegrationCategory'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Category_Name or self.Category_Id
+
+
+class IntegrationProvider(models.Model):
+    PROTOCOL_CHOICES = (
+        ('REST API', 'REST API'),
+        ('SMTP', 'SMTP'),
+        ('OAuth2', 'OAuth2'),
+        ('GraphQL', 'GraphQL'),
+        ('Webhook', 'Webhook'),
+    )
+    STATUS_CHOICES = (
+        ('Connected', 'Connected'),
+        ('Disconnected', 'Disconnected'),
+        ('Disabled', 'Disabled'),
+        ('Error', 'Error'),
+    )
+
+    Integration_Id = models.CharField(max_length=50, unique=True, default=IntegrationProvider_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='integration_providers', blank=True, null=True)
+    Category_Id = models.ForeignKey(IntegrationCategory, on_delete=models.SET_NULL, related_name='providers', blank=True, null=True)
+    Provider_Name = models.CharField(max_length=200)
+    Provider_Code = models.CharField(max_length=100, blank=True, null=True)
+    Protocol = models.CharField(max_length=30, choices=PROTOCOL_CHOICES, default='REST API')
+    Version = models.CharField(max_length=50, default='v1.0', blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Disconnected')
+    Last_Sync_At = models.DateTimeField(blank=True, null=True)
+    Last_Tested_At = models.DateTimeField(blank=True, null=True)
+    Last_Test_Message = models.TextField(blank=True, null=True)
+    Webhook_URL = models.CharField(max_length=500, blank=True, null=True)
+    Sync_Settings = models.JSONField(default=dict, blank=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_integration_provider_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_integration_provider_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IntegrationProvider'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Provider_Name or self.Integration_Id
+
+
+class IntegrationCredential(models.Model):
+    Credential_Id = models.CharField(max_length=50, unique=True, default=IntegrationCredential_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='integration_credentials', blank=True, null=True)
+    Integration_Id = models.ForeignKey(IntegrationProvider, on_delete=models.CASCADE, related_name='credentials')
+    App_Id = models.CharField(max_length=250, blank=True, null=True)
+    Phone_Instance_Id = models.CharField(max_length=250, blank=True, null=True)
+    Access_Token = models.TextField(blank=True, null=True)
+    Verify_Token = models.CharField(max_length=500, blank=True, null=True)
+    Api_Key = models.CharField(max_length=500, blank=True, null=True)
+    Api_Secret = models.TextField(blank=True, null=True)
+    Extra_Config = models.JSONField(default=dict, blank=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_integration_credential_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_integration_credential_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IntegrationCredential'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Credential_Id
+
+
+class IntegrationLog(models.Model):
+    LOG_TYPE_CHOICES = (
+        ('API Call', 'API Call'),
+        ('Webhook', 'Webhook'),
+        ('Sync', 'Sync'),
+        ('Connection Test', 'Connection Test'),
+        ('Auth', 'Auth'),
+    )
+    STATUS_CHOICES = (
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+        ('In Progress', 'In Progress'),
+    )
+
+    Log_Id = models.CharField(max_length=50, unique=True, default=IntegrationLog_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='integration_logs', blank=True, null=True)
+    Integration_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='logs', blank=True, null=True)
+    Request_Id = models.CharField(max_length=100, db_index=True, blank=True, null=True)
+    Integration_Name = models.CharField(max_length=200, blank=True, null=True)
+    Log_Type = models.CharField(max_length=50, choices=LOG_TYPE_CHOICES, default='API Call')
+    Endpoint_Or_Event = models.CharField(max_length=300, blank=True, null=True)
+    Method = models.CharField(max_length=20, default='POST', blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Success')
+    Response_Time_Ms = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Message = models.TextField(blank=True, null=True)
+    Request_Metadata = models.JSONField(default=dict, blank=True)
+    Response_Metadata = models.JSONField(default=dict, blank=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_integration_log_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IntegrationLog'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Request_Id or self.Log_Id
+
+
+def CommunicationTemplate_I():
+    return _generate_prefixed_code(CommunicationTemplate, 'Template_Id', 'CMT', 9)
+
+
+def CommunicationMessage_I():
+    return _generate_prefixed_code(CommunicationMessage, 'Message_Id', 'CMD', 9)
+
+
+def CommunicationCampaign_I():
+    return _generate_prefixed_code(CommunicationCampaign, 'Campaign_Id', 'CMC', 9)
+
+
+def PaymentGatewayConfiguration_I():
+    return _generate_prefixed_code(PaymentGatewayConfiguration, 'Gateway_Id', 'PGC', 9)
+
+
+class CommunicationTemplate(models.Model):
+    CHANNEL_CHOICES = (
+        ('WhatsApp', 'WhatsApp'),
+        ('Email', 'Email'),
+    )
+    APPROVAL_STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+    )
+    STATUS_CHOICES = (
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+    )
+
+    Template_Id = models.CharField(max_length=50, unique=True, default=CommunicationTemplate_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='communication_templates', blank=True, null=True)
+    Template_Name = models.CharField(max_length=200)
+    Channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default='WhatsApp')
+    Category = models.CharField(max_length=100, default='Support', blank=True, null=True)
+    Subject = models.CharField(max_length=300, blank=True, null=True)
+    Body_Template = models.TextField()
+    Html_Enabled = models.BooleanField(default=True, blank=True, null=True)
+    Approval_Status = models.CharField(max_length=20, choices=APPROVAL_STATUS_CHOICES, default='Approved')
+    Provider_Template_Id = models.CharField(max_length=150, blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active')
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_comm_template_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_comm_template_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CommunicationTemplate'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Template_Name or self.Template_Id
+
+
+class CommunicationMessage(models.Model):
+    CHANNEL_CHOICES = (
+        ('WhatsApp', 'WhatsApp'),
+        ('Email', 'Email'),
+    )
+    RECIPIENT_TYPE_CHOICES = (
+        ('Contact', 'Contact'),
+        ('Lead', 'Lead'),
+        ('Customer', 'Customer'),
+        ('Multiple', 'Multiple'),
+    )
+    DELIVERY_STATUS_CHOICES = (
+        ('Scheduled', 'Scheduled'),
+        ('Accepted', 'Accepted'),
+        ('Delivered', 'Delivered'),
+        ('Read', 'Read'),
+        ('Bounced', 'Bounced'),
+        ('Failed', 'Failed'),
+    )
+
+    Message_Id = models.CharField(max_length=50, unique=True, default=CommunicationMessage_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='communication_messages', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='communication_messages', blank=True, null=True)
+    Template_Id = models.ForeignKey(CommunicationTemplate, on_delete=models.SET_NULL, related_name='messages', blank=True, null=True)
+    Channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default='WhatsApp')
+    Message_Type = models.CharField(max_length=50, default='Notification', blank=True, null=True)
+    Recipient_Type = models.CharField(max_length=30, choices=RECIPIENT_TYPE_CHOICES, default='Contact')
+    Recipients = models.JSONField(default=list, blank=True)
+    Subject = models.CharField(max_length=300, blank=True, null=True)
+    Message_Body = models.TextField()
+    Attachments = models.JSONField(default=list, blank=True)
+    Scheduled_At = models.DateTimeField(blank=True, null=True)
+    Sent_At = models.DateTimeField(blank=True, null=True)
+    Provider_Message_Id = models.CharField(max_length=150, db_index=True, blank=True, null=True)
+    Delivery_Status = models.CharField(max_length=30, choices=DELIVERY_STATUS_CHOICES, default='Accepted')
+    Error_Message = models.TextField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_comm_message_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_comm_message_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CommunicationMessage'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Message_Id
+
+
+class CommunicationCampaign(models.Model):
+    CHANNEL_CHOICES = (
+        ('WhatsApp', 'WhatsApp'),
+        ('Email', 'Email'),
+    )
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Scheduled', 'Scheduled'),
+        ('In Progress', 'In Progress'),
+        ('Completed', 'Completed'),
+        ('Failed', 'Failed'),
+        ('Cancelled', 'Cancelled'),
+    )
+
+    Campaign_Id = models.CharField(max_length=50, unique=True, default=CommunicationCampaign_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='communication_campaigns', blank=True, null=True)
+    Linked_Campaign_Id = models.ForeignKey(Campaign, on_delete=models.SET_NULL, related_name='communication_campaigns', blank=True, null=True)
+    Template_Id = models.ForeignKey(CommunicationTemplate, on_delete=models.SET_NULL, related_name='campaigns', blank=True, null=True)
+    Campaign_Name = models.CharField(max_length=250)
+    Channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default='WhatsApp')
+    Audience_Type = models.CharField(max_length=100, default='All Contacts', blank=True, null=True)
+    Audience_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Audience_Filters = models.JSONField(default=dict, blank=True)
+    Scheduled_At = models.DateTimeField(blank=True, null=True)
+    Sent_At = models.DateTimeField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Draft')
+    Sent_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Delivered_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Opened_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Failed_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_comm_campaign_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_comm_campaign_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CommunicationCampaign'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Campaign_Name or self.Campaign_Id
+
+
+class PaymentGatewayConfiguration(models.Model):
+    GATEWAY_TYPE_CHOICES = (
+        ('Razorpay', 'Razorpay'),
+        ('Cashfree', 'Cashfree'),
+        ('PayU', 'PayU'),
+        ('Stripe', 'Stripe'),
+        ('PayPal', 'PayPal'),
+    )
+    MODE_CHOICES = (
+        ('Test', 'Test'),
+        ('Live', 'Live'),
+    )
+
+    Gateway_Id = models.CharField(max_length=50, unique=True, default=PaymentGatewayConfiguration_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='payment_gateway_configs', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='payment_gateways', blank=True, null=True)
+    Display_Name = models.CharField(max_length=150)
+    Gateway_Type = models.CharField(max_length=30, choices=GATEWAY_TYPE_CHOICES, default='Razorpay')
+    Mode = models.CharField(max_length=20, choices=MODE_CHOICES, default='Test')
+    Test_Key_Id = models.CharField(max_length=250, blank=True, null=True)
+    Test_Key_Secret = models.TextField(blank=True, null=True)
+    Live_Key_Id = models.CharField(max_length=250, blank=True, null=True)
+    Live_Key_Secret = models.TextField(blank=True, null=True)
+    Webhook_Secret = models.CharField(max_length=500, blank=True, null=True)
+    Supported_Currency = models.CharField(max_length=20, default='INR')
+    Supported_Methods = models.JSONField(default=list, blank=True)
+    Description = models.TextField(blank=True, null=True)
+    Enable_Subscriptions = models.BooleanField(default=False, blank=True, null=True)
+    Enable_Addons = models.BooleanField(default=False, blank=True, null=True)
+    Enable_Invoices = models.BooleanField(default=False, blank=True, null=True)
+    Timeout_Seconds = models.PositiveIntegerField(default=30, blank=True, null=True)
+    Retry_Count = models.PositiveIntegerField(default=3, blank=True, null=True)
+    Api_Version = models.CharField(max_length=50, blank=True, null=True)
+    Is_Enabled = models.BooleanField(default=False, blank=True, null=True)
+    Last_Tested_At = models.DateTimeField(blank=True, null=True)
+    Last_Test_Message = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_pg_config_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_pg_config_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'PaymentGatewayConfiguration'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Display_Name} ({self.Gateway_Type})"
+
+
 # Pegatto Models :-
 
 

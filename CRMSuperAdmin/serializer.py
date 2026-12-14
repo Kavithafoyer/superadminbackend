@@ -5263,3 +5263,172 @@ class IncidentReviewSerializers(serializers.ModelSerializer):
         model = IncidentReview
         fields = '__all__'
         depth = 1
+
+
+class IntegrationCategorySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationCategory
+        fields = '__all__'
+
+
+class IntegrationCategorySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationCategory
+        fields = '__all__'
+        depth = 1
+
+
+class IntegrationProviderSerializer(serializers.ModelSerializer):
+    Category_Name = serializers.CharField(source='Category_Id.Category_Name', read_only=True)
+
+    class Meta:
+        model = IntegrationProvider
+        fields = '__all__'
+
+
+class IntegrationProviderSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationProvider
+        fields = '__all__'
+        depth = 1
+
+
+class IntegrationCredentialSerializer(serializers.ModelSerializer):
+    SECRET_FIELDS = ('Access_Token', 'Verify_Token', 'Api_Key', 'Api_Secret')
+
+    class Meta:
+        model = IntegrationCredential
+        fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field in self.SECRET_FIELDS:
+            if data.get(field):
+                data[field] = mask_integration_secret(data[field])
+        return data
+
+    def update(self, instance, validated_data):
+        for field in self.SECRET_FIELDS:
+            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+                validated_data.pop(field)
+        return super().update(instance, validated_data)
+
+
+class IntegrationCredentialSerializers(IntegrationCredentialSerializer):
+
+    class Meta:
+        model = IntegrationCredential
+        fields = '__all__'
+        depth = 1
+
+
+class IntegrationLogSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationLog
+        fields = '__all__'
+
+
+class IntegrationLogSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationLog
+        fields = '__all__'
+        depth = 1
+
+
+class CommunicationTemplateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationTemplate
+        fields = '__all__'
+
+
+class CommunicationTemplateSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationTemplate
+        fields = '__all__'
+        depth = 1
+
+
+class CommunicationMessageSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationMessage
+        fields = '__all__'
+
+
+class CommunicationMessageSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationMessage
+        fields = '__all__'
+        depth = 1
+
+
+class CommunicationCampaignSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationCampaign
+        fields = '__all__'
+
+
+class CommunicationCampaignSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationCampaign
+        fields = '__all__'
+        depth = 1
+
+
+class PaymentGatewayConfigurationSerializer(serializers.ModelSerializer):
+    SECRET_FIELDS = ('Test_Key_Secret', 'Live_Key_Secret', 'Webhook_Secret')
+
+    class Meta:
+        model = PaymentGatewayConfiguration
+        fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field in self.SECRET_FIELDS:
+            if data.get(field):
+                data[field] = mask_integration_secret(data[field])
+        return data
+
+    def validate(self, attrs):
+        instance = getattr(self, 'instance', None)
+        mode = attrs.get('Mode', instance.Mode if instance else 'Test')
+        wants_enable = any(
+            bool(attrs.get(k, getattr(instance, k, False) if instance else False))
+            for k in ('Is_Enabled', 'Enable_Subscriptions', 'Enable_Addons', 'Enable_Invoices')
+        )
+        if wants_enable:
+            if mode == 'Live':
+                key_id = attrs.get('Live_Key_Id', instance.Live_Key_Id if instance else '')
+                key_sec = attrs.get('Live_Key_Secret', instance.Live_Key_Secret if instance else '')
+            else:
+                key_id = attrs.get('Test_Key_Id', instance.Test_Key_Id if instance else '')
+                key_sec = attrs.get('Test_Key_Secret', instance.Test_Key_Secret if instance else '')
+            if not (key_id and key_sec):
+                raise serializers.ValidationError(
+                    f'Valid {mode} Key ID and Key Secret are required before enabling gateway or transaction types.'
+                )
+        return attrs
+
+    def update(self, instance, validated_data):
+        for field in self.SECRET_FIELDS:
+            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+                validated_data.pop(field)
+        return super().update(instance, validated_data)
+
+
+class PaymentGatewayConfigurationSerializers(PaymentGatewayConfigurationSerializer):
+
+    class Meta:
+        model = PaymentGatewayConfiguration
+        fields = '__all__'
+        depth = 1

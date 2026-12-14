@@ -225,8 +225,11 @@ from sa_notifications.models import (
     ApprovalRule,
     AssignmentRule,
     AutoTaskRule,
+    SLABusinessHours,
     SLAEscalationLevel,
+    SLAHoliday,
     SLAPolicy,
+    SLARule,
     TaskDefault,
     WorkflowApprovalAction,
     WorkflowDefault,
@@ -240,8 +243,11 @@ from sa_notifications.serializers import (
     ApprovalRuleSerializer,
     AssignmentRuleSerializer,
     AutoTaskRuleSerializer,
+    SLABusinessHoursSerializer,
     SLAEscalationLevelSerializer,
+    SLAHolidaySerializer,
     SLAPolicySerializer,
+    SLARuleSerializer,
     TaskDefaultSerializer,
     WorkflowApprovalActionSerializer,
     WorkflowDefaultSerializer,
@@ -3862,5 +3868,738 @@ class NotificationWorkflowSaveAPI(APIView):
             return _json_response(NotificationWorkflowSerializer(workflow).data, status.HTTP_200_OK)
         except NotificationWorkflow.DoesNotExist:
             return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+
+# ==============================================================================
+# 7. SLABusinessHours APIs (SLA Configuration -> Business Hours Tab)
+# ==============================================================================
+
+class SLABusinessHoursCRUD(APIView):
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            payload = _prepare_write_payload(request, request.data, include_created_by=True, include_org=True)
+            _resolve_requested_org_id(request, payload)
+            serialize = SLABusinessHoursSerializer(data=payload)
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = _scope_queryset_by_org(SLABusinessHours.objects.filter(Is_Deleted=False), request)
+            module = _resolve_record_by_params(qs, request.query_params, 'SLABusinessHours_Id')
+            _check_org_object_access(request, module.Organization_Id_id)
+            return _json_response(SLABusinessHoursSerializer(module).data, status.HTTP_200_OK)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLABusinessHours.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = SLABusinessHours.objects.get(id=data['id'], Is_Deleted=False)
+            _check_org_object_access(request, module.Organization_Id_id)
+            payload = _prepare_write_payload(request, data, include_created_by=False, include_org=False)
+            payload['Updated_Date'] = timezone.now()
+            serialize = SLABusinessHoursSerializer(instance=module, data=payload)
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLABusinessHours.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = SLABusinessHours.objects.get(id=data['id'], Is_Deleted=False)
+            _check_org_object_access(request, module.Organization_Id_id)
+            payload = _prepare_write_payload(request, data, include_created_by=False, include_org=False)
+            payload['Updated_Date'] = timezone.now()
+            serialize = SLABusinessHoursSerializer(instance=module, data=payload, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLABusinessHours.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = SLABusinessHours.objects.get(id=data['id'], Is_Deleted=False)
+            _check_org_object_access(request, module.Organization_Id_id)
+            serialize = SLABusinessHoursSerializer(
+                module,
+                {'Is_Deleted': True, 'Is_Active': False, 'Updated_Date': timezone.now()},
+                partial=True,
+            )
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLABusinessHours.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+
+class SLABusinessHoursListwithPagination(ListAPIView):
+    permission_classes = [IsWorkflowAdminPermission]
+    queryset = SLABusinessHours.objects.all()
+    serializer_class = SLABusinessHoursSerializer
+
+    def get_queryset(self):
+        return _scope_queryset_by_org(SLABusinessHours.objects.filter(Q(Is_Deleted=False)), self.request).order_by('-id')
+
+
+class SLABusinessHoursSearch(ListAPIView):
+    permission_classes = [IsWorkflowAdminPermission]
+    queryset = SLABusinessHours.objects.all()
+    serializer_class = SLABusinessHoursSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        qs = SLABusinessHours.objects.filter(
+            (
+                Q(SLABusinessHours_Id__icontains=term)
+                | Q(Schedule_Name__icontains=term)
+                | Q(Timezone__icontains=term)
+                | Q(Status__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        )
+        return _scope_queryset_by_org(qs, self.request).order_by('-id')
+
+
+class SLABusinessHourslistwithoutpaginaton(APIView):
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        qs = _scope_queryset_by_org(SLABusinessHours.objects.filter(Is_Deleted=False), request).order_by('-id')
+        return _json_response(SLABusinessHoursSerializer(qs, many=True).data, status.HTTP_200_OK)
+
+
+class SLABusinessHoursFilter(ListAPIView):
+    permission_classes = [IsWorkflowAdminPermission]
+    queryset = SLABusinessHours.objects.all()
+    serializer_class = SLABusinessHoursSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {'Is_Deleted': False}
+            if data.get('Schedule_Name'):
+                filter_data['Schedule_Name__icontains'] = data.get('Schedule_Name')
+            if data.get('Timezone'):
+                filter_data['Timezone__icontains'] = data.get('Timezone')
+            if data.get('Status'):
+                filter_data['Status__icontains'] = data.get('Status')
+            if data.get('Is_Default') is not None:
+                filter_data['Is_Default'] = data.get('Is_Default')
+            if data.get('Organization_Id'):
+                filter_data['Organization_Id'] = data.get('Organization_Id')
+            if data.get('fromdate') and data.get('todate'):
+                filter_data['Created_Date__date__range'] = [data.get('fromdate'), data.get('todate')]
+            qs = _scope_queryset_by_org(SLABusinessHours.objects.all(), request)
+            return _phase2_requestget(qs, SLABusinessHoursSerializer, filter_data, data.get('page', 1))
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+
+class SLABusinessHoursExportAPI(APIView):
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def _export_csv(self, request, params):
+        qs = _scope_queryset_by_org(SLABusinessHours.objects.filter(Is_Deleted=False), request).order_by('-id')
+        if params.get('Status'):
+            qs = qs.filter(Status__icontains=str(params.get('Status')).strip())
+        if params.get('search'):
+            term = str(params.get('search')).strip()
+            qs = qs.filter(Q(SLABusinessHours_Id__icontains=term) | Q(Schedule_Name__icontains=term))
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="sla_business_hours_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(['Schedule ID', 'Schedule Name', 'Timezone', '24x7 Critical', 'Default', 'Status'])
+        for obj in qs:
+            writer.writerow([
+                obj.SLABusinessHours_Id or '',
+                obj.Schedule_Name or '',
+                obj.Timezone or '',
+                str(bool(obj.Is_24x7_Critical)),
+                str(bool(obj.Is_Default)),
+                obj.Status or '',
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request, request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request, request.data or {})
+
+
+# ==============================================================================
+# 8. SLAHoliday APIs (SLA Configuration -> Holidays Tab)
+# ==============================================================================
+
+class SLAHolidayCRUD(APIView):
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            payload = _prepare_write_payload(request, request.data, include_created_by=True, include_org=True)
+            _resolve_requested_org_id(request, payload)
+            serialize = SLAHolidaySerializer(data=payload)
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = _scope_queryset_by_org(SLAHoliday.objects.filter(Is_Deleted=False), request)
+            module = _resolve_record_by_params(qs, request.query_params, 'SLAHoliday_Id')
+            _check_org_object_access(request, module.Organization_Id_id)
+            return _json_response(SLAHolidaySerializer(module).data, status.HTTP_200_OK)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLAHoliday.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = SLAHoliday.objects.get(id=data['id'], Is_Deleted=False)
+            _check_org_object_access(request, module.Organization_Id_id)
+            payload = _prepare_write_payload(request, data, include_created_by=False, include_org=False)
+            payload['Updated_Date'] = timezone.now()
+            serialize = SLAHolidaySerializer(instance=module, data=payload)
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLAHoliday.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = SLAHoliday.objects.get(id=data['id'], Is_Deleted=False)
+            _check_org_object_access(request, module.Organization_Id_id)
+            payload = _prepare_write_payload(request, data, include_created_by=False, include_org=False)
+            payload['Updated_Date'] = timezone.now()
+            serialize = SLAHolidaySerializer(instance=module, data=payload, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLAHoliday.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = SLAHoliday.objects.get(id=data['id'], Is_Deleted=False)
+            _check_org_object_access(request, module.Organization_Id_id)
+            serialize = SLAHolidaySerializer(
+                module,
+                {'Is_Deleted': True, 'Is_Active': False, 'Updated_Date': timezone.now()},
+                partial=True,
+            )
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLAHoliday.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+
+class SLAHolidayListwithPagination(ListAPIView):
+    permission_classes = [IsWorkflowAdminPermission]
+    queryset = SLAHoliday.objects.all()
+    serializer_class = SLAHolidaySerializer
+
+    def get_queryset(self):
+        return _scope_queryset_by_org(SLAHoliday.objects.filter(Q(Is_Deleted=False)), self.request).order_by('Holiday_Date', '-id')
+
+
+class SLAHolidaySearch(ListAPIView):
+    permission_classes = [IsWorkflowAdminPermission]
+    queryset = SLAHoliday.objects.all()
+    serializer_class = SLAHolidaySerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        qs = SLAHoliday.objects.filter(
+            (
+                Q(SLAHoliday_Id__icontains=term)
+                | Q(Holiday_Name__icontains=term)
+                | Q(Region__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        )
+        return _scope_queryset_by_org(qs, self.request).order_by('Holiday_Date', '-id')
+
+
+class SLAHolidaylistwithoutpaginaton(APIView):
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        qs = _scope_queryset_by_org(SLAHoliday.objects.filter(Is_Deleted=False), request).order_by('Holiday_Date', '-id')
+        return _json_response(SLAHolidaySerializer(qs, many=True).data, status.HTTP_200_OK)
+
+
+class SLAHolidayFilter(ListAPIView):
+    permission_classes = [IsWorkflowAdminPermission]
+    queryset = SLAHoliday.objects.all()
+    serializer_class = SLAHolidaySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {'Is_Deleted': False}
+            if data.get('Holiday_Name'):
+                filter_data['Holiday_Name__icontains'] = data.get('Holiday_Name')
+            if data.get('Region'):
+                filter_data['Region__icontains'] = data.get('Region')
+            if data.get('Business_Hours_Id'):
+                filter_data['Business_Hours_Id'] = data.get('Business_Hours_Id')
+            if data.get('Organization_Id'):
+                filter_data['Organization_Id'] = data.get('Organization_Id')
+            if data.get('fromdate') and data.get('todate'):
+                filter_data['Holiday_Date__range'] = [data.get('fromdate'), data.get('todate')]
+            qs = _scope_queryset_by_org(SLAHoliday.objects.all(), request)
+            return _phase2_requestget(qs, SLAHolidaySerializer, filter_data, data.get('page', 1))
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+
+class SLAHolidayExportAPI(APIView):
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def _export_csv(self, request, params):
+        qs = _scope_queryset_by_org(SLAHoliday.objects.filter(Is_Deleted=False), request).order_by('Holiday_Date', '-id')
+        if params.get('Region'):
+            qs = qs.filter(Region__icontains=str(params.get('Region')).strip())
+        if params.get('search'):
+            term = str(params.get('search')).strip()
+            qs = qs.filter(Q(SLAHoliday_Id__icontains=term) | Q(Holiday_Name__icontains=term) | Q(Region__icontains=term))
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="sla_holidays_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(['Holiday ID', 'Holiday Name', 'Holiday Date', 'Region', 'Recurring', 'Active'])
+        for obj in qs:
+            writer.writerow([
+                obj.SLAHoliday_Id or '',
+                obj.Holiday_Name or '',
+                obj.Holiday_Date.isoformat() if obj.Holiday_Date else '',
+                obj.Region or '',
+                str(bool(obj.Is_Recurring)),
+                str(bool(obj.Is_Active)),
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request, request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request, request.data or {})
+
+
+# ==============================================================================
+# 9. SLARule APIs (SLA Configuration -> SLA Rules Tab)
+# ==============================================================================
+
+class SLARuleCRUD(APIView):
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            payload = _prepare_write_payload(request, request.data, include_created_by=True, include_org=True)
+            _resolve_requested_org_id(request, payload)
+            serialize = SLARuleSerializer(data=payload)
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = _scope_queryset_by_org(SLARule.objects.filter(Is_Deleted=False), request)
+            module = _resolve_record_by_params(qs, request.query_params, 'SLARule_Id')
+            _check_org_object_access(request, module.Organization_Id_id)
+            return _json_response(SLARuleSerializer(module).data, status.HTTP_200_OK)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLARule.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = SLARule.objects.get(id=data['id'], Is_Deleted=False)
+            _check_org_object_access(request, module.Organization_Id_id)
+            payload = _prepare_write_payload(request, data, include_created_by=False, include_org=False)
+            payload['Updated_Date'] = timezone.now()
+            serialize = SLARuleSerializer(instance=module, data=payload)
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLARule.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = SLARule.objects.get(id=data['id'], Is_Deleted=False)
+            _check_org_object_access(request, module.Organization_Id_id)
+            payload = _prepare_write_payload(request, data, include_created_by=False, include_org=False)
+            payload['Updated_Date'] = timezone.now()
+            serialize = SLARuleSerializer(instance=module, data=payload, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLARule.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = SLARule.objects.get(id=data['id'], Is_Deleted=False)
+            _check_org_object_access(request, module.Organization_Id_id)
+            serialize = SLARuleSerializer(
+                module,
+                {'Is_Deleted': True, 'Is_Active': False, 'Updated_Date': timezone.now()},
+                partial=True,
+            )
+            if serialize.is_valid():
+                serialize.save()
+                return _json_response(serialize.data, status.HTTP_200_OK)
+            return _json_response(serialize.errors, status.HTTP_400_BAD_REQUEST)
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLARule.DoesNotExist:
+            return Response({'detail': 'Record not found.'}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+
+class SLARuleListwithPagination(ListAPIView):
+    permission_classes = [IsWorkflowAdminPermission]
+    queryset = SLARule.objects.all()
+    serializer_class = SLARuleSerializer
+
+    def get_queryset(self):
+        return _scope_queryset_by_org(SLARule.objects.filter(Q(Is_Deleted=False)), self.request).order_by('Execution_Order', '-id')
+
+
+class SLARuleSearch(ListAPIView):
+    permission_classes = [IsWorkflowAdminPermission]
+    queryset = SLARule.objects.all()
+    serializer_class = SLARuleSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        qs = SLARule.objects.filter(
+            (
+                Q(SLARule_Id__icontains=term)
+                | Q(Rule_Name__icontains=term)
+                | Q(Rule_Code__icontains=term)
+                | Q(Module__icontains=term)
+                | Q(Applies_To__icontains=term)
+                | Q(Priority__icontains=term)
+                | Q(Status__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        )
+        return _scope_queryset_by_org(qs, self.request).order_by('Execution_Order', '-id')
+
+
+class SLARulelistwithoutpaginaton(APIView):
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        qs = _scope_queryset_by_org(SLARule.objects.filter(Is_Deleted=False), request).order_by('Execution_Order', '-id')
+        return _json_response(SLARuleSerializer(qs, many=True).data, status.HTTP_200_OK)
+
+
+class SLARuleFilter(ListAPIView):
+    permission_classes = [IsWorkflowAdminPermission]
+    queryset = SLARule.objects.all()
+    serializer_class = SLARuleSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {'Is_Deleted': False}
+            if data.get('Rule_Name'):
+                filter_data['Rule_Name__icontains'] = data.get('Rule_Name')
+            if data.get('Module'):
+                filter_data['Module__icontains'] = data.get('Module')
+            if data.get('Applies_To'):
+                filter_data['Applies_To__icontains'] = data.get('Applies_To')
+            if data.get('Priority'):
+                filter_data['Priority'] = data.get('Priority')
+            if data.get('SLAPolicy_Id'):
+                filter_data['SLAPolicy_Id'] = data.get('SLAPolicy_Id')
+            if data.get('Status'):
+                filter_data['Status__icontains'] = data.get('Status')
+            if data.get('Organization_Id'):
+                filter_data['Organization_Id'] = data.get('Organization_Id')
+            if data.get('fromdate') and data.get('todate'):
+                filter_data['Created_Date__date__range'] = [data.get('fromdate'), data.get('todate')]
+            qs = _scope_queryset_by_org(SLARule.objects.all(), request)
+            return _phase2_requestget(qs, SLARuleSerializer, filter_data, data.get('page', 1))
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+
+class SLARuleExportAPI(APIView):
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def _export_csv(self, request, params):
+        qs = _scope_queryset_by_org(
+            SLARule.objects.select_related('SLAPolicy_Id').filter(Is_Deleted=False),
+            request,
+        ).order_by('Execution_Order', '-id')
+        if params.get('Priority'):
+            qs = qs.filter(Priority=params.get('Priority'))
+        if params.get('Status'):
+            qs = qs.filter(Status__icontains=str(params.get('Status')).strip())
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="sla_rules_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(['Rule ID', 'Rule Name', 'Policy', 'Applies To', 'Priority', 'Order', 'Status'])
+        for obj in qs:
+            writer.writerow([
+                obj.SLARule_Id or '',
+                obj.Rule_Name or '',
+                obj.SLAPolicy_Id.Policy_Name if obj.SLAPolicy_Id else '',
+                obj.Applies_To or '',
+                obj.Priority or '',
+                obj.Execution_Order,
+                obj.Status or '',
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request, request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request, request.data or {})
+
+
+class SLARuleEvaluate(APIView):
+    """Resolves the highest-priority active SLARule (and linked SLAPolicy + Business Hours) for a ticket context."""
+
+    permission_classes = [IsWorkflowAdminPermission]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            qs = _scope_queryset_by_org(
+                SLARule.objects.select_related('SLAPolicy_Id', 'Business_Hours_Id').filter(
+                    Is_Deleted=False,
+                    Is_Active=True,
+                    Status='Active',
+                ),
+                request,
+            ).order_by('Execution_Order', 'id')
+
+            module = (data.get('Module') or '').strip()
+            applies_to = (data.get('Applies_To') or '').strip()
+            category = (data.get('Ticket_Category') or '').strip()
+            priority = (data.get('Priority') or '').strip()
+            context_data = data.get('context') if isinstance(data.get('context'), dict) else {}
+
+            matched = None
+            for rule in qs:
+                if module and rule.Module and rule.Module.lower() != module.lower():
+                    continue
+                if applies_to and rule.Applies_To and rule.Applies_To.lower() not in ('all products', applies_to.lower()):
+                    continue
+                if category and rule.Ticket_Category and rule.Ticket_Category.lower() not in ('all categories', category.lower()):
+                    continue
+                if priority and rule.Priority and rule.Priority != 'All' and rule.Priority.lower() != priority.lower():
+                    continue
+                if rule.Conditions and not evaluate_conditions(rule.Conditions, context_data):
+                    continue
+                matched = rule
+                break
+
+            if not matched:
+                return _json_response({'matched': False, 'rule': None, 'policy': None}, status.HTTP_200_OK)
+
+            return _json_response(
+                {
+                    'matched': True,
+                    'rule': SLARuleSerializer(matched).data,
+                    'policy': SLAPolicySerializer(matched.SLAPolicy_Id).data if matched.SLAPolicy_Id else None,
+                    'business_hours': SLABusinessHoursSerializer(matched.Business_Hours_Id).data if matched.Business_Hours_Id else None,
+                },
+                status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+
+# ==============================================================================
+# 10. SLAPriorityMatrix API (SLA Configuration -> Escalation Matrix Tab)
+# ==============================================================================
+
+class SLAPriorityMatrixAPI(APIView):
+    """Returns and updates the Priority-wise SLA & Escalation Matrix (Critical / High / Medium / Low)."""
+
+    permission_classes = [IsWorkflowAdminPermission]
+    PRIORITY_ORDER = ['Critical', 'High', 'Medium', 'Low']
+
+    def get(self, request, *args, **kwargs):
+        try:
+            policies_qs = _scope_queryset_by_org(
+                SLAPolicy.objects.filter(Is_Deleted=False, Is_Active=True),
+                request,
+            ).prefetch_related('escalation_levels').order_by('-id')
+
+            by_priority = {}
+            for policy in policies_qs:
+                prio = policy.Priority or 'Medium'
+                if prio not in by_priority:
+                    by_priority[prio] = policy
+
+            matrix = []
+            for prio in self.PRIORITY_ORDER:
+                policy = by_priority.get(prio)
+                if not policy:
+                    continue
+                levels = [
+                    lvl for lvl in policy.escalation_levels.all()
+                    if not lvl.Is_Deleted and lvl.Is_Active
+                ]
+                levels.sort(key=lambda x: (x.Level_No, x.id))
+                matrix.append({
+                    'priority': prio,
+                    'SLAPolicy_Id': policy.id,
+                    'SLAPolicy_Code': policy.SLAPolicy_Id,
+                    'Policy_Name': policy.Policy_Name,
+                    'Response_Time': policy.Response_Time,
+                    'Response_Unit': policy.Response_Unit,
+                    'Resolution_Time': policy.Resolution_Time,
+                    'Resolution_Unit': policy.Resolution_Unit,
+                    'escalation_levels': SLAEscalationLevelSerializer(levels, many=True).data,
+                })
+
+            return _json_response({'matrix': matrix}, status.HTTP_200_OK)
+        except Exception as e:
+            return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            policy_pk = data.get('SLAPolicy_Id')
+            if not policy_pk:
+                return _json_response({'Error': 'SLAPolicy_Id is required.'}, status.HTTP_400_BAD_REQUEST)
+            policy = SLAPolicy.objects.get(pk=policy_pk, Is_Deleted=False)
+            _check_org_object_access(request, policy.Organization_Id_id)
+
+            with transaction.atomic():
+                for field in ('Response_Time', 'Response_Unit', 'Resolution_Time', 'Resolution_Unit', 'Auto_Escalate_On_Breach'):
+                    if field in data:
+                        setattr(policy, field, data[field])
+                policy.Updated_Date = timezone.now()
+                policy.save()
+
+                levels_data = data.get('escalation_levels')
+                if isinstance(levels_data, list):
+                    for idx, lvl_item in enumerate(levels_data, start=1):
+                        lvl_id = lvl_item.get('id')
+                        lvl_payload = dict(lvl_item)
+                        lvl_payload['SLAPolicy_Id'] = policy.pk
+                        lvl_payload.setdefault('Level_No', idx)
+                        lvl_payload.setdefault('Level_Code', f"L{lvl_payload['Level_No']}")
+                        lvl_payload['Organization_Id'] = policy.Organization_Id_id
+                        if lvl_id:
+                            lvl_obj = SLAEscalationLevel.objects.get(pk=lvl_id, SLAPolicy_Id=policy, Is_Deleted=False)
+                            ser = SLAEscalationLevelSerializer(lvl_obj, data=lvl_payload, partial=True)
+                        else:
+                            ser = SLAEscalationLevelSerializer(data=lvl_payload)
+                        if not ser.is_valid():
+                            return _json_response(ser.errors, status.HTTP_400_BAD_REQUEST)
+                        ser.save()
+
+            levels = SLAEscalationLevel.objects.filter(SLAPolicy_Id=policy, Is_Deleted=False, Is_Active=True).order_by('Level_No', 'id')
+            return _json_response(
+                {
+                    'priority': policy.Priority,
+                    'SLAPolicy_Id': policy.id,
+                    'Policy_Name': policy.Policy_Name,
+                    'Response_Time': policy.Response_Time,
+                    'Response_Unit': policy.Response_Unit,
+                    'Resolution_Time': policy.Resolution_Time,
+                    'Resolution_Unit': policy.Resolution_Unit,
+                    'escalation_levels': SLAEscalationLevelSerializer(levels, many=True).data,
+                },
+                status.HTTP_200_OK,
+            )
+        except PermissionDenied as e:
+            return _json_response({'Error': str(e)}, status.HTTP_403_FORBIDDEN)
+        except SLAPolicy.DoesNotExist:
+            return Response({'detail': 'SLAPolicy not found.'}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return _json_response({'Error': str(e)}, status.HTTP_400_BAD_REQUEST)

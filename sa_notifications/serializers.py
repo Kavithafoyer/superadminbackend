@@ -14,8 +14,11 @@ from sa_notifications.models import (
     NotificationRecipient,
     NotificationTemplate,
     NotificationWorkflow,
+    SLABusinessHours,
     SLAEscalationLevel,
+    SLAHoliday,
     SLAPolicy,
+    SLARule,
     TaskDefault,
     WorkflowApprovalAction,
     WorkflowDefault,
@@ -322,5 +325,50 @@ class AssignmentRuleSerializers(serializers.ModelSerializer):
 
     class Meta:
         model = AssignmentRule
+        fields = '__all__'
+        depth = 1
+
+
+class SLABusinessHoursSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLABusinessHours
+        fields = '__all__'
+
+
+class SLABusinessHoursSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLABusinessHours
+        fields = '__all__'
+        depth = 1
+
+
+class SLAHolidaySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLAHoliday
+        fields = '__all__'
+
+
+class SLAHolidaySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLAHoliday
+        fields = '__all__'
+        depth = 1
+
+
+class SLARuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLARule
+        fields = '__all__'
+
+
+class SLARuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SLARule
         fields = '__all__'
         depth = 1
