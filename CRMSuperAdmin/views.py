@@ -28185,8 +28185,10 @@ def _save_tax_record(serializer, request):
     for key in ('Created_By', 'Updated_By', 'Organization_Id', 'Created_Date', 'Updated_Date'):
         serializer.validated_data.pop(key, None)
     audit = {'Updated_By': user, 'Updated_Date': timezone.now()}
-    if instance is None:
-        audit.update(Created_By=user, Organization_Id_id=organization)
+    if instance is None or instance.Created_By_id is None:
+        audit['Created_By'] = user
+    if instance is None or instance.Organization_Id_id is None:
+        audit['Organization_Id_id'] = organization
     serializer.save(**audit)
 
 
