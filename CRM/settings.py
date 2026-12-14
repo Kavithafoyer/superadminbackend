@@ -77,13 +77,21 @@ CSRF_TRUSTED_ORIGINS = [
     "http://127.0.0.1:3003",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "http://*.localhost:3003",
+    "http://*.localhost:3000",
     "https://education.pegatto.com",
+    "https://*.pegatto.com",
+    "https://*.pegattopeople.com",
+    "https://*.qintra.in",
     "https://backend.crmfarm.in",
     "https://*.crmfarm.in",
     "https://*.crmfarm.app",
 ]
 
 CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https?://([a-zA-Z0-9-]+\.)?pegatto\.com$",
+    r"^https?://([a-zA-Z0-9-]+\.)?pegattopeople\.com$",
+    r"^https?://([a-zA-Z0-9-]+\.)?qintra\.in$",
     r"^https?://([a-zA-Z0-9-]+)\.crmfarm\.app$",
     r"^https?://([a-zA-Z0-9-]+)\.crmfarm\.in$",
 ]
@@ -120,6 +128,8 @@ INSTALLED_APPS = [
     'tenant_management',
     'channels',
     'sa_notifications',
+    'foyertech_cms',
+    'pegatto_cms',
 ]
 
 AUTH_USER_MODEL = 'authapp.User'
@@ -170,9 +180,9 @@ CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
 
 # Middleware
 MIDDLEWARE = [
+    'corsheaders.middleware.CorsMiddleware',
     'django_prometheus.middleware.PrometheusBeforeMiddleware',
     'CRM.prometheus_middleware.ProductPrometheusMiddleware',
-    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -206,9 +216,7 @@ TEMPLATES = [
 WSGI_APPLICATION = 'CRM.wsgi.application'
 ASGI_APPLICATION = 'CRM.asgi.application'
 
-# ==============================================================================
-# DATABASES
-# ==============================================================================
+# ==========================================
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
@@ -266,8 +274,6 @@ DATABASES = {
 
 #         }
 # }
-
-
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -412,3 +418,10 @@ PROMETHEUS_PRODUCT_CODE = os.getenv("PROMETHEUS_PRODUCT_CODE", "SuperAdmin")
 
 
 
+
+# Hosted checkout for Purchase & Activation invoice emails.
+PURCHASE_INVOICE_PUBLIC_ORIGIN = config('PURCHASE_INVOICE_PUBLIC_ORIGIN', default='')
+PURCHASE_INVOICE_RAZORPAY_KEY = config('PURCHASE_INVOICE_RAZORPAY_KEY', default='')
+PURCHASE_INVOICE_RAZORPAY_SECRET = config('PURCHASE_INVOICE_RAZORPAY_SECRET', default='')
+PURCHASE_INVOICE_WEBHOOK_SECRET = config('PURCHASE_INVOICE_WEBHOOK_SECRET', default='')
+PURCHASE_INVOICE_LOCAL_TEST_PAYMENTS = config('PURCHASE_INVOICE_LOCAL_TEST_PAYMENTS', default=False, cast=bool)

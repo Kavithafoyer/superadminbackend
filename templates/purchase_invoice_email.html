@@ -1,0 +1,27 @@
+﻿<!doctype html>
+<html lang="en">
+<body style="margin:0;background:#f5f3ff;font-family:Arial,sans-serif;color:#1e1b2e">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 10px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;background:#fff;border:1px solid #e9e3f6;border-radius:12px">
+<tr><td style="padding:26px;background:#4c1d95;color:#fff"><strong>Pegatto</strong><h1 style="margin:12px 0 0;font-size:24px">Invoice {{ invoice.Invoice_No }}</h1></td></tr>
+<tr><td style="padding:26px">
+<p>Hello {{ customer_name }},</p>
+<p>Here are the details of your invoice.</p>
+<table width="100%" cellpadding="7" cellspacing="0" style="border-collapse:collapse;border-bottom:1px solid #e9e3f6;text-align:left">
+<tr><th scope="row">Invoice date</th><td>{{ invoice.Invoice_Date|date:"d M Y"|default:"-" }}</td></tr>
+<tr><th scope="row">Due date</th><td>{{ invoice.Due_Date|date:"d M Y"|default:"-" }}</td></tr>
+<tr><th scope="row">Status</th><td>{{ invoice.Status }}</td></tr>
+{% if invoice.Purchase_Id %}<tr><th scope="row">Purchase</th><td>{{ invoice.Purchase_Id.Purchase_Id }}</td></tr>{% endif %}
+{% if subscription %}<tr><th scope="row">Subscription</th><td>{{ subscription }}</td></tr>{% endif %}
+<tr><th scope="row">Product</th><td>{{ invoice.Product_Name|default:"-" }}</td></tr>
+<tr><th scope="row">Plan / edition</th><td>{{ invoice.Plan_Edition_Name|default:"-" }}</td></tr>
+{% if addons %}<tr><th scope="row">Add-ons</th><td>{{ addons|join:", " }}</td></tr>{% endif %}
+<tr><th scope="row">Subtotal</th><td>{{ invoice.Currency }} {{ invoice.Amount_Excl_Tax|floatformat:2 }}</td></tr>
+<tr><th scope="row">Tax</th><td>{{ invoice.Currency }} {{ invoice.Tax_Amount|floatformat:2 }}</td></tr>
+<tr><th scope="row">Invoice total</th><td>{{ invoice.Currency }} {{ invoice.Total_Amount|floatformat:2 }}</td></tr>
+<tr style="background:#f5f3ff"><th scope="row">Balance due</th><td><strong>{{ invoice.Currency }} {{ balance|floatformat:2 }}</strong></td></tr>
+</table>
+{% if invoice.Notes %}<p>{{ invoice.Notes|linebreaksbr }}</p>{% endif %}
+{% if pay_url %}<p style="margin:24px 0"><a href="{{ pay_url }}" style="display:inline-block;background:#6222cc;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold">Pay Now</a></p>{% endif %}
+</td></tr></table></td></tr></table>
+</body></html>

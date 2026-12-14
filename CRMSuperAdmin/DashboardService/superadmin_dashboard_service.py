@@ -563,23 +563,16 @@ def _compute_core_metrics(filters):
     prev_total_tenants = tenant_profiles_qs.filter(since_date__lte=filters["prev_end_date"]).count()
 
     active_instances_qs = instances_qs.filter(status__icontains="active").exclude(status__icontains="inactive")
-    active_tenants = active_instances_qs.filter(Created_Date__lte=end_dt).count()
-    prev_active_tenants = active_instances_qs.filter(Created_Date__lte=prev_end_dt).count()
+    active_tenants = active_instances_qs.filter(since_date__lte=filters["end_date"]).count()
+    prev_active_tenants = active_instances_qs.filter(since_date__lte=filters["prev_end_date"]).count()
 
-    tm_inst_sub_ids = set(
-        instances_qs.exclude(Subscription_Id_id__isnull=True).values_list("Subscription_Id_id", flat=True)
-    )
-    tm_prof_sub_ids = set(
-        tenant_profiles_qs.exclude(instance__Subscription_Id_id__isnull=True).values_list(
-            "instance__Subscription_Id_id", flat=True
-        )
-    )
-    tm_app_sub_ids = set(
-        tenant_profiles_qs.exclude(application__subscription_id__isnull=True).values_list(
+    tm_sub_ids = {
+        sid
+        for sid in tenant_profiles_qs.exclude(application__subscription_id__isnull=True).values_list(
             "application__subscription_id", flat=True
         )
-    )
-    tm_sub_ids = {sid for sid in (tm_inst_sub_ids | tm_prof_sub_ids | tm_app_sub_ids) if sid}
+        if sid
+    }
 
     active_sub_records = (
         subs_qs.filter(Q(status__icontains="active") | Q(status__icontains="trial"))
@@ -604,10 +597,10 @@ def _compute_core_metrics(filters):
     tm_trial_sub_qs = tm_active_sub_records.filter(_trial_subscription_q())
     extra_trial_profiles = tenant_profiles_qs.filter(
         status__iexact="trial", since_date__lte=filters["end_date"]
-    ).exclude(instance__Subscription_Id_id__in=tm_trial_sub_qs.values_list("id", flat=True))
+    ).exclude(application__subscription_id__in=tm_trial_sub_qs.values_list("id", flat=True))
     prev_extra_trial_profiles = tenant_profiles_qs.filter(
         status__iexact="trial", since_date__lte=filters["prev_end_date"]
-    ).exclude(instance__Subscription_Id_id__in=tm_trial_sub_qs.values_list("id", flat=True))
+    ).exclude(application__subscription_id__in=tm_trial_sub_qs.values_list("id", flat=True))
     trial_tenants = tm_trial_sub_qs.filter(Created_Date__lte=end_dt).count() + extra_trial_profiles.count()
     prev_trial_tenants = (
         tm_trial_sub_qs.filter(Created_Date__lte=prev_end_dt).count() + prev_extra_trial_profiles.count()
@@ -749,7 +742,7 @@ def _build_free_to_paid_conversion(core):
         cutoff = timezone.now() - timedelta(days=30)
         engaged_tenants = (
             UserActivity.objects.filter(
-                instance__Subscription_Id_id__in=free_sub_ids,
+                instance__application__subscription_id__in=free_sub_ids,
                 created_at__gte=cutoff,
             )
             .values("instance_id")
@@ -1043,29 +1036,28 @@ def build_product_performance_dashboard(filters):
 
     for prod in products_qs:
         prod_profile_q = (
-            Q(instance__Product_Id_id=prod.id)
-            | Q(instance__Subscription_Id__Product_Id_id=prod.id)
+            Q(product_id=prod.id)
             | Q(application__product_id=prod.id)
+            | Q(application__subscription__Product_Id_id=prod.id)
         )
         if prod.Product_Name:
-            prod_profile_q |= Q(instance__isnull=True, application__isnull=True, product_name__icontains=prod.Product_Name)
+            prod_profile_q |= Q(product__isnull=True, application__isnull=True, product_name__icontains=prod.Product_Name)
         p_profiles = core["tenant_profiles_qs"].filter(prod_profile_q)
 
-        prod_inst_q = Q(Product_Id_id=prod.id) | Q(Product_Id__isnull=True, Subscription_Id__Product_Id_id=prod.id)
-        p_instances = core["instances_qs"].filter(prod_inst_q)
-        p_active_instances = core["active_instances_qs"].filter(prod_inst_q)
+        p_instances = core["instances_qs"].filter(prod_profile_q)
+        p_active_instances = core["active_instances_qs"].filter(prod_profile_q)
         p_subs = core["subs_qs"].filter(Product_Id_id=prod.id)
 
         p_total_tenants = max(
             p_profiles.filter(since_date__lte=filters["end_date"]).count(),
-            p_instances.filter(Created_Date__lte=filters["end_dt"]).count(),
+            p_instances.filter(since_date__lte=filters["end_date"]).count(),
         )
         p_prev_tenants = max(
             p_profiles.filter(since_date__lte=filters["prev_end_date"]).count(),
-            p_instances.filter(Created_Date__lte=filters["prev_end_dt"]).count(),
+            p_instances.filter(since_date__lte=filters["prev_end_date"]).count(),
         )
 
-        p_active = p_active_instances.filter(Created_Date__lte=filters["end_dt"]).count()
+        p_active = p_active_instances.filter(since_date__lte=filters["end_date"]).count()
         tm_sub_ids = core.get("tm_sub_ids")
         p_active_subs = p_subs.filter(Q(status__icontains="active") | Q(status__icontains="trial")).exclude(
             status__icontains="inactive"
@@ -1165,23 +1157,24 @@ def build_product_performance_dashboard(filters):
     slots = _build_month_slots(filters["start_date"], filters["end_date"])
     monthly_rows = (
         core["active_instances_qs"]
-        .filter(Created_Date__gte=filters["start_dt"], Created_Date__lte=filters["end_dt"])
-        .annotate(month=TruncMonth("Created_Date"))
-        .values("month", "Product_Id_id", "Product_Id__Product_Name")
+        .filter(since_date__gte=filters["start_date"], since_date__lte=filters["end_date"])
+        .annotate(month=TruncMonth("since_date"))
+        .values("month", "product_id", "product__Product_Name")
         .annotate(total=Count("id"))
         .order_by("month")
     )
     by_month_prod = {}
     for row in monthly_rows:
         if row.get("month"):
-            by_month_prod[(row["month"].year, row["month"].month, row["Product_Id_id"])] = row["total"]
+            by_month_prod[(row["month"].year, row["month"].month, row["product_id"])] = row["total"]
 
     running_by_prod = {
         r["product_id"]: core["active_instances_qs"]
         .filter(
-            Q(Product_Id_id=r["product_id"])
-            | Q(Product_Id__isnull=True, Subscription_Id__Product_Id_id=r["product_id"]),
-            Created_Date__lt=filters["start_dt"],
+            Q(product_id=r["product_id"])
+            | Q(application__product_id=r["product_id"])
+            | Q(application__subscription__Product_Id_id=r["product_id"]),
+            since_date__lt=filters["start_date"],
         )
         .count()
         for r in summary_rows

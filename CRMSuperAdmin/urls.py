@@ -1,3 +1,7 @@
+from CRMSuperAdmin.purchase_invoice_delivery import (
+    confirm_local_invoice_test_payment, purchase_invoice_checkout,
+    purchase_invoice_payment_webhook, start_purchase_invoice_checkout,
+)
 
 from django.urls import path
 from CRMSuperAdmin.views import *
@@ -512,18 +516,30 @@ path('AddonPriceHistoryExport/',AddonPriceHistoryExportAPI.as_view()),
 
 
 path('LeadsCRUD/', LeadsCRUD.as_view(), name='LeadsCRUD'),
+path('Leads/<int:lead_id>/ScheduleDemo/', LeadScheduleDemoAPI.as_view(), name='lead-schedule-demo'),
+path('Leads/<int:lead_id>/ConvertDeal/', LeadConvertDealAPI.as_view(), name='lead-convert-deal'),
 path('LeadsListwithPagination/', LeadsListwithPagination.as_view(), name='LeadsListwithPagination'),
 path('LeadsSearch/', LeadsSearch.as_view(), name='LeadsSearch'),
 path('LeadsListWithoutPagination/', LeadsListWithoutPagination.as_view(), name='LeadsListWithoutPagination'),
 
 path('PartnerLeadsListwithPagination/',PartnerLeadsListwithPagination.as_view(), name='PartnerLeadsListwithPagination'),
 path('SuperAdminLeadsListwithPagination/',SuperAdminLeadsListwithPagination.as_view(), name='SuperAdminLeadsListwithPagination'),
+path('LeadsFilter/', LeadsFilter.as_view(), name='leads-filter'),
+path('LeadsKPI/', LeadsKPIAPI.as_view(), name='leads-kpi'),
+path('LeadsCharts/', LeadsChartsAPI.as_view(), name='leads-charts'),
+path('LeadsLookups/', LeadsLookupsAPI.as_view(), name='leads-lookups'),
+path('LeadsExport/', LeadsExportAPI.as_view(), name='leads-export'),
 
 
 path('DealCRUD/', DealCRUD.as_view(), name='DealCRUD'),
 path('DealListWithoutPagination/', DealListWithoutPagination.as_view(), name='DealListWithoutPagination'),
 path('DealListWithPagination/', DealListWithPagination.as_view(), name='DealListWithPagination'),
 path('DealSearch/', DealSearch.as_view(), name='DealSearch'),
+path('DealFilter/', DealFilter.as_view(), name='deal-filter'),
+path('DealKPI/', DealKPIAPI.as_view(), name='deal-kpi'),
+path('DealPipeline/', DealPipelineAPI.as_view(), name='deal-pipeline'),
+path('DealExport/', DealExportAPI.as_view(), name='deal-export'),
+path('GrowthBulkAssign/<str:resource>/', GrowthBulkAssignAPI.as_view(), name='growth-bulk-assign'),
 path('PartnerDealListWithPagination/',PartnerDealListWithPagination.as_view()),
 
 
@@ -696,6 +712,10 @@ path('PurchaseInvoiceSearch/', PurchaseInvoiceSearch.as_view(), name='purchase-i
 path('PurchaseInvoicelistwithoutpaginaton/', PurchaseInvoicelistwithoutpaginaton.as_view(), name='purchase-invoice-list-without-pagination'),
 path('PurchaseInvoiceFilter/', PurchaseInvoiceFilter.as_view(), name='purchase-invoice-filter'),
 path('PurchaseInvoiceKPI/', PurchaseInvoiceKPIAPI.as_view(), name='purchase-invoice-kpi'),
+path('PurchaseInvoicePay/', purchase_invoice_checkout, name='purchase-invoice-pay'),
+path('PurchaseInvoicePay/test/', confirm_local_invoice_test_payment, name='purchase-invoice-pay-test'),
+path('PurchaseInvoicePay/start/', start_purchase_invoice_checkout, name='purchase-invoice-pay-start'),
+path('PurchaseInvoicePaymentWebhook/', purchase_invoice_payment_webhook, name='purchase-invoice-payment-webhook'),
 path('PurchaseInvoiceAction/', PurchaseInvoiceActionAPI.as_view(), name='purchase-invoice-action'),
 path('PurchaseInvoiceExport/', PurchaseInvoiceExportAPI.as_view(), name='purchase-invoice-export'),
 
@@ -732,6 +752,7 @@ path('SubscriptionHistoryFilter/',SubscriptionHistoryFilter.as_view()),
  path('SubscriptionSuspend/', SubscriptionSuspend.as_view(), name='SubscriptionSuspend'),
  path('SubscriptionReactivate/', SubscriptionReactivate.as_view(), name='SubscriptionReactivate'),
  path('SubscriptionAutoRenewalUpdate/', SubscriptionAutoRenewalUpdate.as_view(), name='SubscriptionAutoRenewalUpdate'),
+ path('SubscriptionAutoRenewUpdate/', SubscriptionAutoRenewalUpdate.as_view(), name='SubscriptionAutoRenewUpdate'),
 
 path('TenantTrialStart/', TenantTrialStart.as_view(), name='TenantTrialStart'),
 path('TenantTrialExtend/', TenantTrialExtend.as_view(), name='TenantTrialExtend'),
@@ -742,6 +763,20 @@ path('SubscriptionLifecycleKPI/', SubscriptionLifecycleKPIAPI.as_view(), name='s
 path('SubscriptionLifecycleExport/', SubscriptionLifecycleExportAPI.as_view(), name='subscription-lifecycle-export'),
 path('SubscriptionLifecycleDetail/', SubscriptionLifecycleDetailAPI.as_view(), name='subscription-lifecycle-detail'),
 path('SubscriptionLifecycleDetail/<int:pk>/', SubscriptionLifecycleDetailAPI.as_view(), name='subscription-lifecycle-detail-pk'),
+
+# Renewals & Expiry Management
+path('RenewalFilter/', RenewalFilterAPI.as_view(), name='renewal-filter'),
+path('RenewalKPI/', RenewalKPIAPI.as_view(), name='renewal-kpi'),
+path('RenewalExport/', RenewalExportAPI.as_view(), name='renewal-export'),
+path('RenewalDetail/', RenewalDetailAPI.as_view(), name='renewal-detail'),
+path('RenewalDetail/<int:pk>/', RenewalDetailAPI.as_view(), name='renewal-detail-pk'),
+path('RenewalPreview/', RenewalPreviewAPI.as_view(), name='renewal-preview'),
+path('RenewalProcess/', RenewalProcessAPI.as_view(), name='renewal-process'),
+path('RenewalBatchProcess/', RenewalBatchProcessAPI.as_view(), name='renewal-batch-process'),
+path('RenewalModifyTerms/', RenewalModifyTermsAPI.as_view(), name='renewal-modify-terms'),
+path('RenewalQuoteGenerate/', RenewalQuoteGenerateAPI.as_view(), name='renewal-quote-generate'),
+path('RenewalPaymentRecord/', RenewalPaymentRecordAPI.as_view(), name='renewal-payment-record'),
+path('RenewalReminderSend/', RenewalReminderSendAPI.as_view(), name='renewal-reminder-send'),
 
 
 
@@ -803,46 +838,232 @@ path('SecurityEventAlertCRUD/', SecurityEventAlertCRUD.as_view()),
 path('SecurityEventAlertAction/', SecurityEventAlertAction.as_view()),
 
 
-path('BackgroundWorkerCRUD/', BackgroundWorkerCRUD.as_view()),
-path('BackgroundWorkerList/', BackgroundWorkerList.as_view()),
-path('BackgroundWorkerAction/', BackgroundWorkerAction.as_view()),
-path('BackgroundWorkerMetrics/', BackgroundWorkerMetrics.as_view()),
-
-
-path('BackgroundWorkerCRUD/', BackgroundWorkerCRUD.as_view()),
-path('BackgroundWorkerList/', BackgroundWorkerList.as_view()),
-path('BackgroundWorkerAction/', BackgroundWorkerAction.as_view()),
-path('BackgroundWorkerMetrics/', BackgroundWorkerMetrics.as_view()),
-
-path('PermissionSetCRUD/', PermissionSetCRUD.as_view()),
-path('DataAccessRestrictionCRUD/', DataAccessRestrictionCRUD.as_view()),
-path('AccessControlOverview/', AccessControlOverview.as_view()),
-path('AccessControlMatrix/', AccessControlMatrix.as_view()),
-
-path('AccessProfileCRUD/', AccessProfileCRUD.as_view()),
-path('AccessProfileList/', AccessProfileList.as_view()),
-path('AccessProfileKPI/', AccessProfileKPI.as_view()),
-
-
-
-path('AuditMonitoringOverview/', AuditMonitoringOverview.as_view()),
-path('AuditLogExport/', AuditLogExport.as_view()),
-path('SecurityEventAlertCRUD/', SecurityEventAlertCRUD.as_view()),
-path('SecurityEventAlertAction/', SecurityEventAlertAction.as_view()),
-
-path('GeneralSettingCRUD/', GeneralSettingCRUD.as_view()),
-path('GeneralSecuritySettingCRUD/', GeneralSecuritySettingCRUD.as_view()),
-path('SessionAccessSettingCRUD/', SessionAccessSettingCRUD.as_view()),
-path('DataProtectionSettingCRUD/', DataProtectionSettingCRUD.as_view()),
-path('ComplianceSettingCRUD/', ComplianceSettingCRUD.as_view()),
-path('SystemParameterCRUD/', SystemParameterCRUD.as_view()),
-path('ScheduledJobCRUD/', ScheduledJobCRUD.as_view()),
-path('ScheduledJobAction/', ScheduledJobAction.as_view()),
-path('JobHistoryCRUD/', JobHistoryCRUD.as_view()),
-path('JobHistoryAction/', JobHistoryAction.as_view()),
-path('JobAlertCRUD/', JobAlertCRUD.as_view()),
-path('JobAlertAction/', JobAlertAction.as_view()),
 path('TenantRuntimeConfig/', TenantRuntimeConfig.as_view()),
+
+# Demo Requests
+path('DemoRequestCRUD/', DemoRequestCRUD.as_view(), name='demo-request-crud'),
+path('DemoRequestListwithPagination/', DemoRequestListwithPagination.as_view(), name='demo-request-list-paginated'),
+path('DemoRequestListWithoutPagination/', DemoRequestListWithoutPagination.as_view(), name='demo-request-list-without-pagination'),
+path('DemoRequestSearch/', DemoRequestSearch.as_view(), name='demo-request-search'),
+path('DemoRequestFilter/', DemoRequestFilter.as_view(), name='demo-request-filter'),
+path('DemoRequestKPI/', DemoRequestKPIAPI.as_view(), name='demo-request-kpi'),
+path('DemoRequestExport/', DemoRequestExportAPI.as_view(), name='demo-request-export'),
+
+# Campaign Management
+path('CampaignCRUD/', CampaignCRUD.as_view(), name='campaign-crud'),
+path('CampaignListwithPagination/', CampaignListwithPagination.as_view(), name='campaign-list-paginated'),
+path('CampaignListWithoutPagination/', CampaignListWithoutPagination.as_view(), name='campaign-list-without-pagination'),
+path('CampaignSearch/', CampaignSearch.as_view(), name='campaign-search'),
+path('CampaignFilter/', CampaignFilter.as_view(), name='campaign-filter'),
+path('CampaignKPI/', CampaignKPIAPI.as_view(), name='campaign-kpi'),
+path('CampaignExport/', CampaignExportAPI.as_view(), name='campaign-export'),
+
+# Referral Tracking
+path('ReferralTrackingCRUD/', ReferralTrackingCRUD.as_view(), name='referral-tracking-crud'),
+path('ReferralTrackingListwithPagination/', ReferralTrackingListwithPagination.as_view(), name='referral-tracking-list-paginated'),
+path('ReferralTrackingListWithoutPagination/', ReferralTrackingListWithoutPagination.as_view(), name='referral-tracking-list-without-pagination'),
+path('ReferralTrackingSearch/', ReferralTrackingSearch.as_view(), name='referral-tracking-search'),
+path('ReferralTrackingFilter/', ReferralTrackingFilter.as_view(), name='referral-tracking-filter'),
+path('ReferralTrackingKPI/', ReferralTrackingKPIAPI.as_view(), name='referral-tracking-kpi'),
+path('ReferralTrackingDashboard/', ReferralTrackingKPIAPI.as_view(), name='referral-tracking-dashboard'),
+path('ReferralTrackingExport/', ReferralTrackingExportAPI.as_view(), name='referral-tracking-export'),
+
+# Conversion Analytics
+path('ConversionAnalyticsOverview/', ConversionAnalyticsOverviewAPI.as_view(), name='conversion-analytics-overview'),
+path('ConversionAnalyticsBreakdown/', ConversionAnalyticsBreakdownAPI.as_view(), name='conversion-analytics-breakdown'),
+path('ConversionAnalyticsTrend/', ConversionAnalyticsTrendAPI.as_view(), name='conversion-analytics-trend'),
+path('ConversionAnalyticsComparison/', ConversionAnalyticsComparisonAPI.as_view(), name='conversion-analytics-comparison'),
+path('ConversionAnalyticsExport/', ConversionAnalyticsExportAPI.as_view(), name='conversion-analytics-export'),
+
+# Knowledge base :-
+
+path('KnowledgeBaseSettingsCRUD/',KnowledgeBaseSettingsCRUD.as_view()),
+path('KnowledgeBaseSettingsListwithPagination/',KnowledgeBaseSettingsListwithPagination.as_view()),
+path('KnowledgeBaseSettingsSearch/',KnowledgeBaseSettingsSearch.as_view()),
+path('KnowledgeBaseSettingslistwithoutpaginaton/',KnowledgeBaseSettingslistwithoutpaginaton.as_view()),
+path('KnowledgeBaseSettingsFilter/',KnowledgeBaseSettingsFilter.as_view()),
+
+path('KnowledgeBaseCategoryCRUD/',KnowledgeBaseCategoryCRUD.as_view()),
+path('KnowledgeBaseCategoryListwithPagination/',KnowledgeBaseCategoryListwithPagination.as_view()),
+path('KnowledgeBaseCategorySearch/',KnowledgeBaseCategorySearch.as_view()),
+path('KnowledgeBaseCategorylistwithoutpaginaton/',KnowledgeBaseCategorylistwithoutpaginaton.as_view()),
+path('KnowledgeBaseCategoryFilter/',KnowledgeBaseCategoryFilter.as_view()),
+
+path('KnowledgeBaseContentTypeCRUD/',KnowledgeBaseContentTypeCRUD.as_view()),
+path('KnowledgeBaseContentTypeListwithPagination/',KnowledgeBaseContentTypeListwithPagination.as_view()),
+path('KnowledgeBaseContentTypeSearch/',KnowledgeBaseContentTypeSearch.as_view()),
+path('KnowledgeBaseContentTypelistwithoutpaginaton/',KnowledgeBaseContentTypelistwithoutpaginaton.as_view()),
+path('KnowledgeBaseContentTypeFilter/',KnowledgeBaseContentTypeFilter.as_view()),
+
+path('KnowledgeBaseArticleCRUD/',KnowledgeBaseArticleCRUD.as_view()),
+path('KnowledgeBaseArticleListwithPagination/',KnowledgeBaseArticleListwithPagination.as_view()),
+path('KnowledgeBaseArticleSearch/',KnowledgeBaseArticleSearch.as_view()),
+path('KnowledgeBaseArticlelistwithoutpaginaton/',KnowledgeBaseArticlelistwithoutpaginaton.as_view()),
+path('KnowledgeBaseArticleFilter/',KnowledgeBaseArticleFilter.as_view()),
+
+path('KnowledgeBaseVersionCRUD/',KnowledgeBaseVersionCRUD.as_view()),
+path('KnowledgeBaseVersionListwithPagination/',KnowledgeBaseVersionListwithPagination.as_view()),
+path('KnowledgeBaseVersionSearch/',KnowledgeBaseVersionSearch.as_view()),
+path('KnowledgeBaseVersionlistwithoutpaginaton/',KnowledgeBaseVersionlistwithoutpaginaton.as_view()),
+path('KnowledgeBaseVersionFilter/',KnowledgeBaseVersionFilter.as_view()),
+
+path('KnowledgeBaseApprovalCRUD/',KnowledgeBaseApprovalCRUD.as_view()),
+path('KnowledgeBaseApprovalListwithPagination/',KnowledgeBaseApprovalListwithPagination.as_view()),
+path('KnowledgeBaseApprovalSearch/',KnowledgeBaseApprovalSearch.as_view()),
+path('KnowledgeBaseApprovallistwithoutpaginaton/',KnowledgeBaseApprovallistwithoutpaginaton.as_view()),
+path('KnowledgeBaseApprovalFilter/',KnowledgeBaseApprovalFilter.as_view()),
+
+path('KnowledgeBaseArticleWorkflow/', KnowledgeBaseArticleWorkflow.as_view()),
+path('KnowledgeBaseVersionCompare/', KnowledgeBaseVersionCompare.as_view()),
+path('KnowledgeBaseCategoryTree/', KnowledgeBaseCategoryTree.as_view()),
+path('KnowledgeBaseFAQReorder/', KnowledgeBaseFAQReorder.as_view()),
+path('KnowledgeBaseCustomer/', KnowledgeBaseCustomer.as_view()),
+# Tax Masters - Tax Configuration
+path('TaxMasterCRUD/', TaxMasterCRUD.as_view(), name='tax-master-crud'),
+path('TaxMasterListwithPagination/', TaxMasterListwithPagination.as_view(), name='tax-master-list-paginated'),
+path('TaxMasterSearch/', TaxMasterSearch.as_view(), name='tax-master-search'),
+path('TaxMasterlistwithoutpaginaton/', TaxMasterlistwithoutpaginaton.as_view(), name='tax-master-list-without-pagination'),
+path('TaxMasterFilter/', TaxMasterFilter.as_view(), name='tax-master-filter'),
+path('TaxMasterExport/', TaxMasterExportAPI.as_view(), name='tax-master-export'),
+
+# Tax Masters - Tax Rates
+path('TaxRateCRUD/', TaxRateCRUD.as_view(), name='tax-rate-crud'),
+path('TaxRateListwithPagination/', TaxRateListwithPagination.as_view(), name='tax-rate-list-paginated'),
+path('TaxRateSearch/', TaxRateSearch.as_view(), name='tax-rate-search'),
+path('TaxRatelistwithoutpaginaton/', TaxRatelistwithoutpaginaton.as_view(), name='tax-rate-list-without-pagination'),
+path('TaxRateFilter/', TaxRateFilter.as_view(), name='tax-rate-filter'),
+path('TaxRateExport/', TaxRateExportAPI.as_view(), name='tax-rate-export'),
+
+# Tax Masters - Tax Rules
+path('TaxRuleCRUD/', TaxRuleCRUD.as_view(), name='tax-rule-crud'),
+path('TaxRuleListwithPagination/', TaxRuleListwithPagination.as_view(), name='tax-rule-list-paginated'),
+path('TaxRuleSearch/', TaxRuleSearch.as_view(), name='tax-rule-search'),
+path('TaxRulelistwithoutpaginaton/', TaxRulelistwithoutpaginaton.as_view(), name='tax-rule-list-without-pagination'),
+path('TaxRuleFilter/', TaxRuleFilter.as_view(), name='tax-rule-filter'),
+path('TaxRuleExport/', TaxRuleExportAPI.as_view(), name='tax-rule-export'),
+
+# Tax Masters - Tax Mapping
+path('TaxMappingCRUD/', TaxMappingCRUD.as_view(), name='tax-mapping-crud'),
+path('TaxMappingListwithPagination/', TaxMappingListwithPagination.as_view(), name='tax-mapping-list-paginated'),
+path('TaxMappingSearch/', TaxMappingSearch.as_view(), name='tax-mapping-search'),
+path('TaxMappinglistwithoutpaginaton/', TaxMappinglistwithoutpaginaton.as_view(), name='tax-mapping-list-without-pagination'),
+path('TaxMappingFilter/', TaxMappingFilter.as_view(), name='tax-mapping-filter'),
+path('TaxMappingExport/', TaxMappingExportAPI.as_view(), name='tax-mapping-export'),
+
+# Tax Masters - Exemptions
+path('TaxExemptionCRUD/', TaxExemptionCRUD.as_view(), name='tax-exemption-crud'),
+path('TaxExemptionListwithPagination/', TaxExemptionListwithPagination.as_view(), name='tax-exemption-list-paginated'),
+path('TaxExemptionSearch/', TaxExemptionSearch.as_view(), name='tax-exemption-search'),
+path('TaxExemptionlistwithoutpaginaton/', TaxExemptionlistwithoutpaginaton.as_view(), name='tax-exemption-list-without-pagination'),
+path('TaxExemptionFilter/', TaxExemptionFilter.as_view(), name='tax-exemption-filter'),
+path('TaxExemptionExport/', TaxExemptionExportAPI.as_view(), name='tax-exemption-export'),
+
+# Tax Masters - Invoice Tax Detail & Reports
+path('InvoiceTaxDetailCRUD/', InvoiceTaxDetailCRUD.as_view(), name='invoice-tax-detail-crud'),
+path('InvoiceTaxDetailListwithPagination/', InvoiceTaxDetailListwithPagination.as_view(), name='invoice-tax-detail-list-paginated'),
+path('InvoiceTaxDetailSearch/', InvoiceTaxDetailSearch.as_view(), name='invoice-tax-detail-search'),
+path('InvoiceTaxDetaillistwithoutpaginaton/', InvoiceTaxDetaillistwithoutpaginaton.as_view(), name='invoice-tax-detail-list-without-pagination'),
+path('InvoiceTaxDetailFilter/', InvoiceTaxDetailFilter.as_view(), name='invoice-tax-detail-filter'),
+path('InvoiceTaxDetailExport/', InvoiceTaxDetailExportAPI.as_view(), name='invoice-tax-detail-export'),
+path('TaxReportSummary/', TaxReportSummaryAPI.as_view(), name='tax-report-summary'),
+path('TaxReportExport/', TaxReportExportAPI.as_view(), name='tax-report-export'),
+
+# Country & Currency - Countries
+path('CountryCRUD/', CountryCRUD.as_view(), name='country-crud'),
+path('CountryListwithPagination/', CountryListwithPagination.as_view(), name='country-list-paginated'),
+path('CountrySearch/', CountrySearch.as_view(), name='country-search'),
+path('Countrylistwithoutpaginaton/', Countrylistwithoutpaginaton.as_view(), name='country-list-without-pagination'),
+path('CountryFilter/', CountryFilter.as_view(), name='country-filter'),
+path('CountryExport/', CountryExportAPI.as_view(), name='country-export'),
+
+# Country & Currency - Currencies
+path('CurrencyCRUD/', CurrencyCRUD.as_view(), name='currency-crud'),
+path('CurrencyListwithPagination/', CurrencyListwithPagination.as_view(), name='currency-list-paginated'),
+path('CurrencySearch/', CurrencySearch.as_view(), name='currency-search'),
+path('Currencylistwithoutpaginaton/', Currencylistwithoutpaginaton.as_view(), name='currency-list-without-pagination'),
+path('CurrencyFilter/', CurrencyFilter.as_view(), name='currency-filter'),
+path('CurrencyExport/', CurrencyExportAPI.as_view(), name='currency-export'),
+
+# Country & Currency - Exchange Rates
+path('ExchangeRateCRUD/', ExchangeRateCRUD.as_view(), name='exchange-rate-crud'),
+path('ExchangeRateListwithPagination/', ExchangeRateListwithPagination.as_view(), name='exchange-rate-list-paginated'),
+path('ExchangeRateSearch/', ExchangeRateSearch.as_view(), name='exchange-rate-search'),
+path('ExchangeRatelistwithoutpaginaton/', ExchangeRatelistwithoutpaginaton.as_view(), name='exchange-rate-list-without-pagination'),
+path('ExchangeRateFilter/', ExchangeRateFilter.as_view(), name='exchange-rate-filter'),
+path('ExchangeRateExport/', ExchangeRateExportAPI.as_view(), name='exchange-rate-export'),
+
+# Country & Currency - Country-Currency Mapping
+path('CountryCurrencyMappingCRUD/', CountryCurrencyMappingCRUD.as_view(), name='country-currency-mapping-crud'),
+path('CountryCurrencyMappingListwithPagination/', CountryCurrencyMappingListwithPagination.as_view(), name='country-currency-mapping-list-paginated'),
+path('CountryCurrencyMappingSearch/', CountryCurrencyMappingSearch.as_view(), name='country-currency-mapping-search'),
+path('CountryCurrencyMappinglistwithoutpaginaton/', CountryCurrencyMappinglistwithoutpaginaton.as_view(), name='country-currency-mapping-list-without-pagination'),
+path('CountryCurrencyMappingFilter/', CountryCurrencyMappingFilter.as_view(), name='country-currency-mapping-filter'),
+path('CountryCurrencyMappingExport/', CountryCurrencyMappingExportAPI.as_view(), name='country-currency-mapping-export'),
+
+# Country & Currency - Settings
+path('CountryCurrencySettingsCRUD/', CountryCurrencySettingsCRUD.as_view(), name='country-currency-settings-crud'),
+path('CountryCurrencySettingsListwithPagination/', CountryCurrencySettingsListwithPagination.as_view(), name='country-currency-settings-list-paginated'),
+path('CountryCurrencySettingsSearch/', CountryCurrencySettingsSearch.as_view(), name='country-currency-settings-search'),
+path('CountryCurrencySettingslistwithoutpaginaton/', CountryCurrencySettingslistwithoutpaginaton.as_view(), name='country-currency-settings-list-without-pagination'),
+path('CountryCurrencySettingsFilter/', CountryCurrencySettingsFilter.as_view(), name='country-currency-settings-filter'),
+path('CountryCurrencySettingsExport/', CountryCurrencySettingsExportAPI.as_view(), name='country-currency-settings-export'),
+
+
+# Incident Management :-
+
+path('IncidentConfigurationCRUD/',IncidentConfigurationCRUD.as_view()),
+path('IncidentConfigurationListwithPagination/',IncidentConfigurationListwithPagination.as_view()),
+path('IncidentConfigurationSearch/',IncidentConfigurationSearch.as_view()),
+path('IncidentConfigurationlistwithoutpaginaton/',IncidentConfigurationlistwithoutpaginaton.as_view()),
+path('IncidentConfigurationFilter/',IncidentConfigurationFilter.as_view()),
+
+
+path('IncidentSLAPolicyCRUD/',IncidentSLAPolicyCRUD.as_view()),
+path('IncidentSLAPolicyListwithPagination/',IncidentSLAPolicyListwithPagination.as_view()),
+path('IncidentSLAPolicySearch/',IncidentSLAPolicySearch.as_view()),
+path('IncidentSLAPolicylistwithoutpaginaton/',IncidentSLAPolicylistwithoutpaginaton.as_view()),
+path('IncidentSLAPolicyFilter/',IncidentSLAPolicyFilter.as_view()),
+
+
+path('IncidentMasterCRUD/',IncidentMasterCRUD.as_view()),
+path('IncidentMasterListwithPagination/',IncidentMasterListwithPagination.as_view()),
+path('IncidentMasterSearch/',IncidentMasterSearch.as_view()),
+path('IncidentMasterlistwithoutpaginaton/',IncidentMasterlistwithoutpaginaton.as_view()),
+path('IncidentMasterFilter/',IncidentMasterFilter.as_view()),
+
+
+path('IncidentHistoryCRUD/',IncidentHistoryCRUD.as_view()),
+path('IncidentHistoryListwithPagination/',IncidentHistoryListwithPagination.as_view()),
+path('IncidentHistorySearch/',IncidentHistorySearch.as_view()),
+path('IncidentHistorylistwithoutpaginaton/',IncidentHistorylistwithoutpaginaton.as_view()),
+path('IncidentHistoryFilter/',IncidentHistoryFilter.as_view()),
+
+
+path('IncidentReviewCRUD/',IncidentReviewCRUD.as_view()),
+path('IncidentReviewListwithPagination/',IncidentReviewListwithPagination.as_view()),
+path('IncidentReviewSearch/',IncidentReviewSearch.as_view()),
+path('IncidentReviewlistwithoutpaginaton/',IncidentReviewlistwithoutpaginaton.as_view()),
+path('IncidentReviewFilter/',IncidentReviewFilter.as_view()),
+
+path('IncidentConfigurationDropdown/', IncidentConfigurationDropdown.as_view()),
+path('IncidentAffectedTenantDropdown/', IncidentAffectedTenantDropdown.as_view()),
+path('IncidentAssignTeam/', IncidentAssignTeam.as_view()),
+path('IncidentAllocateDeveloper/', IncidentAllocateDeveloper.as_view()),
+path('IncidentAcknowledge/', IncidentAcknowledge.as_view()),
+path('IncidentStartInvestigation/', IncidentStartInvestigation.as_view()),
+path('IncidentAddComment/', IncidentAddComment.as_view()),
+path('IncidentEscalate/', IncidentEscalate.as_view()),
+path('IncidentResolve/', IncidentResolve.as_view()),
+path('IncidentClose/', IncidentClose.as_view()),
+path('IncidentReopen/', IncidentReopen.as_view()),
+path('IncidentDetails/', IncidentDetails.as_view()),
+path('IncidentSLAOverview/', IncidentSLAOverview.as_view()),
+path('IncidentSLATracking/', IncidentSLATracking.as_view()),
+path('IncidentReviewComplete/', IncidentReviewComplete.as_view()),
+path('IncidentReviewActionUpdate/', IncidentReviewActionUpdate.as_view()),
+path('IncidentServiceHealth/', IncidentServiceHealth.as_view()),
+path('IncidentOverview/', IncidentOverview.as_view()),
+path('IncidentTrend/', IncidentTrend.as_view()),
 
 
 ]

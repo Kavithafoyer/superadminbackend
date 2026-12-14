@@ -40,10 +40,10 @@ def _build_customer_growth_trend(core, filters):
     total_series = _build_monthly_customer_growth(core["tenant_profiles_qs"], filters)
 
     active_inst_qs = core["active_instances_qs"]
-    active_baseline = active_inst_qs.filter(Created_Date__lt=filters["start_dt"]).count()
+    active_baseline = active_inst_qs.filter(since_date__lt=filters["start_date"]).count()
     active_rows = (
-        active_inst_qs.filter(Created_Date__gte=filters["start_dt"], Created_Date__lte=filters["end_dt"])
-        .annotate(month=TruncMonth("Created_Date"))
+        active_inst_qs.filter(since_date__gte=filters["start_date"], since_date__lte=filters["end_date"])
+        .annotate(month=TruncMonth("since_date"))
         .values("month")
         .annotate(total=Count("id"))
         .order_by("month")

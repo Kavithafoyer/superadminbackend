@@ -86,6 +86,17 @@ class TenantLifecycleProfileSerializer(serializers.ModelSerializer):
 class TenantLifecycleProfileDetailSerializer(serializers.ModelSerializer):
     domain = serializers.SerializerMethodField()
     database = serializers.SerializerMethodField()
+    account_name = serializers.CharField(source='account.Contact_Name', read_only=True)
+    product_title = serializers.CharField(source='product.Product_Name', read_only=True)
+    total_seats = serializers.SerializerMethodField()
+    active_users = serializers.SerializerMethodField()
+    storage_gb = serializers.SerializerMethodField()
+
+    @staticmethod
+    def _parse_num(val, default=0):
+        import re
+        m = re.search(r'(\d+)', str(val or '').replace(',', ''))
+        return int(m.group(1)) if m else default
 
     def get_domain(self, obj):
         if getattr(obj, 'subdomain', None):
@@ -98,6 +109,29 @@ class TenantLifecycleProfileDetailSerializer(serializers.ModelSerializer):
         if getattr(obj, 'database_name', None):
             return obj.database_name
         return f"tenant_{obj.tenant_name.lower().replace(' ', '_')}"
+
+    def get_total_seats(self, obj):
+        for q in obj.quotas.all():
+            if q.resource.lower() == 'users':
+                return self._parse_num(q.plan_limit, 0)
+        if obj.application_id and obj.application:
+            if obj.application.subscription_id and obj.application.subscription and obj.application.subscription.Base_Users:
+                return int(obj.application.subscription.Base_Users)
+            if obj.application.expected_users:
+                return int(obj.application.expected_users)
+        return 0
+
+    def get_active_users(self, obj):
+        for q in obj.quotas.all():
+            if q.resource.lower() == 'users':
+                return self._parse_num(q.current_usage, 0)
+        return 0
+
+    def get_storage_gb(self, obj):
+        for q in obj.quotas.all():
+            if q.resource.lower() == 'storage':
+                return self._parse_num(q.plan_limit, 0)
+        return 0
 
     class Meta:
         model = TenantLifecycleProfile

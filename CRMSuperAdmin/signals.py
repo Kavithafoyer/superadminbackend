@@ -9,6 +9,8 @@ from django.utils import timezone
 
 from CRMSuperAdmin.models import (
     ActivationQueueRequest,
+    KnowledgeBaseApproval,
+    KnowledgeBaseArticle,
     ActivationRecord,
     AddonCategory,
     AddonDiscountCoupon,
@@ -892,6 +894,14 @@ def sync_activation_queue_approval_decision(sender, approval_request, decision, 
 
     approved = decision == 'APPROVED'
     if isinstance(content_object, ActivationQueueRequest):
+        if approved and content_object.Purchase_Id_id:
+            from .purchase_billing import lock_funded_purchase, provision_approved_request
+            purchase = lock_funded_purchase(content_object)
+            content_object.refresh_from_db()
+            if purchase.purchase_invoices.filter(Is_Deleted=False).exclude(Status__iexact='Cancelled').exists():
+                if actor is not None and getattr(actor, 'pk', None):
+                    content_object.Updated_By = actor
+                provision_approved_request(content_object, timezone.now())
         now_dt = timezone.now()
         content_object.Status = 'Approved' if approved else 'Rejected'
         content_object.Approval_Status = 'Approved' if approved else 'Rejected'
@@ -910,3 +920,27 @@ def sync_activation_queue_approval_decision(sender, approval_request, decision, 
 
     if isinstance(content_object, _PRODUCT_ADDON_APPROVAL_TARGETS):
         _apply_common_approval_fields(content_object, approved, actor)
+
+
+@receiver(approval_decision_recorded)
+def sync_knowledge_base_approval_decision(sender, approval_request, decision, actor, comments, content_object, **kwargs):
+    if not isinstance(content_object, KnowledgeBaseApproval) or decision not in ("APPROVED", "REJECTED"):
+        return
+
+    from CRMSuperAdmin.views import kb_finish_approval, kb_settings
+
+    approval = content_object
+    version = approval.Version
+    article = KnowledgeBaseArticle.objects.select_for_update().get(pk=version.Article_id)
+    if (
+        article.Is_Deleted or version.Is_Deleted or approval.Is_Deleted
+        or article.Current_Version_id != version.pk or article.Status != "Pending Approval"
+        or approval.Status != "Pending Approval" or version.Status != "Pending Approval"
+    ):
+        raise ValueError("This Knowledge Base approval no longer belongs to the pending current version.")
+    kb_finish_approval(
+        article, version, approval, actor, "approve" if decision == "APPROVED" else "reject",
+        comments, kb_settings(),
+    )
+    article.Updated_By = actor
+    article.save()

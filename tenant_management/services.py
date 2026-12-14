@@ -1226,7 +1226,7 @@ def seed_tenant_initial_data():
     if TenantApplication.objects.count() == 0:
         sample_apps = [
             {
-                'application_no': 'pt-1',
+                'application_no': 'APP000000001',
                 'organization_name': 'Bright Future School',
                 'product_name': 'Education',
                 'product_icon': 'education',
@@ -1238,7 +1238,7 @@ def seed_tenant_initial_data():
                 'expected_users': 150,
             },
             {
-                'application_no': 'pt-2',
+                'application_no': 'APP000000002',
                 'organization_name': 'NextGen IT Solutions',
                 'product_name': 'IT',
                 'product_icon': 'it',
@@ -1250,7 +1250,7 @@ def seed_tenant_initial_data():
                 'expected_users': 200,
             },
             {
-                'application_no': 'pt-3',
+                'application_no': 'APP000000003',
                 'organization_name': 'City Retail Mart',
                 'product_name': 'Retail',
                 'product_icon': 'retail',
@@ -1262,7 +1262,7 @@ def seed_tenant_initial_data():
                 'expected_users': 80,
             },
             {
-                'application_no': 'pt-4',
+                'application_no': 'APP000000004',
                 'organization_name': 'Shree Properties',
                 'product_name': 'Real Estate',
                 'product_icon': 'real-estate',
@@ -1274,7 +1274,7 @@ def seed_tenant_initial_data():
                 'expected_users': 90,
             },
             {
-                'application_no': 'pt-5',
+                'application_no': 'APP000000005',
                 'organization_name': 'PeopleFirst Services',
                 'product_name': 'People (HRMS)',
                 'product_icon': 'people',
@@ -1366,7 +1366,7 @@ def seed_tenant_initial_data():
     if TenantExportDeletionJob.objects.count() == 0:
         sample_jobs = [
             {
-                'job_id': 'exp-1',
+                'job_id': 'EXP000000001',
                 'tenant_name': 'Bright Future School',
                 'action': 'Export',
                 'data_scope': 'All Data (1.9 GB)',
@@ -1375,7 +1375,7 @@ def seed_tenant_initial_data():
                 'file_size': '1.9 GB',
             },
             {
-                'job_id': 'exp-2',
+                'job_id': 'EXP000000002',
                 'tenant_name': 'NextGen IT Solutions',
                 'action': 'Deletion',
                 'data_scope': 'All Tenant Data',
@@ -1384,7 +1384,7 @@ def seed_tenant_initial_data():
                 'deletion_type': 'Permanent Purge',
             },
             {
-                'job_id': 'exp-3',
+                'job_id': 'EXP000000003',
                 'tenant_name': 'City Retail Mart',
                 'action': 'Export',
                 'data_scope': 'Business Data (650 MB)',
@@ -1393,7 +1393,7 @@ def seed_tenant_initial_data():
                 'file_size': '650 MB',
             },
             {
-                'job_id': 'exp-4',
+                'job_id': 'EXP000000004',
                 'tenant_name': 'Shree Properties',
                 'action': 'Deletion',
                 'data_scope': 'Users & Roles, Documents',
@@ -1402,7 +1402,7 @@ def seed_tenant_initial_data():
                 'deletion_type': 'Soft Delete',
             },
             {
-                'job_id': 'exp-5',
+                'job_id': 'EXP000000005',
                 'tenant_name': 'PeopleFirst Services',
                 'action': 'Export',
                 'data_scope': 'All Data (2.4 GB)',

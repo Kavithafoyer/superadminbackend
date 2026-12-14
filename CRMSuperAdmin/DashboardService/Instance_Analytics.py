@@ -88,10 +88,15 @@
 #         created_at__gte=now() - timedelta(days=7)
 #     ).count()
 
+from django.db import connections
 from django.db.models import Count
 from django.db.models.functions import TruncMonth
+from django.conf import settings
 from django.core.cache import cache
 from datetime import timedelta
+import shutil
+import time as time_mod
+from urllib.parse import urlparse
 from django.utils.timezone import now
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -297,21 +302,108 @@ def get_tenant_growth_series():
     return series
 
 
+def get_live_infrastructure_telemetry():
+    """Collect real-time PostgreSQL, disk storage, and Redis telemetry."""
+    db_status = "Healthy"
+    db_latency_ms = None
+    active_conns = 0
+    max_conns = 100
+    try:
+        t0 = time_mod.perf_counter()
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database();")
+            active_conns = int(cursor.fetchone()[0])
+            cursor.execute("SHOW max_connections;")
+            max_conns = int(cursor.fetchone()[0])
+        db_latency_ms = round((time_mod.perf_counter() - t0) * 1000, 1)
+    except Exception:
+        db_status = "Degraded"
+
+    disk_used_gb = 0.0
+    disk_total_gb = 0.0
+    disk_pct = 0
+    try:
+        usage = shutil.disk_usage(settings.BASE_DIR)
+        disk_used_gb = round(usage.used / (1024 ** 3), 1)
+        disk_total_gb = round(usage.total / (1024 ** 3), 1)
+        disk_pct = round((usage.used / usage.total) * 100) if usage.total else 0
+    except Exception:
+        pass
+
+    redis_status = "Unconfigured"
+    redis_backlog = None
+    broker_url = getattr(settings, "CELERY_BROKER_URL", "")
+    if broker_url and "redis" in broker_url:
+        try:
+            import redis
+            parsed = urlparse(broker_url)
+            r_client = redis.Redis(
+                host=parsed.hostname or "127.0.0.1",
+                port=parsed.port or 6379,
+                db=int((parsed.path or "/0").lstrip("/") or 0),
+                socket_connect_timeout=1,
+                socket_timeout=1,
+            )
+            r_client.ping()
+            redis_backlog = int(r_client.llen("celery"))
+            redis_status = "Connected"
+        except Exception:
+            redis_status = "Offline"
+
+    return {
+        "db_status": db_status,
+        "db_latency_ms": db_latency_ms,
+        "db_connections_active": active_conns,
+        "db_connections_max": max_conns,
+        "db_connections_pct": round((active_conns / max_conns) * 100, 1) if max_conns else 0.0,
+        "disk_used_gb": disk_used_gb,
+        "disk_total_gb": disk_total_gb,
+        "disk_utilization_pct": disk_pct,
+        "redis_status": redis_status,
+        "redis_queue_backlog": redis_backlog,
+    }
+
+
 # Combine All Analytics
 def get_instance_analytics():
     tenant_details = get_fleet_tenant_details()
     provisioned_seats = sum(int(item.get("seats") or 0) for item in tenant_details)
+    total_mrr = round(sum(float(item.get("mrr") or 0.0) for item in tenant_details), 2)
+    total_tenants = TenantLifecycleProfile.objects.count()
+    active_tenants = TenantLifecycleProfile.objects.filter(status__iexact="active").count()
+    trial_tenants = TenantLifecycleProfile.objects.filter(status__iexact="trial").count()
+    suspended_tenants = TenantLifecycleProfile.objects.filter(
+        status__in=["Suspended", "Terminated", "Inactive"]
+    ).count()
+    fleet_health_pct = round((active_tenants / total_tenants) * 100, 1) if total_tenants else 0.0
+
+    by_product = [
+        {
+            "product_name": row.get("product_name") or "Unassigned",
+            "product_type": row.get("product_name") or "Unassigned",
+            "total": row.get("total", 0),
+        }
+        for row in get_instances_by_product()
+    ]
+
     return {
         "total_instances": get_total_instances(),
         "active_instances": get_active_instances(),
-        "total_tenants": TenantLifecycleProfile.objects.count(),
-        "active_tenants": TenantLifecycleProfile.objects.filter(status__iexact="active").count(),
+        "total_tenants": total_tenants,
+        "active_tenants": active_tenants,
+        "trial_tenants": trial_tenants,
+        "suspended_tenants": suspended_tenants,
+        "new_last_7_days": new_instances_last_7_days(),
+        "fleet_health_pct": fleet_health_pct,
         "provisioned_seats": provisioned_seats,
-        "instances_by_product": list(get_instances_by_product()),
+        "total_mrr": total_mrr,
+        "total_mrr_formatted": _format_inr(total_mrr),
+        "instances_by_product": by_product,
         "status_distribution": list(get_instance_status_distribution()),
         "growth": list(get_instance_growth()),
         "tenant_growth": get_tenant_growth_series(),
         "tenant_details": tenant_details,
+        "infrastructure": get_live_infrastructure_telemetry(),
     }
 
 
@@ -319,7 +411,7 @@ def get_instance_analytics():
 def get_cached_instance_analytics():
     data = cache.get("instance_analytics")
 
-    if not data or "tenant_details" not in data:
+    if not data or "tenant_details" not in data or "infrastructure" not in data:
         data = get_instance_analytics()
         cache.set("instance_analytics", data, timeout=300)
 

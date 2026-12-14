@@ -17,10 +17,14 @@ from tenant_management.views import (
     TenantSyncInstancesAPIView,
     # 4. Tenant Health & Usage
     TenantResourceQuotaListCreateAPIView,
+    TenantResourceQuotaDetailAPIView,
     TenantSuspensionRecordListCreateAPIView,
     TenantSuspensionToggleAPIView,
     # 5. Tenant Data Export & Deletion
     TenantExportDeletionJobListCreateAPIView,
+    TenantExportDeletionJobDetailAPIView,
+    TenantExportDeletionJobDownloadAPIView,
+    TenantExportDeletionJobStreamAPIView,
     TenantRetentionSettingListCreateAPIView,
     TenantPolicyVersionListCreateAPIView,
     # KPI Dashboard Summary
@@ -58,6 +62,7 @@ urlpatterns = [
     # Pillar 4: Tenant Health & Usage (Monitor & Maintain Tenant)
     # -------------------------------------------------------------------------
     path('usage-quotas/', TenantResourceQuotaListCreateAPIView.as_view(), name='tenant-usage-quotas-list-create'),
+    path('usage-quotas/<int:pk>/', TenantResourceQuotaDetailAPIView.as_view(), name='tenant-usage-quotas-detail'),
     path('suspensions/', TenantSuspensionRecordListCreateAPIView.as_view(), name='tenant-suspensions-list-create'),
     path('suspensions/toggle/', TenantSuspensionToggleAPIView.as_view(), name='tenant-suspensions-toggle'),
 
@@ -65,6 +70,9 @@ urlpatterns = [
     # Pillar 5: Tenant Data Export & Deletion (Export or Securely Close)
     # -------------------------------------------------------------------------
     path('export-deletion-jobs/', TenantExportDeletionJobListCreateAPIView.as_view(), name='tenant-export-deletion-jobs-list-create'),
+    path('export-deletion-jobs/<int:pk>/', TenantExportDeletionJobDetailAPIView.as_view(), name='tenant-export-deletion-jobs-detail'),
+    path('export-deletion-jobs/<int:pk>/download/', TenantExportDeletionJobDownloadAPIView.as_view(), name='tenant-export-deletion-jobs-download'),
+    path('export-deletion-jobs/<int:pk>/stream/', TenantExportDeletionJobStreamAPIView.as_view(), name='tenant-export-deletion-jobs-stream'),
     path('retention-settings/', TenantRetentionSettingListCreateAPIView.as_view(), name='tenant-retention-settings-list-create'),
     path('policy-versions/', TenantPolicyVersionListCreateAPIView.as_view(), name='tenant-policy-versions-list-create'),
 

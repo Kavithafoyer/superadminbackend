@@ -152,8 +152,67 @@ def process_subscription_lifecycle_transitions(self):
     return summary
 
 
+@shared_task(bind=True, name="CRMSuperAdmin.tasks.send_scheduled_renewal_reminders")
+def send_scheduled_renewal_reminders(self):
+    """Send idempotent scheduled renewal reminders at 30, 15, 7, 3, and 1 days before expiry and when overdue."""
+    from CRMSuperAdmin.models import RenewalReminderLog
+    from CRMSuperAdmin.services.subscription_renewal_service import (
+        filter_subscription_renewals_qs,
+        resolve_effective_renewal_date,
+        send_renewal_reminder,
+    )
+
+    today = timezone.localdate()
+    milestones = {
+        30: "30_days",
+        15: "15_days",
+        7: "7_days",
+        3: "3_days",
+        1: "1_day",
+    }
+    counts = {"sent": 0, "skipped": 0, "failed": 0}
+
+    qs = filter_subscription_renewals_qs({}, include_tab=False)
+    for sub in qs:
+        eff_date = resolve_effective_renewal_date(sub)
+        if not eff_date:
+            continue
+        days_left = (eff_date - today).days
+        if days_left in milestones:
+            rtype = milestones[days_left]
+        elif days_left < 0 and str(sub.status or "").lower() in ("grace_period", "active"):
+            rtype = "overdue"
+        else:
+            continue
+
+        # Deduplicate per subscription + reminder milestone within current cycle
+        recent_cutoff = timezone.now() - timedelta(days=20)
+        already_sent = RenewalReminderLog.objects.filter(
+            Subscription_Id=sub,
+            Reminder_Type=rtype,
+            Is_Deleted=False,
+            Sent_At__gte=recent_cutoff,
+        ).exists()
+        if already_sent:
+            counts["skipped"] += 1
+            continue
+
+        log_entry = send_renewal_reminder(
+            sub.id,
+            user=sub.Updated_By or sub.Created_By,
+            reminder_type=rtype,
+            channel="both",
+        )
+        if log_entry.Status == "failed":
+            counts["failed"] += 1
+        else:
+            counts["sent"] += 1
+
+    return counts
+
+
 def ensure_subscription_lifecycle_beat_schedule():
-    """Register or update the daily django-celery-beat periodic task on demand."""
+    """Register or update the daily django-celery-beat periodic tasks on demand."""
     from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
     schedule, _ = CrontabSchedule.objects.get_or_create(
@@ -169,6 +228,22 @@ def ensure_subscription_lifecycle_beat_schedule():
         defaults={
             "crontab": schedule,
             "task": "CRMSuperAdmin.tasks.process_subscription_lifecycle_transitions",
+            "enabled": True,
+        },
+    )
+    reminder_schedule, _ = CrontabSchedule.objects.get_or_create(
+        minute="0",
+        hour="9",
+        day_of_week="*",
+        day_of_month="*",
+        month_of_year="*",
+        timezone="Asia/Kolkata",
+    )
+    PeriodicTask.objects.update_or_create(
+        name="SubscriptionRenewalDailyReminders",
+        defaults={
+            "crontab": reminder_schedule,
+            "task": "CRMSuperAdmin.tasks.send_scheduled_renewal_reminders",
             "enabled": True,
         },
     )

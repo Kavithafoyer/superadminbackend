@@ -17,8 +17,18 @@ from CRMSuperAdmin.DashboardService.superadmin_dashboard_service import (
     _sub_monthly_amount,
     _to_aware_datetime,
 )
-from CRMSuperAdmin.models import InvoiceLineItem, Payments, ProductMaster, Renewal, Subscriptions
-from tenant_management.models import TenantLifecycleProfile
+from CRMSuperAdmin.models import (
+    Additionallicenserequest,
+    Additionalstoragerequest,
+    Addsubscriptionrequest,
+    Invoice,
+    InvoiceLineItem,
+    Payments,
+    ProductMaster,
+    Renewal,
+    Subscriptions,
+)
+from tenant_management.models import TenantApplication, TenantLifecycleProfile
 
 
 def _compute_subscription_revenue(filters, start_dt, end_dt, arr_fallback=0.0):
@@ -160,52 +170,20 @@ def _build_plan_customer_distribution(
 ):
     """Group distinct active tenants by Plan PK from tenant_management (with legacy subs_qs fallback)."""
     if active_instances_qs is not None:
-        active_instances = list(active_instances_qs.filter(Created_Date__lte=end_dt))
-        missing_sub_ids = set()
-        for inst in active_instances:
-            sid = getattr(inst, "Subscription_Id_id", None)
-            if sid is not None:
-                cached_sub = getattr(getattr(inst, "_state", None), "fields_cache", {}).get(
-                    "Subscription_Id"
-                )
-                if cached_sub is None and "Subscription_Id" not in getattr(inst, "__dict__", {}):
-                    missing_sub_ids.add(sid)
-
-        subs_by_id = (
-            {
-                sub.id: sub
-                for sub in Subscriptions.objects.filter(
-                    id__in=missing_sub_ids, Is_Deleted=False
-                ).select_related("Plan_Id")
-            }
-            if missing_sub_ids
-            else {}
+        end_date = end_dt.date() if hasattr(end_dt, "date") else end_dt
+        active_instances = list(
+            active_instances_qs.filter(since_date__lte=end_date).select_related(
+                "application__subscription__Plan_Id"
+            )
         )
-
-        missing_prof_inst_ids = set()
-        for inst in active_instances:
-            sid = getattr(inst, "Subscription_Id_id", None)
-            sub_obj = subs_by_id.get(sid) or getattr(inst, "__dict__", {}).get("Subscription_Id")
-            if sub_obj is None and getattr(inst, "id", None) is not None:
-                if "lifecycle_profile" not in getattr(inst, "__dict__", {}):
-                    missing_prof_inst_ids.add(inst.id)
-
-        profiles_by_inst = {}
-        if missing_prof_inst_ids and tenant_profiles_qs is not None:
-            for prof in tenant_profiles_qs.filter(instance_id__in=missing_prof_inst_ids):
-                profiles_by_inst[prof.instance_id] = prof
 
         by_plan = {}
         all_tenants = set()
         for idx, inst in enumerate(active_instances):
             tid = getattr(inst, "id", None) or f"inst-{idx}"
             all_tenants.add(tid)
-            sub = subs_by_id.get(getattr(inst, "Subscription_Id_id", None)) or getattr(
-                inst, "__dict__", {}
-            ).get("Subscription_Id")
-            prof = profiles_by_inst.get(getattr(inst, "id", None)) or getattr(
-                inst, "__dict__", {}
-            ).get("lifecycle_profile")
+            app = getattr(inst, "application", None)
+            sub = getattr(app, "subscription", None) if app else None
 
             if sub is not None:
                 pid = getattr(sub, "Plan_Id_id", None)
@@ -217,12 +195,12 @@ def _build_plan_customer_distribution(
                         else None
                     )
                     or getattr(sub, "Plan_Name", None)
-                    or (getattr(prof, "plan_name", None) if prof else None)
+                    or getattr(inst, "plan_name", None)
                     or "Unassigned"
                 )
             else:
                 pid = None
-                pname = (getattr(prof, "plan_name", None) if prof else None) or "Unassigned"
+                pname = getattr(inst, "plan_name", None) or "Unassigned"
 
             key = pid if pid is not None else pname
             if key not in by_plan:
@@ -483,6 +461,77 @@ def build_revenue_subscription_analytics_dashboard(filters):
     sub_pct = round((sub_rev / total_rev) * 100, 1) if total_rev > 0 else 0.0
     addon_pct = round((addon_rev / total_rev) * 100, 1) if total_rev > 0 else 0.0
 
+    # Live invoicing & collections telemetry
+    inv_qs = Invoice.objects.filter(
+        Is_Deleted=False,
+        Invoice_Date__gte=filters["start_dt"],
+        Invoice_Date__lte=end_dt,
+    )
+    if filters["product_id"] is not None:
+        inv_qs = inv_qs.filter(
+            Q(Product_Id_id=filters["product_id"]) | Q(items__Product_Id_id=filters["product_id"])
+        ).distinct()
+    if filters["partner_id"] is not None:
+        inv_qs = inv_qs.filter(Customer_Id__Partner_Id_id=filters["partner_id"])
+    if filters["country"]:
+        inv_qs = inv_qs.filter(Customer_Id__Country__icontains=filters["country"])
+
+    total_invoiced = round(
+        float(inv_qs.aggregate(total=Coalesce(Sum("NetAmount"), 0.0, output_field=FloatField()))["total"] or 0.0),
+        2,
+    )
+    collections_received = round(
+        float(
+            inv_qs.filter(Payment_Status__icontains="paid").aggregate(
+                total=Coalesce(Sum("NetAmount"), 0.0, output_field=FloatField())
+            )["total"]
+            or 0.0
+        ),
+        2,
+    )
+    if collections_received == 0.0:
+        pay_qs = Payments.objects.filter(
+            Is_Deleted=False,
+            Is_Archived=False,
+            status__icontains="success",
+            Payment_Date__gte=filters["start_dt"].date(),
+            Payment_Date__lte=end_dt.date(),
+        )
+        if filters["product_id"] is not None:
+            pay_qs = pay_qs.filter(Product_Id_id=filters["product_id"])
+        collections_received = round(
+            float(pay_qs.aggregate(total=Coalesce(Sum("NetAmount"), 0.0, output_field=FloatField()))["total"] or 0.0),
+            2,
+        )
+        if total_invoiced == 0.0 and collections_received > 0.0:
+            total_invoiced = collections_received
+
+    pending_collections = round(max(0.0, total_invoiced - collections_received), 2)
+    collection_rate_pct = round((collections_received / total_invoiced) * 100, 1) if total_invoiced > 0 else 0.0
+
+    # Live operations & automated requests distribution
+    operations_distribution = [
+        {"module": "Tenant Applications", "count": TenantApplication.objects.filter(is_deleted=False).count()},
+        {"module": "Sales Invoices", "count": inv_qs.count()},
+        {"module": "Storage Add-ons", "count": Additionalstoragerequest.objects.count()},
+        {"module": "License Upgrades", "count": Additionallicenserequest.objects.count()},
+        {"module": "Add-on Requests", "count": Addsubscriptionrequest.objects.count()},
+    ]
+
+    # Live renewal lifecycle funnel
+    all_ren_qs = _filtered_renewals_qs(filters)
+    eligible_renewals = active_subscriptions + all_ren_qs.count()
+    pending_renewals_cnt = all_ren_qs.filter(Renewal_Status__icontains="pending").count()
+    approved_renewals_cnt = all_ren_qs.filter(_completed_renewals_q()).count()
+    retained_cnt = renewals_count if renewals_count > 0 else approved_renewals_cnt
+    renewal_funnel = {
+        "eligible_for_renewal": eligible_renewals,
+        "pending_renewals": pending_renewals_cnt,
+        "approved_renewals": approved_renewals_cnt,
+        "renewed_and_retained": retained_cnt,
+        "renewal_rate_pct": renewal_rate,
+    }
+
     return {
         "filters_applied": {
             "date_range": filters["date_range"],
@@ -542,6 +591,17 @@ def build_revenue_subscription_analytics_dashboard(filters):
             },
         },
         "tenant_details": _build_tenant_details_list(core, filters),
+        "financial_summary": {
+            "total_invoiced": total_invoiced,
+            "total_invoiced_formatted": _format_inr(total_invoiced),
+            "collections_received": collections_received,
+            "collections_received_formatted": _format_inr(collections_received),
+            "pending_collections": pending_collections,
+            "pending_collections_formatted": _format_inr(pending_collections),
+            "collection_rate_pct": collection_rate_pct,
+        },
+        "operations_distribution": operations_distribution,
+        "renewal_funnel": renewal_funnel,
         "charts": {
             "subscription_revenue_trend": {
                 "latest_mrr_lakhs": rev_trend[-1]["mrr_lakhs"] if rev_trend else 0.0,

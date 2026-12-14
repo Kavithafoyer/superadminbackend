@@ -673,192 +673,59 @@ def revenue_forecast_dashboard_service():
 
 
 def request_operations_dashboard_service():
+    addon_fields = {f.name for f in Addsubscriptionrequest._meta.fields}
+    addon_requests_queryset = Addsubscriptionrequest.objects.all()
+    if "Is_Deleted" in addon_fields:
+        addon_requests_queryset = addon_requests_queryset.filter(Is_Deleted=False)
+    addon_requests = addon_requests_queryset.count()
 
-    # =====================================
-    # ADDON REQUESTS
-    # =====================================
+    storage_fields = {f.name for f in Additionalstoragerequest._meta.fields}
+    storage_requests_queryset = Additionalstoragerequest.objects.all()
+    if "Is_Deleted" in storage_fields:
+        storage_requests_queryset = storage_requests_queryset.filter(Is_Deleted=False)
+    if "Is_Archived" in storage_fields:
+        storage_requests_queryset = storage_requests_queryset.filter(Is_Archived=False)
+    storage_requests = storage_requests_queryset.count()
 
-    addon_requests_queryset = (
-        Addsubscriptionrequest.objects.filter(
-            Is_Deleted=False
-        )
-    )
+    instance_requests_queryset = TenantApplication.objects.filter(is_deleted=False)
+    instance_requests = instance_requests_queryset.count()
 
-    addon_requests = (
-        addon_requests_queryset.count()
-    )
+    total_requests = addon_requests + storage_requests + instance_requests
 
-
-    # =====================================
-    # STORAGE REQUESTS
-    # =====================================
-
-    storage_requests_queryset = (
-        Additionalstoragerequest.objects.filter(
-            Is_Deleted=False,
-            Is_Archived=False
-        )
-    )
-
-    storage_requests = (
-        storage_requests_queryset.count()
-    )
-
-
-    # =====================================
-    # INSTANCE REQUESTS
-    # =====================================
-
-    instance_requests_queryset = (
-        TenantApplication.objects.filter(
-            is_deleted=False
-        )
-    )
-
-    instance_requests = (
-        instance_requests_queryset.count()
-    )
-
-
-    # =====================================
-    # TOTAL REQUESTS
-    # =====================================
-
-    total_requests = (
-
-        addon_requests +
-
-        storage_requests +
-
-        instance_requests
-
-    )
-
-
-    # =====================================
-    # INVOICE GENERATED
-    # =====================================
-
+    addon_inv_field = "Invoiceflg" if "Invoiceflg" in addon_fields else ("Invoicegenflg" if "Invoicegenflg" in addon_fields else None)
     addon_invoice_generated = (
-        addon_requests_queryset.filter(
-            Invoicegenflg=True
-        ).count()
+        addon_requests_queryset.filter(**{addon_inv_field: True}).count()
+        if addon_inv_field
+        else 0
     )
 
+    storage_inv_field = "InvoicegenFlag" if "InvoicegenFlag" in storage_fields else ("Invoiceflg" if "Invoiceflg" in storage_fields else None)
     storage_invoice_generated = (
-        storage_requests_queryset.filter(
-            InvoicegenFlag=True
-        ).count()
+        storage_requests_queryset.filter(**{storage_inv_field: True}).count()
+        if storage_inv_field
+        else 0
     )
 
-    invoice_generated_requests = (
+    invoice_generated_requests = addon_invoice_generated + storage_invoice_generated
+    pending_invoice_requests = max(0, total_requests - invoice_generated_requests)
 
-        addon_invoice_generated +
-
-        storage_invoice_generated
-
-    )
-
-
-    # =====================================
-    # PENDING INVOICE
-    # =====================================
-
-    pending_invoice_requests = (
-
-        total_requests -
-
-        invoice_generated_requests
-
-    )
-
-
-    # =====================================
-    # INSTANCE CREATED
-    # =====================================
-
-    instance_created = (
-        instance_requests_queryset.filter(
-            InstanceCreatedFlag=True
-        ).count()
-    )
-
-
-    # =====================================
-    # INSTANCE PENDING
-    # =====================================
-
-    instance_pending = (
-        instance_requests_queryset.filter(
-            InstanceCreatedFlag=False
-        ).count()
-    )
-
-
-    # =====================================
-    # REQUEST DISTRIBUTION
-    # =====================================
+    instance_created = instance_requests_queryset.filter(status__iexact="Approved").count()
+    instance_pending = max(0, instance_requests - instance_created)
 
     request_distribution = [
-
-        {
-            "module":
-                "Addon Requests",
-
-            "count":
-                addon_requests
-        },
-
-        {
-            "module":
-                "Storage Requests",
-
-            "count":
-                storage_requests
-        },
-
-        {
-            "module":
-                "Instance Requests",
-
-            "count":
-                instance_requests
-        }
-
+        {"module": "Addon Requests", "count": addon_requests},
+        {"module": "Storage Requests", "count": storage_requests},
+        {"module": "Instance Requests", "count": instance_requests},
     ]
 
-
-    # =====================================
-    # FINAL RESPONSE
-    # =====================================
-
     return {
-
-        "total_requests":
-            total_requests,
-
-        "addon_requests":
-            addon_requests,
-
-        "storage_requests":
-            storage_requests,
-
-        "instance_requests":
-            instance_requests,
-
-        "invoice_generated_requests":
-            invoice_generated_requests,
-
-        "pending_invoice_requests":
-            pending_invoice_requests,
-
-        "instance_created":
-            instance_created,
-
-        "instance_pending":
-            instance_pending,
-
-        "request_distribution":
-            request_distribution
-
+        "total_requests": total_requests,
+        "addon_requests": addon_requests,
+        "storage_requests": storage_requests,
+        "instance_requests": instance_requests,
+        "invoice_generated_requests": invoice_generated_requests,
+        "pending_invoice_requests": pending_invoice_requests,
+        "instance_created": instance_created,
+        "instance_pending": instance_pending,
+        "request_distribution": request_distribution,
     }
