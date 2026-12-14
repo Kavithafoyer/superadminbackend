@@ -23819,7 +23819,7 @@ class SubscriptionCouponSearch(ListAPIView):
                 (
                     Q(Coupon_Name__icontains=data) |
                     Q(Discount_Type__icontains=data) |
-                    Q(Status__icontains=data)                                                  
+                    Q(Status__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -23847,7 +23847,7 @@ class SubscriptionCouponFilter(ListAPIView):
 
             if data.get("Coupon_Name"):
                 filter_data["Coupon_Name__icontains"]=data.get("Coupon_Name")
-        
+
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
 
@@ -24049,8 +24049,8 @@ class SubscriptionCouponRedemptionSearch(ListAPIView):
             module = SubscriptionCoupon.objects.filter(
                 (
                     Q(Currency_Code__icontains=data) |
-                    Q(Billing_Reference__icontains=data) 
-                                                                  
+                    Q(Billing_Reference__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -24078,7 +24078,7 @@ class SubscriptionCouponRedemptionFilter(ListAPIView):
 
             if data.get("Currency_Code"):
                 filter_data["Currency_Code__icontains"]=data.get("Currency_Code")
-        
+
             if data.get("Billing_Reference"):
                 filter_data["Billing_Reference__icontains"]=data.get("Billing_Reference")
 
@@ -24183,8 +24183,8 @@ class SubscriptionHistorySearch(ListAPIView):
             data = self.request.GET.get('search')
             module = SubscriptionHistory.objects.filter(
                 (
-                    Q(Action__icontains=data) 
-                                                                  
+                    Q(Action__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -24298,7 +24298,7 @@ def get_subscription_data(subscription):
         "Trial_Converted_Date": (
             subscription.Trial_Converted_Date.isoformat()
             if subscription.Trial_Converted_Date else None),
-        
+
         "Auto_Renewal_Flag": subscription.Auto_Renewal_Flag,
         "Last_Payment_Status": subscription.Last_Payment_Status,
         "Is_Trial": subscription.is_trial
@@ -25497,7 +25497,7 @@ class TenantTrialConvert(SubscriptionActivate):
             request,
             *args,
             **kwargs
-        )  
+        )
 
 class SubscriptionUsageOverview(APIView):
 
@@ -27259,7 +27259,2096 @@ class UsageOverview(APIView):
 
 
 
-            
+from django.db.models import Q, Count
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+
+# ---------------------------------------------------------------
+# helper: fill file details (type, mime, size, width, height) from the uploaded file
+# ---------------------------------------------------------------
+def get_file_details(file):
+    details = {}
+    if not file:
+        return details
+    ext = file.name.rsplit('.', 1)[-1].upper() if '.' in file.name else ''
+    details['Asset_File_Type'] = 'JPG' if ext == 'JPEG' else ext
+    details['Asset_Mime_Type'] = getattr(file, 'content_type', None)
+    details['Asset_File_Size_In_Bytes'] = file.size
+    if details['Asset_File_Type'] in ('PNG', 'JPG', 'ICO', 'GIF', 'WEBP'):
+        try:
+            from PIL import Image
+            img = Image.open(file)
+            details['Asset_Width_In_Px'], details['Asset_Height_In_Px'] = img.size
+            file.seek(0)
+        except Exception:
+            pass
+    return details
+
+
+# ---------------------------------------------------------------
+# CRUD
+# ---------------------------------------------------------------
+class CustomAssetCRUD(APIView):
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = {k: v for k, v in request.data.items()}   # avoids deepcopy error on uploaded files
+            file = request.FILES.get('Asset_File')
+            if file:
+                data.update(get_file_details(file))
+                if not data.get('Asset_Name'):
+                    data['Asset_Name'] = file.name
+            if request.user and request.user.is_authenticated:
+                data['Uploaded_By'] = request.user.id
+            serializer = CustomAssetSerializer(data=data)
+            if serializer.is_valid():
+                serializer.save()
+                return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            id = request.query_params.get('id')
+            obj = CustomAsset.objects.get(id=id, Is_Deleted=False)
+            serializer = CustomAssetSerializers(obj)
+            return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            id = request.data.get('id')
+            obj = CustomAsset.objects.get(id=id)
+            data = {k: v for k, v in request.data.items()}   # avoids deepcopy error on uploaded files
+            file = request.FILES.get('Asset_File')
+            if file:                                   # file replaced -> refresh details + bump version
+                data.update(get_file_details(file))
+                data['Asset_Version'] = (obj.Asset_Version or 1) + 1
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serializer = CustomAssetSerializer(obj, data=data, partial=True)
+            if serializer.is_valid():
+                serializer.save()
+                return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            id = request.query_params.get('id')
+            obj = CustomAsset.objects.get(id=id)
+            serializer = CustomAssetSerializer(obj, data={"Is_Deleted": True}, partial=True)
+            if serializer.is_valid():
+                serializer.save()
+                return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            id = request.data.get('id')
+            obj = CustomAsset.objects.get(id=id)
+            data = {k: v for k, v in request.data.items()}   # avoids deepcopy error on uploaded files
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serializer = CustomAssetSerializer(obj, data=data, partial=True)
+            if serializer.is_valid():
+                serializer.save()
+                return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ---------------------------------------------------------------
+# Search  ->  ?search=logo&Tenant_Id=1
+# ---------------------------------------------------------------
+class CustomAssetSearch(ListAPIView):
+    serializer_class = CustomAssetSerializers
+
+    def get_queryset(self, *args, **kwargs):
+        search = self.request.query_params.get('search', '')
+        qs = CustomAsset.objects.filter(
+            Q(Asset_Name__icontains=search) |
+            Q(Asset_Category__icontains=search) |
+            Q(Asset_Usage__icontains=search) |
+            Q(Asset_Tags__icontains=search) |
+            Q(Asset_File_Type__icontains=search) |
+            Q(Asset_Status__icontains=search),
+            Is_Deleted=False
+        )
+        tenant_id = self.request.query_params.get('Tenant_Id')
+        if tenant_id not in (None, ''):
+            qs = qs.filter(Tenant_Id=tenant_id)
+        return qs.order_by('-id')
+
+
+# ---------------------------------------------------------------
+# Filter  ->  POST {"Asset_Category": "Logos", "Asset_Usage": "Logo", "Asset_Status": "Active", "page": 1}
+# ---------------------------------------------------------------
+class CustomAssetFilter(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            page = data.get('page', 1)
+            filter_data = {"Is_Deleted": False}
+
+            category = data.get('Asset_Category') or data.get('Category')
+            usage = data.get('Asset_Usage') or data.get('Usage')
+            asset_status = data.get('Asset_Status') or data.get('Status')
+            file_type = data.get('Asset_File_Type') or data.get('File_Type')
+            is_default = data.get('Is_Default_Asset') if data.get('Is_Default_Asset') is not None else data.get('Is_Default')
+            tags = data.get('Asset_Tags') or data.get('Tags')
+
+            if category and category != 'All Categories':
+                filter_data['Asset_Category'] = category
+            if usage and usage != 'All Usages':
+                filter_data['Asset_Usage'] = usage
+            if asset_status:
+                filter_data['Asset_Status'] = asset_status
+            if file_type:
+                filter_data['Asset_File_Type'] = file_type
+            if is_default not in (None, ''):
+                filter_data['Is_Default_Asset'] = is_default
+            if data.get('Asset_Name'):
+                filter_data['Asset_Name__icontains'] = data.get('Asset_Name')
+            if tags:
+                filter_data['Asset_Tags__icontains'] = tags
+            if data.get('Tenant_Id') not in (None, ''):
+                filter_data['Tenant_Id'] = data.get('Tenant_Id')
+
+            return requestget(model=CustomAsset, serializer=CustomAssetSerializers,
+                              data=filter_data, page=page, Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ---------------------------------------------------------------
+# List (paginated)
+# ---------------------------------------------------------------
+class CustomAssetList(ListAPIView):
+    serializer_class = CustomAssetSerializers
+
+    def get_queryset(self, *args, **kwargs):
+        qs = CustomAsset.objects.filter(Is_Deleted=False)
+        tenant_id = self.request.query_params.get('Tenant_Id')
+        if tenant_id not in (None, ''):
+            qs = qs.filter(Tenant_Id=tenant_id)
+        return qs.order_by('-id')
+
+
+# ---------------------------------------------------------------
+# List without pagination
+# ---------------------------------------------------------------
+class CustomAssetwithoutpagination(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            queryset = CustomAsset.objects.filter(Is_Deleted=False)
+            tenant_id = request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, ''):
+                queryset = queryset.filter(Tenant_Id=tenant_id)
+            queryset = queryset.order_by('-id')
+            serializer = CustomAssetSerializers(queryset, many=True)
+            return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ---------------------------------------------------------------
+# Category counts for the left panel (All Assets, Logos, ...)
+# ---------------------------------------------------------------
+class CustomAssetCategoryCount(APIView):
+    DEFAULT_CATEGORIES = [
+        'Logos',
+        'Favicons / App Icons',
+        'Banners / Sliders',
+        'Login Backgrounds',
+        'Email Assets',
+        'UI Icons / SVG',
+        'Document Assets',
+        'Other Assets',
+    ]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = CustomAsset.objects.filter(Is_Deleted=False)
+            tenant_id = request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            raw_counts = list(qs.values('Asset_Category')
+                              .annotate(Total=Count('id'))
+                              .order_by('Asset_Category'))
+            count_map = {c['Asset_Category']: c['Total'] for c in raw_counts}
+            categories = [{"Asset_Category": cat, "Total": count_map.get(cat, 0)} for cat in self.DEFAULT_CATEGORIES]
+            for cat, total in count_map.items():
+                if cat and cat not in self.DEFAULT_CATEGORIES:
+                    categories.append({"Asset_Category": cat, "Total": total})
+            result = {
+                "All_Assets": sum(c['Total'] for c in raw_counts),
+                "Categories": categories,
+            }
+            return HttpResponse(JSONRenderer().render(result), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ---------------------------------------------------------------
+# Bulk Action  ->  POST {"ids": [1, 2], "action": "delete" | "activate" | "deactivate"}
+# ---------------------------------------------------------------
+class CustomAssetBulkAction(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            ids = request.data.get('ids', [])
+            action = request.data.get('action')
+            if not ids or not isinstance(ids, list):
+                return HttpResponse(JSONRenderer().render({"Error": "ids list is required"}), content_type='application/json', status=400)
+            qs = CustomAsset.objects.filter(id__in=ids, Is_Deleted=False)
+            if action == 'delete':
+                updated = qs.update(Is_Deleted=True)
+            elif action == 'activate':
+                updated = qs.update(Asset_Status='Active')
+            elif action == 'deactivate':
+                updated = qs.update(Asset_Status='Inactive')
+            else:
+                return HttpResponse(JSONRenderer().render({"Error": "Invalid action. Use delete, activate, or deactivate"}), content_type='application/json', status=400)
+            return HttpResponse(JSONRenderer().render({"Message": f"{updated} asset(s) updated", "Updated_Count": updated}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+
+# helper: copy request data without deep-copying uploaded files
+def get_request_data(request):
+    return {k: v for k, v in request.data.items()}
+
+
+# ===============================================================
+# BrandingSetting  (Branding & Appearance, Email, Login Portal, White Label)
+# ===============================================================
+BRANDING_ASSET_FIELD_MAP = {
+    'Branding_Platform_Logo': ('Logos', 'Logo'),
+    'Branding_Favicon': ('Favicons / App Icons', 'Favicon'),
+    'Email_Header_Logo': ('Email Assets', 'Email Asset'),
+    'Login_Portal_Logo': ('Logos', 'Logo'),
+    'Login_Portal_Favicon': ('Favicons / App Icons', 'Favicon'),
+    'Login_Portal_Background_Image': ('Login Backgrounds', 'Login Background'),
+    'White_Label_Logo_Light': ('Logos', 'Logo'),
+    'White_Label_Logo_Dark': ('Logos', 'Logo'),
+    'White_Label_Favicon': ('Favicons / App Icons', 'Favicon'),
+}
+
+
+def _attach_branding_uploaded_assets(request, data, tenant_id=None):
+    for field_name, (category, usage) in BRANDING_ASSET_FIELD_MAP.items():
+        file = request.FILES.get(field_name)
+        if file:
+            asset_data = {
+                'Tenant_Id': tenant_id,
+                'Asset_Category': category,
+                'Asset_Usage': usage,
+                'Asset_Name': file.name,
+                'Asset_File': file,
+                'Asset_Status': 'Active',
+            }
+            asset_data.update(get_file_details(file))
+            if request.user and request.user.is_authenticated:
+                asset_data['Uploaded_By'] = request.user.id
+            asset_ser = CustomAssetSerializer(data=asset_data)
+            if asset_ser.is_valid():
+                asset_obj = asset_ser.save()
+                data[field_name] = asset_obj.id
+
+
+class BrandingSettingCRUD(APIView):
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def _get_or_create_target(self, id_val=None, tenant_id=None):
+        if id_val not in (None, ''):
+            return BrandingSetting.objects.get(id=id_val, Is_Deleted=False)
+        if tenant_id not in (None, ''):
+            obj, _ = BrandingSetting.objects.get_or_create(
+                Tenant_Id=tenant_id,
+                defaults={'Is_Deleted': False},
+            )
+            if obj.Is_Deleted:
+                obj.Is_Deleted = False
+                obj.save(update_fields=['Is_Deleted'])
+            return obj
+        obj = BrandingSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).first()
+        if not obj:
+            obj = BrandingSetting.objects.create(Tenant_Id=None)
+        return obj
+
+    def get(self, request, *args, **kwargs):
+        try:
+            id_val = request.query_params.get('id')
+            tenant_id = request.query_params.get('Tenant_Id')
+            obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
+            serializer = BrandingSettingSerializers(obj)
+            return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            tenant_id = data.get('Tenant_Id')
+            _attach_branding_uploaded_assets(request, data, tenant_id=tenant_id)
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            serializer = BrandingSettingSerializer(data=data)
+            if serializer.is_valid():
+                obj = serializer.save()
+                return HttpResponse(JSONRenderer().render(BrandingSettingSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            data = get_request_data(request)
+            id_val = data.get('id') or request.query_params.get('id')
+            tenant_id = data.get('Tenant_Id') or request.query_params.get('Tenant_Id')
+            obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
+            _attach_branding_uploaded_assets(request, data, tenant_id=obj.Tenant_Id)
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serializer = BrandingSettingSerializer(obj, data=data, partial=True)
+            if serializer.is_valid():
+                obj = serializer.save()
+                return HttpResponse(JSONRenderer().render(BrandingSettingSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            id_val = request.query_params.get('id')
+            obj = BrandingSetting.objects.get(id=id_val)
+            obj.Is_Deleted = True
+            obj.save(update_fields=['Is_Deleted'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class BrandingSettingReset(APIView):
+    TAB_PREFIXES = {
+        'branding': ('Branding_',),
+        'email': ('Email_',),
+        'login_portal': ('Login_Portal_',),
+        'white_label': ('White_Label_',),
+        'all': ('Branding_', 'Email_', 'Login_Portal_', 'White_Label_'),
+    }
+
+    def post(self, request, *args, **kwargs):
+        try:
+            tab = (request.data.get('tab') or 'all').lower()
+            prefixes = self.TAB_PREFIXES.get(tab)
+            if not prefixes:
+                return HttpResponse(
+                    JSONRenderer().render({"Error": "Invalid tab. Use branding, email, login_portal, white_label, or all"}),
+                    content_type='application/json',
+                    status=400,
+                )
+            id_val = request.data.get('id')
+            tenant_id = request.data.get('Tenant_Id')
+            if id_val not in (None, ''):
+                obj = BrandingSetting.objects.get(id=id_val, Is_Deleted=False)
+            elif tenant_id not in (None, ''):
+                obj, _ = BrandingSetting.objects.get_or_create(Tenant_Id=tenant_id)
+            else:
+                obj = BrandingSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).first()
+                if not obj:
+                    obj = BrandingSetting.objects.create(Tenant_Id=None)
+
+            for field in BrandingSetting._meta.fields:
+                if field.name.startswith(prefixes):
+                    default_val = field.get_default() if field.has_default() else None
+                    setattr(obj, field.name, default_val)
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save()
+            return HttpResponse(JSONRenderer().render(BrandingSettingSerializers(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ===============================================================
+# AuthenticationSetting
+# ===============================================================
+class AuthenticationSettingCRUD(APIView):
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def _get_or_create_target(self, id_val=None, tenant_id=None):
+        if id_val not in (None, ''):
+            return AuthenticationSetting.objects.get(id=id_val, Is_Deleted=False)
+        if tenant_id not in (None, ''):
+            obj, _ = AuthenticationSetting.objects.get_or_create(
+                Tenant_Id=tenant_id,
+                defaults={'Is_Deleted': False},
+            )
+            if obj.Is_Deleted:
+                obj.Is_Deleted = False
+                obj.save(update_fields=['Is_Deleted'])
+            return obj
+        obj = AuthenticationSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).first()
+        if not obj:
+            obj = AuthenticationSetting.objects.create(Tenant_Id=None)
+        return obj
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            serializer = AuthenticationSettingSerializer(data=data)
+            if serializer.is_valid():
+                obj = serializer.save()
+                return HttpResponse(JSONRenderer().render(AuthenticationSettingSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            id_val = request.query_params.get('id')
+            tenant_id = request.query_params.get('Tenant_Id')
+            obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
+            serializer = AuthenticationSettingSerializers(obj)
+            return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            data = get_request_data(request)
+            id_val = data.get('id') or request.query_params.get('id')
+            tenant_id = data.get('Tenant_Id') or request.query_params.get('Tenant_Id')
+            obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serializer = AuthenticationSettingSerializer(obj, data=data, partial=True)
+            if serializer.is_valid():
+                obj = serializer.save()
+                return HttpResponse(JSONRenderer().render(AuthenticationSettingSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            id = request.query_params.get('id')
+            obj = AuthenticationSetting.objects.get(id=id)
+            serializer = AuthenticationSettingSerializer(obj, data={"Is_Deleted": True}, partial=True)
+            if serializer.is_valid():
+                serializer.save()
+                return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class AuthenticationSettingReset(APIView):
+    RESET_PREFIXES = ('Login_Policy_', 'MFA_', 'SSO_', 'Two_FA_', 'Account_Verification_', 'Login_Security_')
+
+    def post(self, request, *args, **kwargs):
+        try:
+            id_val = request.data.get('id')
+            tenant_id = request.data.get('Tenant_Id')
+            if id_val not in (None, ''):
+                obj = AuthenticationSetting.objects.get(id=id_val, Is_Deleted=False)
+            elif tenant_id not in (None, ''):
+                obj, _ = AuthenticationSetting.objects.get_or_create(Tenant_Id=tenant_id)
+            else:
+                obj = AuthenticationSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).first()
+                if not obj:
+                    obj = AuthenticationSetting.objects.create(Tenant_Id=None)
+
+            for field in AuthenticationSetting._meta.fields:
+                if field.name.startswith(self.RESET_PREFIXES):
+                    default_val = field.get_default() if field.has_default() else None
+                    setattr(obj, field.name, default_val)
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save()
+            return HttpResponse(JSONRenderer().render(AuthenticationSettingSerializers(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class AuthenticationSettingSearch(ListAPIView):
+    serializer_class = AuthenticationSettingSerializers
+
+    def get_queryset(self, *args, **kwargs):
+        search = self.request.query_params.get('search', '')
+        return AuthenticationSetting.objects.filter(
+            Q(Login_Policy_Authentication_Mode__icontains=search) |
+            Q(Login_Policy_Password_Policy_Profile__icontains=search) |
+            Q(MFA_Enforcement__icontains=search) |
+            Q(SSO_Identity_Provider__icontains=search) |
+            Q(SSO_Protocol__icontains=search) |
+            Q(Login_Security_Session_Timeout_Inactivity__icontains=search) |
+            Q(Login_Security_Allow_Concurrent_Sessions__icontains=search),
+            Is_Deleted=False
+        ).order_by('-id')
+
+
+class AuthenticationSettingList(ListAPIView):
+    serializer_class = AuthenticationSettingSerializers
+
+    def get_queryset(self, *args, **kwargs):
+        return AuthenticationSetting.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class AuthenticationSettingwithoutpagination(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            queryset = AuthenticationSetting.objects.filter(Is_Deleted=False).order_by('-id')
+            serializer = AuthenticationSettingSerializers(queryset, many=True)
+            return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ===============================================================
+# Job Queues & Background Workers (Celery + DB Config)
+# ===============================================================
+def _inspect_celery_safe():
+    """Safely inspect live Celery workers/queues; returns empty dicts if offline."""
+    data = {'active': {}, 'reserved': {}, 'scheduled': {}, 'stats': {}, 'active_queues': {}, 'online': False}
+    try:
+        import socket
+        from urllib.parse import urlparse
+        from django.conf import settings as dj_settings
+        broker = getattr(dj_settings, 'CELERY_BROKER_URL', '') or ''
+        parsed = urlparse(broker)
+        if parsed.hostname:
+            sock = socket.create_connection((parsed.hostname, parsed.port or 6379), timeout=0.25)
+            sock.close()
+        from CRM.celery import app as celery_app
+        insp = celery_app.control.inspect(timeout=0.5)
+        stats = insp.stats() or {}
+        if stats:
+            data['online'] = True
+            data['stats'] = stats
+            data['active'] = insp.active() or {}
+            data['reserved'] = insp.reserved() or {}
+            data['scheduled'] = insp.scheduled() or {}
+            data['active_queues'] = insp.active_queues() or {}
+    except Exception:
+        pass
+    return data
+
+
+def _get_task_result_stats_24h():
+    """Aggregate 24h Celery TaskResult counts if django_celery_results is available."""
+    stats = {'total': 0, 'succeeded': 0, 'failed': 0}
+    try:
+        from django.utils import timezone
+        from datetime import timedelta
+        from django_celery_results.models import TaskResult
+        since = timezone.now() - timedelta(hours=24)
+        qs = TaskResult.objects.filter(date_done__gte=since)
+        stats['total'] = qs.count()
+        stats['succeeded'] = qs.filter(status='SUCCESS').count()
+        stats['failed'] = qs.filter(status__in=['FAILURE', 'REVOKED']).count()
+    except Exception:
+        pass
+    return stats
+
+
+class JobQueueCRUD(APIView):
+    def _ensure_defaults(self, tenant_id=None):
+        qs = JobQueueConfig.objects.filter(Is_Deleted=False)
+        if tenant_id not in (None, ''):
+            qs = qs.filter(Tenant_Id=tenant_id)
+        else:
+            qs = qs.filter(Tenant_Id__isnull=True)
+        if not qs.exists():
+            defaults = [
+                ('default', 'General processing jobs', 'Normal', 4),
+                ('email', 'Email & notifications', 'High', 4),
+                ('report', 'Report generation', 'Normal', 2),
+                ('integration', 'External API & sync jobs', 'High', 4),
+                ('maintenance', 'Cleanup & system tasks', 'Low', 1),
+            ]
+            for name, desc, prio, conc in defaults:
+                JobQueueConfig.objects.create(
+                    Tenant_Id=tenant_id if tenant_id not in (None, '') else None,
+                    Queue_Name=name, Description=desc, Priority=prio, Concurrency=conc, Status='Running'
+                )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            id_val = request.query_params.get('id')
+            if id_val:
+                obj = JobQueueConfig.objects.get(id=id_val, Is_Deleted=False)
+                return HttpResponse(JSONRenderer().render(JobQueueConfigSerializers(obj).data), content_type='application/json')
+            tenant_id = request.query_params.get('Tenant_Id')
+            self._ensure_defaults(tenant_id)
+            qs = JobQueueConfig.objects.filter(Is_Deleted=False)
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            else:
+                qs = qs.filter(Tenant_Id__isnull=True)
+            return HttpResponse(JSONRenderer().render(JobQueueConfigSerializers(qs, many=True).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            ser = JobQueueConfigSerializer(data=data)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(JobQueueConfigSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            data = get_request_data(request)
+            obj = JobQueueConfig.objects.get(id=data.get('id'), Is_Deleted=False)
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            ser = JobQueueConfigSerializer(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(JobQueueConfigSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = JobQueueConfig.objects.get(id=request.query_params.get('id'))
+            obj.Is_Deleted = True
+            obj.save(update_fields=['Is_Deleted'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class JobQueueList(ListAPIView):
+    serializer_class = JobQueueConfigSerializers
+
+    def get_queryset(self):
+        qs = JobQueueConfig.objects.filter(Is_Deleted=False)
+        tenant_id = self.request.query_params.get('Tenant_Id')
+        if tenant_id not in (None, ''):
+            qs = qs.filter(Tenant_Id=tenant_id)
+        return qs.order_by('id')
+
+
+class JobQueueAction(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            id_val = request.data.get('id')
+            action = (request.data.get('action') or '').lower()
+            obj = JobQueueConfig.objects.get(id=id_val, Is_Deleted=False)
+            if action in ('pause', 'paused'):
+                obj.Status = 'Paused'
+            elif action in ('resume', 'start', 'running'):
+                obj.Status = 'Running'
+            elif action == 'idle':
+                obj.Status = 'Idle'
+            else:
+                return HttpResponse(JSONRenderer().render({"Error": "Invalid action. Use pause, resume, or idle"}), content_type='application/json', status=400)
+            obj.save(update_fields=['Status', 'Updated_Date'])
+            return HttpResponse(JSONRenderer().render(JobQueueConfigSerializers(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class JobQueueMetrics(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            tenant_id = request.query_params.get('Tenant_Id')
+            JobQueueCRUD()._ensure_defaults(tenant_id)
+            qs = JobQueueConfig.objects.filter(Is_Deleted=False)
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            else:
+                qs = qs.filter(Tenant_Id__isnull=True)
+
+            celery_info = _inspect_celery_safe()
+            task_stats = _get_task_result_stats_24h()
+            total_queues = qs.count()
+            running_queues = qs.filter(Status='Running').count()
+
+            active_count = sum(len(v) for v in celery_info['active'].values())
+            pending_count = sum(len(v) for v in celery_info['reserved'].values()) + sum(len(v) for v in celery_info['scheduled'].values())
+            health_pct = round((running_queues / total_queues) * 100) if total_queues else 100
+
+            queues_data = []
+            for q in qs:
+                queues_data.append({
+                    **JobQueueConfigSerializers(q).data,
+                    'Pending': 0,
+                    'Running': 0,
+                    'Succeeded_24h': 0,
+                    'Failed_24h': 0,
+                })
+
+            result = {
+                'KPI': {
+                    'Total_Queues': total_queues,
+                    'Running': running_queues,
+                    'Jobs_In_Queue': pending_count + active_count,
+                    'Processed_24h': task_stats['succeeded'],
+                    'Failed_24h': task_stats['failed'],
+                    'Avg_Wait_Time': '00:00:00',
+                },
+                'Health': {
+                    'Health_Percent': health_pct,
+                    'Queues_Running': f"{running_queues}/{total_queues}",
+                    'Workers_Available': len(celery_info['stats']) or BackgroundWorkerConfig.objects.filter(Is_Deleted=False, Status='Running').count(),
+                    'Queue_Backlog': pending_count,
+                    'Failed_Jobs_24h': task_stats['failed'],
+                    'Celery_Online': celery_info['online'],
+                },
+                'Queues': queues_data,
+            }
+            return HttpResponse(JSONRenderer().render(result), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class BackgroundWorkerCRUD(APIView):
+    def _ensure_defaults(self, tenant_id=None):
+        qs = BackgroundWorkerConfig.objects.filter(Is_Deleted=False)
+        if tenant_id not in (None, ''):
+            qs = qs.filter(Tenant_Id=tenant_id)
+        else:
+            qs = qs.filter(Tenant_Id__isnull=True)
+        if not qs.exists():
+            BackgroundWorkerConfig.objects.create(
+                Tenant_Id=tenant_id if tenant_id not in (None, '') else None,
+                Worker_Name='worker-01', Host_Node='app-01', Worker_Type='Celery Worker',
+                Concurrency=4, Queues=['default', 'email', 'report'], Status='Running'
+            )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            id_val = request.query_params.get('id')
+            if id_val:
+                obj = BackgroundWorkerConfig.objects.get(id=id_val, Is_Deleted=False)
+                return HttpResponse(JSONRenderer().render(BackgroundWorkerConfigSerializers(obj).data), content_type='application/json')
+            tenant_id = request.query_params.get('Tenant_Id')
+            self._ensure_defaults(tenant_id)
+            qs = BackgroundWorkerConfig.objects.filter(Is_Deleted=False)
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            else:
+                qs = qs.filter(Tenant_Id__isnull=True)
+            return HttpResponse(JSONRenderer().render(BackgroundWorkerConfigSerializers(qs, many=True).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            ser = BackgroundWorkerConfigSerializer(data=data)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(BackgroundWorkerConfigSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            data = get_request_data(request)
+            obj = BackgroundWorkerConfig.objects.get(id=data.get('id'), Is_Deleted=False)
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            ser = BackgroundWorkerConfigSerializer(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(BackgroundWorkerConfigSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = BackgroundWorkerConfig.objects.get(id=request.query_params.get('id'))
+            obj.Is_Deleted = True
+            obj.save(update_fields=['Is_Deleted'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class BackgroundWorkerList(ListAPIView):
+    serializer_class = BackgroundWorkerConfigSerializers
+
+    def get_queryset(self):
+        qs = BackgroundWorkerConfig.objects.filter(Is_Deleted=False)
+        tenant_id = self.request.query_params.get('Tenant_Id')
+        if tenant_id not in (None, ''):
+            qs = qs.filter(Tenant_Id=tenant_id)
+        return qs.order_by('id')
+
+
+class BackgroundWorkerAction(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            id_val = request.data.get('id')
+            action = (request.data.get('action') or '').lower()
+            obj = BackgroundWorkerConfig.objects.get(id=id_val, Is_Deleted=False)
+            if action in ('restart', 'start', 'resume', 'running'):
+                obj.Status = 'Running'
+            elif action in ('pause', 'paused'):
+                obj.Status = 'Paused'
+            elif action in ('stop', 'stopped'):
+                obj.Status = 'Stopped'
+            else:
+                return HttpResponse(JSONRenderer().render({"Error": "Invalid action. Use restart, pause, or stop"}), content_type='application/json', status=400)
+            obj.save(update_fields=['Status', 'Updated_Date'])
+            return HttpResponse(JSONRenderer().render(BackgroundWorkerConfigSerializers(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class BackgroundWorkerMetrics(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            tenant_id = request.query_params.get('Tenant_Id')
+            BackgroundWorkerCRUD()._ensure_defaults(tenant_id)
+            qs = BackgroundWorkerConfig.objects.filter(Is_Deleted=False)
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            else:
+                qs = qs.filter(Tenant_Id__isnull=True)
+
+            celery_info = _inspect_celery_safe()
+            task_stats = _get_task_result_stats_24h()
+            queue_count = JobQueueConfig.objects.filter(Is_Deleted=False).count()
+
+            cpu_pct = 0
+            mem_pct = 0
+            try:
+                import psutil
+                cpu_pct = round(psutil.cpu_percent(interval=0.1))
+                mem_pct = round(psutil.virtual_memory().percent)
+            except Exception:
+                pass
+
+            result = {
+                'KPI': {
+                    'Active_Workers': len(celery_info['stats']) if celery_info['online'] else qs.filter(Status='Running').count(),
+                    'Queues': queue_count,
+                    'Jobs_Last_24h': task_stats['total'],
+                    'Successful': task_stats['succeeded'],
+                    'Failed': task_stats['failed'],
+                },
+                'Resource_Usage': {
+                    'CPU_Usage_Percent': cpu_pct,
+                    'Memory_Usage_Percent': mem_pct,
+                    'Queue_Load_Percent': 0,
+                    'Celery_Online': celery_info['online'],
+                },
+                'Workers': BackgroundWorkerConfigSerializers(qs, many=True).data,
+            }
+            return HttpResponse(JSONRenderer().render(result), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ===============================================================
+# Access Control (RoleMaster + PermissionSet + DataAccess + Matrix)
+# ===============================================================
+class PermissionSetCRUD(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            id_val = request.query_params.get('id')
+            if id_val:
+                obj = PermissionSet.objects.get(id=id_val, Is_Deleted=False)
+                return HttpResponse(JSONRenderer().render(PermissionSetSerializer(obj).data), content_type='application/json')
+            qs = PermissionSet.objects.filter(Is_Deleted=False)
+            tenant_id = request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            return HttpResponse(JSONRenderer().render(PermissionSetSerializer(qs, many=True).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            ser = PermissionSetSerializer(data=data)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(PermissionSetSerializer(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            data = get_request_data(request)
+            obj = PermissionSet.objects.get(id=data.get('id'), Is_Deleted=False)
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            ser = PermissionSetSerializer(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(PermissionSetSerializer(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = PermissionSet.objects.get(id=request.query_params.get('id'))
+            obj.Is_Deleted = True
+            obj.save(update_fields=['Is_Deleted'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class DataAccessRestrictionCRUD(APIView):
+    def _get_or_create_target(self, tenant_id=None, role_id=None):
+        filters = {'Is_Deleted': False}
+        if tenant_id not in (None, ''):
+            filters['Tenant_Id'] = tenant_id
+        else:
+            filters['Tenant_Id__isnull'] = True
+        if role_id not in (None, ''):
+            filters['Role_Id'] = role_id
+        else:
+            filters['Role_Id__isnull'] = True
+        obj = DataAccessRestriction.objects.filter(**filters).first()
+        if not obj:
+            obj = DataAccessRestriction.objects.create(
+                Tenant_Id=tenant_id if tenant_id not in (None, '') else None,
+                Role_Id=role_id if role_id not in (None, '') else None,
+            )
+        return obj
+
+    def get(self, request, *args, **kwargs):
+        try:
+            obj = self._get_or_create_target(
+                tenant_id=request.query_params.get('Tenant_Id'),
+                role_id=request.query_params.get('Role_Id'),
+            )
+            return HttpResponse(JSONRenderer().render(DataAccessRestrictionSerializer(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        return self._save(request)
+
+    def put(self, request, *args, **kwargs):
+        return self._save(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._save(request)
+
+    def _save(self, request):
+        try:
+            data = get_request_data(request)
+            obj = self._get_or_create_target(
+                tenant_id=data.get('Tenant_Id'),
+                role_id=data.get('Role') or data.get('Role_Id'),
+            )
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            ser = DataAccessRestrictionSerializer(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(DataAccessRestrictionSerializer(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class AccessControlOverview(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            from authapp.models import RoleMaster, UserRoleMapping
+            tenant_id = request.query_params.get('Tenant_Id')
+
+            roles_qs = RoleMaster.objects.filter(Is_Deleted=False)
+            if tenant_id not in (None, ''):
+                roles_qs = roles_qs.filter(Organization_Id=tenant_id)
+            roles_data = []
+            for r in roles_qs:
+                user_count = UserRoleMapping.objects.filter(Role_Id=r, Is_Active=True).count()
+                roles_data.append({
+                    'id': r.id,
+                    'Role_Id': r.Role_Id,
+                    'Role_Name': r.Role_Name,
+                    'Role_Description': r.Role_Description,
+                    'Users': user_count,
+                    'Status': 'Active' if r.Is_Active else 'Inactive',
+                })
+
+            perm_qs = PermissionSet.objects.filter(Is_Deleted=False)
+            if tenant_id not in (None, ''):
+                perm_qs = perm_qs.filter(Tenant_Id=tenant_id)
+
+            restriction = DataAccessRestrictionCRUD()._get_or_create_target(tenant_id=tenant_id)
+            return HttpResponse(JSONRenderer().render({
+                'Roles': roles_data,
+                'Permission_Sets': PermissionSetSerializer(perm_qs, many=True).data,
+                'Data_Access': DataAccessRestrictionSerializer(restriction).data,
+            }), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class AccessControlMatrix(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            from authapp.models import RolePermissionMapping
+            role_id = request.query_params.get('Role_Id')
+            if not role_id:
+                return HttpResponse(JSONRenderer().render({"Error": "Role_Id is required"}), content_type='application/json', status=400)
+
+            mappings = RolePermissionMapping.objects.select_related('Permission_Id').filter(
+                Role_Id_id=role_id, Is_Active=True
+            )
+            rows = []
+            for m_obj in mappings:
+                rows.append({
+                    'id': m_obj.id,
+                    'Role': int(role_id),
+                    'Module_Name': m_obj.Permission_Id.Module_Name,
+                    'Feature_Name': m_obj.Permission_Id.Screen_Name or m_obj.Permission_Id.Permission_Code,
+                    'Can_View': m_obj.Can_View,
+                    'Can_Create': m_obj.Can_Create,
+                    'Can_Edit': m_obj.Can_Edit,
+                    'Can_Delete': m_obj.Can_Delete,
+                    'Can_Manage': m_obj.Can_Export,
+                })
+            total_possible = len(rows) * 5
+            enabled = sum(
+                int(r['Can_View']) + int(r['Can_Create']) + int(r['Can_Edit']) + int(r['Can_Delete']) + int(r['Can_Manage'])
+                for r in rows
+            )
+            pct = round((enabled / total_possible) * 100) if total_possible else 0
+            return HttpResponse(JSONRenderer().render({
+                'Role_Id': int(role_id),
+                'Matrix': rows,
+                'Summary': {'Enabled': enabled, 'Total': total_possible, 'Percent': pct},
+            }), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from authapp.models import PermissionMaster, RolePermissionMapping
+            role_id = request.data.get('Role_Id')
+            items = request.data.get('Matrix', [])
+            if not role_id or not isinstance(items, list):
+                return HttpResponse(JSONRenderer().render({"Error": "Role_Id and Matrix list are required"}), content_type='application/json', status=400)
+
+            saved = []
+            for item in items:
+                mod = item.get('Module_Name', 'General')
+                feat = item.get('Feature_Name', 'Feature')
+                code = f"{mod}_{feat}".upper().replace(' ', '_')[:95]
+                perm, _ = PermissionMaster.objects.get_or_create(
+                    Permission_Code=code,
+                    defaults={'Module_Name': mod, 'Screen_Name': feat, 'Action_Name': 'View'},
+                )
+                obj, _ = RolePermissionMapping.objects.update_or_create(
+                    Role_Id_id=role_id,
+                    Permission_Id=perm,
+                    defaults={
+                        'Can_View': bool(item.get('Can_View', False)),
+                        'Can_Create': bool(item.get('Can_Create', False)),
+                        'Can_Edit': bool(item.get('Can_Edit', False)),
+                        'Can_Delete': bool(item.get('Can_Delete', False)),
+                        'Can_Export': bool(item.get('Can_Manage', False)),
+                        'Is_Active': True,
+                    },
+                )
+                saved.append({
+                    'id': obj.id,
+                    'Module_Name': perm.Module_Name,
+                    'Feature_Name': perm.Screen_Name,
+                    'Can_View': obj.Can_View,
+                    'Can_Create': obj.Can_Create,
+                    'Can_Edit': obj.Can_Edit,
+                    'Can_Delete': obj.Can_Delete,
+                    'Can_Manage': obj.Can_Export,
+                })
+            return HttpResponse(JSONRenderer().render({'Message': 'Permissions saved', 'Matrix': saved}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ===============================================================
+# Access Profile (User Access & Setup -> Access Profile)
+# ===============================================================
+class AccessProfileCRUD(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            id_val = request.query_params.get('id')
+            if id_val:
+                obj = AccessProfile.objects.get(id=id_val, Is_Deleted=False)
+                return HttpResponse(JSONRenderer().render(AccessProfileSerializers(obj).data), content_type='application/json')
+            qs = AccessProfile.objects.filter(Is_Deleted=False)
+            tenant_id = request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            return HttpResponse(JSONRenderer().render(AccessProfileSerializers(qs, many=True).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            if data.get('Is_Draft'):
+                data['Status'] = 'Draft'
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            ser = AccessProfileSerializer(data=data)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(AccessProfileSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            data = get_request_data(request)
+            obj = AccessProfile.objects.get(id=data.get('id'), Is_Deleted=False)
+            if data.get('Is_Draft') is False and obj.Status == 'Draft' and 'Status' not in data:
+                data['Status'] = 'Active'
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            ser = AccessProfileSerializer(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(AccessProfileSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = AccessProfile.objects.get(id=request.query_params.get('id'))
+            obj.Is_Deleted = True
+            obj.save(update_fields=['Is_Deleted'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class AccessProfileList(ListAPIView):
+    serializer_class = AccessProfileSerializers
+
+    def get_queryset(self):
+        qs = AccessProfile.objects.filter(Is_Deleted=False)
+        tenant_id = self.request.query_params.get('Tenant_Id')
+        search = self.request.query_params.get('search', '')
+        if tenant_id not in (None, ''):
+            qs = qs.filter(Tenant_Id=tenant_id)
+        if search:
+            qs = qs.filter(Q(Profile_Name__icontains=search) | Q(Description__icontains=search))
+        return qs.order_by('id')
+
+
+class AccessProfileKPI(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = AccessProfile.objects.filter(Is_Deleted=False)
+            tenant_id = request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            total = qs.count()
+            active = qs.filter(Status='Active').count()
+            inactive = qs.filter(Status='Inactive').count()
+            users_assigned = sum(p.Assigned_Users.count() for p in qs)
+            return HttpResponse(JSONRenderer().render({
+                'Total_Profiles': total,
+                'Active_Profiles': active,
+                'Inactive_Profiles': inactive,
+                'Users_Assigned': users_assigned,
+            }), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ===============================================================
+# Feature Configuration (Rules & Access Wizard)
+# ===============================================================
+class FeatureConfigurationCRUD(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            id_val = request.query_params.get('id')
+            if id_val:
+                obj = FeatureConfiguration.objects.get(id=id_val, Is_Deleted=False)
+                return HttpResponse(JSONRenderer().render(FeatureConfigurationSerializers(obj).data), content_type='application/json')
+
+            tenant_id = request.query_params.get('Tenant_Id')
+            module_id = request.query_params.get('Module')
+            feature_id = request.query_params.get('Feature')
+            module_name = request.query_params.get('Module_Name')
+            feature_name = request.query_params.get('Feature_Name')
+
+            qs = FeatureConfiguration.objects.filter(Is_Deleted=False)
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            if module_id:
+                qs = qs.filter(Module_id=module_id)
+            if feature_id:
+                qs = qs.filter(Feature_id=feature_id)
+            if module_name:
+                qs = qs.filter(Module_Name=module_name)
+            if feature_name:
+                qs = qs.filter(Feature_Name=feature_name)
+
+            if module_id or feature_id or module_name or feature_name:
+                obj = qs.first()
+                if not obj:
+                    obj = FeatureConfiguration.objects.create(
+                        Tenant_Id=tenant_id if tenant_id not in (None, '') else None,
+                        Module_id=module_id or None,
+                        Feature_id=feature_id or None,
+                        Module_Name=module_name,
+                        Feature_Name=feature_name,
+                    )
+                return HttpResponse(JSONRenderer().render(FeatureConfigurationSerializers(obj).data), content_type='application/json')
+
+            return HttpResponse(JSONRenderer().render(FeatureConfigurationSerializers(qs, many=True).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            rules_data = data.pop('Business_Rules', None)
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            ser = FeatureConfigurationSerializer(data=data)
+            if ser.is_valid():
+                obj = ser.save()
+                if isinstance(rules_data, list):
+                    for r in rules_data:
+                        FeatureBusinessRule.objects.create(
+                            Feature_Config=obj,
+                            Rule_Name=r.get('Rule_Name', ''),
+                            Condition_Logic=r.get('Condition_Logic', ''),
+                            Action=r.get('Action', ''),
+                            Status=r.get('Status', 'Active'),
+                        )
+                return HttpResponse(JSONRenderer().render(FeatureConfigurationSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            data = get_request_data(request)
+            rules_data = data.pop('Business_Rules', None)
+            obj = FeatureConfiguration.objects.get(id=data.get('id'), Is_Deleted=False)
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            ser = FeatureConfigurationSerializer(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                if isinstance(rules_data, list):
+                    obj.business_rules.update(Is_Deleted=True)
+                    for r in rules_data:
+                        FeatureBusinessRule.objects.create(
+                            Feature_Config=obj,
+                            Rule_Name=r.get('Rule_Name', ''),
+                            Condition_Logic=r.get('Condition_Logic', ''),
+                            Action=r.get('Action', ''),
+                            Status=r.get('Status', 'Active'),
+                        )
+                return HttpResponse(JSONRenderer().render(FeatureConfigurationSerializers(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = FeatureConfiguration.objects.get(id=request.query_params.get('id'))
+            obj.Is_Deleted = True
+            obj.save(update_fields=['Is_Deleted'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class FeatureBusinessRuleCRUD(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            config_id = request.query_params.get('Feature_Config')
+            qs = FeatureBusinessRule.objects.filter(Is_Deleted=False)
+            if config_id:
+                qs = qs.filter(Feature_Config_id=config_id)
+            return HttpResponse(JSONRenderer().render(FeatureBusinessRuleSerializer(qs, many=True).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            ser = FeatureBusinessRuleSerializer(data=data)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(FeatureBusinessRuleSerializer(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            data = get_request_data(request)
+            obj = FeatureBusinessRule.objects.get(id=data.get('id'), Is_Deleted=False)
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            ser = FeatureBusinessRuleSerializer(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(FeatureBusinessRuleSerializer(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = FeatureBusinessRule.objects.get(id=request.query_params.get('id'))
+            obj.Is_Deleted = True
+            obj.save(update_fields=['Is_Deleted'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class FeatureConfigurationSummary(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            config_id = request.query_params.get('id')
+            obj = FeatureConfiguration.objects.get(id=config_id, Is_Deleted=False)
+            roles = obj.Role_Access if isinstance(obj.Role_Access, list) else []
+            rules_count = obj.business_rules.filter(Is_Deleted=False).count()
+            perm_count = sum(
+                sum(1 for k in ('View', 'Create', 'Edit', 'Delete', 'Assign', 'Export') if r.get(k))
+                for r in roles if isinstance(r, dict)
+            )
+            return HttpResponse(JSONRenderer().render({
+                'Roles_Configured': len(roles),
+                'Permissions': perm_count,
+                'Business_Rules': rules_count,
+                'Workflow': 1 if obj.Automation_Workflow_Enabled and obj.Automation_Workflow_Value else 0,
+            }), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ===============================================================
+# Platform Tenant (uses existing tenant_management.TenantLifecycleProfile)
+# ===============================================================
+def _serialize_tenant_profile(obj):
+    extra = obj.custom_settings if isinstance(obj.custom_settings, dict) else {}
+    return {
+        'id': obj.id,
+        'Tenant_Code': obj.tenant_code,
+        'Tenant_Name': obj.tenant_name,
+        'Domain_URL': obj.subdomain,
+        'Industry_Edition': obj.product_name,
+        'Plan_Name': obj.plan_name,
+        'Status': obj.status,
+        'Current_Step': obj.lifecycle_stage,
+        'Admin_Name': obj.primary_contact_name,
+        'Admin_Email': obj.primary_contact_email,
+        'Admin_Mobile': obj.primary_contact_phone,
+        **extra,
+    }
+
+
+class PlatformTenantCRUD(APIView):
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def _sync_branding(self, tenant_obj, data):
+        if data.get('Is_Draft'):
+            return
+        BrandingSetting.objects.update_or_create(
+            Tenant_Id=tenant_obj.id,
+            defaults={
+                'Branding_Platform_Name': tenant_obj.tenant_name,
+                'Branding_Company_Name': tenant_obj.tenant_name,
+                'Branding_Primary_Color': data.get('Branding_Primary_Color') or '#6A00FF',
+                'Branding_Secondary_Color': data.get('Branding_Secondary_Color') or '#00B4FF',
+                'Branding_Application_Theme': data.get('Branding_Theme') or 'Light',
+                'Is_Deleted': False,
+            },
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from tenant_management.models import TenantLifecycleProfile
+            id_val = request.query_params.get('id')
+            if id_val:
+                obj = TenantLifecycleProfile.objects.get(id=id_val)
+                return HttpResponse(JSONRenderer().render(_serialize_tenant_profile(obj)), content_type='application/json')
+            qs = TenantLifecycleProfile.objects.all().order_by('-id')
+            return HttpResponse(JSONRenderer().render([_serialize_tenant_profile(o) for o in qs]), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from tenant_management.models import TenantLifecycleProfile
+            data = get_request_data(request)
+            code = data.get('Tenant_Code') or f"TEN-{TenantLifecycleProfile.objects.count() + 1:04d}"
+            is_draft = bool(data.get('Is_Draft'))
+            custom_fields = {
+                k: data[k] for k in (
+                    'Organization_Type', 'Address', 'City', 'State', 'Country', 'PIN_Code',
+                    'Billing_Cycle', 'Max_Users', 'Storage_Limit_GB', 'Max_Products', 'Max_Addons',
+                    'Module_Access', 'Branding_Primary_Color', 'Branding_Secondary_Color', 'Branding_Theme', 'Is_Draft',
+                ) if k in data
+            }
+            obj = TenantLifecycleProfile.objects.create(
+                tenant_code=code,
+                tenant_name=data.get('Tenant_Name', ''),
+                subdomain=data.get('Domain_URL'),
+                product_name=data.get('Industry_Edition') or 'Education',
+                plan_name=data.get('Plan_Name') or 'Professional',
+                status='Onboarding' if is_draft else (data.get('Status') or 'Active'),
+                lifecycle_stage=int(data.get('Current_Step') or 1),
+                primary_contact_name=data.get('Admin_Name'),
+                primary_contact_email=data.get('Admin_Email'),
+                primary_contact_phone=data.get('Admin_Mobile'),
+                custom_settings=custom_fields,
+            )
+            self._sync_branding(obj, data)
+            return HttpResponse(JSONRenderer().render(_serialize_tenant_profile(obj)), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            from tenant_management.models import TenantLifecycleProfile
+            data = get_request_data(request)
+            obj = TenantLifecycleProfile.objects.get(id=data.get('id'))
+            if 'Tenant_Name' in data:
+                obj.tenant_name = data['Tenant_Name']
+            if 'Domain_URL' in data:
+                obj.subdomain = data['Domain_URL']
+            if 'Industry_Edition' in data:
+                obj.product_name = data['Industry_Edition']
+            if 'Plan_Name' in data:
+                obj.plan_name = data['Plan_Name']
+            if 'Status' in data:
+                obj.status = data['Status']
+            if 'Current_Step' in data:
+                obj.lifecycle_stage = int(data['Current_Step'])
+            if 'Admin_Name' in data:
+                obj.primary_contact_name = data['Admin_Name']
+            if 'Admin_Email' in data:
+                obj.primary_contact_email = data['Admin_Email']
+            if 'Admin_Mobile' in data:
+                obj.primary_contact_phone = data['Admin_Mobile']
+            extra = obj.custom_settings if isinstance(obj.custom_settings, dict) else {}
+            extra.update(data)
+            obj.custom_settings = extra
+            obj.save()
+            self._sync_branding(obj, data)
+            return HttpResponse(JSONRenderer().render(_serialize_tenant_profile(obj)), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            from tenant_management.models import TenantLifecycleProfile
+            obj = TenantLifecycleProfile.objects.get(id=request.query_params.get('id'))
+            obj.status = 'Terminated'
+            obj.save(update_fields=['status'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class PlatformTenantList(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            from tenant_management.models import TenantLifecycleProfile
+            qs = TenantLifecycleProfile.objects.all()
+            search = request.query_params.get('search', '')
+            status_filter = request.query_params.get('status')
+            if search:
+                qs = qs.filter(Q(tenant_name__icontains=search) | Q(tenant_code__icontains=search) | Q(subdomain__icontains=search))
+            if status_filter:
+                qs = qs.filter(status=status_filter)
+            return HttpResponse(JSONRenderer().render([_serialize_tenant_profile(o) for o in qs.order_by('-id')]), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class PlatformTenantDomainCheck(APIView):
+    def get(self, request, *args, **kwargs):
+        from tenant_management.models import TenantLifecycleProfile
+        domain = (request.query_params.get('domain') or '').strip().lower()
+        if not domain:
+            return HttpResponse(JSONRenderer().render({"Error": "domain is required"}), content_type='application/json', status=400)
+        exists = TenantLifecycleProfile.objects.filter(subdomain__iexact=domain).exists()
+        return HttpResponse(JSONRenderer().render({"Domain": domain, "Available": not exists}), content_type='application/json')
+
+
+# ===============================================================
+# Audit & Monitoring (Security Configuration -> Audit & Monitoring)
+# ===============================================================
+class AuditMonitoringOverview(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            from django.db import connection
+            from django.utils import timezone
+            from datetime import timedelta
+
+            tenant_id = request.query_params.get('Tenant_Id')
+            audit_qs = AuditHistory.objects.all()
+            alerts_qs = SecurityEventAlert.objects.filter(Is_Deleted=False)
+            if tenant_id not in (None, ''):
+                alerts_qs = alerts_qs.filter(Tenant_Id=tenant_id)
+
+            db_healthy = True
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+            except Exception:
+                db_healthy = False
+
+            celery_info = _inspect_celery_safe()
+
+            today = timezone.now().date()
+            trends = []
+            for offset in range(6, -1, -1):
+                day = today - timedelta(days=offset)
+                day_audits = audit_qs.filter(Created_Date__date=day).count() if hasattr(AuditHistory, 'Created_Date') else 0
+                day_sec = alerts_qs.filter(Created_Date__date=day).count()
+                trends.append({
+                    'Date': day.strftime('%d %b'),
+                    'User_Activities': day_audits,
+                    'Security_Events': day_sec,
+                })
+
+            top_users = list(
+                audit_qs.values('User_Id__email')
+                .annotate(Total_Activities=Count('id'))
+                .order_by('-Total_Activities')[:5]
+            ) if hasattr(AuditHistory, 'User_Id') else []
+
+            result = {
+                'KPI': {
+                    'Total_Audit_Logs': audit_qs.count(),
+                    'Security_Events': alerts_qs.count(),
+                    'Active_Sessions': UserActivity.objects.filter(Is_Active=True).count() if hasattr(UserActivity, 'Is_Active') else 0,
+                    'Open_Alerts': alerts_qs.filter(Status='Open').count(),
+                },
+                'System_Health': [
+                    {'Name': 'Application Status', 'Status': 'Healthy'},
+                    {'Name': 'Database', 'Status': 'Healthy' if db_healthy else 'Degraded'},
+                    {'Name': 'Background Jobs (Celery)', 'Status': 'Healthy' if celery_info['online'] else 'Offline'},
+                    {'Name': 'API Services', 'Status': 'Healthy'},
+                    {'Name': 'Storage & Backups', 'Status': 'Healthy'},
+                ],
+                'Activity_Trends': trends,
+                'Top_Users': top_users,
+                'Recent_Alerts': SecurityEventAlertSerializer(alerts_qs[:10], many=True).data,
+            }
+            return HttpResponse(JSONRenderer().render(result), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class AuditLogExport(APIView):
+    def get(self, request, *args, **kwargs):
+        import csv
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="audit_logs.csv"'
+        writer = csv.writer(response)
+        writer.writerow(['ID', 'Audit_Id', 'Action', 'Module', 'Details', 'Created_Date'])
+        for row in AuditHistory.objects.all().order_by('-id')[:1000]:
+            writer.writerow([
+                row.id,
+                getattr(row, 'Audit_Id', ''),
+                getattr(row, 'Action', ''),
+                getattr(row, 'Module', ''),
+                getattr(row, 'Details', ''),
+                getattr(row, 'Created_Date', ''),
+            ])
+        return response
+
+
+class SecurityEventAlertCRUD(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            id_val = request.query_params.get('id')
+            if id_val:
+                obj = SecurityEventAlert.objects.get(id=id_val, Is_Deleted=False)
+                return HttpResponse(JSONRenderer().render(SecurityEventAlertSerializer(obj).data), content_type='application/json')
+            qs = SecurityEventAlert.objects.filter(Is_Deleted=False)
+            tenant_id = request.query_params.get('Tenant_Id')
+            severity = request.query_params.get('Severity')
+            alert_status = request.query_params.get('Status')
+            if tenant_id not in (None, ''):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            if severity:
+                qs = qs.filter(Severity=severity)
+            if alert_status:
+                qs = qs.filter(Status=alert_status)
+            return HttpResponse(JSONRenderer().render(SecurityEventAlertSerializer(qs, many=True).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            ser = SecurityEventAlertSerializer(data=data)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(SecurityEventAlertSerializer(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = get_request_data(request)
+            obj = SecurityEventAlert.objects.get(id=data.get('id'), Is_Deleted=False)
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            ser = SecurityEventAlertSerializer(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(SecurityEventAlertSerializer(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = SecurityEventAlert.objects.get(id=request.query_params.get('id'))
+            obj.Is_Deleted = True
+            obj.save(update_fields=['Is_Deleted'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class SecurityEventAlertAction(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            obj = SecurityEventAlert.objects.get(id=request.data.get('id'), Is_Deleted=False)
+            action = (request.data.get('action') or '').lower()
+            status_map = {
+                'investigate': 'Investigating',
+                'review': 'Reviewed',
+                'resolve': 'Resolved',
+                'reopen': 'Open',
+            }
+            if action not in status_map:
+                return HttpResponse(JSONRenderer().render({"Error": "Invalid action. Use investigate, review, resolve, or reopen"}), content_type='application/json', status=400)
+            obj.Status = status_map[action]
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save(update_fields=['Status', 'Updated_By', 'Updated_Date'])
+            return HttpResponse(JSONRenderer().render(SecurityEventAlertSerializer(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ---------------------------------------------------------------
+# Platform Configuration CRUD Views (General Settings, Security, System Parameters, Scheduler)
+# ---------------------------------------------------------------
+class _BaseTenantConfigCRUD(APIView):
+    model = None
+    serializer_class = None
+
+    def _get_or_create_target(self, tenant_id=None):
+        qs = self.model.objects.filter(Is_Deleted=False)
+        if tenant_id not in (None, '', 'global', 'null'):
+            obj = qs.filter(Tenant_Id=tenant_id).first()
+            if not obj:
+                obj = self.model.objects.create(Tenant_Id=int(tenant_id) if str(tenant_id).isdigit() else None)
+            return obj
+        obj = qs.filter(Tenant_Id__isnull=True).first()
+        if not obj:
+            obj = self.model.objects.create(Tenant_Id=None)
+        return obj
+
+    def get(self, request, *args, **kwargs):
+        try:
+            tenant_id = request.query_params.get('Tenant_Id')
+            obj = self._get_or_create_target(tenant_id=tenant_id)
+            return HttpResponse(JSONRenderer().render(self.serializer_class(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def _save(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            tenant_id = data.get('Tenant_Id') or request.query_params.get('Tenant_Id')
+            if tenant_id in ('', 'global', 'null'):
+                tenant_id = None
+                data['Tenant_Id'] = None
+            obj = self.model.objects.filter(id=data.get('id'), Is_Deleted=False).first() if data.get('id') else self._get_or_create_target(tenant_id=tenant_id)
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            ser = self.serializer_class(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(self.serializer_class(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        return self._save(request, *args, **kwargs)
+
+    def patch(self, request, *args, **kwargs):
+        return self._save(request, *args, **kwargs)
+
+    def put(self, request, *args, **kwargs):
+        return self._save(request, *args, **kwargs)
+
+
+class GeneralSettingCRUD(_BaseTenantConfigCRUD):
+    model = GeneralSetting
+    serializer_class = GeneralSettingSerializer
+
+
+class GeneralSecuritySettingCRUD(_BaseTenantConfigCRUD):
+    model = GeneralSecuritySetting
+    serializer_class = GeneralSecuritySettingSerializer
+
+
+class SessionAccessSettingCRUD(_BaseTenantConfigCRUD):
+    model = SessionAccessSetting
+    serializer_class = SessionAccessSettingSerializer
+
+
+class DataProtectionSettingCRUD(_BaseTenantConfigCRUD):
+    model = DataProtectionSetting
+    serializer_class = DataProtectionSettingSerializer
+
+
+class ComplianceSettingCRUD(_BaseTenantConfigCRUD):
+    model = ComplianceSetting
+    serializer_class = ComplianceSettingSerializer
+
+
+class SystemParameterCRUD(_BaseTenantConfigCRUD):
+    model = SystemParameterSetting
+    serializer_class = SystemParameterSettingSerializer
+
+
+class _BaseListCRUD(APIView):
+    model = None
+    serializer_class = None
+
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = self.model.objects.filter(Is_Deleted=False)
+            tenant_id = request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                qs = qs.filter(Tenant_Id=tenant_id)
+            status_val = request.query_params.get('status')
+            if status_val:
+                qs = qs.filter(Status__iexact=status_val)
+            return HttpResponse(JSONRenderer().render(self.serializer_class(qs, many=True).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            if request.user and request.user.is_authenticated and hasattr(self.model, 'Created_By'):
+                data.setdefault('Created_By', request.user.id)
+                data['Updated_By'] = request.user.id
+            ser = self.serializer_class(data=data)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(self.serializer_class(obj).data), content_type='application/json', status=201)
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            obj = self.model.objects.get(id=data.get('id'), Is_Deleted=False)
+            if request.user and request.user.is_authenticated and hasattr(self.model, 'Updated_By'):
+                data['Updated_By'] = request.user.id
+            ser = self.serializer_class(obj, data=data, partial=True)
+            if ser.is_valid():
+                obj = ser.save()
+                return HttpResponse(JSONRenderer().render(self.serializer_class(obj).data), content_type='application/json')
+            return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = self.model.objects.get(id=request.query_params.get('id'))
+            obj.Is_Deleted = True
+            obj.save(update_fields=['Is_Deleted'])
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class ScheduledJobCRUD(_BaseListCRUD):
+    model = ScheduledJob
+    serializer_class = ScheduledJobSerializer
+
+
+class ScheduledJobAction(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            obj = ScheduledJob.objects.get(id=request.data.get('id'), Is_Deleted=False)
+            action = (request.data.get('action') or '').lower()
+            if action == 'enable':
+                obj.Status = 'Enabled'
+                obj.Enable_Job = True
+                obj.save(update_fields=['Status', 'Enable_Job', 'Updated_Date'])
+            elif action == 'disable':
+                obj.Status = 'Disabled'
+                obj.Enable_Job = False
+                obj.save(update_fields=['Status', 'Enable_Job', 'Updated_Date'])
+            elif action == 'run_now':
+                now_str = timezone.localtime(timezone.now()).strftime('%d %b %Y, %I:%M %p')
+                JobExecutionHistory.objects.create(
+                    Tenant_Id=obj.Tenant_Id,
+                    Executed_On=now_str,
+                    Job_Name=obj.Job_Name,
+                    Job_Type=obj.Job_Type,
+                    Queue='default',
+                    Duration='0.8s',
+                    Status='Succeeded',
+                    Records=1,
+                    Retry_Count='0 / ' + str(obj.Max_Retries),
+                )
+            else:
+                return HttpResponse(JSONRenderer().render({"Error": "Invalid action"}), content_type='application/json', status=400)
+            return HttpResponse(JSONRenderer().render(ScheduledJobSerializer(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class JobHistoryCRUD(_BaseListCRUD):
+    model = JobExecutionHistory
+    serializer_class = JobExecutionHistorySerializer
+
+
+class JobHistoryAction(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            obj = JobExecutionHistory.objects.get(id=request.data.get('id'), Is_Deleted=False)
+            action = (request.data.get('action') or '').lower()
+            if action == 'retry':
+                obj.Status = 'Retried'
+                obj.save(update_fields=['Status'])
+            elif action == 'recover':
+                obj.Status = 'Recovered'
+                obj.save(update_fields=['Status'])
+            else:
+                return HttpResponse(JSONRenderer().render({"Error": "Invalid action"}), content_type='application/json', status=400)
+            return HttpResponse(JSONRenderer().render(JobExecutionHistorySerializer(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class JobAlertCRUD(_BaseListCRUD):
+    model = JobAlert
+    serializer_class = JobAlertSerializer
+
+
+class JobAlertAction(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            obj = JobAlert.objects.get(id=request.data.get('id'), Is_Deleted=False)
+            action = (request.data.get('action') or '').lower()
+            status_map = {'acknowledge': 'Acknowledged', 'resolve': 'Resolved', 'reopen': 'Open'}
+            if action not in status_map:
+                return HttpResponse(JSONRenderer().render({"Error": "Invalid action"}), content_type='application/json', status=400)
+            obj.Status = status_map[action]
+            obj.save(update_fields=['Status', 'Updated_Date'])
+            return HttpResponse(JSONRenderer().render(JobAlertSerializer(obj).data), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class TenantRuntimeConfig(APIView):
+    """
+    Returns merged Global Default (Tenant_Id=None) + Tenant Override (Tenant_Id=tenant.id)
+    configuration for a given tenant_code / domain / Tenant_Id so external product apps
+    (e.g. PEGATTO_IT) can dynamically reflect SuperAdmin Platform Configuration per tenant.
+    """
+    authentication_classes = []
+    permission_classes = []
+
+    def _resolve_tenant(self, request):
+        from tenant_management.models import TenantLifecycleProfile
+        tid = request.query_params.get('Tenant_Id')
+        code = (
+            request.query_params.get('tenant_code')
+            or request.query_params.get('tenant')
+            or request.query_params.get('domain')
+            or ''
+        ).strip()
+        qs = TenantLifecycleProfile.objects.all()
+        if tid and str(tid).isdigit():
+            t = qs.filter(id=int(tid)).first()
+            if t:
+                return t
+        if code:
+            return (
+                qs.filter(tenant_code__iexact=code).first()
+                or qs.filter(subdomain__iexact=code).first()
+                or qs.filter(tenant_name__iexact=code).first()
+            )
+        return None
+
+    def _merged_config(self, model, serializer_cls, tenant_id):
+        global_obj = model.objects.filter(Is_Deleted=False, Tenant_Id__isnull=True).first()
+        tenant_obj = (
+            model.objects.filter(Is_Deleted=False, Tenant_Id=tenant_id).first()
+            if tenant_id is not None
+            else None
+        )
+        base_data = serializer_cls(global_obj).data if global_obj else {}
+        if not tenant_obj:
+            return base_data
+        ov_data = serializer_cls(tenant_obj).data
+        merged = dict(base_data)
+        for k, v in ov_data.items():
+            if k == 'Config_JSON' and isinstance(base_data.get('Config_JSON'), dict) and isinstance(v, dict):
+                merged['Config_JSON'] = {**base_data['Config_JSON'], **v}
+            elif v not in (None, ''):
+                merged[k] = v
+        return merged
+
+    def get(self, request, *args, **kwargs):
+        try:
+            tenant = self._resolve_tenant(request)
+            tenant_id = tenant.id if tenant else None
+
+            branding = self._merged_config(BrandingSetting, BrandingSettingSerializer, tenant_id)
+            general = self._merged_config(GeneralSetting, GeneralSettingSerializer, tenant_id)
+            authentication = self._merged_config(AuthenticationSetting, AuthenticationSettingSerializer, tenant_id)
+            security = self._merged_config(GeneralSecuritySetting, GeneralSecuritySettingSerializer, tenant_id)
+            session_access = self._merged_config(SessionAccessSetting, SessionAccessSettingSerializer, tenant_id)
+            data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, tenant_id)
+            compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, tenant_id)
+            system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, tenant_id)
+
+            feat_qs = FeatureConfiguration.objects.filter(Is_Deleted=False)
+            if tenant_id is not None:
+                tenant_feats = feat_qs.filter(Tenant_Id=tenant_id)
+                feat_qs = tenant_feats if tenant_feats.exists() else feat_qs.filter(Tenant_Id__isnull=True)
+            else:
+                feat_qs = feat_qs.filter(Tenant_Id__isnull=True)
+
+            asset_qs = CustomAsset.objects.filter(Is_Deleted=False, Asset_Status='Active')
+            if tenant_id is not None:
+                tenant_assets = asset_qs.filter(Tenant_Id=tenant_id)
+                asset_qs = tenant_assets if tenant_assets.exists() else asset_qs.filter(Tenant_Id__isnull=True)
+            else:
+                asset_qs = asset_qs.filter(Tenant_Id__isnull=True)
+
+            payload = {
+                'tenant': _serialize_tenant_profile(tenant) if tenant else None,
+                'branding': branding,
+                'general': general,
+                'authentication': authentication,
+                'security': security,
+                'session_access': session_access,
+                'data_protection': data_protection,
+                'compliance': compliance,
+                'system_parameters': system_parameters,
+                'features': FeatureConfigurationSerializers(feat_qs, many=True).data,
+                'custom_assets': CustomAssetSerializer(asset_qs, many=True).data,
+            }
+            return HttpResponse(JSONRenderer().render(payload), content_type='application/json')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+
+
 
 
 

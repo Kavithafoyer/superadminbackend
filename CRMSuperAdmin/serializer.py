@@ -1886,7 +1886,7 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
                 line_tax = round(line_base * (tax_pct / 100.0), 2)
                 calc_inv_amt += line_base
                 calc_tax_amt += line_tax
-            
+
             if 'InvoiceAmount' not in data or data.get('InvoiceAmount') is None or data.get('InvoiceAmount') == '':
                 data['InvoiceAmount'] = round(calc_inv_amt, 2)
             if 'TaxAmount' not in data or data.get('TaxAmount') is None or data.get('TaxAmount') == '':
@@ -1913,7 +1913,7 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
                 line_tax = round(line_base * (tax_pct / 100.0), 2)
                 calc_inv_amt += line_base
                 calc_tax_amt += line_tax
-            
+
             if 'InvoiceAmount' not in validated_data or not validated_data.get('InvoiceAmount'):
                 validated_data['InvoiceAmount'] = round(calc_inv_amt, 2)
             if 'TaxAmount' not in validated_data or not validated_data.get('TaxAmount'):
@@ -1931,7 +1931,7 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
                 prod_id = item.get('Product_Id') or item.get('product_id')
                 if isinstance(prod_id, dict):
                     prod_id = prod_id.get('id')
-                
+
                 sub_id = item.get('Subscription_Id') or item.get('subscription_id')
                 if isinstance(sub_id, dict):
                     sub_id = sub_id.get('id')
@@ -2589,7 +2589,7 @@ class AuditHistorySerializers(serializers.ModelSerializer):
 
 
 
-# add -ons serialize 
+# add -ons serialize
 
 class AddonCategorySerializer(serializers.ModelSerializer):
     class Meta:
@@ -4636,3 +4636,210 @@ class SubscriptionHistorySerializers(serializers.ModelSerializer):
         model =SubscriptionHistory
         fields = '__all__'
         depth = 1
+
+
+
+from rest_framework import serializers
+from .models import (
+    CustomAsset, BrandingSetting, AuthenticationSetting,
+    JobQueueConfig, BackgroundWorkerConfig,
+    PermissionSet, DataAccessRestriction, AccessProfile,
+    FeatureConfiguration, FeatureBusinessRule,
+    SecurityEventAlert,
+)
+
+
+class CustomAssetSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CustomAsset
+        fields = '__all__'
+
+class CustomAssetSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CustomAsset
+        fields = '__all__'
+        depth = 1
+
+
+class BrandingSettingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = BrandingSetting
+        fields = '__all__'
+
+class BrandingSettingSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = BrandingSetting
+        fields = '__all__'
+        depth = 1
+
+
+class AuthenticationSettingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AuthenticationSetting
+        fields = '__all__'
+
+class AuthenticationSettingSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = AuthenticationSetting
+        fields = '__all__'
+        depth = 1
+
+
+class JobQueueConfigSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = JobQueueConfig
+        fields = '__all__'
+
+
+class JobQueueConfigSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = JobQueueConfig
+        fields = '__all__'
+        depth = 1
+
+
+class BackgroundWorkerConfigSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = BackgroundWorkerConfig
+        fields = '__all__'
+
+
+class BackgroundWorkerConfigSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = BackgroundWorkerConfig
+        fields = '__all__'
+        depth = 1
+
+
+class PermissionSetSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = PermissionSet
+        fields = '__all__'
+
+
+class DataAccessRestrictionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = DataAccessRestriction
+        fields = '__all__'
+
+
+class AccessProfileSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessProfile
+        fields = '__all__'
+
+
+class AccessProfileSerializers(serializers.ModelSerializer):
+    Users_Count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AccessProfile
+        fields = '__all__'
+        depth = 1
+
+    def get_Users_Count(self, obj):
+        return obj.Assigned_Users.count()
+
+
+class FeatureBusinessRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = FeatureBusinessRule
+        fields = '__all__'
+
+
+class FeatureConfigurationSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = FeatureConfiguration
+        fields = '__all__'
+
+
+class FeatureConfigurationSerializers(serializers.ModelSerializer):
+    Business_Rules = serializers.SerializerMethodField()
+
+    class Meta:
+        model = FeatureConfiguration
+        fields = '__all__'
+        depth = 1
+
+    def get_Business_Rules(self, obj):
+        rules = obj.business_rules.filter(Is_Deleted=False)
+        return FeatureBusinessRuleSerializer(rules, many=True).data
+
+
+class SecurityEventAlertSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SecurityEventAlert
+        fields = '__all__'
+
+
+class GeneralSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = GeneralSetting
+        fields = '__all__'
+
+
+class GeneralSecuritySettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = GeneralSecuritySetting
+        fields = '__all__'
+
+
+class SessionAccessSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SessionAccessSetting
+        fields = '__all__'
+
+
+class DataProtectionSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DataProtectionSetting
+        fields = '__all__'
+
+
+class ComplianceSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ComplianceSetting
+        fields = '__all__'
+
+
+class SystemParameterSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SystemParameterSetting
+        fields = '__all__'
+
+
+class ScheduledJobSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ScheduledJob
+        fields = '__all__'
+
+
+class JobExecutionHistorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JobExecutionHistory
+        fields = '__all__'
+
+
+class JobAlertSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JobAlert
+        fields = '__all__'
+
+
+

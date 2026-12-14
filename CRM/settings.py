@@ -252,6 +252,22 @@ DATABASES = {
     }
 }
 
+
+# LOCAL DB
+
+# DATABASES = {
+# 'default': {
+#         "ENGINE":"django.db.backends.postgresql_psycopg2",
+#         "NAME":"SUPERADMINDB",
+#         "USER":"postgres",
+#         "PASSWORD":"1213",
+#         "HOST":"localhost",
+#         "PORT":"5432"
+
+#         }
+# }
+
+
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
     {
