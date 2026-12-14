@@ -29556,6 +29556,10 @@ class TaxMasterLookupsAPI(APIView):
                     ["Tax Category", "Tax_Category"],
                     ["Standard", "Reduced", "Zero-rated", "Exempt"],
                 ),
+                "exemption_approval_statuses": self._extract(
+                    ["Exemption Approval Status", "Tax Exemption Approval Status", "Approval Status"],
+                    ["Pending", "Approved", "Rejected", "Revoked"],
+                ),
             }
             return Response({"status": True, **data}, status=status.HTTP_200_OK)
         except Exception as e:
