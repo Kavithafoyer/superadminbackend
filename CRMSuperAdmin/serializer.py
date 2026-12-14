@@ -5263,3 +5263,51 @@ class IncidentReviewSerializers(serializers.ModelSerializer):
         model = IncidentReview
         fields = '__all__'
         depth = 1
+
+
+
+
+class ProductAdminAccessSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ProductAdminAccess
+        fields = '__all__'
+
+class ProductAdminAccessSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = ProductAdminAccess
+        fields = '__all__'
+        depth = 1
+
+
+
+
+class PartnerAdminAccessSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = PartnerAdminAccess
+        fields = '__all__'
+
+class PartnerAdminAccessSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = PartnerAdminAccess
+        fields = '__all__'
+        depth = 1
+
+
+
+class AccessGroupSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessGroup
+        fields = '__all__'
+
+class AccessGroupSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessGroup
+        fields = '__all__'
+        depth = 1
+

@@ -30,6 +30,7 @@ from django.dispatch import receiver
 # =========================
 from tenant_management.Tenant_DB_Creation import create_tenant_database
 from CRMUserAdmin.models import *
+from partner.models import *
 
 
 # Super Admin Models
@@ -5083,65 +5084,89 @@ class IncidentReview(models.Model):
         db_table = 'IncidentReview'
 
 
-# Pegatto Models :-
 
 
-# class TicketManagementPegatto(models.Model):
+# Product Admin Access :-
 
-#     # Organization_Id = models.ForeignKey(Organizationmaster, on_delete=models.CASCADE)
-#     Email_UID = models.CharField(max_length=255, blank=True, null=True, unique=True)
-#     TicketManagement_Id=models.CharField(unique=True,max_length=100)
-#     Related_Module=models.CharField(max_length=1000,blank=True,null=True)
-#     Mail_Id=models.EmailField(blank=True,null=True)
-#     STATUS_CHOICES = [('New', 'New'),('Open', 'Open'),('In Progress', 'In Progress'), ('Pending', 'Pending'), ('Testing', 'Testing'),('Fixed', 'Fixed'),('Reopen', 'Reopen')]
-#     Ticket_Status = models.CharField(max_length=255, choices=STATUS_CHOICES, default='New')
-#     Assigned_Person=models.CharField(max_length=1000,blank=True,null=True)
-#     PRIORITY_STATUS_CHOICES= [('P0-Critical', 'P0-Critical'), ('P1-High', 'P1-High'), ('P2-Medium', 'P2-Medium'), ('P3-Low', 'P3-Low')]
-#     Priority=models.CharField(max_length=1000,choices=PRIORITY_STATUS_CHOICES)
-#     Name=models.CharField(max_length=1000,blank=True,null=True)
-#     Order_Number=models.CharField(max_length=1000,blank=True,null=True)
-#     Remarks=models.CharField(max_length=1000,blank=True,null=True)
-#     Due_Date=models.DateField(default=date.today(),blank=True,null=True)
-#     File=models.FileField(blank=True,null=True)
-#     Ticket_Description=models.CharField(max_length=100000)
-#     Completion_Date = models.DateTimeField(default=timezone.now, blank=True,null=True) #added 03-04
-#     Start_Date= models.DateTimeField(default=timezone.now, blank=True,null=True)  #added 03-04
-#     Estimation_Hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)  #added 03-04
-#     Completion_Hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)  #added 03-04
-#     Closed_Hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)  #added 03-04
-#     Attachment= models.ManyToManyField(UserFilesandUrls,blank=True,null=True, related_name='ticketmanagement_files_attachments')  #added 03-04
-#     Instance=models.CharField(max_length=1000,blank=True,null=True)
-#     # Type = models.ForeignKey(TicketTypeSupportConfiguration,on_delete=models.CASCADE, null=True, blank=True) # payment ,account,lead
-#     Type_Name = models.CharField(max_length=100, blank=True, null=True)
-#     # Ticket_Id=models.ManyToManyField(Ticket,blank=True,null=True)
-#     Category = models.CharField(max_length=250, blank=True, null=True)
-#     Ticket_Level = models.CharField(max_length=100, blank=True, null=True)
-#     Allocated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-#     Closed_Date = models.DateTimeField(blank=True, null=True)
-#     Assigned_History= models.JSONField(default=dict, blank=True, null= True)
-#     Assigned_To=models.ForeignKey(User, on_delete=models.CASCADE,related_name="updatedTicketManagement",blank=True,null=True )
-#     Is_Deleted = models.BooleanField(default=False)
-#     Subject = models.CharField(max_length=1000, blank=True, null=True)
-#     Sub_Category = models.CharField(max_length=1000, blank=True, null=True)
-#     Impact = models.CharField(max_length=1000, blank=True, null=True)
-#     Urgency = models.CharField(max_length=1000, blank=True, null=True)
-#     Source = models.CharField(max_length=1000,  default='Portal', blank=True, null=True)
-#     Requester_Phone = models.CharField(max_length=1000, blank=True, null=True)
-#     Requester_Department = models.CharField(max_length=1000, blank=True, null=True)
-#     Requester_Location = models.CharField(max_length=1000, blank=True, null=True)
-#     Team = models.CharField(max_length=1000, blank=True, null=True)
-#     SLA = models.CharField(max_length=1000, blank=True, null=True)
-#     Backup_Assigned_To = models.ForeignKey(User,on_delete=models.CASCADE,null=True,blank=True, related_name="backup_ticket_assignments")
-#     Created_By = models.ForeignKey(User, on_delete=models.CASCADE,blank=True,null=True)
-#     Created_Date = models.DateTimeField(default=timezone.now)
-#     Updated_By = models.ForeignKey(User, on_delete=models.CASCADE,related_name="updatedUserTicketManagement",blank=True,null=True)
-#     Updated_Date = models.DateTimeField(default=timezone.now)
-#     Project_Id = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="ticketproject",blank=True,null=True)
-#     Project_Name = models.CharField(max_length=255, blank=True, null=True)
+class ProductAdminAccess(models.Model):
 
-#     class Meta:
-#         db_table ='TicketManagement'
+    # Organization and User Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    User_Id = models.ForeignKey(User, on_delete=models.PROTECT)
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT)
+    Role_Id = models.ForeignKey(Group, on_delete=models.PROTECT)
+
+    # Access Configuration
+    Access_Scope = models.CharField(max_length=20,blank=True,null=True)
+    Status = models.CharField(max_length=20,blank=True,null=True)
+    Assigned_Tenants = models.ManyToManyField('TenantLifecycleProfile', blank=True)
+    Modules = models.ManyToManyField('ModuleMaster', blank=True)
+    Permissions = models.ManyToManyField(Permission, blank=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='product_admin_created', null=True, blank=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='product_admin_updated', null=True, blank=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'ProductAdminAccess'
+
+# Partner Admin Access :-
+
+class PartnerAdminAccess(models.Model):
+    # Organization and Partner Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Partner_Id = models.ForeignKey(Partner, on_delete=models.PROTECT)
+    User_Id = models.ForeignKey(User, on_delete=models.PROTECT)
+    Role_Id = models.ForeignKey(Group, on_delete=models.PROTECT)
+
+    # Access Configuration
+    Products = models.ManyToManyField(ProductMaster, blank=True)
+    Permissions = models.ManyToManyField(Permission, blank=True)
+    Portal_Privileges = models.JSONField(default=list, blank=True)
+
+    # Status Management
+    Status = models.CharField(max_length=20,blank=True,null=True)
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='partner_admin_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='partner_admin_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'ProductAdminAccess'
 
 
+class AccessGroup(models.Model):
+    # Organization and Group Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Group_Name = models.CharField(max_length=150)
+    Description = models.TextField(blank=True, null=True)
 
-       
+    # Access Configuration
+    Users = models.ManyToManyField(User, related_name='access_groups', blank=True)
+    Roles = models.ManyToManyField(Group, related_name='access_group_roles', blank=True)
+    Products = models.ManyToManyField(ProductMaster, related_name='access_group_products', blank=True)
+    Permissions = models.ManyToManyField(Permission, related_name='access_group_permissions', blank=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_group_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_group_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'AccessGroup'
+

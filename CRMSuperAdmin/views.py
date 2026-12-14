@@ -11207,294 +11207,6 @@ def TicketManagement_I():
     return "TKM" + str(new_id).zfill(9)
 
 
-class TicketManagementCRUD(ListAPIView):
-    queryset=TicketManagement.objects.all()
-    # authentication_classes=[JWTAuthentication]
-    # permission_classes=[DjangoModelPermissions]
-    def post(self, request, *args, **kwargs):
-        try:
-            data = request.data.copy()   # ✅ Never mutate request.data
-            # Generate Ticket ID
-            data['TicketManagement_Id'] = TicketManagement_I()
-            file_data = data.get('File')
-            file_name = data.get('File_Name')
-
-            # Handle Base64 File Upload
-            if file_data and file_name:
-                try:
-                    decoded_file = base64.b64decode(file_data)
-                    data['File'] = ContentFile(decoded_file, name=file_name)
-                except Exception:
-                    return Response(
-                        {"File": "Invalid base64 file data"},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-            else:
-                data.pop('File', None)
-                data.pop('File_Name', None)
-
-            serializer = TicketManagementSerializer(data=data)
-            if serializer.is_valid():
-                serializer.save()
-                return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(
-                output,
-                content_type='application/json',
-                status=status.HTTP_400_BAD_REQUEST
-            )
-    def get(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            db=request.headers
-            id = data['id']
-            module = TicketManagement.objects.get(id=id)
-            serializer = TicketManagementSerializers(module)
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-    def put(self, request, *args, **kwargs):
-        try:
-            data = request.data.copy()   # ✅ safe copy
-
-            ticket_id = data.get('id')
-            if not ticket_id:
-                return Response(
-                    {"Error": "id is required"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            module = TicketManagement.objects.get(id=ticket_id)
-
-            # 🔹 Handle base64 file update
-            file_data = data.get('File')
-            file_name = data.get('File_Name')
-
-            if file_data and file_name:
-                try:
-                    # remove base64 header if exists
-                    if ',' in file_data:
-                        file_data = file_data.split(',')[-1]
-
-                    decoded_file = base64.b64decode(file_data)
-                    data['File'] = ContentFile(decoded_file, name=file_name)
-                except Exception:
-                    return Response(
-                        {"File": "Invalid base64 file data"},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-            else:
-                data.pop('File', None)
-                data.pop('File_Name', None)
-
-            serializer = TicketManagementSerializer(
-                instance=module,
-                data=data,
-                partial=True   # ✅ important for PUT/PATCH
-            )
-
-            if serializer.is_valid():
-                serializer.save()
-                return Response(serializer.data, status=status.HTTP_200_OK)
-
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-        except TicketManagement.DoesNotExist:
-                return Response(
-                    {"Error": "Ticket not found"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-
-        except Exception as e:
-            return Response(
-                {"Error": str(e)},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-    def patch(self,request,*args,**kwargs):
-        try:
-            data = request.data
-            module = TicketManagement.objects.get(id=data['id'])
-            serializer = TicketManagementSerializer(instance=module,data=data,partial=True)
-            if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
-                return HttpResponse(output,content_type='application/json',status=status.HTTP_200_OK)
-        except Exception as err:
-            output = JSONRenderer().render({'Error':str(err)})
-            return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
-
-
-    def delete(self, request, *args, **kwargs):
-        try:
-            data = request.query_params
-            id = data['id']
-            module = TicketManagement.objects.get(id=id)
-            serializer= TicketManagementSerializer(module, {"Is_Deleted": True}, partial= True)
-            if serializer.is_valid():
-                serializer.save()
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
-        except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
-
-
-class TicketManagementAssignedToList(ListAPIView):
-    queryset = TicketManagement.objects.all()
-    serializer_class = TicketManagementSerializers
-    def get_queryset(self):
-        data = self.request.query_params
-        assigned_to = data.get('Assigned_To')
-        module = TicketManagement.objects.filter(Q(Is_Deleted=False))
-        if assigned_to:
-            module = module.filter(Q(Assigned_To=assigned_to))
-        return module.order_by('-id')
-
-
-class TicketManagementCreatedByList(ListAPIView):
-    queryset = TicketManagement.objects.all()
-    serializer_class = TicketManagementSerializers
-    def get_queryset(self):
-        data = self.request.query_params
-        created_by = data.get('Created_By')
-        module = TicketManagement.objects.filter(Q(Is_Deleted=False))
-        if created_by:
-            module = module.filter(Q(Created_By=created_by))
-        return module.order_by('-id')
-
-
-
-class TicketManagementAssignedToSearch(ListAPIView):
-    queryset = TicketManagement.objects.all()
-    serializer_class = TicketManagementSerializers
-    def get_queryset(self):
-        search = self.request.GET.get('search')
-        assigned_to = self.request.GET.get('Assigned_To')
-        module = TicketManagement.objects.filter(Q(Is_Deleted=False))
-        if assigned_to:
-            module = module.filter(Q(Assigned_To=assigned_to))
-        module = module.annotate(
-            assigned_name=Concat('Assigned_To__first_name', Value(' '), 'Assigned_To__last_name'),
-            created_name=Concat('Created_By__first_name', Value(' '), 'Created_By__last_name')
-        )
-        if search:
-            module = module.filter(
-                Q(TicketManagement_Id__icontains=search) |
-                Q(Related_Module__icontains=search) |
-                Q(Name__icontains=search) |
-                Q(Ticket_Status__icontains=search) |
-                Q(Priority__icontains=search) |
-                Q(assigned_name__icontains=search) |
-                Q(created_name__icontains=search) |
-                Q(Assigned_To__first_name__icontains=search) |
-                Q(Assigned_To__last_name__icontains=search) |
-                Q(Created_By__first_name__icontains=search) |
-                Q(Created_By__last_name__icontains=search)
-            )
-        return module.order_by('-id')
-
-
-from django.db.models.functions import Concat
-from django.db.models import  Value
-class TicketManagementCreatedBySearch(ListAPIView):
-    queryset = TicketManagement.objects.all()
-    serializer_class = TicketManagementSerializers
-
-    def get_queryset(self):
-        search = self.request.GET.get('search')
-        created_by = self.request.GET.get('Created_By')
-
-        module = TicketManagement.objects.filter(Q(Is_Deleted=False))
-
-        if created_by:
-            module = module.filter(Q(Created_By=created_by))
-
-        module = module.annotate(
-            assigned_name=Concat('Assigned_To__first_name', Value(' '), 'Assigned_To__last_name'),
-            created_name=Concat('Created_By__first_name', Value(' '), 'Created_By__last_name')
-        )
-
-        if search:
-            module = module.filter(
-                Q(TicketManagement_Id__icontains=search) |
-                Q(Related_Module__icontains=search) |
-                Q(Name__icontains=search) |
-                Q(Ticket_Status__icontains=search) |
-                Q(Priority__icontains=search) |
-                Q(assigned_name__icontains=search) |
-                Q(created_name__icontains=search) |
-                Q(Assigned_To__first_name__icontains=search) |
-                Q(Assigned_To__last_name__icontains=search) |
-                Q(Created_By__first_name__icontains=search) |
-                Q(Created_By__last_name__icontains=search)
-            )
-
-        return module.order_by('-id')
-
-
-
-class TicketManagementAssignedToFilter(ListAPIView):
-    def post(self, request, *args, **kwargs):
-        data = request.data
-        data1 = {
-            "TicketManagement_Id__icontains": data.get('TicketManagement_Id'),
-            "Related_Module__icontains": data.get('Related_Module'),
-            "Name__icontains": data.get('Name'),
-            "Ticket_Status__icontains": data.get('Ticket_Status'),
-            "Priority__icontains": data.get('Priority'),
-            "Is_Deleted": False
-        }
-
-        if data.get('Assigned_To'):
-            data1["Assigned_To"] = data.get('Assigned_To')
-
-        data1 = {k: v for k, v in data1.items() if v not in [None, ""]}
-
-        return requestget(
-            model=TicketManagement,
-            serializer=TicketManagementSerializers,
-            data=data1,
-            page=data.get('page'),
-            Operator='and'
-        )
-
-
-class TicketManagementCreatedByFilter(ListAPIView):
-    def post(self, request, *args, **kwargs):
-        data = request.data
-
-        data1 = {
-            "TicketManagement_Id__icontains": data.get('TicketManagement_Id'),
-            "Related_Module__icontains": data.get('Related_Module'),
-            "Name__icontains": data.get('Name'),
-            "Ticket_Status__icontains": data.get('Ticket_Status'),
-            "Priority__icontains": data.get('Priority'),
-            "Is_Deleted": False
-        }
-
-        if data.get('Created_By'):
-            data1["Created_By"] = data.get('Created_By')
-
-        data1 = {k: v for k, v in data1.items() if v not in [None, ""]}
-
-        return requestget(
-            model=TicketManagement,
-            serializer=TicketManagementSerializers,
-            data=data1,
-            page=data.get('page'),
-            Operator='and'
-        )
-
-
-
 #CEO Dashboard (Ticket Management)
 
 from django.db.models.functions import Extract
@@ -32949,6 +32661,1817 @@ class IncidentServiceHealth(_IncidentAPI):
             },
             "Metrics": metrics,
         })
+
+
+
+# Product Admin Access :-
+
+
+class ProductAdminAccessCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=ProductAdminAccessSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=ProductAdminAccess.objects.get(id=data['id'])
+            serialize=ProductAdminAccessSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=ProductAdminAccess.objects.get(id=data['id'])
+            serialize=ProductAdminAccessSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=ProductAdminAccess.objects.get(id=data['id'])
+            serialize=ProductAdminAccessSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=ProductAdminAccess.objects.get(id=data['id'])
+            serialize=ProductAdminAccessSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class ProductAdminAccessListwithPagination(ListAPIView):
+    queryset = ProductAdminAccess.objects.all()
+    serializer_class = ProductAdminAccessSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=ProductAdminAccess.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class ProductAdminAccessSearch(ListAPIView):
+    queryset=ProductAdminAccess.objects.all()
+    serializer_class = ProductAdminAccessSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = ProductAdminAccess.objects.filter(
+                (
+                    Q(Access_Scope__icontains=data) |
+                    Q(Status__icontains=data)                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class ProductAdminAccesslistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = ProductAdminAccess.objects.filter(Is_Deleted=False)
+        serialize = ProductAdminAccessSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class ProductAdminAccessFilter(ListAPIView):
+    queryset=ProductAdminAccess.objects.all()
+    serializer_class=ProductAdminAccessSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Access_Scope"):
+                filter_data["Access_Scope__icontains"]=data.get("Access_Scope")
+        
+            if data.get("Status"):
+                filter_data["Status__icontains"]=data.get("Status")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=ProductAdminAccess,serializer=ProductAdminAccessSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+class ProductAdminDashboard(APIView):
+
+    def get(self, request, *args, **kwargs):
+        try:
+            organization_id = request.user.Organization_Id_id
+
+            products = ProductMaster.objects.filter(
+                Is_Deleted=False
+            )
+
+            admin_access = ProductAdminAccess.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False,
+                User_Id__is_active=True,
+                Product_Id__Is_Deleted=False
+            )
+
+            active_access = admin_access.filter(
+                is_active=True
+            )
+
+            data = {
+                "Total_Products": products.count(),
+
+                "Product_Admins": active_access.filter(
+                    Role_Id__name__iexact="Product Admin"
+                ).values("User_Id").distinct().count(),
+
+                "Users_With_Product_Access": active_access.values(
+                    "User_Id"
+                ).distinct().count(),
+
+                "Admin_Roles": active_access.values(
+                    "Role_Id"
+                ).distinct().count(),
+
+                "Active_Assignments": active_access.count()
+            }
+
+            return HttpResponse(
+                JSONRenderer().render(data),
+                content_type='application/json',
+                status=status.HTTP_200_OK
+            )
+
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+from django.db.models import Count
+
+
+class ProductWithAdminCount(APIView):
+
+    def get(self, request, *args, **kwargs):
+        try:
+            organization_id = request.user.Organization_Id_id
+            search = request.GET.get("search", "").strip()
+
+            products = ProductMaster.objects.filter(
+                Is_Deleted=False
+            )
+
+            if search:
+                products = products.filter(
+                    Product_Name__icontains=search
+                )
+
+            admin_counts = ProductAdminAccess.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False,
+                is_active=True,
+                User_Id__is_active=True,
+                Product_Id__Is_Deleted=False
+            ).values("Product_Id").annotate(
+                Admin_Count=Count("User_Id", distinct=True)
+            )
+
+            admin_count_dict = {
+                item["Product_Id"]: item["Admin_Count"]
+                for item in admin_counts
+            }
+
+            data = []
+
+            for product in products:
+                data.append({
+                    "Product_Id": product.id,
+                    "Product_Name": product.Product_Name,
+                    "Admin_Count": admin_count_dict.get(
+                        product.id, 0
+                    )
+                })
+
+            return HttpResponse(
+                JSONRenderer().render(data),
+                content_type='application/json',
+                status=status.HTTP_200_OK
+            )
+
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+# 
+# Partner Admin Access :-
+
+
+class PartnerAdminAccessCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=PartnerAdminAccessSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=PartnerAdminAccess.objects.get(id=data['id'])
+            serialize=PartnerAdminAccessSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=PartnerAdminAccess.objects.get(id=data['id'])
+            serialize=PartnerAdminAccessSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=PartnerAdminAccess.objects.get(id=data['id'])
+            serialize=PartnerAdminAccessSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=PartnerAdminAccess.objects.get(id=data['id'])
+            serialize=PartnerAdminAccessSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class PartnerAdminAccessListwithPagination(ListAPIView):
+    queryset = PartnerAdminAccess.objects.all()
+    serializer_class = PartnerAdminAccessSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=PartnerAdminAccess.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class PartnerAdminAccessSearch(ListAPIView):
+    queryset=PartnerAdminAccess.objects.all()
+    serializer_class = PartnerAdminAccessSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = PartnerAdminAccess.objects.filter(
+                (
+                    
+                    Q(Status__icontains=data)                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class PartnerAdminAccesslistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = PartnerAdminAccess.objects.filter(Is_Deleted=False)
+        serialize = PartnerAdminAccessSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class PartnerAdminAccessFilter(ListAPIView):
+    queryset=PartnerAdminAccess.objects.all()
+    serializer_class=PartnerAdminAccessSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+        
+            if data.get("Status"):
+                filter_data["Status__icontains"]=data.get("Status")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=PartnerAdminAccess,serializer=PartnerAdminAccessSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+from datetime import timedelta
+from django.utils import timezone
+from django.db.models import Count
+from rest_framework.permissions import IsAuthenticated
+
+
+class PartnerAdminDashboard(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            organization_id = request.user.Organization_Id_id
+
+            partners = Partner.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False
+            )
+
+            active_partners = partners.filter(
+                is_active=True
+            )
+
+            partner_access = PartnerAdminAccess.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False,
+                Partner_Id__in=partners
+            )
+
+            active_access = partner_access.filter(
+                is_active=True,
+                User_Id__is_active=True,
+                Partner_Id__is_active=True
+            )
+
+            last_30_days = timezone.now() - timedelta(days=30)
+
+            data = {
+                "Total_Partners": partners.count(),
+
+                "Active_Partners": active_partners.count(),
+
+                "Partner_Admins": active_access.values(
+                    "User_Id"
+                ).distinct().count(),
+
+                "Products_Assigned": active_partners.filter(
+                    Products__Is_Deleted=False
+                ).values("Products").distinct().count(),
+
+                "Active_Logins": active_access.filter(
+                    User_Id__last_login__gte=last_30_days
+                ).values("User_Id").distinct().count(),
+
+                "Pending_Approvals": None
+            }
+
+            return HttpResponse(
+                JSONRenderer().render(data),
+                content_type='application/json',
+                status=status.HTTP_200_OK
+            )
+
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+from django.db.models import Count, Q
+
+
+class PartnerWithAdminCount(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            organization_id = request.user.Organization_Id_id
+            search = request.GET.get("search", "").strip()
+
+            partners = Partner.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False
+            )
+
+            if search:
+                partners = partners.filter(
+                    Q(Partner_Name__icontains=search) |
+                    Q(Partner_Code__icontains=search) |
+                    Q(Email__icontains=search)
+                )
+
+            admin_counts = PartnerAdminAccess.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False,
+                is_active=True,
+                User_Id__is_active=True,
+                Partner_Id__is_active=True,
+                Partner_Id__in=partners
+            ).values("Partner_Id").annotate(
+                Admin_Count=Count("User_Id", distinct=True)
+            )
+
+            admin_count_dict = {
+                item["Partner_Id"]: item["Admin_Count"]
+                for item in admin_counts
+            }
+
+            data = []
+
+            for partner in partners:
+                data.append({
+                    "Partner_Id": partner.id,
+                    "Partner_Name": partner.Partner_Name,
+                    "Partner_Code": partner.Partner_Code,
+                    "Admin_Count": admin_count_dict.get(
+                        partner.id, 0
+                    ),
+                    "is_active": partner.is_active
+                })
+
+            return HttpResponse(
+                JSONRenderer().render(data),
+                content_type='application/json',
+                status=status.HTTP_200_OK
+            )
+
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+
+# Access Groups :-
+
+class AccessGroupCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=AccessGroupSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=AccessGroup.objects.get(id=data['id'])
+            serialize=AccessGroupSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=AccessGroup.objects.get(id=data['id'])
+            serialize=AccessGroupSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=AccessGroup.objects.get(id=data['id'])
+            serialize=AccessGroupSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=AccessGroup.objects.get(id=data['id'])
+            serialize=AccessGroupSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class AccessGroupListwithPagination(ListAPIView):
+    queryset = AccessGroup.objects.all()
+    serializer_class = AccessGroupSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=AccessGroup.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class AccessGroupSearch(ListAPIView):
+    queryset=AccessGroup.objects.all()
+    serializer_class = AccessGroupSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = AccessGroup.objects.filter(
+                (
+                    Q(Status__icontains=data)                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class AccessGrouplistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = AccessGroup.objects.filter(Is_Deleted=False)
+        serialize = AccessGroupSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class AccessGroupFilter(ListAPIView):
+    queryset=AccessGroup.objects.all()
+    serializer_class=AccessGroupSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+        
+            if data.get("Status"):
+                filter_data["Status__icontains"]=data.get("Status")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=AccessGroup,serializer=AccessGroupSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+from django.db.models import Count, Q, Avg
+
+
+class AccessGroupDashboard(APIView):
+
+    def get(self, request, *args, **kwargs):
+        try:
+            organization_id = request.user.Organization_Id_id
+
+            groups = AccessGroup.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False
+            )
+
+            active_groups = groups.filter(
+                is_active=True
+            )
+
+            total_users = groups.filter(
+                Users__isnull=False
+            ).values("Users").distinct().count()
+
+            avg_users = groups.annotate(
+                User_Count=Count("Users", distinct=True)
+            ).aggregate(
+                Average=Avg("User_Count")
+            )["Average"] or 0
+
+            custom_access_groups = groups.filter(
+                Permissions__isnull=False
+            ).distinct().count()
+
+            data = {
+                "Total_Groups": groups.count(),
+
+                "Active_Groups": active_groups.count(),
+
+                "Users_In_Groups": total_users,
+
+                "Avg_Users_Per_Group": round(avg_users, 2),
+
+                "Groups_With_Custom_Access": custom_access_groups
+            }
+
+            return HttpResponse(
+                JSONRenderer().render(data),
+                content_type='application/json',
+                status=status.HTTP_200_OK
+            )
+
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+
+class AccessGroupWithUserCount(APIView):
+
+    def get(self, request, *args, **kwargs):
+        try:
+            organization_id = request.user.Organization_Id_id
+
+            search = request.GET.get("search", "").strip()
+            active_status = request.GET.get("is_active")
+
+            groups = AccessGroup.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False
+            )
+
+            # Search by group name or description
+            if search:
+                groups = groups.filter(
+                    Q(Group_Name__icontains=search) |
+                    Q(Description__icontains=search)
+                )
+
+            # Active / Inactive Filter
+            if active_status is not None:
+                if active_status.lower() == "true":
+                    groups = groups.filter(is_active=True)
+
+                elif active_status.lower() == "false":
+                    groups = groups.filter(is_active=False)
+
+            groups = groups.annotate(
+                User_Count=Count("Users", distinct=True),
+                Role_Count=Count("Roles", distinct=True),
+                Product_Count=Count("Products", distinct=True),
+                Permission_Count=Count("Permissions", distinct=True)
+            ).order_by("Group_Name")
+
+            data = []
+
+            for group in groups:
+                data.append({
+                    "id": group.id,
+                    "Group_Name": group.Group_Name,
+                    "Description": group.Description,
+                    "User_Count": group.User_Count,
+                    "Role_Count": group.Role_Count,
+                    "Product_Count": group.Product_Count,
+                    "Permission_Count": group.Permission_Count,
+                    "is_active": group.is_active,
+                    "Created_Date": group.Created_Date
+                })
+
+            return HttpResponse(
+                JSONRenderer().render(data),
+                content_type='application/json',
+                status=status.HTTP_200_OK
+            )
+
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+
+# old API :-
+# class TicketManagementAssignedToList(ListAPIView):
+#     queryset = TicketManagement.objects.all()
+#     serializer_class = TicketManagementSerializers
+#     def get_queryset(self):
+#         data = self.request.query_params
+#         assigned_to = data.get('Assigned_To')
+#         module = TicketManagement.objects.filter(Q(Is_Deleted=False))
+#         if assigned_to:
+#             module = module.filter(Q(Assigned_To=assigned_to))
+#         return module.order_by('-id')
+
+# old API
+# class TicketManagementCreatedByList(ListAPIView):
+#     queryset = TicketManagement.objects.all()
+#     serializer_class = TicketManagementSerializers
+#     def get_queryset(self):
+#         data = self.request.query_params
+#         created_by = data.get('Created_By')
+#         module = TicketManagement.objects.filter(Q(Is_Deleted=False))
+#         if created_by:
+#             module = module.filter(Q(Created_By=created_by))
+#         return module.order_by('-id')
+
+
+# Old API :-
+# class TicketManagementAssignedToSearch(ListAPIView):
+#     queryset = TicketManagement.objects.all()
+#     serializer_class = TicketManagementSerializers
+#     def get_queryset(self):
+#         search = self.request.GET.get('search')
+#         assigned_to = self.request.GET.get('Assigned_To')
+#         module = TicketManagement.objects.filter(Q(Is_Deleted=False))
+#         if assigned_to:
+#             module = module.filter(Q(Assigned_To=assigned_to))
+#         module = module.annotate(
+#             assigned_name=Concat('Assigned_To__first_name', Value(' '), 'Assigned_To__last_name'),
+#             created_name=Concat('Created_By__first_name', Value(' '), 'Created_By__last_name')
+#         )
+#         if search:
+#             module = module.filter(
+#                 Q(TicketManagement_Id__icontains=search) |
+#                 Q(Related_Module__icontains=search) |
+#                 Q(Name__icontains=search) |
+#                 Q(Ticket_Status__icontains=search) |
+#                 Q(Priority__icontains=search) |
+#                 Q(assigned_name__icontains=search) |
+#                 Q(created_name__icontains=search) |
+#                 Q(Assigned_To__first_name__icontains=search) |
+#                 Q(Assigned_To__last_name__icontains=search) |
+#                 Q(Created_By__first_name__icontains=search) |
+#                 Q(Created_By__last_name__icontains=search)
+#             )
+#         return module.order_by('-id')
+
+
+# old API :-
+# from django.db.models.functions import Concat
+# from django.db.models import  Value
+
+# class TicketManagementCreatedBySearch(ListAPIView):
+#     queryset = TicketManagement.objects.all()
+#     serializer_class = TicketManagementSerializers
+
+#     def get_queryset(self):
+#         search = self.request.GET.get('search')
+#         created_by = self.request.GET.get('Created_By')
+
+#         module = TicketManagement.objects.filter(Q(Is_Deleted=False))
+
+#         if created_by:
+#             module = module.filter(Q(Created_By=created_by))
+
+#         module = module.annotate(
+#             assigned_name=Concat('Assigned_To__first_name', Value(' '), 'Assigned_To__last_name'),
+#             created_name=Concat('Created_By__first_name', Value(' '), 'Created_By__last_name')
+#         )
+
+#         if search:
+#             module = module.filter(
+#                 Q(TicketManagement_Id__icontains=search) |
+#                 Q(Related_Module__icontains=search) |
+#                 Q(Name__icontains=search) |
+#                 Q(Ticket_Status__icontains=search) |
+#                 Q(Priority__icontains=search) |
+#                 Q(assigned_name__icontains=search) |
+#                 Q(created_name__icontains=search) |
+#                 Q(Assigned_To__first_name__icontains=search) |
+#                 Q(Assigned_To__last_name__icontains=search) |
+#                 Q(Created_By__first_name__icontains=search) |
+#                 Q(Created_By__last_name__icontains=search)
+#             )
+
+#         return module.order_by('-id')
+
+
+# Old API :-
+# class TicketManagementAssignedToFilter(ListAPIView):
+#     def post(self, request, *args, **kwargs):
+#         data = request.data
+#         data1 = {
+#             "TicketManagement_Id__icontains": data.get('TicketManagement_Id'),
+#             "Related_Module__icontains": data.get('Related_Module'),
+#             "Name__icontains": data.get('Name'),
+#             "Ticket_Status__icontains": data.get('Ticket_Status'),
+#             "Priority__icontains": data.get('Priority'),
+#             "Is_Deleted": False
+#         }
+
+#         if data.get('Assigned_To'):
+#             data1["Assigned_To"] = data.get('Assigned_To')
+
+#         data1 = {k: v for k, v in data1.items() if v not in [None, ""]}
+
+#         return requestget(
+#             model=TicketManagement,
+#             serializer=TicketManagementSerializers,
+#             data=data1,
+#             page=data.get('page'),
+#             Operator='and'
+#         )
+
+# Old API :-
+# class TicketManagementCreatedByFilter(ListAPIView):
+#     def post(self, request, *args, **kwargs):
+#         data = request.data
+
+#         data1 = {
+#             "TicketManagement_Id__icontains": data.get('TicketManagement_Id'),
+#             "Related_Module__icontains": data.get('Related_Module'),
+#             "Name__icontains": data.get('Name'),
+#             "Ticket_Status__icontains": data.get('Ticket_Status'),
+#             "Priority__icontains": data.get('Priority'),
+#             "Is_Deleted": False
+#         }
+
+#         if data.get('Created_By'):
+#             data1["Created_By"] = data.get('Created_By')
+
+#         data1 = {k: v for k, v in data1.items() if v not in [None, ""]}
+
+#         return requestget(
+#             model=TicketManagement,
+#             serializer=TicketManagementSerializers,
+#             data=data1,
+#             page=data.get('page'),
+#             Operator='and'
+#         )
+
+
+#----------------------------------------------------
+
+
+# Complete Ticket Management :-
+
+
+import csv
+
+from django.db.models import Q, Value, Count
+from django.db.models.functions import Concat
+from django.http import HttpResponse
+
+from rest_framework.views import APIView
+from rest_framework.generics import ListAPIView
+from rest_framework.response import Response
+from rest_framework.permissions import IsAdminUser
+from rest_framework.exceptions import ValidationError
+
+
+TICKET_STATUS_MAPPING = {
+    "open": ["New", "Open", "Reopen"],
+    "in progress": ["In Progress"],
+    "on hold": ["Pending"],
+    "resolved": ["Fixed"],
+    "closed": ["Closed"],
+    "testing": ["Testing"],
+    "escalated": ["Escalated"]
+}
+
+
+
+def TicketManagementBaseQueryset(request):
+
+    # Global SuperAdmin access only.
+    # Replace with your existing role-based scope
+    # when allowing Team Leads and Team Members.
+    return TicketManagement.objects.filter(
+        Is_Deleted=False
+    )
+
+
+# def TicketManagementCommonFilter(
+#     request,
+#     data,
+#     queryset=None
+# ):
+
+#     if queryset is None:
+#         queryset = TicketManagementBaseQueryset(request)
+
+#     # Foreign key filters
+#     for field in [
+#         "Organization_Id",
+#         "Partner_Id",
+#         "PartnerTeamMember_Id",
+#         "Created_By",
+#         "Assigned_To"
+#     ]:
+
+#         value = data.get(field)
+
+#         if value not in [None, "", "All", "all"]:
+
+#             try:
+#                 value = int(value)
+#             except (ValueError, TypeError):
+#                 raise ValidationError({
+#                     field: "Valid ID is required"
+#                 })
+
+#             queryset = queryset.filter(
+#                 **{field: value}
+#             )
+
+#     # Common exact filters
+#     for field in [
+#         "Type_Name",
+#         "Category",
+#         "Sub_Category",
+#         "Priority",
+#         "Ticket_Level",
+#         "Source",
+#         "Instance",
+#         "Team"
+#     ]:
+
+#         value = data.get(field)
+
+#         if value not in [None, "", "All", "all"]:
+
+#             queryset = queryset.filter(
+#                 **{f"{field}__iexact": value}
+#             )
+
+#     # Status filter
+#     ticket_status = data.get("Ticket_Status")
+
+#     if ticket_status not in [None, "", "All", "all"]:
+
+#         status_values = TICKET_STATUS_MAPPING.get(
+#             str(ticket_status).lower()
+#         )
+
+#         if status_values:
+#             queryset = queryset.filter(
+#                 Ticket_Status__in=status_values
+#             )
+#         else:
+#             queryset = queryset.filter(
+#                 Ticket_Status__iexact=ticket_status
+#             )
+
+#     # Existing text filters
+#     for field in [
+#         "TicketManagement_Id",
+#         "Related_Module",
+#         "Subject",
+#         "Name"
+#     ]:
+
+#         value = data.get(field)
+
+#         if value:
+#             queryset = queryset.filter(
+#                 **{f"{field}__icontains": value}
+#             )
+
+#     # Tab filters
+#     tab = str(data.get("tab", "all")).lower()
+
+#     if tab == "my_tickets":
+
+#         queryset = queryset.filter(
+#             Created_By=request.user
+#         )
+
+#     elif tab in ["assigned_to_me", "my_assignments"]:
+
+#         queryset = queryset.filter(
+#             Assigned_To=request.user
+#         )
+
+#     elif tab in TICKET_STATUS_MAPPING:
+
+#         queryset = queryset.filter(
+#             Ticket_Status__in=TICKET_STATUS_MAPPING[tab]
+#         )
+
+#     elif tab != "all":
+
+#         raise ValidationError({
+#             "tab": "Invalid ticket tab"
+#         })
+
+#     # Common search
+#     search = data.get("search")
+
+#     if search:
+
+#         queryset = queryset.annotate(
+#             assigned_name=Concat(
+#                 "Assigned_To__first_name",
+#                 Value(" "),
+#                 "Assigned_To__last_name"
+#             ),
+#             created_name=Concat(
+#                 "Created_By__first_name",
+#                 Value(" "),
+#                 "Created_By__last_name"
+#             )
+#         )
+
+#         queryset = queryset.filter(
+
+#             Q(TicketManagement_Id__icontains=search) |
+#             Q(Subject__icontains=search) |
+#             Q(Related_Module__icontains=search) |
+#             Q(Ticket_Description__icontains=search) |
+#             Q(Name__icontains=search) |
+#             Q(Category__icontains=search) |
+#             Q(Instance__icontains=search) |
+#             Q(Ticket_Status__icontains=search) |
+#             Q(Priority__icontains=search) |
+
+#             # Organization Search
+#             Q(Organization_Id__Organization_Name__icontains=search) |
+
+#             # Partner Search
+#             Q(Partner_Id__Legal_Name__icontains=search) |
+#             Q(Partner_Id__Trade_Name__icontains=search) |
+#             Q(Partner_Id__Partner_Code__icontains=search) |
+#             Q(Partner_Id__Partner_Id__icontains=search) |
+
+#             # Assigned and Created User Search
+#             Q(assigned_name__icontains=search) |
+#             Q(created_name__icontains=search)
+
+#         )
+
+#     return queryset.order_by("-id")
+
+
+def TicketManagementCommonFilter(
+    request,
+    data,
+    queryset=None
+):
+
+    if queryset is None:
+
+        queryset = TicketManagementBaseQueryset(
+            request
+        )
+
+    # Foreign Key Filters
+    foreign_key_fields = [
+        "Organization_Id",
+        "Tenant_Id",
+        "Product_Id",
+        "Partner_Id",
+        "PartnerTeamMember_Id",
+        "Created_By",
+        "Assigned_To",
+        "Backup_Assigned_To"
+    ]
+
+    for field in foreign_key_fields:
+
+        value = data.get(field)
+
+        if value not in [None, "", "All", "all"]:
+
+            try:
+                value = int(value)
+
+                if value < 1:
+                    raise ValueError
+
+            except (ValueError, TypeError):
+
+                raise ValidationError({
+                    field: "Valid ID is required"
+                })
+
+            queryset = queryset.filter(
+                **{field: value}
+            )
+
+    # Common Filters
+    exact_fields = [
+        "Type_Name",
+        "Category",
+        "Sub_Category",
+        "Priority",
+        "Ticket_Level",
+        "Source",
+        "Instance",
+        "Team"
+    ]
+
+    for field in exact_fields:
+
+        value = data.get(field)
+
+        if value not in [None, "", "All", "all"]:
+
+            queryset = queryset.filter(
+                **{f"{field}__iexact": value}
+            )
+
+    # Existing Text Filters
+    for field in [
+        "TicketManagement_Id",
+        "Related_Module",
+        "Subject",
+        "Name"
+    ]:
+
+        value = data.get(field)
+
+        if value:
+
+            queryset = queryset.filter(
+                **{f"{field}__icontains": value}
+            )
+
+    # Ticket Status Filter
+    ticket_status = data.get("Ticket_Status")
+
+    if ticket_status not in [None, "", "All", "all"]:
+
+        status_values = TICKET_STATUS_MAPPING.get(
+            str(ticket_status).lower()
+        )
+
+        if status_values:
+
+            queryset = queryset.filter(
+                Ticket_Status__in=status_values
+            )
+
+        else:
+
+            queryset = queryset.filter(
+                Ticket_Status__iexact=ticket_status
+            )
+
+    # Tab Filters
+    tab = str(
+        data.get("tab", "all")
+    ).lower()
+
+    if tab == "my_tickets":
+
+        queryset = queryset.filter(
+            Created_By=request.user
+        )
+
+    elif tab in [
+        "assigned_to_me",
+        "my_assignments"
+    ]:
+
+        queryset = queryset.filter(
+            Assigned_To=request.user
+        )
+
+    elif tab in TICKET_STATUS_MAPPING:
+
+        queryset = queryset.filter(
+            Ticket_Status__in=TICKET_STATUS_MAPPING[tab]
+        )
+
+    elif tab != "all":
+
+        raise ValidationError({
+            "tab": "Invalid ticket tab"
+        })
+
+    # Dynamic Search
+    search = data.get("search")
+
+    if search:
+
+        queryset = queryset.annotate(
+
+            assigned_name=Concat(
+                "Assigned_To__first_name",
+                Value(" "),
+                "Assigned_To__last_name"
+            ),
+
+            created_name=Concat(
+                "Created_By__first_name",
+                Value(" "),
+                "Created_By__last_name"
+            )
+        )
+
+        queryset = queryset.filter(
+
+            Q(TicketManagement_Id__icontains=search) |
+            Q(Subject__icontains=search) |
+            Q(Related_Module__icontains=search) |
+            Q(Ticket_Description__icontains=search) |
+            Q(Name__icontains=search) |
+            Q(Category__icontains=search) |
+            Q(Sub_Category__icontains=search) |
+            Q(Instance__icontains=search) |
+            Q(Ticket_Status__icontains=search) |
+            Q(Priority__icontains=search) |
+
+            # Customer / Tenant Search
+            Q(Tenant_Id__tenant_name__icontains=search) |
+            Q(Tenant_Id__tenant_code__icontains=search) |
+            Q(Tenant_Id__subdomain__icontains=search) |
+
+            # Product Search
+            Q(Product_Id__Product_Name__icontains=search) |
+            Q(Product_Id__Product_Code__icontains=search) |
+
+            # Organization Search
+            Q(
+                Organization_Id__Organization_Name__icontains=search
+            ) |
+
+            # Partner Search
+            Q(Partner_Id__Legal_Name__icontains=search) |
+            Q(Partner_Id__Trade_Name__icontains=search) |
+            Q(Partner_Id__Partner_Code__icontains=search) |
+
+            # User Search
+            Q(assigned_name__icontains=search) |
+            Q(created_name__icontains=search)
+        )
+
+    return queryset.select_related(
+        "Organization_Id",
+        "Tenant_Id",
+        "Product_Id",
+        "Partner_Id",
+        "PartnerTeamMember_Id",
+        "Assigned_To",
+        "Backup_Assigned_To",
+        "Created_By",
+        "Updated_By"
+    ).prefetch_related(
+        "Attachment"
+    ).order_by("-id")
+
+
+from django.conf import settings
+from rest_framework.exceptions import ValidationError
+
+
+def TicketManagementPagination(queryset, page=1):
+
+    try:
+        page_number = int(page)
+
+        if page_number < 1:
+            raise ValueError
+
+    except (ValueError, TypeError):
+
+        raise ValidationError({
+            "page": "Invalid page number"
+        })
+
+    page_size = settings.REST_FRAMEWORK["PAGE_SIZE"]
+
+    startval = (page_number - 1) * page_size
+    endval = page_number * page_size
+
+    count = queryset.count()
+
+    tickets = queryset.order_by("-id")[startval:endval]
+
+    serializer = TicketManagementSerializers(
+        tickets,
+        many=True
+    )
+
+    return Response({
+        "count": count,
+        "page": page,
+        "results": serializer.data
+    })
+
+
+class TicketManagementCRUD(ListAPIView):
+    queryset=TicketManagement.objects.all()
+    # authentication_classes=[JWTAuthentication]
+    # permission_classes=[DjangoModelPermissions]
+    permission_classes = [IsAdminUser]
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy()   # ✅ Never mutate request.data
+            ticket_type = str(
+                data.get("Type_Name") or ""
+            ).strip().title()
+
+            if ticket_type not in [
+                "Customer",
+                "Partner",
+                "Internal"
+            ]:
+                return Response(
+                    {
+                        "Error": "Valid Type_Name is required"
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            data["Type_Name"] = ticket_type
+
+            if ticket_type == "Partner":
+
+                if not data.get("Partner_Id"):
+
+                    return Response(
+                        {
+                            "Error": "Partner_Id is required"
+                        },
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+            else:
+
+                data["Partner_Id"] = None
+                data["PartnerTeamMember_Id"] = None
+
+
+            # Generate Ticket ID
+            data['TicketManagement_Id'] = TicketManagement_I()
+            file_data = data.get('File')
+            file_name = data.get('File_Name')
+
+            # Handle Base64 File Upload
+            if file_data and file_name:
+                try:
+                    decoded_file = base64.b64decode(file_data)
+                    data['File'] = ContentFile(decoded_file, name=file_name)
+                except Exception:
+                    return Response(
+                        {"File": "Invalid base64 file data"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            else:
+                data.pop('File', None)
+                data.pop('File_Name', None)
+
+            serializer = TicketManagementSerializer(data=data)
+            if serializer.is_valid():
+                serializer.save( Created_By=request.user,Updated_By=request.user)
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(
+                output,
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST
+            )
+    
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            db=request.headers
+            id = data['id']
+            module = TicketManagementBaseQueryset.objects.get(id=id)
+            serializer = TicketManagementSerializers(module)
+            output = JSONRenderer().render(serializer.data)
+            return HttpResponse(output, content_type='application/json')
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy()   # ✅ safe copy
+
+            data.pop("Type_Name", None)
+            data.pop("Partner_Id", None)
+            data.pop("PartnerTeamMember_Id", None)
+            data.pop("Created_By", None)
+            data.pop("Created_Date", None)
+            data.pop("TicketManagement_Id", None)
+
+            ticket_id = data.get('id')
+            if not ticket_id:
+                return Response(
+                    {"Error": "id is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            module = TicketManagement.objects.get(id=ticket_id)
+
+            # 🔹 Handle base64 file update
+            file_data = data.get('File')
+            file_name = data.get('File_Name')
+
+            if file_data and file_name:
+                try:
+                    # remove base64 header if exists
+                    if ',' in file_data:
+                        file_data = file_data.split(',')[-1]
+
+                    decoded_file = base64.b64decode(file_data)
+                    data['File'] = ContentFile(decoded_file, name=file_name)
+                except Exception:
+                    return Response(
+                        {"File": "Invalid base64 file data"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            else:
+                data.pop('File', None)
+                data.pop('File_Name', None)
+
+            serializer = TicketManagementSerializer(
+                instance=module,
+                data=data,
+                partial=True   # ✅ important for PUT/PATCH
+            )
+
+            if serializer.is_valid():
+                serializer.save(Updated_By=request.user,Updated_Date=timezone.now())
+                return Response(serializer.data, status=status.HTTP_200_OK)
+
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        except TicketManagement.DoesNotExist:
+                return Response(
+                    {"Error": "Ticket not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+        except Exception as e:
+            return Response(
+                {"Error": str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data = data.copy()
+
+            data.pop("Type_Name", None)
+            data.pop("Partner_Id", None)
+            data.pop("PartnerTeamMember_Id", None)
+            data.pop("Created_By", None)
+            data.pop("Created_Date", None)
+            data.pop("TicketManagement_Id", None)
+            module = TicketManagement.objects.get(id=data['id'])
+            serializer = TicketManagementSerializer(instance=module,data=data,partial=True)
+            if serializer.is_valid():
+                serializer.save(Updated_By=request.user,Updated_Date=timezone.now())
+                output = JSONRenderer().render(serializer.data)
+                return HttpResponse(output,content_type='application/json',status=status.HTTP_200_OK)
+        except Exception as err:
+            output = JSONRenderer().render({'Error':str(err)})
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            id = data['id']
+            module = TicketManagement.objects.get(id=id)
+            serializer= TicketManagementSerializer(module, {"Is_Deleted": True}, partial= True)
+            if serializer.is_valid():
+                serializer.save()
+            output = JSONRenderer().render(serializer.data)
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TicketManagementCreatedByFilter(ListAPIView):
+
+    queryset = TicketManagement.objects.all()
+    serializer_class = TicketManagementSerializers
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+
+        data = request.data
+
+        queryset = TicketManagementCommonFilter(
+            request,
+            data
+        )
+
+        return TicketManagementPagination(
+            queryset,
+            data.get("page", 1)
+        )
+
+
+class TicketManagementAssignedToFilter(
+    TicketManagementCreatedByFilter
+):
+    pass
+
+
+class TicketManagementCreatedBySearch(ListAPIView):
+
+    queryset = TicketManagement.objects.all()
+    serializer_class = TicketManagementSerializers
+    permission_classes = [IsAdminUser]
+
+    def get_queryset(self):
+
+        return TicketManagementCommonFilter(
+            self.request,
+            self.request.query_params
+        )
+
+
+class TicketManagementAssignedToSearch(ListAPIView):
+
+    queryset = TicketManagement.objects.all()
+    serializer_class = TicketManagementSerializers
+    permission_classes = [IsAdminUser]
+
+    def get_queryset(self):
+
+        return TicketManagementCommonFilter(
+            self.request,
+            self.request.query_params
+        )
+
+
+class TicketManagementCreatedByList(ListAPIView):
+
+    queryset = TicketManagement.objects.all()
+    serializer_class = TicketManagementSerializers
+    permission_classes = [IsAdminUser]
+
+    def get_queryset(self):
+
+        return TicketManagementCommonFilter(
+            self.request,
+            self.request.query_params
+        )
+
+
+class TicketManagementAssignedToList(ListAPIView):
+
+    queryset = TicketManagement.objects.all()
+    serializer_class = TicketManagementSerializers
+    permission_classes = [IsAdminUser]
+
+    def get_queryset(self):
+
+        return TicketManagementCommonFilter(
+            self.request,
+            self.request.query_params
+        )
+
+
+# NEw API :-
+# Customer, Partner and Central screens- status counts-in the single API.
+
+class TicketManagementDashboard(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+
+        data = request.query_params.copy()
+
+        # Dashboard counts should not depend
+        # on the currently selected status tab.
+        data.pop("tab", None)
+        data.pop("Ticket_Status", None)
+
+        queryset = TicketManagementCommonFilter(
+            request,
+            data
+        )
+
+        counts = queryset.aggregate(
+
+            Total_Tickets=Count("id"),
+
+            My_Tickets=Count(
+                "id",
+                filter=Q(Created_By=request.user)
+            ),
+
+            Assigned_To_Me=Count(
+                "id",
+                filter=Q(Assigned_To=request.user)
+            ),
+
+            Open=Count(
+                "id",
+                filter=Q(
+                    Ticket_Status__in=[
+                        "New", "Open", "Reopen"
+                    ]
+                )
+            ),
+
+            In_Progress=Count(
+                "id",
+                filter=Q(
+                    Ticket_Status="In Progress"
+                )
+            ),
+
+            On_Hold=Count(
+                "id",
+                filter=Q(Ticket_Status="Pending")
+            ),
+
+            Resolved=Count(
+                "id",
+                filter=Q(Ticket_Status="Fixed")
+            ),
+
+            Closed=Count(
+                "id",
+                filter=Q(Ticket_Status="Closed")
+            ),
+
+            Testing=Count(
+                "id",
+                filter=Q(Ticket_Status="Testing")
+            ),
+
+            Escalated=Count(
+                "id",
+                filter=Q(Ticket_Status="Escalated")
+            )
+
+        )
+
+        return Response(counts)
+
+
+# NEw API :-(Exports)
+
+class TicketManagementExport(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = TicketManagementCommonFilter(
+            request,
+            request.query_params
+        ).select_related(
+            "Assigned_To",
+            "Partner_Id"
+        )
+
+        response = HttpResponse(
+            content_type="text/csv; charset=utf-8"
+        )
+
+        response["Content-Disposition"] = (
+            'attachment; filename="TicketManagement.csv"'
+        )
+
+        response.write("\ufeff")
+
+        writer = csv.writer(response)
+
+        writer.writerow([
+            "Ticket ID",
+            "Subject",
+            "Ticket Type",
+            "Organization ID",
+            "Partner ID",
+            "Category",
+            "Priority",
+            "Assigned To",
+            "Status",
+            "SLA",
+            "Created On",
+            "Updated On"
+        ])
+
+        def safe_cell(value):
+
+            value = str(
+                value if value is not None else ""
+            )
+
+            if value.lstrip().startswith(
+                ("=", "+", "-", "@")
+            ):
+                return "'" + value
+
+            return value
+
+        for ticket in queryset.iterator():
+
+            assigned_name = ""
+
+            if ticket.Assigned_To:
+
+                assigned_name = (
+                    f"{ticket.Assigned_To.first_name} "
+                    f"{ticket.Assigned_To.last_name}"
+                ).strip()
+
+            writer.writerow([
+                safe_cell(ticket.TicketManagement_Id),
+                safe_cell(ticket.Subject),
+                safe_cell(ticket.Type_Name),
+                ticket.Organization_Id_id,
+                ticket.Partner_Id_id or "",
+                safe_cell(ticket.Category),
+                safe_cell(ticket.Priority),
+                safe_cell(assigned_name),
+                safe_cell(ticket.Ticket_Status),
+                safe_cell(ticket.SLA),
+                ticket.Created_Date,
+                ticket.Updated_Date
+            ])
+
+        return response
 
 
 
