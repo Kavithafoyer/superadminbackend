@@ -384,8 +384,9 @@ class UserCRUD(ListAPIView):
                 validate_password(password=data['password'], user=User)
                 data['password'] = make_password(data['password'])
             print(data)
+            filterdata = {'id': data['id']} if data.get('id') else {'username': data['username']}
             return requestpatch(model=User, serializers=Userserializer, data=data,
-                                filterdata={'username': data['username']})
+                                filterdata=filterdata)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
                                 status=status.HTTP_417_EXPECTATION_FAILED)
@@ -511,7 +512,7 @@ class UsersList(ListAPIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
                                 status=status.HTTP_417_EXPECTATION_FAILED)
         
-
+# 
 
 class Formpermastercrud(ListAPIView):
     queryset = FormMaster.objects.all()
@@ -803,17 +804,41 @@ class RoleAdditionalCRUD(ListAPIView):
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
+# class userrolesearch(ListAPIView):
+#     queryset = Group.objects.all()
+#     serializer_class = GroupSerializer
+#     authentication_classes = [JWTAuthentication]
+#     permission_classes = [DjangoModelPermissions]
+#     def get_queryset(self):
+#         data=self.request.GET.get('search')
+#         module = Group.objects.filter((Q(name__icontains=data) | Q(
+#                 Role_Id__icontains=data))&Q(Is_Deleted=False))
+#         return module
+    
+
 class userrolesearch(ListAPIView):
     queryset = Group.objects.all()
     serializer_class = GroupSerializer
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
+
     def get_queryset(self):
-        data=self.request.GET.get('search')
-        module = Group.objects.filter((Q(name__icontains=data) | Q(
-                Role_Id__icontains=data))&Q(Is_Deleted=False))
-        return module
-    
+        try:
+            data = self.request.GET.get('search', '')
+
+            module = Group.objects.filter(
+                (
+                    Q(name__icontains=data) |
+                    Q(Role_Id__icontains=data)
+                ) & Q(Is_Deleted=False)
+            )
+
+            return module
+
+        except Exception as e:
+            raise Exception(
+                f"Error while fetching User Roles: {str(e)}"
+            )
+
+
 class Rolelist(ListAPIView):
     queryset = Group.objects.all()
     serializer_class = GroupSerializer
@@ -3263,15 +3288,20 @@ def SendMailUser(subject, From, To, Body, Host, Port, Password):
     mail.attach(body)
 
     context = ssl.create_default_context()
+    port = int(Port)
 
-    # Use SMTP and STARTTLS for port 587
-    with smtplib.SMTP(Host, Port) as server:
-        server.ehlo()
-        server.starttls(context=context)
-        server.ehlo()
-        server.login(From, Password)
-        status = server.sendmail(From, To, mail.as_string())
-        server.quit()
+    # Use implicit SSL for port 465 and STARTTLS for other ports (e.g. 587)
+    if port == 465:
+        with smtplib.SMTP_SSL(Host, port, context=context) as server:
+            server.login(From, Password)
+            status = server.sendmail(From, To, mail.as_string())
+    else:
+        with smtplib.SMTP(Host, port) as server:
+            server.ehlo()
+            server.starttls(context=context)
+            server.ehlo()
+            server.login(From, Password)
+            status = server.sendmail(From, To, mail.as_string())
 
     if status == {}:
         return True
@@ -4121,6 +4151,7 @@ from rest_framework import status
 from urllib.parse import urlencode
 import json
 
+
 class UserCreate(APIView):
 
     def post(self, request, *args, **kwargs):
@@ -4249,6 +4280,9 @@ class UserCreate(APIView):
                 {"Error": str(e)},
                 status=status.HTTP_417_EXPECTATION_FAILED
             )
+
+
+
 # User Registration View (token decode + render form)
 def userreg(request, *args, **kwargs):
     try:
@@ -6106,17 +6140,20 @@ class Rolelistwithpagination(APIView):
         serialize=GroupSerializer(module,many=True)
         output=JSONRenderer().render(serialize.data)
         return HttpResponse(output,content_type='application/json')
-    
-class userrolesearch(ListAPIView):
-    queryset = Group.objects.all()
-    authentication_classes = [JWTAuthentication]
-    permission_classes = [DjangoModelPermissions]
-    def get_queryset(self):
-        data=self.request.GET.get('search')
-        module = Group.objects.filter((Q(name__icontains=data) | Q(
-                Role_Id__icontains=data))&Q(Is_Deleted=False))
-        return module
-    
+
+
+# class userrolesearch(ListAPIView):
+#     queryset = Group.objects.all()
+#     authentication_classes = [JWTAuthentication]
+#     permission_classes = [DjangoModelPermissions]
+#     def get_queryset(self):
+#         data=self.request.GET.get('search')
+#         module = Group.objects.filter((Q(name__icontains=data) | Q(
+#                 Role_Id__icontains=data))&Q(Is_Deleted=False))
+#         return module
+
+
+
 class UserorganizationmasterBankDetailsCRUD(ListAPIView):
     queryset = Userorganizationmaster_BankDetails.objects.all()
     authentication_classes = [JWTAuthentication]
@@ -6523,6 +6560,33 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 #     serializer_class = CustomTokenObtainPairSerializer
 
 
+
+
+
+class UserManagementFilter(ListAPIView):
+    queryset=User.objects.all()
+    serializer_class=Userserializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"is_active":True}
+
+            if data.get("Roll_Name"):
+                filter_data["Roll_Name__icontains"]=data.get("Roll_Name")
+        
+            if data.get("is_active") is not None:
+                filter_data["is_active"] = data.get("is_active")
+
     
+
+            return requestget(model=User,serializer=Userserializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+
+
 
     
