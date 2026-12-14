@@ -22,11 +22,14 @@ from pegatto_cms.models import (
     PegattoLandingPage,
     PegattoMedia,
     PegattoNewsletterSubscriber,
+    PegattoPage,
     PegattoPost,
     PegattoProductDemo,
+    PegattoProductPage,
     PegattoTag,
 )
 from pegatto_cms.permissions import PegattoCmsAdminPermission
+from pegatto_cms.schemas import get_all_schemas
 from pegatto_cms.serializers import (
     PegattoAdminCommentOverviewSerializer,
     PegattoAdminCommentReplySerializer,
@@ -43,8 +46,12 @@ from pegatto_cms.serializers import (
     PegattoMediaUpdateSerializer,
     PegattoMediaUploadSerializer,
     PegattoNewsletterSubscriberSerializer,
+    PegattoPageDetailSerializer,
+    PegattoPageListSerializer,
     PegattoPostSerializer,
     PegattoProductDemoSerializer,
+    PegattoProductPageDetailSerializer,
+    PegattoProductPageListSerializer,
     PegattoTagSerializer,
     TestEmailSerializer,
 )
@@ -54,7 +61,10 @@ from pegatto_cms.services.indexnow import (
     build_post_url,
     ping_indexnow,
 )
-from pegatto_cms.services.media_refs import find_referencing_documents
+from pegatto_cms.services.media_refs import (
+    find_referencing_documents,
+    scrub_media_references,
+)
 from pegatto_cms.services.r2_storage import delete_media_file, upload_media_file
 from pegatto_cms.services.revalidation import trigger_revalidation
 
@@ -308,9 +318,9 @@ class MediaDetailView(_PegattoAdminAuthMixin, APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        tags = _collect_tags(referenced_by)
         delete_media_file(media.r2_key)
         with transaction.atomic():
+            scrub_tags = scrub_media_references(media.pk)
             # Clear thumbnail_url before deleting media because ON DELETE SET NULL bypasses model.save().
             PegattoProductDemo.objects.filter(custom_thumbnail=media).update(
                 custom_thumbnail=None,
@@ -318,6 +328,7 @@ class MediaDetailView(_PegattoAdminAuthMixin, APIView):
             )
             media.delete()
 
+        tags = list(dict.fromkeys([*_collect_tags(referenced_by), *scrub_tags]))
         if tags:
             _safe_trigger_revalidation(tags)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -836,3 +847,71 @@ class AssessmentSubmissionDetailView(
 
     serializer_class = PegattoAssessmentSubmissionSerializer
     queryset = PegattoAssessmentSubmission.objects.all()
+
+
+class SchemaListView(_PegattoAdminAuthMixin, APIView):
+    """Return all 7 declarative Pegatto CMS schemas (6 pages + product-page)."""
+
+    def get(self, request, *args, **kwargs):
+        return Response(get_all_schemas(), status=status.HTTP_200_OK)
+
+
+class _BasePegattoContentDetailView(
+    _PegattoAdminAuthMixin, generics.RetrieveUpdateAPIView
+):
+    """Shared retrieve/PUT/PATCH view for update-only schema-backed CMS documents."""
+
+    lookup_field = "slug"
+
+    def get_revalidation_tags(self, instance) -> list[str]:
+        raise NotImplementedError
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        updated_instance = serializer.save(updated_by=request.user)
+
+        revalidation = _safe_trigger_revalidation(
+            self.get_revalidation_tags(updated_instance)
+        )
+        data = self.get_serializer(updated_instance).data
+        data["revalidation"] = revalidation
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class PageListView(_PegattoAdminAuthMixin, generics.ListAPIView):
+    """List the 6 global PegattoPage documents unpaginated ordered by id."""
+
+    pagination_class = None
+    serializer_class = PegattoPageListSerializer
+    queryset = PegattoPage.objects.all().order_by("id")
+
+
+class PageDetailView(_BasePegattoContentDetailView):
+    """Retrieve or update a PegattoPage global document by slug (no POST/DELETE)."""
+
+    serializer_class = PegattoPageDetailSerializer
+    queryset = PegattoPage.objects.all()
+
+    def get_revalidation_tags(self, instance: PegattoPage) -> list[str]:
+        return ["pegatto:pages", f"pegatto:page:{instance.slug}"]
+
+
+class ProductPageListView(_PegattoAdminAuthMixin, generics.ListAPIView):
+    """List the 5 PegattoProductPage documents unpaginated ordered by display_order, id."""
+
+    pagination_class = None
+    serializer_class = PegattoProductPageListSerializer
+    queryset = PegattoProductPage.objects.all().order_by("display_order", "id")
+
+
+class ProductPageDetailView(_BasePegattoContentDetailView):
+    """Retrieve or update a PegattoProductPage document by slug (no POST/DELETE)."""
+
+    serializer_class = PegattoProductPageDetailSerializer
+    queryset = PegattoProductPage.objects.all()
+
+    def get_revalidation_tags(self, instance: PegattoProductPage) -> list[str]:
+        return ["pegatto:products", f"pegatto:product:{instance.slug}"]

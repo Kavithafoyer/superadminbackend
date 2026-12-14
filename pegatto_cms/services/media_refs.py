@@ -1,17 +1,56 @@
 """Referential integrity lookup across all PegattoMedia consumers."""
 
+from typing import Any
+
 from django.db.models import Q
 
 from pegatto_cms.models import (
     PegattoAuthor,
     PegattoLandingPage,
     PegattoMedia,
+    PegattoPage,
     PegattoPost,
     PegattoProductDemo,
+    PegattoProductPage,
+)
+from pegatto_cms.schemas import PRODUCT_PAGE_SCHEMA, get_page_schema
+from pegatto_cms.services.media_resolver import (
+    collect_media_ids,
+    scrub_media_id_from_content,
 )
 
 
-def find_referencing_documents(media: PegattoMedia) -> list[dict]:
+def _iter_schema_consumers():
+    for page in (
+        PegattoPage.objects.all()
+        .only("id", "slug", "title", "content")
+        .order_by("id")
+    ):
+        try:
+            schema = get_page_schema(page.slug)
+        except KeyError:
+            continue
+        yield (
+            page,
+            schema,
+            "page",
+            ["pegatto:pages", f"pegatto:page:{page.slug}"],
+        )
+
+    for product in (
+        PegattoProductPage.objects.all()
+        .only("id", "slug", "title", "content")
+        .order_by("display_order", "id")
+    ):
+        yield (
+            product,
+            PRODUCT_PAGE_SCHEMA,
+            "product_page",
+            ["pegatto:products", f"pegatto:product:{product.slug}"],
+        )
+
+
+def find_referencing_documents(media: PegattoMedia) -> list[dict[str, Any]]:
     """Return referencing CMS documents and cache tags for a PegattoMedia item."""
     if media is None or media.pk is None:
         return []
@@ -114,4 +153,32 @@ def find_referencing_documents(media: PegattoMedia) -> list[dict]:
             tags=["pegatto:product-demos"],
         )
 
+    for doc, schema, doc_type, tags in _iter_schema_consumers():
+        if media.id in collect_media_ids(schema, doc.content or {}):
+            _add_ref(
+                doc_type=doc_type,
+                doc_id=doc.id,
+                slug=doc.slug,
+                title=doc.title,
+                tags=tags,
+            )
+
     return refs
+
+
+def scrub_media_references(media_id: int) -> list[str]:
+    """Scrub `media_id` from schema-backed page/product JSON content and return tags."""
+    if not isinstance(media_id, int) or isinstance(media_id, bool):
+        return []
+
+    tags: list[str] = []
+    for doc, schema, _doc_type, doc_tags in _iter_schema_consumers():
+        updated_content, changed = scrub_media_id_from_content(
+            schema, doc.content or {}, media_id
+        )
+        if changed:
+            doc.content = updated_content
+            doc.save(update_fields=["content", "updated_at"])
+            tags.extend(doc_tags)
+
+    return list(dict.fromkeys(tags))
