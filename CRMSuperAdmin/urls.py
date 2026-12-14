@@ -1089,4 +1089,34 @@ path('PaymentGatewayTestConnection/', PaymentGatewayTestConnectionAPI.as_view(),
 path('PaymentGatewayTransactions/', PaymentGatewayTransactionsAPI.as_view(), name='pg-transactions'),
 path('PaymentGatewayWebhookVerify/', PaymentGatewayWebhookVerifyAPI.as_view(), name='pg-webhook-verify'),
 
+# Integration Management Phase 3: Connectors, API Keys, Webhooks & Interlinks
+path('ThirdPartyConnectorCRUD/', ThirdPartyConnectorCRUD.as_view(), name='tp-connector-crud'),
+path('ThirdPartyConnectorListwithPagination/', ThirdPartyConnectorListwithPagination.as_view(), name='tp-connector-list-paginated'),
+path('ThirdPartyConnectorSearch/', ThirdPartyConnectorSearch.as_view(), name='tp-connector-search'),
+path('ThirdPartyConnectorlistwithoutpaginaton/', ThirdPartyConnectorlistwithoutpaginaton.as_view(), name='tp-connector-list-without-pagination'),
+path('ThirdPartyConnectorFilter/', ThirdPartyConnectorFilter.as_view(), name='tp-connector-filter'),
+path('ThirdPartyConnectorExport/', ThirdPartyConnectorExportAPI.as_view(), name='tp-connector-export'),
+path('ConnectorOAuthAuthorize/', ConnectorOAuthAuthorizeAPI.as_view(), name='tp-connector-oauth-authorize'),
+path('ConnectorSyncRun/', ConnectorSyncRunAPI.as_view(), name='tp-connector-sync-run'),
+path('ConnectorSyncJobListwithPagination/', ConnectorSyncJobListwithPagination.as_view(), name='tp-connector-sync-jobs'),
+
+path('APIKeyCRUD/', APIKeyCRUD.as_view(), name='api-key-crud'),
+path('APIKeyListwithPagination/', APIKeyListwithPagination.as_view(), name='api-key-list-paginated'),
+path('APIKeySearch/', APIKeySearch.as_view(), name='api-key-search'),
+path('APIKeylistwithoutpaginaton/', APIKeylistwithoutpaginaton.as_view(), name='api-key-list-without-pagination'),
+path('APIKeyFilter/', APIKeyFilter.as_view(), name='api-key-filter'),
+path('APIKeyRevoke/', APIKeyRevokeAPI.as_view(), name='api-key-revoke'),
+path('APIKeyValidate/', APIKeyValidateAndTrackAPI.as_view(), name='api-key-validate'),
+
+path('WebhookEndpointCRUD/', WebhookEndpointCRUD.as_view(), name='webhook-endpoint-crud'),
+path('WebhookEndpointListwithPagination/', WebhookEndpointListwithPagination.as_view(), name='webhook-endpoint-list-paginated'),
+path('WebhookEndpointSearch/', WebhookEndpointSearch.as_view(), name='webhook-endpoint-search'),
+path('WebhookEndpointlistwithoutpaginaton/', WebhookEndpointlistwithoutpaginaton.as_view(), name='webhook-endpoint-list-without-pagination'),
+path('WebhookEndpointFilter/', WebhookEndpointFilter.as_view(), name='webhook-endpoint-filter'),
+path('WebhookDispatch/', WebhookDispatchAPI.as_view(), name='webhook-dispatch'),
+path('WebhookDeliveryListwithPagination/', WebhookDeliveryListwithPagination.as_view(), name='webhook-delivery-list-paginated'),
+
+path('IntegrationProviderInterlink/', IntegrationProviderDetailInterlinkAPI.as_view(), name='integration-provider-interlink'),
+path('IntegrationOverviewDashboard/', IntegrationOverviewDashboardAPI.as_view(), name='integration-overview-dashboard'),
+
 ]

@@ -5441,6 +5441,208 @@ class PaymentGatewayConfiguration(models.Model):
         return f"{self.Display_Name} ({self.Gateway_Type})"
 
 
+def ThirdPartyConnector_I():
+    return _generate_prefixed_code(ThirdPartyConnector, 'Connector_Id', 'TPC', 9)
+
+
+def ConnectorSyncJob_I():
+    return _generate_prefixed_code(ConnectorSyncJob, 'SyncJob_Id', 'CSJ', 9)
+
+
+def APIKey_I():
+    return _generate_prefixed_code(APIKey, 'APIKey_Id', 'APK', 9)
+
+
+def WebhookEndpoint_I():
+    return _generate_prefixed_code(WebhookEndpoint, 'Webhook_Id', 'WHE', 9)
+
+
+def WebhookDelivery_I():
+    return _generate_prefixed_code(WebhookDelivery, 'Delivery_Record_Id', 'WHD', 9)
+
+
+class ThirdPartyConnector(models.Model):
+    STATUS_CHOICES = (
+        ('Connected', 'Connected'),
+        ('Disconnected', 'Disconnected'),
+        ('Disabled', 'Disabled'),
+        ('Pending Auth', 'Pending Auth'),
+    )
+
+    Connector_Id = models.CharField(max_length=50, unique=True, default=ThirdPartyConnector_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='third_party_connectors', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='connectors', blank=True, null=True)
+    Connector_Name = models.CharField(max_length=200)
+    Connector_Code = models.CharField(max_length=100, blank=True, null=True)
+    Category = models.CharField(max_length=100, default='Productivity', blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Client_Id = models.CharField(max_length=300, blank=True, null=True)
+    Client_Secret = models.TextField(blank=True, null=True)
+    Admin_Email = models.EmailField(blank=True, null=True)
+    Redirect_URI = models.CharField(max_length=500, blank=True, null=True)
+    Sync_Modules = models.JSONField(default=list, blank=True)
+    Scopes = models.JSONField(default=list, blank=True)
+    Sync_Settings = models.JSONField(default=dict, blank=True)
+    Advanced_Settings = models.JSONField(default=dict, blank=True)
+    OAuth_Access_Token = models.TextField(blank=True, null=True)
+    OAuth_Refresh_Token = models.TextField(blank=True, null=True)
+    Token_Expires_At = models.DateTimeField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Disconnected')
+    Last_Sync_At = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_tp_connector_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_tp_connector_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ThirdPartyConnector'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Connector_Name or self.Connector_Id
+
+
+class ConnectorSyncJob(models.Model):
+    DIRECTION_CHOICES = (
+        ('Inbound', 'Inbound'),
+        ('Outbound', 'Outbound'),
+        ('Bidirectional', 'Bidirectional'),
+    )
+    STATUS_CHOICES = (
+        ('In Progress', 'In Progress'),
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+    )
+
+    SyncJob_Id = models.CharField(max_length=50, unique=True, default=ConnectorSyncJob_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='connector_sync_jobs', blank=True, null=True)
+    Connector_Id = models.ForeignKey(ThirdPartyConnector, on_delete=models.CASCADE, related_name='sync_jobs')
+    Sync_Module = models.CharField(max_length=100, default='contacts')
+    Direction = models.CharField(max_length=30, choices=DIRECTION_CHOICES, default='Bidirectional')
+    Trigger_Type = models.CharField(max_length=30, default='Manual')
+    Records_Processed = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Success')
+    Message = models.TextField(blank=True, null=True)
+    Started_At = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Completed_At = models.DateTimeField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_connector_sync_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ConnectorSyncJob'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.SyncJob_Id
+
+
+class APIKey(models.Model):
+    ENVIRONMENT_CHOICES = (
+        ('Test', 'Test'),
+        ('Production', 'Production'),
+    )
+    ACCESS_LEVEL_CHOICES = (
+        ('Read', 'Read'),
+        ('Read / Write', 'Read / Write'),
+    )
+
+    APIKey_Id = models.CharField(max_length=50, unique=True, default=APIKey_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='api_keys', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='api_keys', blank=True, null=True)
+    Key_Name = models.CharField(max_length=200)
+    Key_Prefix = models.CharField(max_length=20, default='pk_live_')
+    Key_Masked = models.CharField(max_length=100, blank=True, null=True)
+    Key_Hash = models.CharField(max_length=128, unique=True, blank=True, null=True)
+    Environment = models.CharField(max_length=20, choices=ENVIRONMENT_CHOICES, default='Production')
+    Access_Level = models.CharField(max_length=30, choices=ACCESS_LEVEL_CHOICES, default='Read / Write')
+    Permissions = models.JSONField(default=list, blank=True)
+    Rate_Limit_Per_Hour = models.PositiveIntegerField(default=10000)
+    Usage_Count_Current_Hour = models.PositiveIntegerField(default=0)
+    Usage_Window_Start = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Total_Requests = models.PositiveIntegerField(default=0)
+    Failed_Requests = models.PositiveIntegerField(default=0)
+    Rate_Limited_Requests = models.PositiveIntegerField(default=0)
+    Expires_At = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_api_key_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_api_key_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'APIKey'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Key_Name or self.APIKey_Id
+
+
+class WebhookEndpoint(models.Model):
+    DELIVERY_STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+    )
+
+    Webhook_Id = models.CharField(max_length=50, unique=True, default=WebhookEndpoint_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='webhook_endpoints', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='webhooks', blank=True, null=True)
+    Webhook_Name = models.CharField(max_length=200)
+    Endpoint_URL = models.URLField(max_length=500)
+    Subscribed_Events = models.JSONField(default=list, blank=True)
+    Signing_Secret = models.CharField(max_length=255, blank=True, null=True)
+    Retry_Max_Attempts = models.PositiveIntegerField(default=3)
+    Retry_Delays_Minutes = models.JSONField(default=list, blank=True)
+    Last_Delivery_At = models.DateTimeField(blank=True, null=True)
+    Last_Delivery_Status = models.CharField(max_length=30, choices=DELIVERY_STATUS_CHOICES, default='Pending')
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_webhook_endpoint_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_webhook_endpoint_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'WebhookEndpoint'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Webhook_Name or self.Webhook_Id
+
+
+class WebhookDelivery(models.Model):
+    STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+        ('Retrying', 'Retrying'),
+    )
+
+    Delivery_Record_Id = models.CharField(max_length=50, unique=True, default=WebhookDelivery_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='webhook_deliveries', blank=True, null=True)
+    Webhook_Id = models.ForeignKey(WebhookEndpoint, on_delete=models.CASCADE, related_name='deliveries')
+    Delivery_Id = models.CharField(max_length=100, unique=True)
+    Event_Name = models.CharField(max_length=150)
+    Payload = models.JSONField(default=dict, blank=True)
+    Attempt_No = models.PositiveIntegerField(default=1)
+    HTTP_Status = models.PositiveIntegerField(blank=True, null=True)
+    Response_Snippet = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Success')
+    Next_Retry_At = models.DateTimeField(blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'WebhookDelivery'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Delivery_Id
+
+
 # Pegatto Models :-
 
 

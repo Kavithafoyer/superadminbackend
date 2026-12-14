@@ -5474,3 +5474,108 @@ class PaymentGatewayConfigurationSerializers(PaymentGatewayConfigurationSerializ
         model = PaymentGatewayConfiguration
         fields = '__all__'
         depth = 1
+
+
+class ThirdPartyConnectorSerializer(serializers.ModelSerializer):
+    SECRET_FIELDS = ('Client_Secret', 'OAuth_Access_Token', 'OAuth_Refresh_Token')
+
+    class Meta:
+        model = ThirdPartyConnector
+        fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field in self.SECRET_FIELDS:
+            if data.get(field):
+                data[field] = mask_integration_secret(data[field])
+        return data
+
+    def update(self, instance, validated_data):
+        for field in self.SECRET_FIELDS:
+            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+                validated_data.pop(field)
+        return super().update(instance, validated_data)
+
+
+class ThirdPartyConnectorSerializers(ThirdPartyConnectorSerializer):
+
+    class Meta:
+        model = ThirdPartyConnector
+        fields = '__all__'
+        depth = 1
+
+
+class ConnectorSyncJobSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ConnectorSyncJob
+        fields = '__all__'
+
+
+class ConnectorSyncJobSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = ConnectorSyncJob
+        fields = '__all__'
+        depth = 1
+
+
+class APIKeySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = APIKey
+        exclude = ('Key_Hash',)
+
+
+class APIKeySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = APIKey
+        exclude = ('Key_Hash',)
+        depth = 1
+
+
+class WebhookEndpointSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WebhookEndpoint
+        fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get('Signing_Secret'):
+            data['Signing_Secret'] = mask_integration_secret(data['Signing_Secret'])
+        return data
+
+    def validate_Endpoint_URL(self, value):
+        if value and not str(value).lower().startswith('https://'):
+            raise serializers.ValidationError('Endpoint_URL must use HTTPS.')
+        return value
+
+    def update(self, instance, validated_data):
+        if 'Signing_Secret' in validated_data and str(validated_data['Signing_Secret'] or '').startswith('***'):
+            validated_data.pop('Signing_Secret')
+        return super().update(instance, validated_data)
+
+
+class WebhookEndpointSerializers(WebhookEndpointSerializer):
+
+    class Meta:
+        model = WebhookEndpoint
+        fields = '__all__'
+        depth = 1
+
+
+class WebhookDeliverySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WebhookDelivery
+        fields = '__all__'
+
+
+class WebhookDeliverySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = WebhookDelivery
+        fields = '__all__'
+        depth = 1

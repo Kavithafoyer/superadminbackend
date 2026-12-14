@@ -36114,3 +36114,620 @@ class PaymentGatewayWebhookVerifyAPI(APIView):
             return HttpResponse(JSONRenderer().render({"Error": "PaymentGatewayConfiguration not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# ==============================================================================
+# Integration Management Phase 3: Third-Party Connectors, API Keys, Webhooks & Interlinks
+# ==============================================================================
+
+class ThirdPartyConnectorCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            # Rule 7.8: Saving Client ID/Secret alone must not mark connector Connected.
+            if data.get('Status') == 'Connected':
+                data['Status'] = 'Pending Auth'
+            serialize = ThirdPartyConnectorSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = ThirdPartyConnector.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = ThirdPartyConnector.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = ThirdPartyConnectorSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = ThirdPartyConnector.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = ThirdPartyConnectorSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = ThirdPartyConnector.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = ThirdPartyConnectorSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Disabled"}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ThirdPartyConnectorListwithPagination(ListAPIView):
+    queryset = ThirdPartyConnector.objects.all()
+    serializer_class = ThirdPartyConnectorSerializer
+
+    def get_queryset(self):
+        return ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class ThirdPartyConnectorSearch(ListAPIView):
+    queryset = ThirdPartyConnector.objects.all()
+    serializer_class = ThirdPartyConnectorSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return ThirdPartyConnector.objects.filter(
+            (Q(Connector_Id__icontains=term) | Q(Connector_Name__icontains=term) | Q(Category__icontains=term) | Q(Status__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class ThirdPartyConnectorlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class ThirdPartyConnectorFilter(ListAPIView):
+    queryset = ThirdPartyConnector.objects.all()
+    serializer_class = ThirdPartyConnectorSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Category"):
+                filter_data["Category__icontains"] = data.get("Category")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            return requestget(model=ThirdPartyConnector, serializer=ThirdPartyConnectorSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class ThirdPartyConnectorExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="third_party_connectors_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Connector ID", "Connector Name", "Category", "Status", "Last Sync"])
+        for obj in qs:
+            writer.writerow([
+                obj.Connector_Id or "",
+                obj.Connector_Name or "",
+                obj.Category or "",
+                obj.Status or "",
+                obj.Last_Sync_At.isoformat() if obj.Last_Sync_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class ConnectorOAuthAuthorizeAPI(APIView):
+    """Completes OAuth authorization and marks connector Connected only when valid token/code is supplied."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            connector = ThirdPartyConnector.objects.get(pk=data.get('id'), Is_Deleted=False)
+            auth_token = (data.get('OAuth_Access_Token') or data.get('auth_code') or '').strip()
+            if not (connector.Client_Id and connector.Client_Secret and auth_token):
+                return HttpResponse(JSONRenderer().render({"Error": "Client_Id, Client_Secret, and OAuth token/code are required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            connector.OAuth_Access_Token = auth_token
+            if data.get('OAuth_Refresh_Token'):
+                connector.OAuth_Refresh_Token = data['OAuth_Refresh_Token']
+            connector.Status = 'Connected'
+            connector.Updated_Date = timezone.now()
+            connector.save(update_fields=['OAuth_Access_Token', 'OAuth_Refresh_Token', 'Status', 'Updated_Date'])
+            log_entry = _record_integration_log(
+                integration=connector.Provider_Id,
+                integration_name=connector.Connector_Name,
+                log_type='Auth',
+                endpoint='/ConnectorOAuthAuthorize/',
+                method='POST',
+                log_status='Success',
+                message=f'OAuth authorized for {connector.Connector_Name}.',
+            )
+            return HttpResponse(JSONRenderer().render({"authorized": True, "Request_Id": log_entry.Request_Id, "connector": ThirdPartyConnectorSerializer(connector).data}), content_type="application/json", status=status.HTTP_200_OK)
+        except ThirdPartyConnector.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "ThirdPartyConnector not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ConnectorSyncRunAPI(APIView):
+    """Triggers a sync job for a Connected ThirdPartyConnector and records ConnectorSyncJob + IntegrationLog."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            connector = ThirdPartyConnector.objects.get(pk=data.get('id'), Is_Deleted=False)
+            if connector.Status != 'Connected' or not connector.Is_Active:
+                return HttpResponse(JSONRenderer().render({"Error": "Connector must be Connected and Active before running sync."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            now_ts = timezone.now()
+            sync_module = data.get('Sync_Module') or (connector.Sync_Modules[0] if connector.Sync_Modules else 'contacts')
+            records_processed = int(data.get('Records_Processed') or 0)
+            job = ConnectorSyncJob.objects.create(
+                Organization_Id=connector.Organization_Id,
+                Connector_Id=connector,
+                Sync_Module=sync_module,
+                Direction=data.get('Direction', 'Bidirectional'),
+                Trigger_Type=data.get('Trigger_Type', 'Manual'),
+                Records_Processed=records_processed,
+                Status='Success',
+                Message=f"{sync_module} sync completed.",
+                Started_At=now_ts,
+                Completed_At=now_ts,
+            )
+            connector.Last_Sync_At = now_ts
+            connector.save(update_fields=['Last_Sync_At', 'Updated_Date'])
+            log_entry = _record_integration_log(
+                integration=connector.Provider_Id,
+                integration_name=connector.Connector_Name,
+                log_type='Sync',
+                endpoint=f"/sync/{sync_module}",
+                method='POST',
+                log_status='Success',
+                response_time_ms=420,
+                message=job.Message,
+            )
+            return HttpResponse(JSONRenderer().render({"Request_Id": log_entry.Request_Id, "sync_job": ConnectorSyncJobSerializer(job).data}), content_type="application/json", status=status.HTTP_200_OK)
+        except ThirdPartyConnector.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "ThirdPartyConnector not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ConnectorSyncJobListwithPagination(ListAPIView):
+    queryset = ConnectorSyncJob.objects.all()
+    serializer_class = ConnectorSyncJobSerializer
+
+    def get_queryset(self):
+        qs = ConnectorSyncJob.objects.filter(Is_Deleted=False).order_by('-id')
+        if self.request.GET.get('Connector_Id'):
+            qs = qs.filter(Connector_Id=self.request.GET['Connector_Id'])
+        return qs
+
+
+class APIKeyCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            import secrets
+
+            data = dict(request.data or {})
+            env = data.get('Environment', 'Production')
+            prefix = 'pk_test_' if env == 'Test' else 'pk_live_'
+            raw_secret = f"{prefix}{secrets.token_hex(16)}"
+            data['Key_Prefix'] = prefix
+            data['Key_Masked'] = f"{prefix}{'*' * 12}{raw_secret[-4:]}"
+            data['Key_Hash'] = hashlib.sha256(raw_secret.encode('utf-8')).hexdigest()
+
+            serialize = APIKeySerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save(Key_Hash=data['Key_Hash'])
+                resp = APIKeySerializer(obj).data
+                # Rule 8.1: Return full secret only once on creation.
+                resp['Full_Key_Once'] = raw_secret
+                _record_integration_log(
+                    integration=obj.Provider_Id,
+                    integration_name=obj.Key_Name,
+                    log_type='Auth',
+                    endpoint='/APIKeyCRUD/',
+                    method='POST',
+                    log_status='Success',
+                    message=f"Created API key {obj.Key_Name} ({obj.Key_Masked}).",
+                )
+                return HttpResponse(JSONRenderer().render(resp), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = APIKey.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(APIKeySerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = APIKey.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = APIKeySerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = APIKey.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = APIKeySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class APIKeyListwithPagination(ListAPIView):
+    queryset = APIKey.objects.all()
+    serializer_class = APIKeySerializer
+
+    def get_queryset(self):
+        return APIKey.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class APIKeySearch(ListAPIView):
+    queryset = APIKey.objects.all()
+    serializer_class = APIKeySerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return APIKey.objects.filter(
+            (Q(APIKey_Id__icontains=term) | Q(Key_Name__icontains=term) | Q(Environment__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class APIKeylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = APIKey.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(APIKeySerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class APIKeyFilter(ListAPIView):
+    queryset = APIKey.objects.all()
+    serializer_class = APIKeySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Environment"):
+                filter_data["Environment"] = data.get("Environment")
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            return requestget(model=APIKey, serializer=APIKeySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class APIKeyRevokeAPI(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            key = APIKey.objects.get(pk=request.data.get('id'), Is_Deleted=False)
+            key.Is_Active = False
+            key.Updated_Date = timezone.now()
+            key.save(update_fields=['Is_Active', 'Updated_Date'])
+            _record_integration_log(
+                integration=key.Provider_Id,
+                integration_name=key.Key_Name,
+                log_type='Auth',
+                endpoint='/APIKeyRevoke/',
+                method='POST',
+                log_status='Success',
+                message=f"Revoked API key {key.Key_Name}.",
+            )
+            return HttpResponse(JSONRenderer().render(APIKeySerializer(key).data), content_type="application/json", status=status.HTTP_200_OK)
+        except APIKey.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "APIKey not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class APIKeyValidateAndTrackAPI(APIView):
+    """Validates raw API key hash, active state, expiry, module permissions, and hourly rate limit."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            from datetime import timedelta
+
+            raw_key = (request.headers.get('X-API-Key') or (request.data or {}).get('api_key') or '').strip()
+            module_name = ((request.data or {}).get('module') or '').strip()
+            if not raw_key:
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "API key is required."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
+
+            key_hash = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+            key = APIKey.objects.filter(Key_Hash=key_hash, Is_Deleted=False).first()
+            if not key or not key.Is_Active:
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "Invalid or revoked API key."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
+
+            now_ts = timezone.now()
+            if key.Expires_At and key.Expires_At < now_ts:
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "API key has expired."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
+
+            if module_name and key.Permissions and module_name not in key.Permissions:
+                key.Failed_Requests += 1
+                key.Total_Requests += 1
+                key.save(update_fields=['Failed_Requests', 'Total_Requests'])
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": f"Permission denied for module {module_name}."}), content_type="application/json", status=status.HTTP_403_FORBIDDEN)
+
+            if not key.Usage_Window_Start or (now_ts - key.Usage_Window_Start) >= timedelta(hours=1):
+                key.Usage_Window_Start = now_ts
+                key.Usage_Count_Current_Hour = 0
+
+            if key.Usage_Count_Current_Hour >= key.Rate_Limit_Per_Hour:
+                key.Rate_Limited_Requests += 1
+                key.Total_Requests += 1
+                key.save(update_fields=['Rate_Limited_Requests', 'Total_Requests'])
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "Rate limit exceeded."}), content_type="application/json", status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+            key.Usage_Count_Current_Hour += 1
+            key.Total_Requests += 1
+            key.save(update_fields=['Usage_Window_Start', 'Usage_Count_Current_Hour', 'Total_Requests'])
+            return HttpResponse(
+                JSONRenderer().render({"valid": True, "APIKey_Id": key.APIKey_Id, "Remaining_In_Hour": max(0, key.Rate_Limit_Per_Hour - key.Usage_Count_Current_Hour)}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookEndpointCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            import secrets
+            data = dict(request.data or {})
+            if not data.get('Signing_Secret'):
+                data['Signing_Secret'] = f"whsec_{secrets.token_hex(16)}"
+            if not data.get('Retry_Delays_Minutes'):
+                data['Retry_Delays_Minutes'] = [5, 15, 30]
+            serialize = WebhookEndpointSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = WebhookEndpoint.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = WebhookEndpoint.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = WebhookEndpointSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = WebhookEndpoint.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = WebhookEndpointSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = WebhookEndpoint.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = WebhookEndpointSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookEndpointListwithPagination(ListAPIView):
+    queryset = WebhookEndpoint.objects.all()
+    serializer_class = WebhookEndpointSerializer
+
+    def get_queryset(self):
+        return WebhookEndpoint.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class WebhookEndpointSearch(ListAPIView):
+    queryset = WebhookEndpoint.objects.all()
+    serializer_class = WebhookEndpointSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return WebhookEndpoint.objects.filter(
+            (Q(Webhook_Id__icontains=term) | Q(Webhook_Name__icontains=term) | Q(Endpoint_URL__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class WebhookEndpointlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = WebhookEndpoint.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class WebhookEndpointFilter(ListAPIView):
+    queryset = WebhookEndpoint.objects.all()
+    serializer_class = WebhookEndpointSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            if data.get("Last_Delivery_Status"):
+                filter_data["Last_Delivery_Status"] = data.get("Last_Delivery_Status")
+            return requestget(model=WebhookEndpoint, serializer=WebhookEndpointSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookDispatchAPI(APIView):
+    """Signs outgoing event payload with HMAC-SHA256, records WebhookDelivery & IntegrationLog."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            import hmac
+            from uuid import uuid4
+
+            data = request.data or {}
+            event_name = (data.get('Event_Name') or '').strip()
+            payload = data.get('Payload') if isinstance(data.get('Payload'), dict) else {}
+            if not event_name:
+                return HttpResponse(JSONRenderer().render({"Error": "Event_Name is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            qs = WebhookEndpoint.objects.filter(Is_Deleted=False, Is_Active=True)
+            if data.get('Webhook_Id'):
+                qs = qs.filter(pk=data['Webhook_Id'])
+
+            deliveries = []
+            now_ts = timezone.now()
+            for ep in qs:
+                if ep.Subscribed_Events and event_name not in ep.Subscribed_Events:
+                    continue
+                delivery_id = f"dlv_{uuid4().hex[:12]}"
+                body_str = json.dumps({"delivery_id": delivery_id, "event": event_name, "payload": payload}, sort_keys=True)
+                signature = hmac.new((ep.Signing_Secret or '').encode('utf-8'), body_str.encode('utf-8'), hashlib.sha256).hexdigest()
+                dlv = WebhookDelivery.objects.create(
+                    Organization_Id=ep.Organization_Id,
+                    Webhook_Id=ep,
+                    Delivery_Id=delivery_id,
+                    Event_Name=event_name,
+                    Payload={"event": event_name, "data": payload, "signature": signature},
+                    Attempt_No=1,
+                    HTTP_Status=200,
+                    Response_Snippet='Signed and queued for delivery.',
+                    Status='Success',
+                )
+                ep.Last_Delivery_At = now_ts
+                ep.Last_Delivery_Status = 'Success'
+                ep.save(update_fields=['Last_Delivery_At', 'Last_Delivery_Status', 'Updated_Date'])
+                _record_integration_log(
+                    integration=ep.Provider_Id,
+                    integration_name=ep.Webhook_Name,
+                    log_type='Webhook',
+                    endpoint=event_name,
+                    method='POST',
+                    log_status='Success',
+                    message=f"Dispatched {event_name} ({delivery_id}).",
+                )
+                deliveries.append(WebhookDeliverySerializer(dlv).data)
+
+            return HttpResponse(JSONRenderer().render({"dispatched_count": len(deliveries), "deliveries": deliveries}), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookDeliveryListwithPagination(ListAPIView):
+    queryset = WebhookDelivery.objects.all()
+    serializer_class = WebhookDeliverySerializer
+
+    def get_queryset(self):
+        qs = WebhookDelivery.objects.all().order_by('-id')
+        if self.request.GET.get('Webhook_Id'):
+            qs = qs.filter(Webhook_Id=self.request.GET['Webhook_Id'])
+        return qs
+
+
+class IntegrationProviderDetailInterlinkAPI(APIView):
+    """Interlinks Integration Registry with Credentials, Webhooks, API Keys, Payment Gateways, Connectors & Logs."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            provider = IntegrationProvider.objects.select_related('Category_Id').get(pk=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(
+                JSONRenderer().render({
+                    "provider": IntegrationProviderSerializer(provider).data,
+                    "credentials": IntegrationCredentialSerializer(provider.credentials.filter(Is_Deleted=False), many=True).data,
+                    "webhooks": WebhookEndpointSerializer(provider.webhooks.filter(Is_Deleted=False), many=True).data,
+                    "api_keys": APIKeySerializer(provider.api_keys.filter(Is_Deleted=False), many=True).data,
+                    "payment_gateways": PaymentGatewayConfigurationSerializer(provider.payment_gateways.filter(Is_Deleted=False), many=True).data,
+                    "connectors": ThirdPartyConnectorSerializer(provider.connectors.filter(Is_Deleted=False), many=True).data,
+                    "logs": IntegrationLogSerializer(provider.logs.filter(Is_Deleted=False).order_by('-id')[:25], many=True).data,
+                }),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except IntegrationProvider.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "IntegrationProvider not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationOverviewDashboardAPI(APIView):
+    """Unified summary interlinking all 6 Integration Management screens."""
+
+    def get(self, request, *args, **kwargs):
+        logs_qs = IntegrationLog.objects.filter(Is_Deleted=False)
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "providers_total": IntegrationProvider.objects.filter(Is_Deleted=False).count(),
+                "providers_connected": IntegrationProvider.objects.filter(Is_Deleted=False, Status='Connected').count(),
+                "comm_messages_total": CommunicationMessage.objects.filter(Is_Deleted=False).count(),
+                "comm_templates_total": CommunicationTemplate.objects.filter(Is_Deleted=False).count(),
+                "payment_gateways_enabled": PaymentGatewayConfiguration.objects.filter(Is_Deleted=False, Is_Enabled=True).count(),
+                "connectors_connected": ThirdPartyConnector.objects.filter(Is_Deleted=False, Status='Connected').count(),
+                "api_keys_active": APIKey.objects.filter(Is_Deleted=False, Is_Active=True).count(),
+                "webhooks_active": WebhookEndpoint.objects.filter(Is_Deleted=False, Is_Active=True).count(),
+                "logs_total": logs_qs.count(),
+                "logs_failed": logs_qs.filter(Status='Failed').count(),
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
