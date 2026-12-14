@@ -5311,3 +5311,367 @@ class AccessGroupSerializers(serializers.ModelSerializer):
         fields = '__all__'
         depth = 1
 
+
+class TicketPartnerSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Partner
+
+        fields = [
+            'id',
+            'Partner_Id',
+            'Partner_Code',
+            'Legal_Name',
+            'Trade_Name'
+        ]
+
+
+class TicketOrganizationSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Userorganizationmaster
+
+        fields = [
+            'id',
+            'Organization_Id',
+            'Organization_Name'
+        ]
+
+
+class TicketUserSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = User
+
+        fields = [
+            'id',
+            'first_name',
+            'last_name'
+        ]
+
+
+# class TicketManagementSerializers(serializers.ModelSerializer):
+
+#     Partner_Id = TicketPartnerSerializer(
+#         read_only=True
+#     )
+
+#     Organization_Id = TicketOrganizationSerializer(
+#         read_only=True
+#     )
+
+#     Assigned_To = TicketUserSerializer(
+#         read_only=True
+#     )
+
+#     Created_By = TicketUserSerializer(
+#         read_only=True
+#     )
+
+#     Updated_By = TicketUserSerializer(
+#         read_only=True
+#     )
+
+#     Backup_Assigned_To = TicketUserSerializer(
+#         read_only=True
+#     )
+
+#     PartnerTeamMember_Id = serializers.PrimaryKeyRelatedField(
+#         read_only=True
+#     )
+
+#     Attachment = serializers.PrimaryKeyRelatedField(
+#         many=True,
+#         read_only=True
+#     )
+
+#     class Meta:
+#         model = TicketManagement
+#         fields = '__all__'
+
+
+class TicketTenantSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TenantLifecycleProfile
+        fields = [
+            'id',
+            'tenant_code',
+            'tenant_name',
+            'subdomain',
+            'product_name'
+        ]
+
+class TicketProductSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ProductMaster
+        fields = [
+            'id',
+            'Product_Id',
+            'Product_Code',
+            'Product_Name'
+        ]
+
+class TicketPartnerMemberSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = PartnerTeamMember
+        fields = [
+            'id',
+            'First_Name',
+            'Last_Name',
+            'Email',
+            'Role',
+            'Designation'
+        ]
+
+class TicketAttachmentSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = UserFilesandUrls
+        fields = [
+            'id',
+            'FileID',
+            'FileName',
+            'File',
+            'Urls',
+            'Description'
+        ]
+
+class TicketManagementSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketManagement
+        fields = '__all__'
+
+        read_only_fields = [
+            'Created_By',
+            'Created_Date',
+            'Updated_By',
+            'Updated_Date'
+        ]
+
+    def validate(self, attrs):
+
+        instance = self.instance
+
+        def get_value(field):
+
+            if field in attrs:
+                return attrs[field]
+
+            return getattr(instance, field, None)
+
+        ticket_type = str(
+            get_value('Type_Name') or ''
+        ).strip().title()
+
+        tenant = get_value('Tenant_Id')
+        product = get_value('Product_Id')
+        partner = get_value('Partner_Id')
+        partner_member = get_value('PartnerTeamMember_Id')
+        organization = get_value('Organization_Id')
+        attachments = get_value('Attachment') or []
+
+        # Ticket Type Validation
+        if ticket_type not in [
+            'Customer',
+            'Partner',
+            'Internal'
+        ]:
+            raise serializers.ValidationError({
+                'Type_Name': 'Invalid ticket type'
+            })
+
+        attrs['Type_Name'] = ticket_type
+
+        # Customer Ticket Validation
+        if ticket_type == 'Customer':
+
+            if not tenant:
+                raise serializers.ValidationError({
+                    'Tenant_Id': 'Tenant is required'
+                })
+
+            if partner or partner_member:
+                raise serializers.ValidationError({
+                    'Partner_Id': (
+                        'Partner is not applicable '
+                        'for customer tickets'
+                    )
+                })
+
+        # Partner Ticket Validation
+        elif ticket_type == 'Partner':
+
+            if not partner:
+                raise serializers.ValidationError({
+                    'Partner_Id': 'Partner is required'
+                })
+
+            if partner.Is_Deleted:
+                raise serializers.ValidationError({
+                    'Partner_Id': 'Invalid partner'
+                })
+
+            if partner.Organization_Id_id != organization.pk:
+                raise serializers.ValidationError({
+                    'Partner_Id': 'Invalid partner organization'
+                })
+
+            if partner_member:
+
+                if partner_member.Partner_Id_id != partner.pk:
+                    raise serializers.ValidationError({
+                        'PartnerTeamMember_Id': (
+                            'Member does not belong '
+                            'to the selected partner'
+                        )
+                    })
+
+                if (
+                    partner_member.Is_Deleted or
+                    not partner_member.Is_Active
+                ):
+                    raise serializers.ValidationError({
+                        'PartnerTeamMember_Id': (
+                            'Partner member is inactive'
+                        )
+                    })
+
+        elif partner or partner_member:
+
+            raise serializers.ValidationError({
+                'Partner_Id': (
+                    'Partner is not applicable '
+                    'for internal tickets'
+                )
+            })
+
+        # Automatically Identify Product from Tenant
+        if tenant and tenant.product_id:
+
+            if product and product.pk != tenant.product_id:
+                raise serializers.ValidationError({
+                    'Product_Id': (
+                        'Product does not match '
+                        'the selected tenant'
+                    )
+                })
+
+            product = tenant.product
+
+            attrs['Product_Id'] = product
+
+        if ticket_type in ['Customer', 'Partner']:
+
+            if not product:
+                raise serializers.ValidationError({
+                    'Product_Id': 'Product is required'
+                })
+
+        if product and product.Is_Deleted:
+
+            raise serializers.ValidationError({
+                'Product_Id': 'Invalid product'
+            })
+
+        # Multiple Attachment Validation
+        if 'Attachment' in attrs:
+
+            for attachment in attachments:
+
+                if attachment.Is_Deleted:
+                    raise serializers.ValidationError({
+                        'Attachment': 'Invalid attachment'
+                    })
+
+                if attachment.Organization_Id_id != organization.pk:
+                    raise serializers.ValidationError({
+                        'Attachment': (
+                            'Attachment does not belong '
+                            'to the selected organization'
+                        )
+                    })
+
+        return attrs
+
+
+class TicketManagementSerializers(serializers.ModelSerializer):
+
+    Organization_Id = TicketOrganizationSerializer(
+        read_only=True
+    )
+
+    Tenant_Id = TicketTenantSerializer(
+        read_only=True
+    )
+
+    Product_Id = TicketProductSerializer(
+        read_only=True
+    )
+
+    Partner_Id = TicketPartnerSerializer(
+        read_only=True
+    )
+
+    PartnerTeamMember_Id = TicketPartnerMemberSerializer(
+        read_only=True
+    )
+
+    Assigned_To = TicketUserSerializer(
+        read_only=True
+    )
+
+    Backup_Assigned_To = TicketUserSerializer(
+        read_only=True
+    )
+
+    Created_By = TicketUserSerializer(
+        read_only=True
+    )
+
+    Updated_By = TicketUserSerializer(
+        read_only=True
+    )
+
+    Attachment = TicketAttachmentSerializer(
+        many=True,
+        read_only=True
+    )
+
+    Customer_Name = serializers.SerializerMethodField()
+
+    Product_Name = serializers.SerializerMethodField()
+
+    Partner_Name = serializers.SerializerMethodField()
+
+    def get_Customer_Name(self, obj):
+
+        if obj.Tenant_Id:
+            return obj.Tenant_Id.tenant_name
+
+        return None
+
+    def get_Product_Name(self, obj):
+
+        if obj.Product_Id:
+            return obj.Product_Id.Product_Name
+
+        return None
+
+    def get_Partner_Name(self, obj):
+
+        if obj.Partner_Id:
+
+            return (
+                obj.Partner_Id.Trade_Name or
+                obj.Partner_Id.Legal_Name
+            )
+
+        return None
+
+    class Meta:
+        model = TicketManagement
+        fields = '__all__'
