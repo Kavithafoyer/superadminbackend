@@ -87,16 +87,17 @@ class PegattoSchemasAndValidationTests(TestCase):
         )
 
         all_schemas = get_all_schemas()
-        expected_keys = set(PAGE_TITLES.keys()) | {"product-page"}
-        self.assertEqual(set(all_schemas.keys()), expected_keys)
+        self.assertEqual(set(all_schemas.keys()), {"pages", "product"})
+        self.assertEqual(set(all_schemas["pages"].keys()), set(PAGE_TITLES.keys()))
         self.assertEqual(set(PAGE_SCHEMAS.keys()), set(PAGE_TITLES.keys()))
-        self.assertIs(all_schemas["product-page"], PRODUCT_PAGE_SCHEMA)
+        self.assertIs(all_schemas["product"], PRODUCT_PAGE_SCHEMA)
+        self.assertEqual(all_schemas["product"]["slug"], "product-page")
 
         for slug in PAGE_TITLES:
             schema = get_page_schema(slug)
             self.assertEqual(schema["slug"], slug)
             self.assertEqual(schema["title"], PAGE_TITLES[slug])
-            self.assertIs(all_schemas[slug], schema)
+            self.assertIs(all_schemas["pages"][slug], schema)
             self.assertGreater(len(schema["tabs"]), 0)
             for tab in schema["tabs"]:
                 self.assertIn("name", tab)
@@ -112,7 +113,20 @@ class PegattoSchemasAndValidationTests(TestCase):
 
         site_schema = get_page_schema("site-settings")
         tab_names = [tab["name"] for tab in site_schema["tabs"]]
-        self.assertEqual(tab_names, ["brand", "contact", "social", "footerLinks"])
+        self.assertEqual(
+            tab_names, ["brand", "contact", "social", "footerLinks", "seo"]
+        )
+        seo_tab = next(tab for tab in site_schema["tabs"] if tab["name"] == "seo")
+        self.assertTrue(seo_tab.get("nested", True))
+        seo_field_names = [field["name"] for field in seo_tab["fields"]]
+        self.assertEqual(
+            seo_field_names,
+            ["defaultTitle", "titleTemplate", "defaultDescription", "ogImage", "keywords"],
+        )
+        og_field = next(f for f in seo_tab["fields"] if f["name"] == "ogImage")
+        self.assertEqual(og_field["type"], "media")
+        self.assertEqual(og_field["accept"], "image")
+
         all_field_names: set[str] = set()
         for tab in site_schema["tabs"]:
             all_field_names.update(_collect_field_names(tab["fields"]))
@@ -317,6 +331,28 @@ class PegattoSchemasAndValidationTests(TestCase):
         self.assertEqual(normalized_ok["hero"]["video"], video.id)
         self.assertIsNone(normalized_ok["hero"]["poster"])
 
+    def test_validate_content_rejects_out_of_range_media_ids_without_db_query(self):
+        from pegatto_cms.schemas import get_page_schema, validate_content
+
+        home_schema = get_page_schema("home-page")
+
+        with self.assertNumQueries(0):
+            normalized, errors = validate_content(
+                home_schema,
+                {
+                    "hero": {"video": 0, "poster": -1},
+                    "seo": {"ogImage": 1 << 64},
+                },
+                partial=True,
+            )
+
+        self.assertIn("hero.video", errors)
+        self.assertIn("hero.poster", errors)
+        self.assertIn("seo.ogImage", errors)
+        self.assertIsNone(normalized["hero"]["video"])
+        self.assertIsNone(normalized["hero"]["poster"])
+        self.assertIsNone(normalized["seo"]["ogImage"])
+
     def test_validate_content_partial_true_leaves_omitted_sections_absent_vs_partial_false(self):
         from pegatto_cms.schemas import get_page_schema, validate_content
 
@@ -432,7 +468,9 @@ class PegattoSchemasAndValidationTests(TestCase):
                 if ftype in ("group", "array"):
                     _check_fields(field["fields"], f"{context}.{name}")
 
-        for schema_key, schema in get_all_schemas().items():
+        all_schemas = get_all_schemas()
+        registered = {**all_schemas["pages"], "product": all_schemas["product"]}
+        for schema_key, schema in registered.items():
             tab_names = [t["name"] for t in schema["tabs"]]
             self.assertEqual(
                 len(tab_names), len(set(tab_names)), f"Duplicate tab in {schema_key}"

@@ -33,6 +33,19 @@ from pegatto_cms.management.commands._seed_data_products import (
 
 _REQUEST_TIMEOUT_SECONDS = 20
 _USER_AGENT = "Mozilla/5.0 PegattoCMS-Seeder/1.0"
+_ALLOWED_GENERIC_MIMES = frozenset(
+    {"application/octet-stream", "binary/octet-stream"}
+)
+
+
+def _is_disallowed_remote_mime(content_type: str) -> bool:
+    """Return True when an explicit MIME type is clearly non-image/non-video."""
+    mime = (content_type or "").split(";", 1)[0].strip().lower()
+    if not mime:
+        return False
+    if mime.startswith(("image/", "video/")) or mime in _ALLOWED_GENERIC_MIMES:
+        return False
+    return True
 
 
 def _resolve_public_dir(source_dir: Path) -> Path:
@@ -257,10 +270,33 @@ class _SeedAssetResolver:
         req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
         try:
             with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT_SECONDS) as resp:
+                headers = getattr(resp, "headers", None)
+                raw_header_ct = (
+                    headers.get("Content-Type")
+                    if headers is not None and hasattr(headers, "get")
+                    else ""
+                )
+                header_mime = (
+                    raw_header_ct.split(";", 1)[0].strip().lower()
+                    if isinstance(raw_header_ct, str)
+                    else ""
+                )
+                if _is_disallowed_remote_mime(header_mime):
+                    self._warn(
+                        f"Skipping remote media '{url}': Unsupported media type '{header_mime}'."
+                    )
+                    return None
+
                 raw_bytes = resp.read()
                 content_type = _extract_remote_content_type(
                     resp, safe_filename, raw_bytes
                 )
+                resolved_mime = (content_type or "").split(";", 1)[0].strip().lower()
+                if _is_disallowed_remote_mime(resolved_mime):
+                    self._warn(
+                        f"Skipping remote media '{url}': Unsupported media type '{resolved_mime}'."
+                    )
+                    return None
             media_obj = self._persist_uploaded_media(
                 raw_bytes=raw_bytes,
                 filename=safe_filename,

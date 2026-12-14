@@ -1234,6 +1234,36 @@ SITE_SETTINGS_SCHEMA: dict[str, Any] = {
                 ),
             ],
         ),
+        tab_def(
+            "seo",
+            "SEO & Metadata",
+            "Default sitewide SEO metadata, Open Graph image, and fallback keywords used by the root layout.",
+            [
+                text_field("defaultTitle", "Default Meta Title", max_length=160),
+                text_field(
+                    "titleTemplate",
+                    "Title Template",
+                    max_length=100,
+                    hint="Use %s for the page title placeholder, e.g. %s | Pegatto",
+                ),
+                textarea_field(
+                    "defaultDescription",
+                    "Default Meta Description",
+                    max_length=400,
+                    rows=3,
+                ),
+                media_field("ogImage", "Default Open Graph Image", accept="image"),
+                _text_item_array(
+                    "keywords",
+                    "Default SEO Keywords",
+                    "Keyword",
+                    min_rows=0,
+                    max_rows=30,
+                    max_length=100,
+                    item_label="Keyword",
+                ),
+            ],
+        ),
     ],
 }
 

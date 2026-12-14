@@ -9,6 +9,7 @@ from pegatto_cms.models import PegattoMedia
 
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 VALID_MEDIA_ACCEPT = frozenset({"image", "video", "any"})
+_MAX_INT64 = (1 << 63) - 1
 _MISSING = object()
 
 
@@ -478,6 +479,13 @@ def _validate_field(
             return None
         if isinstance(value, bool) or not isinstance(value, int):
             _set_error(errors, path, "Media reference must be a media ID integer.")
+            return None
+        if value <= 0 or value > _MAX_INT64:
+            _set_error(
+                errors,
+                path,
+                "Media reference must be a positive 64-bit integer ID.",
+            )
             return None
         media_refs.append((path, value))
         return value

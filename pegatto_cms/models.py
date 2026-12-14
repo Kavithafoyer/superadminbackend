@@ -1,4 +1,4 @@
-"""Database models for the isolated Pegatto CMS backend (13 tables)."""
+"""Database models for the isolated Pegatto CMS backend (15 tables)."""
 
 from django.conf import settings
 from django.db import models, transaction

@@ -237,10 +237,19 @@ class SeedPegattoPagesCommandTests(TestCase):
                 errors, {}, f"Schema errors for product {product.slug}: {errors}"
             )
 
-        # Verify site-settings omits headerCta and product pages omit videoSrc/videoPoster
+        # Verify site-settings omits headerCta, seeds seo tab, and product pages omit videoSrc/videoPoster
         site_page = PegattoPage.objects.get(slug="site-settings")
         self.assertNotIn("headerCta", site_page.content)
         self.assertIsNotNone(site_page.content["brand"]["logo"])
+        self.assertEqual(
+            site_page.content["seo"]["defaultTitle"],
+            "Pegatto - The Modular Business Operating System",
+        )
+        self.assertEqual(site_page.content["seo"]["titleTemplate"], "%s | Pegatto")
+        self.assertEqual(
+            site_page.content["seo"]["ogImage"], site_page.content["brand"]["logo"]
+        )
+        self.assertEqual(len(site_page.content["seo"]["keywords"]), 9)
 
         home_page = PegattoPage.objects.get(slug="home-page")
         self.assertIsNotNone(home_page.content["hero"]["video"])
@@ -516,4 +525,55 @@ class SeedPegattoPagesCommandTests(TestCase):
             item for item in products_page.content["catalog"] if item["id"] == "qintra"
         )
         self.assertIsNone(qintra["image"])
+
+    def test_remote_soft_404_html_on_png_url_is_skipped_with_warning_and_zero_media(self):
+        from django.core.management.color import no_style
+
+        from pegatto_cms.management.commands.seed_pegatto_pages import (
+            _SeedAssetResolver,
+        )
+
+        stderr = io.StringIO()
+        resolver = _SeedAssetResolver(
+            source_dir=Path(self.tmp_source_dir.name),
+            dry_run=False,
+            skip_remote_media=False,
+            stderr=stderr,
+            style=no_style(),
+        )
+
+        def _soft_404_response(request, timeout=20):
+            url = request.full_url if hasattr(request, "full_url") else str(request)
+            if url.endswith(".png"):
+                return _FakeHTTPResponse(
+                    b"<!doctype html><html><body>Not found</body></html>",
+                    content_type="text/html; charset=utf-8",
+                )
+            return _FakeHTTPResponse(
+                b'{"error": "not found"}',
+                content_type="application/json",
+            )
+
+        with (
+            patch("urllib.request.urlopen", side_effect=_soft_404_response),
+            patch(
+                "pegatto_cms.management.commands.seed_pegatto_pages.upload_bytes_to_r2"
+            ) as mock_upload,
+        ):
+            png_result = resolver.resolve(
+                "https://cdn.example.com/assets/soft-404-page.png",
+                alt="Soft 404 PNG",
+            )
+            json_result = resolver.resolve(
+                "https://cdn.example.com/assets/error-payload.jpg",
+                alt="Error JSON JPG",
+            )
+
+        self.assertIsNone(png_result)
+        self.assertIsNone(json_result)
+        mock_upload.assert_not_called()
+        self.assertEqual(PegattoMedia.objects.count(), 0)
+        self.assertEqual(resolver.stats["warnings"], 2)
+        self.assertIn("text/html", stderr.getvalue())
+        self.assertIn("application/json", stderr.getvalue())
 

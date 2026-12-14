@@ -535,10 +535,18 @@ class PegattoPagesAndProductsAdminApiTests(APITestCase):
 
         schemas_resp = self.client.get(f"{self.BASE}/schemas/")
         self.assertEqual(schemas_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(set(schemas_resp.data.keys()), {"pages", "product"})
         self.assertEqual(
-            set(schemas_resp.data.keys()),
-            set(PAGE_TITLES.keys()) | {"product-page"},
+            set(schemas_resp.data["pages"].keys()),
+            set(PAGE_TITLES.keys()),
         )
+        self.assertEqual(schemas_resp.data["product"]["slug"], "product-page")
+        site_tabs = schemas_resp.data["pages"]["site-settings"]["tabs"]
+        self.assertIn("seo", [tab["name"] for tab in site_tabs])
+        site_field_names = {
+            f["name"] for tab in site_tabs for f in tab.get("fields", [])
+        }
+        self.assertNotIn("headerCta", site_field_names)
 
         pages_resp = self.client.get(f"{self.BASE}/pages/")
         self.assertEqual(pages_resp.status_code, status.HTTP_200_OK)

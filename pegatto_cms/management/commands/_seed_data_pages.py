@@ -2116,6 +2116,28 @@ _SITE_SETTINGS_TEMPLATE: dict[str, Any] = {
             },
         ]
     },
+    "seo": {
+        "defaultTitle": "Pegatto - The Modular Business Operating System",
+        "titleTemplate": "%s | Pegatto",
+        "defaultDescription": (
+            "Empower your enterprise with Pegatto: an intelligent, modular business "
+            "operating system combining CRM, HRM, Inventory, Finance, and AI workflows."
+        ),
+        "ogImage": AssetRef("/images/pegatto-logo.png", "Pegatto Logo"),
+        "keywords": _text_items(
+            [
+                "Pegatto",
+                "business operating system",
+                "modular ERP",
+                "CRM",
+                "HRM",
+                "inventory management",
+                "finance software",
+                "AI automation",
+                "enterprise software",
+            ]
+        ),
+    },
 }
 
 

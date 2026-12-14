@@ -14,11 +14,11 @@ def get_page_schema(slug: str) -> dict[str, Any]:
     return PAGE_SCHEMAS[slug]
 
 
-def get_all_schemas() -> dict[str, dict[str, Any]]:
+def get_all_schemas() -> dict[str, Any]:
     """Return all 6 global page schemas plus the shared product-page schema."""
     return {
-        **PAGE_SCHEMAS,
-        "product-page": PRODUCT_PAGE_SCHEMA,
+        "pages": dict(PAGE_SCHEMAS),
+        "product": PRODUCT_PAGE_SCHEMA,
     }
 
 
