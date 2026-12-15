@@ -12141,6 +12141,209 @@ class PartnerSupportTicketList(CustomerSupportTicketList):
     partner = True
 
 
+# Support Performance Dashboard (1 consolidated endpoint for the Support Performance page)
+class SupportPerformanceDashboard(CustomerSupportDashboard):
+    class Filters(_SupportDashboard.Filters):
+        product_id = serializers.IntegerField(required=False, min_value=1)
+        group = serializers.CharField(required=False, allow_blank=True)
+        ticket_scope = serializers.ChoiceField(required=False, default="all", choices=["all", "customer", "partner"])
+
+    def dashboard(self, request, data):
+        try:
+            filters = self.Filters(data=data)
+            filters.is_valid(raise_exception=True)
+            data = filters.validated_data
+
+            period = data.get("date_filter")
+            if period == "custom" and not (data.get("start_date") and data.get("end_date")):
+                return Response({"Error": "Custom dates require start_date and end_date."}, status=status.HTTP_400_BAD_REQUEST)
+            if period and period != "custom":
+                today = timezone.localdate()
+                data["start_date"] = {
+                    "today": today, "yesterday": today - timedelta(days=1),
+                    "this_week": today - timedelta(days=today.weekday()),
+                    "this_month": today.replace(day=1), "this_year": today.replace(month=1, day=1),
+                }[period]
+                data["end_date"] = data["start_date"] if period == "yesterday" else today
+            if data.get("start_date") and data.get("end_date") and data["start_date"] > data["end_date"]:
+                return Response({"Error": "start_date must be on or before end_date."}, status=status.HTTP_400_BAD_REQUEST)
+
+            qs = TicketManagement.objects.filter(Is_Deleted=False)
+            if not request.user.is_superuser:
+                qs = qs.filter(Organization_Id_id=request.user.Organization_Id)
+
+            scope = data.get("ticket_scope", "all")
+            if scope == "partner":
+                qs = qs.filter(Partner_Id__isnull=False)
+            elif scope == "customer":
+                qs = qs.filter(Partner_Id__isnull=True, PartnerTeamMember_Id__isnull=True)
+
+            if data.get("product_id"):
+                qs = qs.filter(Product_Id_id=data["product_id"])
+            if data.get("group"):
+                qs = qs.filter(Team__iexact=data["group"].strip())
+            if data.get("assigned_to_id"):
+                qs = qs.filter(Assigned_To_id=data["assigned_to_id"])
+            if data.get("status"):
+                qs = qs.filter(Ticket_Status__iexact=data["status"])
+            if data.get("priority"):
+                qs = qs.filter(Priority__iexact=data["priority"])
+            if data.get("category"):
+                qs = qs.filter(Category__iexact=data["category"])
+            if data.get("search"):
+                term = data["search"]
+                qs = qs.filter(
+                    Q(TicketManagement_Id__icontains=term)
+                    | Q(Subject__icontains=term)
+                    | Q(Related_Module__icontains=term)
+                    | Q(Name__icontains=term)
+                )
+            return self.results(qs, data)
+        except serializers.ValidationError:
+            raise
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def results(self, qs, data):
+        from django.db.models.functions import TruncDate
+
+        today = timezone.localdate()
+        scoped = self.date_range(qs, data)
+        summary, period_comparison = self._summary_data(qs, data)
+        summary_map = {item["Metric"]: item["Value"] for item in summary}
+        total = summary_map.get("Total Tickets", 0)
+
+        fixed = Q(Ticket_Status="Fixed")
+        sla_breached_q = (
+            Q(Ticket_Status="Fixed", Due_Date__isnull=False, Closed_Date__isnull=False, Closed_Date__date__gt=F("Due_Date"))
+            | (~fixed & Q(Due_Date__isnull=False, Due_Date__lt=today))
+        )
+        sla_met_q = (
+            Q(Ticket_Status="Fixed", Due_Date__isnull=False, Closed_Date__isnull=False, Closed_Date__date__lte=F("Due_Date"))
+            | (~fixed & Q(Due_Date__isnull=False, Due_Date__gte=today))
+        )
+
+        # Daily trend (created vs resolved)
+        created_rows = (
+            self.date_range(qs, data, "Created_Date")
+            .annotate(day=TruncDate("Created_Date"))
+            .values("day")
+            .annotate(count=Count("pk"))
+        )
+        resolved_rows = (
+            self.date_range(qs.filter(fixed, Closed_Date__isnull=False), data, "Closed_Date")
+            .annotate(day=TruncDate("Closed_Date"))
+            .values("day")
+            .annotate(count=Count("pk"))
+        )
+        created_map = {r["day"].isoformat(): r["count"] for r in created_rows if r["day"]}
+        resolved_map = {r["day"].isoformat(): r["count"] for r in resolved_rows if r["day"]}
+        daily_trend = [
+            {"day": day, "created": created_map.get(day, 0), "resolved": resolved_map.get(day, 0)}
+            for day in sorted(created_map.keys() | resolved_map.keys())
+        ]
+
+        # SLA compliance trend by day
+        sla_rows = (
+            scoped.annotate(day=TruncDate("Created_Date"))
+            .values("day")
+            .annotate(
+                met=Count("pk", filter=sla_met_q),
+                breached=Count("pk", filter=sla_breached_q),
+            )
+            .order_by("day")
+        )
+        sla_trend = []
+        for r in sla_rows:
+            if not r["day"]:
+                continue
+            evaluated = r["met"] + r["breached"]
+            if evaluated:
+                sla_trend.append({"day": r["day"].isoformat(), "sla": round(r["met"] * 100 / evaluated, 2)})
+
+        # Status breakdown with percentages
+        status_counts = self._by_choice(scoped, "Ticket_Status", "Status")
+        status_breakdown = [
+            {
+                "status": item["Status"],
+                "count": item["Count"],
+                "percentage": round(item["Count"] * 100 / total, 1) if total else 0.0,
+            }
+            for item in status_counts
+        ]
+
+        # Category breakdown with percentages
+        category_counts = sorted(
+            self._by_text(scoped, "Category", "Category"),
+            key=lambda x: x["Count"],
+            reverse=True,
+        )
+        category_breakdown = [
+            {
+                "category": item["Category"],
+                "count": item["Count"],
+                "percentage": round(item["Count"] * 100 / total, 1) if total else 0.0,
+            }
+            for item in category_counts
+        ]
+
+        # Team / Agent performance with avg resolution hours & SLA %
+        duration = ExpressionWrapper(F("Closed_Date") - F("Created_Date"), output_field=DurationField())
+        team_rows = (
+            scoped.filter(Assigned_To__isnull=False)
+            .values("Assigned_To", "Assigned_To__username")
+            .annotate(
+                assigned=Count("pk"),
+                resolved=Count("pk", filter=fixed),
+                avg_duration=Avg(duration, filter=fixed & Q(Closed_Date__gte=F("Created_Date"))),
+                sla_met=Count("pk", filter=sla_met_q),
+                sla_breached=Count("pk", filter=sla_breached_q),
+            )
+            .order_by("-assigned", "Assigned_To")
+        )
+        team_performance = []
+        for r in team_rows:
+            avg_hrs = round(r["avg_duration"].total_seconds() / 3600, 1) if r["avg_duration"] else 0.0
+            evaluated = r["sla_met"] + r["sla_breached"]
+            sla_pct = round(r["sla_met"] * 100 / evaluated, 1) if evaluated else 0.0
+            team_performance.append({
+                "assigned_to": r["Assigned_To"],
+                "agent": r["Assigned_To__username"],
+                "assigned": r["assigned"],
+                "resolved": r["resolved"],
+                "avg_resolution_hours": avg_hrs,
+                "sla_percentage": sla_pct,
+            })
+
+        # Dynamic insights
+        sla_compliance = summary_map.get("SLA Compliance Percentage", 0)
+        resolution_pct = summary_map.get("Resolution Percentage", 0)
+        avg_res_hrs = summary_map.get("Avg Resolution Time (Hours)", 0)
+        insights = [
+            {"prefix": "SLA compliance at ", "bold": f"{sla_compliance}%", "suffix": ""},
+            {"prefix": "Average resolution time is ", "bold": f"{avg_res_hrs} hrs", "suffix": ""},
+            {"prefix": "", "bold": f"{resolution_pct}%", "suffix": " of tickets resolved"},
+        ]
+        if period_comparison and period_comparison.get("Total_Change_Percentage") is not None:
+            delta = period_comparison["Total_Change_Percentage"]
+            direction = "increased" if delta >= 0 else "decreased"
+            insights.append({"prefix": f"Ticket volume {direction} by ", "bold": f"{abs(delta)}%", "suffix": " vs. previous period"})
+        if category_breakdown:
+            top_cat = category_breakdown[0]
+            insights.append({"prefix": "", "bold": top_cat["category"], "suffix": f" is the top category ({top_cat['percentage']}%)"})
+
+        return Response({
+            "summary": summary,
+            "period_comparison": period_comparison,
+            "daily_trend": daily_trend,
+            "status_breakdown": status_breakdown,
+            "sla_trend": sla_trend,
+            "category_breakdown": category_breakdown,
+            "team_performance": team_performance,
+            "insights": insights,
+        })
+
+
 class Developer_DashboardCards_TKM(APIView):
     def post(self, request, *args, **kwargs):
         try:
@@ -38316,13 +38519,30 @@ def _incident_scope(model, user):
     return queryset
 
 
-def _incident_tenant_ids(product_id):
+def _incident_product_profiles(product, user):
+    from tenant_management.models import TenantLifecycleProfile
+
+    profiles = TenantLifecycleProfile.objects.filter(product_id=product.pk).exclude(status__iexact="Terminated")
+    if not user.is_superuser and product.Organization_Id_id != user.Organization_Id:
+        profiles = profiles.filter(Q(application__organization_id=user.Organization_Id) |
+                                   Q(account__Organization_Id_id=user.Organization_Id))
+    return profiles
+
+
+def _incident_tenant_ids(product, user):
+    product_id = product.pk
     accounts = Account.objects.filter(Is_Deleted=False, Organization_Id__Is_Deleted=False)
     direct = accounts.filter(Product_Id_id=product_id).values("Organization_Id_id")
     subscriptions = Subscriptions.objects.filter(
         Product_Id_id=product_id, Is_Deleted=False, Customer_Id__in=accounts,
     ).values("Customer_Id__Organization_Id_id")
-    return Userorganizationmaster.objects.filter(Q(pk__in=direct) | Q(pk__in=subscriptions))
+    profiles = _incident_product_profiles(product, user)
+    return Userorganizationmaster.objects.filter(
+        Q(pk__in=direct) | Q(pk__in=subscriptions) |
+        Q(pk__in=profiles.values("application__organization_id")) |
+        Q(pk__in=profiles.filter(account__Is_Deleted=False).values("account__Organization_Id_id")),
+        Is_Deleted=False,
+    )
 
 
 def _incident_date_period(data, default_days=None):
@@ -38443,6 +38663,7 @@ def _incident_audit(incident, user, action, old=None, new=None, remarks="", *, c
 
 def _incident_snapshot(incident):
     data = EventPublisher.serialize_instance(incident)
+    data["Affected_Profiles"] = list(incident.Affected_Profiles.order_by("pk").values_list("pk", flat=True))
     data["Affected_Tenants"] = list(incident.Affected_Tenants.order_by("pk").values_list("pk", flat=True))
     return data
 
@@ -38709,12 +38930,19 @@ class IncidentMasterCRUD(_IncidentCRUD):
             raise ValidationError({"Product_Id": "Select an active product available to this organization."})
         all_tenants = attrs.get("All_Tenants_Affected", instance.All_Tenants_Affected if instance else False)
         tenants = attrs.get("Affected_Tenants", list(instance.Affected_Tenants.all()) if instance else [])
-        if all_tenants and tenants:
+        profiles = attrs.get("Affected_Profiles")
+        if profiles is None:
+            profiles = list(instance.Affected_Profiles.all()) if instance else []
+        if profiles:
+            ids = {profile.pk for profile in profiles}
+            if _incident_product_profiles(product, user).filter(pk__in=ids).count() != len(ids):
+                raise ValidationError({"Affected_Profiles": "Select eligible tenants for this product."})
+        if all_tenants and (tenants or profiles):
             raise ValidationError({"Affected_Tenants": "Clear explicit tenants for a product-wide incident."})
-        if not all_tenants and not tenants:
+        if not all_tenants and not tenants and not profiles:
             raise ValidationError({"Affected_Tenants": "Select affected tenants or mark the incident product-wide."})
         if tenants:
-            eligible = set(_incident_tenant_ids(product.pk).filter(pk__in=[tenant.pk for tenant in tenants]).values_list("pk", flat=True))
+            eligible = set(_incident_tenant_ids(product, user).filter(pk__in=[tenant.pk for tenant in tenants]).values_list("pk", flat=True))
             if any(tenant.pk not in eligible for tenant in tenants):
                 raise ValidationError({"Affected_Tenants": "Each tenant must be associated with the selected product."})
         for field, kind in (("Category_Id", "category"), ("Priority_Id", "priority"), ("Source_Id", "source")):
@@ -38861,7 +39089,7 @@ class _IncidentList(_IncidentAPI, ListAPIView):
             self.require_configuration_access(self.request)
         queryset = _incident_scope(self.model, self.request.user)
         if self.model is IncidentMaster:
-            queryset = queryset.prefetch_related("Affected_Tenants")
+            queryset = queryset.prefetch_related("Affected_Tenants", "Affected_Profiles")
         elif self.model is IncidentConfiguration:
             queryset = queryset.prefetch_related("Team_Members")
         return _incident_filters(queryset, data).order_by("-id")
@@ -38941,6 +39169,16 @@ class IncidentMasterlistwithoutpaginaton(_IncidentList):
     model = IncidentMaster
     serializer_class = IncidentMasterSerializer
     paginate = False
+
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        kind = self.request.query_params.get("Needs_Review")
+        if kind:
+            serializers.ChoiceField(choices=INCIDENT_REVIEW_TYPES.keys()).run_validation(kind)
+            existing = IncidentReview.objects.filter(Is_Deleted=False, Review_Type=kind)
+            queryset = queryset.exclude(pk__in=existing.values("Incident_Id_id"))
+        return queryset
 
 
 class IncidentMasterFilter(_IncidentFilter):
@@ -39077,11 +39315,20 @@ class IncidentAffectedTenantDropdown(_IncidentAPI):
         else:
             products = products.filter(Q(Organization_Id_id=scope) | Q(Organization_Id__isnull=True))
         product = _incident_lookup(products, request.query_params.get("Product_Id"))
-        tenants = _incident_tenant_ids(product.pk)
+        tenants = _incident_tenant_ids(product, request.user)
         search = request.query_params.get("Search", "").strip()
-        if search:
-            tenants = tenants.filter(Q(Organization_Name__icontains=search) | Q(Organization_Id__icontains=search))
-        rows = tenants.order_by("Organization_Name", "pk").values("id", "Organization_Name")
+        if request.query_params.get("include_profiles") == "1":
+            profiles = _incident_product_profiles(product, request.user)
+            if search:
+                profiles = profiles.filter(Q(tenant_name__icontains=search) | Q(tenant_code__icontains=search))
+                tenants = tenants.filter(Q(Organization_Name__icontains=search) | Q(Organization_Id__icontains=search))
+            rows = list(profiles.order_by("tenant_name", "pk").values("id", "tenant_name", "tenant_code", "product_id"))
+            # Keep existing organization choices separate from individual tenant profiles.
+            rows.extend(tenants.order_by("Organization_Name", "pk").values("id", "Organization_Name"))
+        else:
+            if search:
+                tenants = tenants.filter(Q(Organization_Name__icontains=search) | Q(Organization_Id__icontains=search))
+            rows = tenants.order_by("Organization_Name", "pk").values("id", "Organization_Name")
         paginator = FlexiblePageNumberPagination()
         page = paginator.paginate_queryset(rows, request, view=self)
         return paginator.get_paginated_response(page)
@@ -39310,7 +39557,7 @@ def _incident_read_queryset(user):
     return _incident_scope(IncidentMaster, user).select_related(
         "Product_Id", "Category_Id", "Priority_Id", "Source_Id", "Assigned_Team__Team_Lead",
         "Allocated_To", "SLA_Policy_Id",
-    ).prefetch_related("Affected_Tenants")
+    ).prefetch_related("Affected_Tenants", "Affected_Profiles")
 
 
 def _incident_read_row(incident, now):
@@ -39338,6 +39585,11 @@ class IncidentDetails(_IncidentAPI):
             **_incident_read_row(incident, timezone.now()),
             "Product": {"id": incident.Product_Id_id, "Product_Id": incident.Product_Id.Product_Id,
                         "Product_Name": incident.Product_Id.Product_Name},
+            "Profile_Details": [
+                {"id": profile.pk, "tenant_name": profile.tenant_name, "tenant_code": profile.tenant_code,
+                 "product_id": profile.product_id}
+                for profile in incident.Affected_Profiles.all()
+            ],
             "Tenant_Details": [
                 {"id": tenant.pk, "Organization_Name": tenant.Organization_Name}
                 for tenant in incident.Affected_Tenants.all()
@@ -43291,3 +43543,409 @@ class TicketManagementExport(APIView):
 
 
 
+
+# Support performance: one creation-date cohort for all cards, charts and exports.
+from collections import Counter as _SupportCounter
+from datetime import timedelta as _SupportDelta
+from rest_framework.negotiation import DefaultContentNegotiation as _SupportNegotiation
+
+
+class _PerformanceFilters(serializers.Serializer):
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(default=timezone.localdate)
+    product_id = serializers.IntegerField(min_value=1, required=False)
+    agent_id = serializers.IntegerField(min_value=1, required=False)
+    group = serializers.CharField(required=False, max_length=1000)
+    support_type = serializers.ChoiceField(choices=("all", "customer", "partner"), default="all")
+    format = serializers.ChoiceField(choices=("csv", "xlsx", "pdf"), default="csv")
+
+    def validate(self, data):
+        end = data["end_date"]
+        if end.year < 1900:
+            raise serializers.ValidationError("Invalid end date.")
+        start = data.setdefault("start_date", end - _SupportDelta(days=29))
+        if start.year < 1900 or not 0 <= (end - start).days <= 3660:
+            raise serializers.ValidationError("Choose an ordered range of at most 3661 days from 1900.")
+        return data
+
+
+def _performance_tickets(user, params):
+    from django.db.models.functions import Trim
+
+    qs = TicketManagement.objects.filter(Is_Deleted=False).order_by()
+    if not user.is_superuser:
+        qs = qs.filter(Organization_Id_id=user.Organization_Id)
+    partner = Q(Partner_Id__isnull=False) | Q(PartnerTeamMember_Id__isnull=False)
+    if params["support_type"] == "partner":
+        qs = qs.filter(partner)
+    elif params["support_type"] == "customer":
+        qs = qs.exclude(partner)
+    if "product_id" in params:
+        qs = qs.filter(Product_Id_id=params["product_id"])
+    if "agent_id" in params:
+        qs = qs.filter(Assigned_To_id=params["agent_id"])
+    if "group" in params:
+        qs = qs.annotate(team_name=Trim("Team")).filter(team_name=params["group"])
+    return qs
+
+
+def _performance_stats(qs, start, end, details=True):
+    from collections import defaultdict
+
+    counts = _SupportCounter()
+    statuses, categories = _SupportCounter(), _SupportCounter()
+    agents, daily = defaultdict(_SupportCounter), defaultdict(_SupportCounter)
+    fields = ["Created_Date", "Ticket_Status", "Allocated_Date", "Closed_Date",
+              "Due_Date", "Assigned_To_id"]
+    if details:
+        fields.extend(["Assigned_To__username", "Category"])
+    tickets = qs.filter(Created_Date__date__range=(start, end)).values(*fields)
+    for ticket in tickets.iterator(chunk_size=1000):
+        created = ticket["Created_Date"]
+        closed = ticket["Closed_Date"]
+        allocated = ticket["Allocated_Date"]
+        agent = ticket["Assigned_To_id"]
+        state = ticket["Ticket_Status"]
+        resolved = state == "Fixed"
+        buckets = [counts]
+        if details:
+            statuses[state] += 1
+            categories[(ticket["Category"] or "").strip() or "Uncategorized"] += 1
+            buckets.append(daily[timezone.localdate(created)])
+            if agent is not None:
+                buckets.append(agents[agent, ticket["Assigned_To__username"]])
+        for bucket in buckets:
+            bucket["total"] += 1
+            bucket["resolved"] += int(resolved)
+            bucket["in_progress"] += int(state == "In Progress")
+            if agent is not None and allocated and allocated >= created:
+                bucket["allocated"] += 1
+                bucket["wait"] += (allocated - created).total_seconds()
+            if resolved and closed and closed >= created:
+                bucket["closed"] += 1
+                bucket["duration"] += (closed - created).total_seconds()
+                if ticket["Due_Date"]:
+                    bucket["eligible"] += 1
+                    bucket["met"] += int(timezone.localdate(closed) <= ticket["Due_Date"])
+
+    def sla(bucket):
+        return round(100 * bucket["met"] / bucket["eligible"], 2) if bucket["eligible"] else None
+
+    def hours(bucket):
+        return round(bucket["duration"] / bucket["closed"] / 3600, 2) if bucket["closed"] else None
+
+    total = counts["total"]
+    metrics = dict(total_tickets=total, resolved=counts["resolved"], in_progress=counts["in_progress"],
+                   avg_assignment_minutes=round(counts["wait"] / counts["allocated"] / 60, 2)
+                   if counts["allocated"] else None,
+                   avg_resolution_hours=hours(counts), sla_compliance=sla(counts))
+    if not details:
+        return metrics
+    trend = []
+    if total:
+        for offset in range((end - start).days + 1):
+            day = start + _SupportDelta(days=offset)
+            item = daily[day]
+            trend.append(dict(day=day.isoformat(), created=item["total"], resolved=item["resolved"],
+                              sla=sla(item)))
+    team = [dict(id=pk, name=name, assigned=b["total"], resolved=b["resolved"],
+                 avg_resolution_hours=hours(b), sla=sla(b))
+            for (pk, name), b in agents.items()]
+    return dict(
+        kpis=metrics, ticket_trend=trend,
+        tickets_by_status=[dict(name=k, value=v) for k, v in statuses.most_common()],
+        category_breakdown=[dict(name=k, count=v, pct=round(v * 100 / total, 2))
+                            for k, v in categories.most_common()],
+        team_performance=sorted(team, key=lambda x: (-x["assigned"], x["id"])),
+        sla_eligible=counts["eligible"], sla_met=counts["met"],
+    )
+
+
+def _performance_report(user, params):
+    start, end = params["start_date"], params["end_date"]
+    qs = _performance_tickets(user, params)
+    report = _performance_stats(qs, start, end)
+    previous = _performance_stats(qs, start - (end - start) - _SupportDelta(days=1),
+                                  start - _SupportDelta(days=1), details=False)
+    changes = {}
+    for key, value in report["kpis"].items():
+        base = previous[key]
+        changes[key] = None
+        if base is not None and value is not None:
+            if key == "sla_compliance":
+                changes[key] = round(value - base, 2)
+            elif base:
+                changes[key] = round(100 * (value - base) / base, 2)
+    insights = []
+    if report["category_breakdown"]:
+        top = report["category_breakdown"][0]
+        insights.append(f'{top["name"]} led ticket volume at {top["pct"]}%.')
+    if report["sla_eligible"]:
+        insights.append(f'{report["sla_met"]} of {report["sla_eligible"]} eligible tickets met SLA.')
+    for key, label in (("total_tickets", "Ticket volume"), ("avg_resolution_hours", "Average resolution time")):
+        change = changes[key]
+        if change is not None:
+            insights.append(f"{label} changed by {change:+g}% from the previous period.")
+    report.update(changes=changes, key_insights=insights, filters_applied=params)
+    return report
+
+
+class SupportPerformanceDashboardAPI(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, **kwargs):
+        filters = _PerformanceFilters(data=request.query_params)
+        filters.is_valid(raise_exception=True)
+        return Response({"status": True, "data": _performance_report(request.user, filters.validated_data)})
+
+
+class SupportPerformanceFiltersAPI(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, **kwargs):
+        qs = _performance_tickets(request.user, {"support_type": "all"})
+
+        def choices(field, name):
+            rows = qs.exclude(**{field + "__isnull": True}).values_list(field, field + "__" + name)
+            return [{"id": pk, "name": label or f"#{pk}"} for pk, label in
+                    rows.order_by(field + "__" + name, field).distinct()]
+
+        groups = sorted({team.strip() for team in qs.values_list("Team", flat=True).distinct()
+                         if team and team.strip()}, key=str.casefold)
+        return Response({"status": True, "data": {
+            "products": choices("Product_Id", "Product_Name"),
+            "agents": choices("Assigned_To", "username"), "groups": groups,
+        }})
+
+
+def _support_export_rows(report):
+    filters = report["filters_applied"]
+    yield ["Support Performance", str(filters["start_date"]), str(filters["end_date"])]
+    yield ["Tickets grouped by creation date", "Value", "Change (% or SLA percentage points)"]
+    for key, value in report["kpis"].items():
+        yield [key.replace("_", " ").capitalize(), value, report["changes"][key]]
+    yield ["Created on", "Created", "Resolved", "SLA %"]
+    for row in report["ticket_trend"]:
+        yield [row["day"], row["created"], row["resolved"], row["sla"]]
+    yield ["Status", "Tickets"]
+    for row in report["tickets_by_status"]:
+        yield [row["name"], row["value"]]
+    yield ["Category", "Tickets", "Share %"]
+    for row in report["category_breakdown"]:
+        yield [row["name"], row["count"], row["pct"]]
+    yield ["Agent", "Assigned", "Resolved", "Avg. resolution (h)", "SLA %"]
+    for row in report["team_performance"]:
+        yield [row["name"], row["assigned"], row["resolved"], row["avg_resolution_hours"], row["sla"]]
+    yield ["Key insights"]
+    for text in report["key_insights"]:
+        yield [text]
+
+
+def _support_export(report):
+    from django.http import HttpResponse
+
+    params = report["filters_applied"]
+    fmt = params["format"]
+    rows = _support_export_rows(report)
+    if fmt == "csv":
+        import csv
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response.write("\ufeff")
+        writer = csv.writer(response)
+        for row in rows:
+            writer.writerow(["'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@"))
+                             else v for v in row])
+    elif fmt == "xlsx":
+        from openpyxl import Workbook
+        from openpyxl.cell import WriteOnlyCell
+        response = HttpResponse(content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        book = Workbook(write_only=True)
+        sheet = book.create_sheet("Support Performance")
+        for col in "ABCDE":
+            sheet.column_dimensions[col].width = 60 if col == "A" else 38
+        for row in rows:
+            cells = []
+            for value in row:
+                cell = WriteOnlyCell(sheet, value=value)
+                if isinstance(value, str):
+                    cell.data_type = "s"
+                cells.append(cell)
+            sheet.append(cells)
+        book.save(response)
+    else:
+        from xml.sax.saxutils import escape
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate
+        response = HttpResponse(content_type="application/pdf")
+        doc = SimpleDocTemplate(response, pagesize=landscape(A4), leftMargin=30, rightMargin=30)
+        style = ParagraphStyle("Support", fontSize=9, leading=11)
+        body = [[Paragraph(escape(str(v)) if v is not None else "-", style) for v in row] for row in rows]
+        table = LongTable(body, colWidths=[245, 100, 165, 135, 85], repeatRows=1)
+        table.setStyle([("LINEBELOW", (0, 0), (-1, -1), 0.3, "#cbd5e1"),
+                        ("VALIGN", (0, 0), (-1, -1), "TOP")])
+        doc.build([table])
+    filename = f'support-performance-{params["start_date"]}-{params["end_date"]}.{fmt}'
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+class _SupportExportNegotiation(_SupportNegotiation):
+    def select_renderer(self, request, renderers, format_suffix=None):
+        # Reserve ?format= for the download. Return validation errors as JSON.
+        return renderers[0], renderers[0].media_type
+
+
+class SupportPerformanceExportAPI(APIView):
+    permission_classes = [IsSuperAdminPermission]
+    content_negotiation_class = _SupportExportNegotiation
+
+    def get(self, request, **kwargs):
+        filters = _PerformanceFilters(data=request.query_params)
+        filters.is_valid(raise_exception=True)
+        return _support_export(_performance_report(request.user, filters.validated_data))
+
+# Incident management options and filtered file downloads.
+def _incident_product_options(user):
+    products = ProductMaster.objects.filter(Is_Deleted=False, Is_Active=True)
+    if not user.is_superuser:
+        products = products.filter(Q(Organization_Id_id=user.Organization_Id) | Q(Organization_Id__isnull=True))
+    manager = _incident_manager(user)
+    if not manager:
+        products = products.filter(pk__in=_incident_scope(IncidentMaster, user).values("Product_Id_id"))
+    return [
+        {"id": pk, "label": name or code or f"#{pk}", "organization_id": org,
+         "can_create": manager and (org is None or not deleted)}
+        for pk, name, code, org, deleted in products.order_by("Product_Name", "pk").values_list(
+            "pk", "Product_Name", "Product_Code", "Organization_Id_id", "Organization_Id__Is_Deleted")
+    ]
+
+
+class ProductMasterListWithoutPagination(_IncidentAPI):
+    def get(self, request):
+        return Response(_incident_product_options(request.user))
+
+
+class IncidentManagementFiltersAPI(_IncidentAPI):
+    def get(self, request):
+        user = request.user
+        organization_id = None if user.is_superuser else user.Organization_Id
+        staff = UserAdmin.objects.filter(is_active=True, Partner_Id__isnull=True)
+        if not user.is_superuser:
+            staff = staff.filter(Q(Organization_Id=organization_id) | Q(is_superuser=True))
+        manager = _incident_manager(user)
+        if not manager:
+            if not _incident_scope(IncidentConfiguration, user).filter(
+                Configuration_Type__iexact="team", Status__iexact="active", Team_Lead=user
+            ).exists():
+                staff = staff.none()
+        return Response({
+            "organization_id": organization_id,
+            "products": _incident_product_options(user),
+            "users": [
+                {"id": member.pk, "label": member.get_full_name() or member.username}
+                for member in staff.only("first_name", "last_name", "username").order_by("username", "pk")
+            ],
+            "statuses": INCIDENT_STATUSES,
+        })
+
+
+def _incident_export_rows(queryset):
+    yield ["Incident ID", "Title", "Priority", "Status", "Developer", "Created (local)", "Product"]
+    for incident in queryset.select_related("Priority_Id", "Product_Id", "Allocated_To").iterator(chunk_size=500):
+        developer = _incident_user_summary(incident.Allocated_To)
+        yield [
+            incident.Incident_Id, incident.Incident_Title, incident.Priority_Id.Configuration_Name,
+            incident.Status or "", developer["name"] if developer else "Unallocated",
+            timezone.localtime(incident.Created_Date).isoformat(timespec="seconds") if incident.Created_Date else "",
+            incident.Product_Id.Product_Name or incident.Product_Id.Product_Code or "",
+        ]
+
+
+class IncidentManagementExportAPI(_IncidentAPI):
+    # Keep ?format= available for downloads and serialize API errors as JSON.
+    content_negotiation_class = _SupportExportNegotiation
+
+    def get(self, request):
+        from django.http import HttpResponse
+
+        params = request.query_params
+        fmt = serializers.ChoiceField(choices=("csv", "xlsx", "pdf")).run_validation(
+            params.get("format", "csv"))
+        qs = _incident_filters(_incident_scope(IncidentMaster, request.user), params).order_by("-id")
+        rows = _incident_export_rows(qs)
+        if fmt == "csv":
+            import csv
+            response = HttpResponse(content_type="text/csv; charset=utf-8")
+            response.write("\ufeff")
+            writer = csv.writer(response)
+            for row in rows:
+                writer.writerow(["'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
+                                 for value in row])
+        elif fmt == "xlsx":
+            from openpyxl import Workbook
+            from openpyxl.cell import WriteOnlyCell
+
+            response = HttpResponse(content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            book = Workbook(write_only=True)
+            sheet = book.create_sheet("Incidents")
+            sheet.freeze_panes = "A2"
+            for col in "ABCDEFG":
+                sheet.column_dimensions[col].width = 45 if col in "AB" else 30
+            for row in rows:
+                cells = []
+                for value in row:
+                    cell = WriteOnlyCell(sheet, value=value)
+                    cell.data_type = "s"
+                    cells.append(cell)
+                sheet.append(cells)
+            book.save(response)
+        else:
+            from xml.sax.saxutils import escape
+            from reportlab.lib.pagesizes import A4, landscape
+            from reportlab.lib.styles import ParagraphStyle
+            from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate
+
+            response = HttpResponse(content_type="application/pdf")
+            doc = SimpleDocTemplate(response, pagesize=landscape(A4), leftMargin=24, rightMargin=24)
+            style = ParagraphStyle("Incident", fontSize=8, leading=10)
+            body = [[Paragraph(escape(value), style) for value in row] for row in rows]
+            table = LongTable(body, colWidths=[115, 180, 65, 70, 90, 130, 105], repeatRows=1, splitInRow=1)
+            table.setStyle([("BACKGROUND", (0, 0), (-1, 0), "#ede9fe"),
+                            ("LINEBELOW", (0, 0), (-1, -1), 0.3, "#cbd5e1"),
+                            ("VALIGN", (0, 0), (-1, -1), "TOP")])
+            doc.build([table])
+        response["Content-Disposition"] = f'attachment; filename="incidents-{timezone.localdate()}.{fmt}"'
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+# Reports & Analytics
+from . import usage_reports as _reports
+from .usage_report_export import download as _report_download
+
+
+class AnalyticsReportAPI(APIView):
+    permission_classes = [IsSuperAdminPermission]
+    content_negotiation_class = _SupportExportNegotiation
+    export = False
+
+    def get(self, request, report, **kwargs):
+        params = _reports.ReportParams(data=request.query_params, context={'report': report})
+        params.is_valid(raise_exception=True)
+        filters = dict(params.validated_data)
+        fmt = filters.pop('format', 'csv')
+        data = dict(filters_applied=filters, **_reports.build(report, filters))
+        if self.export:
+            return _report_download(report, data, fmt)
+        response = Response(dict(status=True, report=report, data=data))
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+
+class AnalyticsReportFiltersAPI(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, report, **kwargs):
+        return Response(dict(status=True, data=_reports.filters(report)), headers={'Cache-Control': 'private, no-store'})

@@ -4918,6 +4918,10 @@ class IncidentMaster(models.Model):
     # Product and Tenant Details
     Product_Id = models.ForeignKey(ProductMaster, on_delete=models.CASCADE, related_name='product_incidents')
     Affected_Tenants = models.ManyToManyField(Userorganizationmaster, related_name='affected_incidents', blank=True)
+    Affected_Profiles = models.ManyToManyField(
+        'tenant_management.TenantLifecycleProfile', related_name='affected_incidents',
+        db_table='incident_affected_profiles', blank=True,
+    )
     All_Tenants_Affected = models.BooleanField(default=False)
 
     # Incident Classification

@@ -375,6 +375,11 @@ path('CEO_RecentCriticalBugs_TKM/', CEO_RecentCriticalBugs_TKM.as_view()),
 
 path('CEO_TicketSourceCount_TKM/', CEO_TicketSourceCount_TKM.as_view()),
 
+# Support Performance
+path('SupportPerformanceDashboardAPI/', SupportPerformanceDashboardAPI.as_view(), name='support-performance-dashboard'),
+path('SupportPerformanceFiltersAPI/', SupportPerformanceFiltersAPI.as_view(), name='support-performance-filters'),
+path('SupportPerformanceExportAPI/', SupportPerformanceExportAPI.as_view(), name='support-performance-export'),
+
 # Customer Support Dashboard
 path('CustomerSupportDashboard/', CustomerSupportDashboard.as_view(), name='customer-support-dashboard'),
 path('CustomerSupportTicketList/', CustomerSupportTicketList.as_view(), name='customer-support-ticket-list'),
@@ -426,6 +431,7 @@ path('CreatePegattoSubdomainAPIView/',CreatePegattoSubdomainAPIView.as_view()),
 
 # Product Master
 path('ProductMasterCRUD/', ProductMasterCRUD.as_view()),
+path('ProductMasterListWithoutPagination/', ProductMasterListWithoutPagination.as_view()),
 path('ProductMasterList/', ProductMasterListAPI.as_view()),
 path('ProductMasterLookups/', ProductMasterLookupsAPIView.as_view()),
 path('StatusLookup/', StatusLookupAPIView.as_view(), name='status-lookup'),
@@ -1003,6 +1009,8 @@ path('CountryCurrencyLookups/', CountryCurrencyLookupsAPI.as_view(), name='count
 
 
 # Incident Management :-
+path('IncidentManagementFiltersAPI/', IncidentManagementFiltersAPI.as_view(), name='incident-management-filters'),
+path('IncidentManagementExportAPI/', IncidentManagementExportAPI.as_view(), name='incident-management-export'),
 
 path('IncidentConfigurationCRUD/',IncidentConfigurationCRUD.as_view()),
 path('IncidentConfigurationListwithPagination/',IncidentConfigurationListwithPagination.as_view()),
@@ -1184,3 +1192,15 @@ path('TicketManagementExport/',TicketManagementExport.as_view()),
 
 
 ]
+
+# Register the same three operations for each supported report.
+from .usage_reports import REPORTS as _analytics_reports
+
+for _report in _analytics_reports:
+    urlpatterns.extend([
+        path(f'reports/{_report}/', AnalyticsReportAPI.as_view(), {'report': _report}, name=f'report-{_report}'),
+        path(f'reports/{_report}/filters/', AnalyticsReportFiltersAPI.as_view(),
+             {'report': _report}, name=f'report-{_report}-filters'),
+        path(f'reports/{_report}/export/', AnalyticsReportAPI.as_view(export=True),
+             {'report': _report}, name=f'report-{_report}-export'),
+    ])
