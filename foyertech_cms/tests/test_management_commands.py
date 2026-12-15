@@ -24,6 +24,12 @@ from foyertech_cms.models import (
     FoyertechPage,
     FoyertechService,
 )
+from foyertech_cms.schemas import (
+    INDUSTRY_SCHEMA,
+    SERVICE_SCHEMA,
+    get_page_schema,
+    validate_content,
+)
 from foyertech_cms.services.crypto import decrypt_secret, encrypt_secret
 
 
@@ -290,3 +296,270 @@ class ImportPayloadCommandTests(TestCase):
 
         site_settings = FoyertechPage.objects.get(slug="site-settings")
         self.assertEqual(site_settings.content["brand"]["logo"], existing_media.id)
+
+
+class UpdateFoyertechSeoBatch1CommandTests(TestCase):
+    CONTENT_PAGE_SLUGS = tuple(slug for slug in PAGE_SLUGS if slug != "site-settings")
+
+    def _seed_custom_content(self) -> None:
+        call_command("seed_foyertech_cms")
+
+        home_page = FoyertechPage.objects.get(slug="home-page")
+        home_page.content = {
+            "hero": {"headline": "Preserved Headline"},
+            "seo": {
+                "metaTitle": "Old Home Title",
+                "metaDescription": "Old Home Description",
+            },
+        }
+        home_page.save()
+
+        about_page = FoyertechPage.objects.get(slug="about-page")
+        about_page.content = {
+            "hero": {"headline": "About Hero"},
+            "seo": {
+                "title": "Old About Title",
+                "description": "Old About Description",
+                "keywords": [{"keyword": "foyertech"}],
+            },
+        }
+        about_page.save()
+
+        industries_page = FoyertechPage.objects.get(slug="industries-page")
+        industries_page.content = {
+            "hero": {"headline": "Industries Hero"},
+            "seo": {
+                "title": "Old Industries Title",
+                "description": "Explore industry-specific software for finance and IT.",
+                "primaryKeyword": "industry software",
+            },
+        }
+        industries_page.save()
+
+        pegatto_page = FoyertechPage.objects.get(slug="pegatto-page")
+        pegatto_page.content = {
+            "hero": {"headline": "Pegatto Hero"},
+            "seo": {
+                "title": "Old Pegatto Title",
+                "description": "Old Pegatto Description",
+            },
+        }
+        pegatto_page.save()
+
+        site_settings = FoyertechPage.objects.get(slug="site-settings")
+        site_settings.content = {"brand": {"companyName": "Foyer Technology"}}
+        site_settings.save()
+
+        ai_service = FoyertechService.objects.get(slug="ai-automation")
+        ai_service.content = {
+            "hero": {"headline": "AI Hero"},
+            "seo": {
+                "title": "Old AI Title",
+                "description": "Old AI Description",
+                "primaryKeyword": "ai automation",
+            },
+        }
+        ai_service.save()
+
+        education = FoyertechIndustry.objects.get(slug="education")
+        education.content = {
+            "hero": {
+                "headline": "Edu Hero",
+                "secondaryCta": {"label": "Call Us", "href": "tel:+919962054567"},
+            },
+            "ctaBanner": {
+                "description": "Reach us at +91 99620 54567 for a live demo.",
+            },
+            "faq": {
+                "items": [
+                    {
+                        "question": "How do we reach support?",
+                        "answer": "Call +91 99620 54567 or tel:+919962054567.",
+                    }
+                ]
+            },
+            "seo": {
+                "title": "Old Education Title",
+                "description": "Old Education Description",
+                "primaryKeyword": "education erp",
+            },
+        }
+        education.save()
+
+    def test_update_foyertech_seo_batch1_updates_all_20_docs_and_preserves_content(self):
+        self._seed_custom_content()
+
+        stdout = StringIO()
+        call_command("update_foyertech_seo_batch1", stdout=stdout)
+
+        home_page = FoyertechPage.objects.get(slug="home-page")
+        self.assertEqual(home_page.content["hero"]["headline"], "Preserved Headline")
+        self.assertEqual(
+            home_page.content["seo"],
+            {
+                "metaTitle": "Foyer Technology | AI Automation & Custom Software",
+                "metaDescription": (
+                    "Established in 2011 in Chennai, Foyer Technology builds AI automation, "
+                    "custom software, QA testing, and SaaS platforms including Pegatto and Qintra."
+                ),
+            },
+        )
+
+        about_page = FoyertechPage.objects.get(slug="about-page")
+        self.assertEqual(about_page.content["hero"]["headline"], "About Hero")
+        self.assertEqual(about_page.content["seo"]["keywords"], [{"keyword": "foyertech"}])
+
+        industries_page = FoyertechPage.objects.get(slug="industries-page")
+        self.assertEqual(industries_page.content["hero"]["headline"], "Industries Hero")
+        self.assertIn("HR and workforce", industries_page.content["seo"]["description"])
+        self.assertNotIn("finance", industries_page.content["seo"]["description"].lower())
+        self.assertEqual(
+            industries_page.content["seo"]["primaryKeyword"], "industry software"
+        )
+
+        pegatto_page = FoyertechPage.objects.get(slug="pegatto-page")
+        self.assertEqual(pegatto_page.content["hero"]["headline"], "Pegatto Hero")
+        self.assertEqual(
+            pegatto_page.content["seo"]["title"],
+            "Pegatto Business Automation Suite | Foyer Technology",
+        )
+        self.assertEqual(len(pegatto_page.content["seo"]["description"]), 153)
+        self.assertNotIn("pageUrl", pegatto_page.content["seo"])
+        self.assertNotIn("canonicalUrl", pegatto_page.content["seo"])
+
+        site_settings = FoyertechPage.objects.get(slug="site-settings")
+        self.assertEqual(
+            site_settings.content, {"brand": {"companyName": "Foyer Technology"}}
+        )
+
+        ai_service = FoyertechService.objects.get(slug="ai-automation")
+        self.assertEqual(ai_service.content["hero"]["headline"], "AI Hero")
+        self.assertEqual(ai_service.content["seo"]["primaryKeyword"], "ai automation")
+
+        education = FoyertechIndustry.objects.get(slug="education")
+        self.assertEqual(education.content["hero"]["headline"], "Edu Hero")
+        self.assertEqual(
+            education.content["hero"]["secondaryCta"]["href"], "tel:+919840954469"
+        )
+        self.assertEqual(
+            education.content["ctaBanner"]["description"],
+            "Reach us at +91 98409 54469 for a live demo.",
+        )
+        self.assertEqual(
+            education.content["faq"]["items"][0]["answer"],
+            "Call +91 98409 54469 or tel:+919840954469.",
+        )
+        self.assertEqual(education.content["seo"]["primaryKeyword"], "education erp")
+        education_serialized = json.dumps(education.content)
+        self.assertNotIn("+91 99620 54567", education_serialized)
+        self.assertNotIn("tel:+919962054567", education_serialized)
+
+        for slug in self.CONTENT_PAGE_SLUGS:
+            page = FoyertechPage.objects.get(slug=slug)
+            seo = page.content.get("seo", {})
+            if slug == "home-page":
+                title_val = seo.get("metaTitle", "")
+                desc_val = seo.get("metaDescription", "")
+            else:
+                title_val = seo.get("title", "")
+                desc_val = seo.get("description", "")
+            self.assertLessEqual(len(title_val), 60, f"{slug} title too long")
+            self.assertGreaterEqual(len(desc_val), 140, f"{slug} desc too short")
+            self.assertLessEqual(len(desc_val), 158, f"{slug} desc too long")
+            self.assertEqual(
+                validate_content(get_page_schema(slug), page.content, partial=True),
+                {},
+                f"{slug} failed schema validation",
+            )
+
+        for slug in SERVICE_SLUGS:
+            service = FoyertechService.objects.get(slug=slug)
+            seo = service.content.get("seo", {})
+            self.assertLessEqual(len(seo.get("title", "")), 60, f"{slug} title too long")
+            self.assertGreaterEqual(len(seo.get("description", "")), 140)
+            self.assertLessEqual(len(seo.get("description", "")), 158)
+            self.assertEqual(
+                validate_content(SERVICE_SCHEMA, service.content, partial=True),
+                {},
+                f"{slug} failed schema validation",
+            )
+
+        for slug in INDUSTRY_SLUGS:
+            industry = FoyertechIndustry.objects.get(slug=slug)
+            seo = industry.content.get("seo", {})
+            self.assertLessEqual(len(seo.get("title", "")), 60, f"{slug} title too long")
+            self.assertGreaterEqual(len(seo.get("description", "")), 140)
+            self.assertLessEqual(len(seo.get("description", "")), 158)
+            self.assertEqual(
+                validate_content(INDUSTRY_SCHEMA, industry.content, partial=True),
+                {},
+                f"{slug} failed schema validation",
+            )
+
+        # Snapshot all 20 content docs and verify re-running is idempotent
+        snapshot_before = {
+            **{
+                f"page:{p.slug}": p.content
+                for p in FoyertechPage.objects.filter(slug__in=self.CONTENT_PAGE_SLUGS)
+            },
+            **{f"service:{s.slug}": s.content for s in FoyertechService.objects.all()},
+            **{f"industry:{i.slug}": i.content for i in FoyertechIndustry.objects.all()},
+        }
+        stdout_second = StringIO()
+        call_command("update_foyertech_seo_batch1", stdout=stdout_second)
+        snapshot_after = {
+            **{
+                f"page:{p.slug}": p.content
+                for p in FoyertechPage.objects.filter(slug__in=self.CONTENT_PAGE_SLUGS)
+            },
+            **{f"service:{s.slug}": s.content for s in FoyertechService.objects.all()},
+            **{f"industry:{i.slug}": i.content for i in FoyertechIndustry.objects.all()},
+        }
+        self.assertEqual(snapshot_before, snapshot_after)
+
+    def test_update_foyertech_seo_batch1_dry_run_makes_no_db_writes(self):
+        self._seed_custom_content()
+
+        before_pages = {
+            p.slug: (p.content, p.updated_at) for p in FoyertechPage.objects.all()
+        }
+        before_services = {
+            s.slug: (s.content, s.updated_at) for s in FoyertechService.objects.all()
+        }
+        before_industries = {
+            i.slug: (i.content, i.updated_at) for i in FoyertechIndustry.objects.all()
+        }
+
+        stdout = StringIO()
+        call_command("update_foyertech_seo_batch1", dry_run=True, stdout=stdout)
+
+        for page in FoyertechPage.objects.all():
+            self.assertEqual(page.content, before_pages[page.slug][0])
+            self.assertEqual(page.updated_at, before_pages[page.slug][1])
+
+        for service in FoyertechService.objects.all():
+            self.assertEqual(service.content, before_services[service.slug][0])
+            self.assertEqual(service.updated_at, before_services[service.slug][1])
+
+        for industry in FoyertechIndustry.objects.all():
+            self.assertEqual(industry.content, before_industries[industry.slug][0])
+            self.assertEqual(industry.updated_at, before_industries[industry.slug][1])
+
+        self.assertIn("dry-run", stdout.getvalue().lower())
+
+    def test_update_foyertech_seo_batch1_rolls_back_on_validation_error(self):
+        self._seed_custom_content()
+
+        # Corrupt an industry document so validate_content(..., partial=True) fails late
+        # in the batch (hero.headline maxLength is 60).
+        it_industry = FoyertechIndustry.objects.get(slug="it-technology")
+        it_industry.content = {"hero": {"headline": "X" * 61}}
+        it_industry.save()
+
+        with self.assertRaises(CommandError) as ctx:
+            call_command("update_foyertech_seo_batch1", stdout=StringIO())
+        self.assertIn("Schema validation failed", str(ctx.exception))
+
+        # Earlier document (home-page) must remain untouched due to transaction.atomic().
+        home_page = FoyertechPage.objects.get(slug="home-page")
+        self.assertEqual(home_page.content["seo"]["metaTitle"], "Old Home Title")
