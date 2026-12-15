@@ -11834,9 +11834,8 @@ class _SupportDashboard(APIView):
                 if data.get("team_member_id"):
                     qs = qs.filter(PartnerTeamMember_Id_id=data["team_member_id"])
             else:
-                # Internal tickets can also lack partner links, so require the customer type.
-                qs = qs.filter(Type_Name__iexact="Customer", Partner_Id__isnull=True,
-                               PartnerTeamMember_Id__isnull=True)
+                # Customer support includes non-partner tickets regardless of Type_Name (e.g. Bug Report, Customer).
+                qs = qs.filter(Partner_Id__isnull=True, PartnerTeamMember_Id__isnull=True)
             agent = data.get("assigned_to_id")
             if agent:
                 qs = qs.filter(Assigned_To_id=agent)
