@@ -361,6 +361,14 @@ path('CEO_RecentCriticalBugs_TKM/', CEO_RecentCriticalBugs_TKM.as_view()),
 
 path('CEO_TicketSourceCount_TKM/', CEO_TicketSourceCount_TKM.as_view()),
 
+# Customer Support Dashboard
+path('CustomerSupportDashboard/', CustomerSupportDashboard.as_view(), name='customer-support-dashboard'),
+path('CustomerSupportTicketList/', CustomerSupportTicketList.as_view(), name='customer-support-ticket-list'),
+
+# Partner Support Dashboard
+path('PartnerSupportDashboard/', PartnerSupportDashboard.as_view(), name='partner-support-dashboard'),
+path('PartnerSupportTicketList/', PartnerSupportTicketList.as_view(), name='partner-support-ticket-list'),
+
 path('Developer_DashboardCards_TKM/', Developer_DashboardCards_TKM.as_view()),
 
 path('Developer_TicketsByStatus_TKM/', Developer_TicketsByStatus_TKM.as_view()),

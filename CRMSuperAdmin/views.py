@@ -11776,6 +11776,372 @@ class CEO_TicketSourceCount_TKM(APIView):
 
 
 
+# Shared filters for both support dashboards. Each results() method receives
+# the scoped queryset and applies date_range() to the relevant timestamp.
+class _SupportDashboard(APIView):
+    permission_classes = [IsAuthenticated]
+    partner = False
+
+    class Filters(serializers.Serializer):
+        start_date = serializers.DateField(required=False)
+        end_date = serializers.DateField(required=False)
+        assigned_to_id = serializers.IntegerField(required=False, min_value=1)
+        partner_id = serializers.IntegerField(required=False, min_value=1)
+        team_member_id = serializers.IntegerField(required=False, min_value=1)
+        status = serializers.CharField(required=False)
+        priority = serializers.CharField(required=False)
+        category = serializers.CharField(required=False)
+        search = serializers.CharField(required=False, allow_blank=True)
+        date_filter = serializers.ChoiceField(required=False, choices=[
+            "today", "yesterday", "this_week", "this_month", "this_year", "custom"
+        ])
+
+    def get(self, request, *args, **kwargs):
+        return self.dashboard(request, request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self.dashboard(request, request.data)
+
+    def dashboard(self, request, data):
+        try:
+            filters = self.Filters(data=data)
+            filters.is_valid(raise_exception=True)
+            data = filters.validated_data
+            # Presets override explicit dates. Custom ranges include both local calendar dates.
+            period = data.get("date_filter")
+            if period == "custom" and not (data.get("start_date") and data.get("end_date")):
+                return Response({"Error": "Custom dates require start_date and end_date."}, status=status.HTTP_400_BAD_REQUEST)
+            if period and period != "custom":
+                today = timezone.localdate()
+                data["start_date"] = {
+                    "today": today, "yesterday": today - timedelta(days=1),
+                    "this_week": today - timedelta(days=today.weekday()),
+                    "this_month": today.replace(day=1), "this_year": today.replace(month=1, day=1)
+                }[period]
+                data["end_date"] = data["start_date"] if period == "yesterday" else today
+            if data.get("start_date") and data.get("end_date") and data["start_date"] > data["end_date"]:
+                return Response({"Error": "start_date must be on or before end_date."}, status=status.HTTP_400_BAD_REQUEST)
+
+            qs = TicketManagement.objects.filter(Is_Deleted=False)
+            # Superusers can see all organizations in the current database.
+            if not request.user.is_superuser:
+                qs = qs.filter(Organization_Id_id=request.user.Organization_Id)
+            if self.partner:
+                # Include direct partner tickets and tickets raised by their team members.
+                qs = qs.filter(Partner_Id__isnull=False)
+                if data.get("partner_id"):
+                    qs = qs.filter(Partner_Id_id=data["partner_id"])
+                if data.get("team_member_id"):
+                    qs = qs.filter(PartnerTeamMember_Id_id=data["team_member_id"])
+            else:
+                # Internal tickets can also lack partner links, so require the customer type.
+                qs = qs.filter(Type_Name__iexact="Customer", Partner_Id__isnull=True,
+                               PartnerTeamMember_Id__isnull=True)
+            agent = data.get("assigned_to_id")
+            if agent:
+                qs = qs.filter(Assigned_To_id=agent)
+            if data.get("status"):
+                qs = qs.filter(Ticket_Status__iexact=data["status"])
+            if data.get("priority"):
+                qs = qs.filter(Priority__iexact=data["priority"])
+            if data.get("category"):
+                qs = qs.filter(Category__iexact=data["category"])
+            if data.get("search"):
+                term = data["search"]
+                qs = qs.filter(Q(TicketManagement_Id__icontains=term) | Q(Subject__icontains=term) |
+                               Q(Related_Module__icontains=term) | Q(Name__icontains=term))
+            return self.results(qs, data)
+        except serializers.ValidationError:
+            raise
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @staticmethod
+    def date_range(qs, data, field="Created_Date"):
+        if data.get("start_date"):
+            qs = qs.filter(**{field + "__date__gte": data["start_date"]})
+        if data.get("end_date"):
+            qs = qs.filter(**{field + "__date__lte": data["end_date"]})
+        return qs
+
+
+# Customer Support Dashboard (consolidated: 1 dashboard API + 1 paginated ticket list API)
+class CustomerSupportDashboard(_SupportDashboard):
+    def _summary_data(self, qs, data):
+        base_qs = qs
+        qs = self.date_range(qs, data)
+        fixed = Q(Ticket_Status="Fixed")
+        today = timezone.localdate()
+        duration = ExpressionWrapper(F("Closed_Date") - F("Created_Date"), output_field=DurationField())
+        response_duration = ExpressionWrapper(F("Allocated_Date") - F("Created_Date"), output_field=DurationField())
+        sla_breached_q = (
+            Q(Ticket_Status="Fixed", Due_Date__isnull=False, Closed_Date__isnull=False, Closed_Date__date__gt=F("Due_Date"))
+            | (~fixed & Q(Due_Date__isnull=False, Due_Date__lt=today))
+        )
+        sla_met_q = (
+            Q(Ticket_Status="Fixed", Due_Date__isnull=False, Closed_Date__isnull=False, Closed_Date__date__lte=F("Due_Date"))
+            | (~fixed & Q(Due_Date__isnull=False, Due_Date__gte=today))
+        )
+        extra = {}
+        if self.partner:
+            extra = dict(partners=Count("Partner_Id", distinct=True), team=Count("PartnerTeamMember_Id"))
+        cards = qs.aggregate(
+            **extra,
+            total=Count("pk"),
+            new=Count("pk", filter=Q(Ticket_Status="New")),
+            opened=Count("pk", filter=Q(Ticket_Status="Open")),
+            in_progress=Count("pk", filter=Q(Ticket_Status="In Progress")),
+            pending=Count("pk", filter=Q(Ticket_Status="Pending")),
+            testing=Count("pk", filter=Q(Ticket_Status="Testing")),
+            resolved=Count("pk", filter=fixed),
+            reopened=Count("pk", filter=Q(Ticket_Status="Reopen")),
+            overdue=Count("pk", filter=~fixed & Q(Due_Date__lt=today)),
+            unassigned=Count("pk", filter=~fixed & Q(Assigned_To__isnull=True)),
+            critical=Count("pk", filter=Q(Priority="P0-Critical")),
+            sla_met=Count("pk", filter=sla_met_q),
+            sla_breached=Count("pk", filter=sla_breached_q),
+            avg_duration=Avg(duration, filter=fixed & Q(Closed_Date__gte=F("Created_Date"))),
+            avg_response=Avg(response_duration, filter=Q(Allocated_Date__isnull=False, Allocated_Date__gte=F("Created_Date"))),
+        )
+        avg_hours = round(cards["avg_duration"].total_seconds() / 3600, 2) if cards["avg_duration"] else 0
+        avg_response_hours = round(cards["avg_response"].total_seconds() / 3600, 2) if cards["avg_response"] else 0
+        percentage = round(cards["resolved"] * 100 / cards["total"], 2) if cards["total"] else 0
+        sla_evaluated = cards["sla_met"] + cards["sla_breached"]
+        sla_compliance = round(cards["sla_met"] * 100 / sla_evaluated, 2) if sla_evaluated else 0
+
+        summary = [
+            {"Metric": "Total Tickets", "Value": cards["total"]},
+            {"Metric": "New Tickets", "Value": cards["new"]},
+            {"Metric": "Open Tickets", "Value": cards["opened"]},
+            {"Metric": "In Progress", "Value": cards["in_progress"]},
+            {"Metric": "Pending", "Value": cards["pending"]},
+            {"Metric": "Testing", "Value": cards["testing"]},
+            {"Metric": "Resolved (Fixed)", "Value": cards["resolved"]},
+            {"Metric": "Reopened", "Value": cards["reopened"]},
+            {"Metric": "Overdue Tickets", "Value": cards["overdue"]},
+            {"Metric": "Unassigned Tickets", "Value": cards["unassigned"]},
+            {"Metric": "Critical Tickets (P0)", "Value": cards["critical"]},
+            {"Metric": "Avg Response Time (Hours)", "Value": avg_response_hours},
+            {"Metric": "Avg Resolution Time (Hours)", "Value": avg_hours},
+            {"Metric": "Resolution Percentage", "Value": percentage},
+            {"Metric": "SLA Met", "Value": cards["sla_met"]},
+            {"Metric": "SLA Breached", "Value": cards["sla_breached"]},
+            {"Metric": "SLA Compliance Percentage", "Value": sla_compliance},
+        ]
+        if self.partner:
+            summary.extend([
+                {"Metric": "Partners Who Raised Tickets", "Value": cards["partners"]},
+                {"Metric": "Partner Team Member Tickets", "Value": cards["team"]},
+            ])
+
+        period_comparison = None
+        if data.get("start_date") and data.get("end_date"):
+            start, end = data["start_date"], data["end_date"]
+            span = (end - start).days + 1
+            prev_end = start - timedelta(days=1)
+            prev_start = prev_end - timedelta(days=span - 1)
+            prev_cards = self.date_range(base_qs, {"start_date": prev_start, "end_date": prev_end}).aggregate(
+                total=Count("pk"),
+                resolved=Count("pk", filter=fixed),
+            )
+            def _pct_change(curr, prev):
+                return round((curr - prev) * 100 / prev, 2) if prev else None
+            period_comparison = {
+                "Previous_Start_Date": prev_start.isoformat(),
+                "Previous_End_Date": prev_end.isoformat(),
+                "Previous_Total": prev_cards["total"],
+                "Previous_Resolved": prev_cards["resolved"],
+                "Total_Change_Percentage": _pct_change(cards["total"], prev_cards["total"]),
+                "Resolved_Change_Percentage": _pct_change(cards["resolved"], prev_cards["resolved"]),
+            }
+        return summary, period_comparison
+
+    def _by_choice(self, qs, field, label_key):
+        rows = qs.values(field).annotate(Count=Count("pk")).order_by(field)
+        counts = {row[field]: row["Count"] for row in rows}
+        choices = TicketManagement._meta.get_field(field).choices
+        return [{label_key: value, "Count": counts.get(value, 0)} for value, _ in choices]
+
+    def _by_text(self, qs, field, label_key):
+        rows = qs.values(field).annotate(Count=Count("pk")).order_by(field)
+        counts = {}
+        for row in rows:
+            label = row[field] or "Unspecified"
+            counts[label] = counts.get(label, 0) + row["Count"]
+        return [{label_key: label, "Count": count} for label, count in counts.items()]
+
+    def _trend(self, qs, data):
+        def monthly_counts(tickets, field):
+            tickets = self.date_range(tickets, data, field)
+            rows = tickets.annotate(month=TruncMonth(field)).values("month").annotate(total=Count("pk"))
+            return {row["month"].strftime("%Y-%m"): row["total"] for row in rows}
+
+        created = monthly_counts(qs, "Created_Date")
+        resolved = monthly_counts(qs.filter(Ticket_Status="Fixed", Closed_Date__isnull=False), "Closed_Date")
+        return [
+            {"Month": month, "Created": created.get(month, 0), "Resolved": resolved.get(month, 0)}
+            for month in sorted(created.keys() | resolved.keys())
+        ]
+
+    def _agent_performance(self, qs):
+        rows = qs.filter(Assigned_To__isnull=False).values("Assigned_To", "Assigned_To__username").annotate(
+            Total=Count("pk"),
+            Resolved=Count("pk", filter=Q(Ticket_Status="Fixed")),
+            Overdue=Count("pk", filter=~Q(Ticket_Status="Fixed") & Q(Due_Date__lt=timezone.localdate())),
+        ).order_by("-Total", "Assigned_To")
+        return [
+            {
+                "Assigned_To": row["Assigned_To"],
+                "Agent": row["Assigned_To__username"],
+                "Total": row["Total"],
+                "Resolved": row["Resolved"],
+                "Overdue": row["Overdue"],
+                "Resolution_Percentage": round(row["Resolved"] * 100 / row["Total"], 2),
+            }
+            for row in rows
+        ]
+
+    def _aging(self, qs):
+        today = timezone.localdate()
+        buckets = [
+            ("0-2 days", 0, 2), ("3-7 days", 3, 7), ("8-14 days", 8, 14),
+            ("15-30 days", 15, 30), ("31+ days", 31, None),
+        ]
+        metrics = {}
+        for label, low, high in buckets:
+            condition = Q(Created_Date__date__lte=today - timedelta(days=low))
+            if high is not None:
+                condition &= Q(Created_Date__date__gte=today - timedelta(days=high))
+            metrics[f"age_{low}"] = Count("pk", filter=condition)
+        counts = qs.exclude(Ticket_Status="Fixed").aggregate(**metrics)
+        return [{"Age": label, "Count": counts[f"age_{low}"]} for label, low, _ in buckets]
+
+    def results(self, qs, data):
+        scoped = self.date_range(qs, data)
+        summary, period_comparison = self._summary_data(qs, data)
+        return Response({
+            "summary": summary,
+            "period_comparison": period_comparison,
+            "tickets_by_status": self._by_choice(scoped, "Ticket_Status", "Status"),
+            "tickets_by_priority": self._by_choice(scoped, "Priority", "Priority"),
+            "tickets_by_category": self._by_text(scoped, "Category", "Category"),
+            "tickets_by_source": self._by_text(scoped, "Source", "Source"),
+            "ticket_trend": self._trend(qs, data),
+            "agent_performance": self._agent_performance(scoped),
+            "ticket_aging": self._aging(scoped),
+        })
+
+
+class CustomerSupportTicketList(_SupportDashboard):
+    class Filters(_SupportDashboard.Filters):
+        page = serializers.IntegerField(default=1, min_value=1, max_value=1000000000)
+        page_size = serializers.IntegerField(default=10, min_value=1, max_value=100)
+        ticket_filter = serializers.ChoiceField(default="recent", choices=[
+            "recent", "overdue", "critical", "unassigned"
+        ])
+
+    def results(self, qs, data):
+        qs = self.date_range(qs, data)
+        if data["ticket_filter"] == "overdue":
+            qs = qs.exclude(Ticket_Status="Fixed").filter(Due_Date__lt=timezone.localdate())
+        elif data["ticket_filter"] == "critical":
+            qs = qs.filter(Priority="P0-Critical")
+        elif data["ticket_filter"] == "unassigned":
+            qs = qs.exclude(Ticket_Status="Fixed").filter(Assigned_To__isnull=True)
+
+        page, size = data["page"], data["page_size"]
+        start = (page - 1) * size
+        today = timezone.localdate()
+        fields = [
+            "id", "TicketManagement_Id", "Subject", "Related_Module", "Name",
+            "Organization_Id__Organization_Name", "Ticket_Status", "Priority",
+            "Category", "Source", "SLA", "Assigned_To", "Assigned_To__username",
+            "Created_Date", "Updated_Date", "Due_Date", "Closed_Date",
+        ]
+        if self.partner:
+            fields.extend(["Partner_Id", "Partner_Id__Legal_Name", "Partner_Id__Trade_Name", "PartnerTeamMember_Id"])
+        raw_rows = list(qs.order_by("-Created_Date", "-pk").values(*fields)[start:start + size])
+        rows = []
+        for row in raw_rows:
+            due = row.get("Due_Date")
+            closed = row.get("Closed_Date")
+            is_fixed = row.get("Ticket_Status") == "Fixed"
+            if due is None:
+                sla_status = "on_track"
+            elif is_fixed and closed is not None:
+                closed_date = timezone.localdate(closed) if timezone.is_aware(closed) else closed.date()
+                sla_status = "breached" if closed_date > due else "on_track"
+            elif is_fixed:
+                sla_status = "on_track"
+            elif due < today:
+                sla_status = "breached"
+            elif due == today:
+                sla_status = "at_risk"
+            else:
+                sla_status = "on_track"
+            item = {
+                **row,
+                "Customer_Name": row.get("Name") or row.get("Organization_Id__Organization_Name"),
+                "Assigned_To_Name": row.get("Assigned_To__username"),
+                "SLA_Status": sla_status,
+            }
+            if self.partner:
+                item["Partner_Name"] = row.get("Partner_Id__Legal_Name") or row.get("Partner_Id__Trade_Name")
+            rows.append(item)
+        return Response({"count": qs.count(), "page": page, "page_size": size, "data": rows})
+
+
+# Partner Support Dashboard (consolidated: 1 dashboard API + 1 paginated ticket list API)
+class PartnerSupportDashboard(CustomerSupportDashboard):
+    partner = True
+
+    def _partner_breakdown(self, qs, include_rate=False, limit=None):
+        metrics = {"Total": Count("pk")}
+        if include_rate:
+            metrics["Resolved"] = Count("pk", filter=Q(Ticket_Status="Fixed"))
+        rows = qs.values("Partner_Id", "Partner_Id__Legal_Name", "Partner_Id__Trade_Name").annotate(
+            **metrics
+        ).order_by("-Total", "Partner_Id")
+        if limit is not None:
+            rows = rows[:limit]
+        data = []
+        for row in rows:
+            item = {
+                "Partner_Id": row["Partner_Id"],
+                "Partner_Name": row["Partner_Id__Legal_Name"] or row["Partner_Id__Trade_Name"],
+                "Count": row["Total"],
+            }
+            if include_rate:
+                item["Resolved"] = row["Resolved"]
+                item["Resolution_Percentage"] = round(row["Resolved"] * 100 / row["Total"], 2)
+            data.append(item)
+        return data
+
+    def results(self, qs, data):
+        scoped = self.date_range(qs, data)
+        summary, period_comparison = self._summary_data(qs, data)
+        counts = scoped.aggregate(total=Count("pk"), team=Count("PartnerTeamMember_Id"))
+        partner_wise = self._partner_breakdown(scoped, include_rate=True)
+        return Response({
+            "summary": summary,
+            "period_comparison": period_comparison,
+            "tickets_by_status": self._by_choice(scoped, "Ticket_Status", "Status"),
+            "tickets_by_priority": self._by_choice(scoped, "Priority", "Priority"),
+            "tickets_by_category": self._by_text(scoped, "Category", "Category"),
+            "ticket_trend": self._trend(qs, data),
+            "partner_wise_count": partner_wise,
+            "team_member_count": [
+                {"Type": "Partner", "Count": counts["total"] - counts["team"]},
+                {"Type": "Team Member", "Count": counts["team"]},
+            ],
+            "agent_performance": self._agent_performance(scoped),
+        })
+
+
+class PartnerSupportTicketList(CustomerSupportTicketList):
+    partner = True
+
+
 class Developer_DashboardCards_TKM(APIView):
     def post(self, request, *args, **kwargs):
         try:
@@ -28185,8 +28551,10 @@ def _save_tax_record(serializer, request):
     for key in ('Created_By', 'Updated_By', 'Organization_Id', 'Created_Date', 'Updated_Date'):
         serializer.validated_data.pop(key, None)
     audit = {'Updated_By': user, 'Updated_Date': timezone.now()}
-    if instance is None:
-        audit.update(Created_By=user, Organization_Id_id=organization)
+    if instance is None or instance.Created_By_id is None:
+        audit['Created_By'] = user
+    if instance is None or instance.Organization_Id_id is None:
+        audit['Organization_Id_id'] = organization
     serializer.save(**audit)
 
 
@@ -29555,6 +29923,10 @@ class TaxMasterLookupsAPI(APIView):
                 "categories": self._extract(
                     ["Tax Category", "Tax_Category"],
                     ["Standard", "Reduced", "Zero-rated", "Exempt"],
+                ),
+                "exemption_approval_statuses": self._extract(
+                    ["Exemption Approval Status", "Tax Exemption Approval Status", "Approval Status"],
+                    ["Pending", "Approved", "Rejected", "Revoked"],
                 ),
             }
             return Response({"status": True, **data}, status=status.HTTP_200_OK)

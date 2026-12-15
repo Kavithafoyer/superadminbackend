@@ -1021,6 +1021,13 @@ class SLAPolicy(models.Model):
         blank=True,
         null=True,
     )
+    Role_Id = models.ForeignKey(
+        'authapp.RoleMaster',
+        on_delete=models.SET_NULL,
+        related_name='sla_policies',
+        blank=True,
+        null=True,
+    )
     Notify_On_SLA_Breach = models.BooleanField(default=True, blank=True, null=True)
     Notify_Before_Breach = models.BooleanField(default=True, blank=True, null=True)
     Warning_Minutes = models.PositiveIntegerField(default=15, blank=True, null=True)
