@@ -4817,3 +4817,108 @@ class SubscriptionHistorySerializers(serializers.ModelSerializer):
         model =SubscriptionHistory
         fields = '__all__'
         depth = 1
+
+
+class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
+    Product_Name = serializers.SerializerMethodField()
+    Pricing_Summary = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProjectExtensionComponent
+        fields = '__all__'
+        validators = []
+
+    def get_Product_Name(self, obj):
+        return obj.Product_Id.Product_Name if obj.Product_Id else None
+
+    def get_Pricing_Summary(self, obj):
+        return obj.get_pricing_summary()
+
+
+class ExtensionPurchaseRequestItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExtensionPurchaseRequestItem
+        fields = '__all__'
+        validators = []
+
+
+class ExtensionInvoiceSerializer(serializers.ModelSerializer):
+    Items = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionInvoice
+        fields = '__all__'
+        validators = []
+
+    def get_Items(self, obj):
+        if not obj.Purchase_Request_Id:
+            return []
+        qs = obj.Purchase_Request_Id.items.filter(Is_Deleted=False)
+        return ExtensionPurchaseRequestItemSerializer(qs, many=True).data
+
+
+class ExtensionPaymentTransactionSerializer(serializers.ModelSerializer):
+    Invoice_No = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionPaymentTransaction
+        fields = '__all__'
+        validators = []
+
+    def get_Invoice_No(self, obj):
+        return obj.Invoice_Id.Invoice_No if obj.Invoice_Id else None
+
+
+class ExtensionActivationSerializer(serializers.ModelSerializer):
+    Invoice_No = serializers.SerializerMethodField()
+    Transaction_Id = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionActivation
+        fields = '__all__'
+        validators = []
+
+    def get_Invoice_No(self, obj):
+        return obj.Invoice_Id.Invoice_No if obj.Invoice_Id else None
+
+    def get_Transaction_Id(self, obj):
+        return obj.Payment_Id.Transaction_Id if obj.Payment_Id else None
+
+
+class ExtensionPurchaseRequestSerializer(serializers.ModelSerializer):
+    Extension_Id = serializers.SerializerMethodField()
+    Items = serializers.SerializerMethodField()
+    Invoice_Details = serializers.SerializerMethodField()
+    Payment_Details = serializers.SerializerMethodField()
+    Activation_Details = serializers.SerializerMethodField()
+    Activations_List = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionPurchaseRequest
+        fields = '__all__'
+        validators = []
+
+    def get_Extension_Id(self, obj):
+        return obj.Component_Id.Extension_Id if obj.Component_Id else None
+
+    def get_Items(self, obj):
+        qs = obj.items.filter(Is_Deleted=False)
+        return ExtensionPurchaseRequestItemSerializer(qs, many=True).data
+
+    def get_Invoice_Details(self, obj):
+        inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionInvoiceSerializer(inv).data if inv else None
+
+    def get_Payment_Details(self, obj):
+        pay = obj.extension_payments.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionPaymentTransactionSerializer(pay).data if pay else None
+
+    def get_Activation_Details(self, obj):
+        act = obj.extension_activations.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionActivationSerializer(act).data if act else None
+
+    def get_Activations_List(self, obj):
+        acts = obj.extension_activations.filter(Is_Deleted=False).order_by('-id')
+        return ExtensionActivationSerializer(acts, many=True).data
+
+

@@ -27577,6 +27577,1150 @@ class UsageOverview(APIView):
             )
 
 
+def _resolve_product_fk(raw_product):
+    """Resolve ProductMaster PK from integer id or Product_Id code string."""
+    if raw_product in (None, ''):
+        return None
+    if isinstance(raw_product, int) or str(raw_product).isdigit():
+        return int(raw_product)
+    product = ProductMaster.objects.filter(Product_Id=str(raw_product)).first()
+    return product.id if product else raw_product
+
+
+def _parse_bool_param(value):
+    if value is None:
+        return None
+    val = str(value).strip().lower()
+    if val in ('true', '1', 'yes'):
+        return True
+    if val in ('false', '0', 'no'):
+        return False
+    return None
+
+
+class ProjectExtensionComponentCRUD(APIView):
+    """CRUD API for storing per-project extension components, pricing, free months, and offers."""
+
+    def _get_object(self, request):
+        ext_id = request.query_params.get('Extension_Id') or request.data.get('Extension_Id')
+        pk = request.query_params.get('id') or request.data.get('id')
+        qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+        if ext_id:
+            return qs.filter(Extension_Id=ext_id).first()
+        if pk:
+            return qs.filter(id=pk).first()
+        return None
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            ext_id = request.query_params.get('Extension_Id')
+            pk = request.query_params.get('id')
+            if ext_id or pk:
+                obj = self._get_object(request)
+                if not obj:
+                    return Response(
+                        {"Status": "Failed", "Message": "Project extension component not found"},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
+                serializer = ProjectExtensionComponentSerializer(obj)
+                return Response({"Status": "Success", "Data": serializer.data}, status=status.HTTP_200_OK)
+
+            qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+            project_code = request.query_params.get('Project_Code')
+            product_id = request.query_params.get('Product_Id')
+            component_key = request.query_params.get('Component_Key')
+            has_offer = _parse_bool_param(request.query_params.get('Has_Offer'))
+            is_active = _parse_bool_param(request.query_params.get('Is_Active'))
+
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code.strip())
+            if product_id:
+                resolved = _resolve_product_fk(product_id)
+                qs = qs.filter(Product_Id_id=resolved)
+            if component_key:
+                qs = qs.filter(Component_Key__iexact=component_key.strip())
+            if has_offer is not None:
+                qs = qs.filter(Has_Offer=has_offer)
+            if is_active is not None:
+                qs = qs.filter(Is_Active=is_active)
+
+            serializer = ProjectExtensionComponentSerializer(qs, many=True)
+            return Response(
+                {"Status": "Success", "Count": qs.count(), "Data": serializer.data},
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to fetch project extension component(s)")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def post(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            data = request.data.copy()
+            if 'Product_Id' in data:
+                data['Product_Id'] = _resolve_product_fk(data.get('Product_Id'))
+
+            project_code = (data.get('Project_Code') or '').strip()
+            component_key = (data.get('Component_Key') or '').strip()
+            upsert = _parse_bool_param(data.get('Upsert')) is True
+
+            existing = None
+            if project_code and component_key:
+                existing = ProjectExtensionComponent.objects.filter(
+                    Project_Code__iexact=project_code,
+                    Component_Key__iexact=component_key,
+                    Is_Deleted=False,
+                ).first()
+
+            if existing and not upsert:
+                return Response(
+                    {
+                        "Status": "Failed",
+                        "Message": f"Component '{component_key}' already exists for project '{project_code}'. Use PUT/PATCH to update or pass Upsert=true.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if existing and upsert:
+                data['Updated_Date'] = timezone.now()
+                serializer = ProjectExtensionComponentSerializer(existing, data=data, partial=True)
+                if serializer.is_valid():
+                    obj = serializer.save()
+                    return Response(
+                        {
+                            "Status": "Success",
+                            "Message": "Project extension component updated successfully",
+                            "Data": ProjectExtensionComponentSerializer(obj).data,
+                        },
+                        status=status.HTTP_200_OK,
+                    )
+                return Response(
+                    {"Status": "Failed", "Errors": serializer.errors},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer = ProjectExtensionComponentSerializer(data=data)
+            if serializer.is_valid():
+                obj = serializer.save()
+                return Response(
+                    {
+                        "Status": "Success",
+                        "Message": "Project extension component created successfully",
+                        "Data": ProjectExtensionComponentSerializer(obj).data,
+                    },
+                    status=status.HTTP_201_CREATED,
+                )
+            return Response(
+                {"Status": "Failed", "Errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as exc:
+            logger.exception("Failed to create project extension component")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def put(self, request, tenant_name=None, *args, **kwargs):
+        return self._update(request, partial=True)
+
+    def patch(self, request, tenant_name=None, *args, **kwargs):
+        return self._update(request, partial=True)
+
+    def _update(self, request, partial=True):
+        try:
+            obj = self._get_object(request)
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Project extension component not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            data = request.data.copy()
+            if 'Product_Id' in data:
+                data['Product_Id'] = _resolve_product_fk(data.get('Product_Id'))
+            data['Updated_Date'] = timezone.now()
+
+            serializer = ProjectExtensionComponentSerializer(obj, data=data, partial=partial)
+            if serializer.is_valid():
+                updated = serializer.save()
+                return Response(
+                    {
+                        "Status": "Success",
+                        "Message": "Project extension component updated successfully",
+                        "Data": ProjectExtensionComponentSerializer(updated).data,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+            return Response(
+                {"Status": "Failed", "Errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as exc:
+            logger.exception("Failed to update project extension component")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def delete(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            obj = self._get_object(request)
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Project extension component not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.Updated_Date = timezone.now()
+            obj.save(update_fields=['Is_Deleted', 'Is_Active', 'Updated_Date'])
+            return Response(
+                {"Status": "Success", "Message": "Project extension component deleted successfully"},
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to delete project extension component")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class ProjectExtensionComponentList(APIView):
+    """Filterable/project-grouped list API for SuperAdmin and CRM extension catalogs."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+
+            project_code = request.query_params.get('Project_Code')
+            product_id = request.query_params.get('Product_Id')
+            component_key = request.query_params.get('Component_Key')
+            category = request.query_params.get('Category')
+            search = request.query_params.get('search')
+            has_offer = _parse_bool_param(request.query_params.get('Has_Offer'))
+            is_active = _parse_bool_param(request.query_params.get('Is_Active'))
+            group_by = (request.query_params.get('group_by') or '').strip().lower()
+
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code.strip())
+            if product_id:
+                resolved = _resolve_product_fk(product_id)
+                qs = qs.filter(Product_Id_id=resolved)
+            if component_key:
+                qs = qs.filter(Component_Key__iexact=component_key.strip())
+            if category:
+                qs = qs.filter(Category__iexact=category.strip())
+            if has_offer is not None:
+                qs = qs.filter(Has_Offer=has_offer)
+            if is_active is not None:
+                qs = qs.filter(Is_Active=is_active)
+            if search:
+                s = search.strip()
+                qs = qs.filter(
+                    Q(Component_Name__icontains=s)
+                    | Q(Component_Key__icontains=s)
+                    | Q(Description__icontains=s)
+                    | Q(Project_Code__icontains=s)
+                )
+
+            serialized = ProjectExtensionComponentSerializer(qs, many=True).data
+            payload = {
+                "Status": "Success",
+                "Count": len(serialized),
+                "Data": serialized,
+            }
+            if group_by == 'project':
+                grouped = {}
+                for item in serialized:
+                    code = item.get('Project_Code') or 'UNASSIGNED'
+                    grouped.setdefault(code, []).append(item)
+                payload["Grouped_By_Project"] = grouped
+
+            return Response(payload, status=status.HTTP_200_OK)
+        except Exception as exc:
+            logger.exception("Failed to list project extension components")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+def _next_extension_invoice_no():
+    last = (
+        ExtensionPurchaseRequest.objects.exclude(Invoice_No__isnull=True)
+        .exclude(Invoice_No='')
+        .order_by('-id')
+        .first()
+    )
+    if not last or not last.Invoice_No:
+        return "EXTINV000000001"
+    digits = re.findall(r'\d+', str(last.Invoice_No))
+    if digits:
+        return "EXTINV" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTINV000000001"
+
+
+def _resolve_customer_obj(raw_customer):
+    """Resolve Account (Customer) from integer id or Account_Id code string."""
+    if raw_customer in (None, ''):
+        return None
+    if isinstance(raw_customer, int) or str(raw_customer).isdigit():
+        return Account.objects.filter(id=int(raw_customer)).first()
+    return Account.objects.filter(Account_Id=str(raw_customer).strip()).first()
+
+
+def _extract_customer_name(account_obj, fallback=None):
+    if fallback and str(fallback).strip():
+        return str(fallback).strip()
+    if not account_obj:
+        return None
+    for attr in ('Account_Name', 'Company_Name', 'Customer_Name', 'Name', 'Account_Id'):
+        val = getattr(account_obj, attr, None)
+        if val:
+            return str(val)
+    return None
+
+
+class ExtensionPurchaseRequestCRUD(APIView):
+    """Create and list/manage extension purchase requests from CRM admins."""
+
+    def _get_object(self, request):
+        req_id = request.query_params.get('Purchase_Request_Id') or request.data.get('Purchase_Request_Id')
+        pk = request.query_params.get('id') or request.data.get('id')
+        qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+        if req_id:
+            return qs.filter(Purchase_Request_Id=req_id).first()
+        if pk:
+            return qs.filter(id=pk).first()
+        return None
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            if request.query_params.get('Purchase_Request_Id') or request.query_params.get('id'):
+                obj = self._get_object(request)
+                if not obj:
+                    return Response(
+                        {"Status": "Failed", "Message": "Extension purchase request not found"},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
+                return Response(
+                    {"Status": "Success", "Data": ExtensionPurchaseRequestSerializer(obj).data},
+                    status=status.HTTP_200_OK,
+                )
+
+            qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+            customer_id = request.query_params.get('Customer_Id')
+            project_code = request.query_params.get('Project_Code')
+            tenant_slug = request.query_params.get('Tenant_Slug')
+            org_id = request.query_params.get('Organization_Id')
+            req_status = request.query_params.get('Request_Status')
+            pay_status = request.query_params.get('Payment_Status')
+            act_status = request.query_params.get('Activation_Status')
+            billing_cycle = request.query_params.get('Billing_Cycle')
+            search = request.query_params.get('search')
+
+            if customer_id:
+                cust_obj = _resolve_customer_obj(customer_id)
+                if cust_obj:
+                    qs = qs.filter(Customer_Id=cust_obj)
+                elif str(customer_id).isdigit():
+                    qs = qs.filter(Customer_Id_id=int(customer_id))
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code.strip())
+            if tenant_slug:
+                qs = qs.filter(Tenant_Slug__iexact=tenant_slug.strip())
+            if org_id:
+                qs = qs.filter(Organization_Id=str(org_id).strip())
+            if req_status and req_status.upper() != 'ALL':
+                qs = qs.filter(Request_Status__iexact=req_status.strip())
+            if pay_status:
+                qs = qs.filter(Payment_Status__iexact=pay_status.strip())
+            if act_status:
+                qs = qs.filter(Activation_Status__iexact=act_status.strip())
+            if billing_cycle:
+                qs = qs.filter(Billing_Cycle__iexact=billing_cycle.strip())
+            if search:
+                s = search.strip()
+                qs = qs.filter(
+                    Q(Purchase_Request_Id__icontains=s)
+                    | Q(Customer_Name__icontains=s)
+                    | Q(Component_Name__icontains=s)
+                    | Q(Component_Key__icontains=s)
+                    | Q(Tenant_Slug__icontains=s)
+                    | Q(Organization_Name__icontains=s)
+                    | Q(Admin_Name__icontains=s)
+                    | Q(Admin_Email__icontains=s)
+                    | Q(Invoice_No__icontains=s)
+                )
+
+            data = ExtensionPurchaseRequestSerializer(qs, many=True).data
+            return Response({"Status": "Success", "Count": len(data), "Data": data}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            logger.exception("Failed to fetch extension purchase requests")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def post(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            data = request.data.copy()
+            project_code = (data.get('Project_Code') or '').strip()
+            default_cycle = (data.get('Billing_Cycle') or 'MONTHLY').strip().upper()
+            if default_cycle not in ('MONTHLY', 'ANNUAL'):
+                default_cycle = 'MONTHLY'
+
+            raw_items = data.get('Items')
+            if not raw_items and isinstance(data.get('Component_Keys'), list):
+                raw_items = [{'Component_Key': k, 'Billing_Cycle': default_cycle} for k in data.get('Component_Keys') if k]
+
+            if not raw_items:
+                raw_items = [{
+                    'Extension_Id': data.get('Extension_Id'),
+                    'Component_Id': data.get('Component_Id'),
+                    'Component_Key': data.get('Component_Key'),
+                    'Billing_Cycle': default_cycle,
+                }]
+
+            comp_qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+            resolved_items = []
+            for item in raw_items:
+                ext_id = item.get('Extension_Id') if isinstance(item, dict) else None
+                comp_pk = item.get('Component_Id') if isinstance(item, dict) else None
+                comp_key = ((item.get('Component_Key') if isinstance(item, dict) else item) or '').strip()
+                item_cycle = ((item.get('Billing_Cycle') if isinstance(item, dict) else default_cycle) or default_cycle).strip().upper()
+                if item_cycle not in ('MONTHLY', 'ANNUAL'):
+                    item_cycle = default_cycle
+
+                comp = None
+                if ext_id:
+                    comp = comp_qs.filter(Extension_Id=ext_id).first()
+                elif comp_pk:
+                    comp = comp_qs.filter(id=comp_pk).first()
+                elif project_code and comp_key:
+                    comp = comp_qs.filter(Project_Code__iexact=project_code, Component_Key__iexact=comp_key).first()
+
+                if not comp:
+                    return Response(
+                        {"Status": "Failed", "Message": f"Matching ProjectExtensionComponent not found for '{comp_key or ext_id or comp_pk}'"},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
+
+                pricing = comp.get_pricing_summary()
+                if item_cycle == 'ANNUAL':
+                    b_amt = Decimal(str(pricing['Annual_Price']))
+                    e_amt = Decimal(str(pricing['Effective_Annual_Price']))
+                    t_amt = Decimal(str(pricing['Annual_Tax_Amount']))
+                    tot_amt = Decimal(str(pricing['Annual_Total_With_Tax']))
+                else:
+                    b_amt = Decimal(str(pricing['Monthly_Price']))
+                    e_amt = Decimal(str(pricing['Effective_Monthly_Price']))
+                    t_amt = Decimal(str(pricing['Monthly_Tax_Amount']))
+                    tot_amt = Decimal(str(pricing['Monthly_Total_With_Tax']))
+
+                d_amt = max(Decimal('0.00'), b_amt - e_amt)
+                resolved_items.append({
+                    'comp': comp,
+                    'billing_cycle': item_cycle,
+                    'base_amt': b_amt,
+                    'discount_amt': d_amt,
+                    'tax_pct': Decimal(str(pricing['Tax_Percentage'])),
+                    'tax_amt': t_amt,
+                    'total_amt': tot_amt,
+                    'offer_title': comp.Offer_Title if pricing['Offer_Active_Now'] else None,
+                })
+
+            first_comp = resolved_items[0]['comp']
+            total_base = sum((x['base_amt'] for x in resolved_items), Decimal('0.00'))
+            total_discount = sum((x['discount_amt'] for x in resolved_items), Decimal('0.00'))
+            total_tax = sum((x['tax_amt'] for x in resolved_items), Decimal('0.00'))
+            grand_total = sum((x['total_amt'] for x in resolved_items), Decimal('0.00'))
+
+            if len(resolved_items) == 1:
+                summary_key = first_comp.Component_Key
+                summary_name = first_comp.Component_Name
+            else:
+                joined_keys = ','.join(x['comp'].Component_Key for x in resolved_items)
+                summary_key = joined_keys[:120]
+                names_preview = ', '.join(x['comp'].Component_Name for x in resolved_items[:3])
+                if len(resolved_items) > 3:
+                    names_preview += f" +{len(resolved_items) - 3} more"
+                summary_name = f"{len(resolved_items)} Extensions ({names_preview})"[:250]
+
+            now_iso = timezone.now().isoformat()
+            customer_obj = _resolve_customer_obj(data.get('Customer_Id'))
+            customer_name = _extract_customer_name(customer_obj, data.get('Customer_Name'))
+            explicit_tenant = (data.get('Tenant_Slug') or '').strip() or None
+
+            with transaction.atomic():
+                req_obj = ExtensionPurchaseRequest.objects.create(
+                    Customer_Id=customer_obj,
+                    Customer_Name=customer_name,
+                    Project_Code=first_comp.Project_Code,
+                    Component_Id=first_comp,
+                    Component_Key=summary_key,
+                    Component_Name=summary_name,
+                    Tenant_Slug=explicit_tenant,
+                    Organization_Id=str(data.get('Organization_Id')).strip() if data.get('Organization_Id') is not None else None,
+                    Organization_Name=(data.get('Organization_Name') or customer_name or '').strip() or None,
+                    Admin_User_Id=str(data.get('Admin_User_Id')).strip() if data.get('Admin_User_Id') is not None else None,
+                    Admin_Name=(data.get('Admin_Name') or '').strip() or None,
+                    Admin_Email=(data.get('Admin_Email') or '').strip() or None,
+                    Admin_Username=(data.get('Admin_Username') or '').strip() or None,
+                    Billing_Cycle=default_cycle,
+                    Base_Amount=total_base,
+                    Discount_Amount=total_discount,
+                    Tax_Percentage=resolved_items[0]['tax_pct'],
+                    Tax_Amount=total_tax,
+                    Total_Amount=grand_total,
+                    Currency_Code=first_comp.Currency_Code,
+                    Offer_Title=resolved_items[0]['offer_title'] if len(resolved_items) == 1 else None,
+                    Request_Status='REQUESTED',
+                    Payment_Status='PENDING',
+                    Activation_Status='PENDING',
+                    Notes=data.get('Notes'),
+                    Timeline=[
+                        {
+                            'step': f'Purchase Requested ({len(resolved_items)} component{"s" if len(resolved_items) > 1 else ""})',
+                            'status': 'completed',
+                            'timestamp': now_iso,
+                            'actor': data.get('Admin_Name') or data.get('Admin_Username') or 'Admin',
+                        }
+                    ],
+                )
+                for x in resolved_items:
+                    ExtensionPurchaseRequestItem.objects.create(
+                        Purchase_Request_Id=req_obj,
+                        Component_Id=x['comp'],
+                        Extension_Id=x['comp'].Extension_Id,
+                        Project_Code=x['comp'].Project_Code,
+                        Component_Key=x['comp'].Component_Key,
+                        Component_Name=x['comp'].Component_Name,
+                        Billing_Cycle=x['billing_cycle'],
+                        Base_Amount=x['base_amt'],
+                        Discount_Amount=x['discount_amt'],
+                        Tax_Percentage=x['tax_pct'],
+                        Tax_Amount=x['tax_amt'],
+                        Total_Amount=x['total_amt'],
+                        Currency_Code=x['comp'].Currency_Code,
+                        Offer_Title=x['offer_title'],
+                    )
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Message": "Extension purchase request submitted to SuperAdmin",
+                    "Data": ExtensionPurchaseRequestSerializer(req_obj).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as exc:
+            logger.exception("Failed to create extension purchase request")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def patch(self, request, tenant_name=None, *args, **kwargs):
+        return self._update(request)
+
+    def put(self, request, tenant_name=None, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            obj = self._get_object(request)
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Extension purchase request not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            data = request.data.copy()
+            data['Updated_Date'] = timezone.now()
+            serializer = ExtensionPurchaseRequestSerializer(obj, data=data, partial=True)
+            if serializer.is_valid():
+                updated = serializer.save()
+                return Response(
+                    {
+                        "Status": "Success",
+                        "Message": "Extension purchase request updated",
+                        "Data": ExtensionPurchaseRequestSerializer(updated).data,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+            return Response({"Status": "Failed", "Errors": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            logger.exception("Failed to update extension purchase request")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def delete(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            obj = self._get_object(request)
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Extension purchase request not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.Updated_Date = timezone.now()
+            obj.save(update_fields=['Is_Deleted', 'Is_Active', 'Updated_Date'])
+            return Response(
+                {"Status": "Success", "Message": "Extension purchase request deleted"},
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to delete extension purchase request")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionPurchaseRequestAction(APIView):
+    """SuperAdmin workflow actions: generate_invoice -> mark_paid -> activate -> reject/suspend."""
+
+    def post(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            req_id = request.data.get('Purchase_Request_Id') or request.query_params.get('Purchase_Request_Id')
+            pk = request.data.get('id') or request.query_params.get('id')
+            action = (request.data.get('action') or '').strip().lower()
+
+            qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+            obj = qs.filter(Purchase_Request_Id=req_id).first() if req_id else qs.filter(id=pk).first()
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Extension purchase request not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            now = timezone.now()
+            now_iso = now.isoformat()
+            timeline = list(obj.Timeline or [])
+
+            if action == 'generate_invoice':
+                from CRMSuperAdmin.extension_invoice_delivery import (
+                    build_extension_payment_link,
+                    send_extension_invoice_email,
+                )
+
+                inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+                due_date = (now + timedelta(days=7)).date()
+                if not inv:
+                    inv = ExtensionInvoice.objects.create(
+                        Purchase_Request_Id=obj,
+                        Customer_Id=obj.Customer_Id,
+                        Customer_Name=obj.Customer_Name,
+                        Component_Id=obj.Component_Id,
+                        Project_Code=obj.Project_Code,
+                        Component_Key=obj.Component_Key,
+                        Component_Name=obj.Component_Name,
+                        Tenant_Slug=obj.Tenant_Slug,
+                        Organization_Id=obj.Organization_Id,
+                        Organization_Name=obj.Organization_Name,
+                        Admin_Name=obj.Admin_Name,
+                        Admin_Email=obj.Admin_Email,
+                        Billing_Cycle=obj.Billing_Cycle,
+                        Invoice_Date=timezone.localdate(),
+                        Due_Date=due_date,
+                        Base_Amount=obj.Base_Amount,
+                        Discount_Amount=obj.Discount_Amount,
+                        Tax_Percentage=obj.Tax_Percentage,
+                        Tax_Amount=obj.Tax_Amount,
+                        Total_Amount=obj.Total_Amount,
+                        Currency_Code=obj.Currency_Code,
+                        Status='PENDING',
+                        Notes=request.data.get('Invoice_Notes') or obj.Invoice_Notes,
+                    )
+                pay_link = build_extension_payment_link(inv, request=request)
+                obj.Invoice_No = inv.Invoice_No
+                obj.Invoice_Generated_Date = now
+                obj.Invoice_Due_Date = inv.Due_Date
+                if request.data.get('Invoice_Notes'):
+                    obj.Invoice_Notes = request.data.get('Invoice_Notes')
+                    inv.Notes = obj.Invoice_Notes
+                    inv.save(update_fields=['Notes', 'Updated_Date'])
+                if obj.Request_Status == 'REQUESTED':
+                    obj.Request_Status = 'INVOICE_GENERATED'
+                timeline.append({
+                    'step': f'Invoice Generated ({obj.Invoice_No})',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                msg = f"Invoice {obj.Invoice_No} generated with payment link"
+                if _parse_bool_param(request.data.get('send_email')) is True:
+                    try:
+                        recipient, _ = send_extension_invoice_email(
+                            inv,
+                            to_email=request.data.get('to_email'),
+                            request=request,
+                        )
+                        timeline.append({
+                            'step': f'Invoice & Payment Link Sent to {recipient}',
+                            'status': 'completed',
+                            'timestamp': now_iso,
+                        })
+                        msg = f"Invoice {obj.Invoice_No} generated and emailed to {recipient}"
+                    except Exception as mail_exc:
+                        msg = f"Invoice {obj.Invoice_No} generated (Payment link ready), email warning: {mail_exc}"
+
+            elif action == 'send_invoice_email':
+                from CRMSuperAdmin.extension_invoice_delivery import (
+                    build_extension_payment_link,
+                    send_extension_invoice_email,
+                )
+
+                inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+                if not inv:
+                    inv = ExtensionInvoice.objects.create(
+                        Purchase_Request_Id=obj,
+                        Customer_Id=obj.Customer_Id,
+                        Customer_Name=obj.Customer_Name,
+                        Component_Id=obj.Component_Id,
+                        Project_Code=obj.Project_Code,
+                        Component_Key=obj.Component_Key,
+                        Component_Name=obj.Component_Name,
+                        Tenant_Slug=obj.Tenant_Slug,
+                        Organization_Id=obj.Organization_Id,
+                        Organization_Name=obj.Organization_Name,
+                        Admin_Name=obj.Admin_Name,
+                        Admin_Email=obj.Admin_Email,
+                        Billing_Cycle=obj.Billing_Cycle,
+                        Invoice_Date=timezone.localdate(),
+                        Due_Date=(now + timedelta(days=7)).date(),
+                        Base_Amount=obj.Base_Amount,
+                        Discount_Amount=obj.Discount_Amount,
+                        Tax_Percentage=obj.Tax_Percentage,
+                        Tax_Amount=obj.Tax_Amount,
+                        Total_Amount=obj.Total_Amount,
+                        Currency_Code=obj.Currency_Code,
+                        Status='PAID' if obj.Payment_Status == 'PAID' else 'PENDING',
+                        Notes=obj.Invoice_Notes,
+                    )
+                    obj.Invoice_No = inv.Invoice_No
+                    obj.Invoice_Generated_Date = obj.Invoice_Generated_Date or now
+                    obj.Invoice_Due_Date = inv.Due_Date
+                    if obj.Request_Status == 'REQUESTED':
+                        obj.Request_Status = 'INVOICE_GENERATED'
+                build_extension_payment_link(inv, request=request)
+                recipient, _ = send_extension_invoice_email(
+                    inv,
+                    to_email=request.data.get('to_email'),
+                    request=request,
+                )
+                timeline.append({
+                    'step': f'Invoice & Payment Link Sent to {recipient}',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                msg = f"Invoice {inv.Invoice_No} with payment link sent to {recipient}"
+
+            elif action == 'mark_paid':
+                inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+                if not inv:
+                    inv = ExtensionInvoice.objects.create(
+                        Purchase_Request_Id=obj,
+                        Customer_Id=obj.Customer_Id,
+                        Customer_Name=obj.Customer_Name,
+                        Component_Id=obj.Component_Id,
+                        Project_Code=obj.Project_Code,
+                        Component_Key=obj.Component_Key,
+                        Component_Name=obj.Component_Name,
+                        Tenant_Slug=obj.Tenant_Slug,
+                        Organization_Id=obj.Organization_Id,
+                        Organization_Name=obj.Organization_Name,
+                        Admin_Name=obj.Admin_Name,
+                        Admin_Email=obj.Admin_Email,
+                        Billing_Cycle=obj.Billing_Cycle,
+                        Invoice_Date=timezone.localdate(),
+                        Due_Date=(now + timedelta(days=7)).date(),
+                        Base_Amount=obj.Base_Amount,
+                        Discount_Amount=obj.Discount_Amount,
+                        Tax_Percentage=obj.Tax_Percentage,
+                        Tax_Amount=obj.Tax_Amount,
+                        Total_Amount=obj.Total_Amount,
+                        Currency_Code=obj.Currency_Code,
+                        Status='PAID',
+                    )
+                else:
+                    inv.Status = 'PAID'
+                    inv.Updated_Date = now
+                    inv.save(update_fields=['Status', 'Updated_Date'])
+
+                pay_method = request.data.get('Payment_Method') or obj.Payment_Method or 'UPI'
+                pay_ref = request.data.get('Payment_Ref_No') or obj.Payment_Ref_No or f"PAY-{obj.Purchase_Request_Id}"
+                pay_txn = ExtensionPaymentTransaction.objects.create(
+                    Purchase_Request_Id=obj,
+                    Invoice_Id=inv,
+                    Customer_Id=obj.Customer_Id,
+                    Customer_Name=obj.Customer_Name,
+                    Project_Code=obj.Project_Code,
+                    Component_Key=obj.Component_Key,
+                    Tenant_Slug=obj.Tenant_Slug,
+                    Organization_Id=obj.Organization_Id,
+                    Amount=obj.Total_Amount,
+                    Currency_Code=obj.Currency_Code,
+                    Payment_Method=pay_method,
+                    Payment_Ref_No=pay_ref,
+                    Payment_Status='PAID',
+                    Payment_Date=now,
+                    Notes=request.data.get('Notes'),
+                )
+
+                obj.Invoice_No = inv.Invoice_No
+                obj.Invoice_Generated_Date = obj.Invoice_Generated_Date or now
+                obj.Payment_Status = 'PAID'
+                obj.Payment_Method = pay_method
+                obj.Payment_Ref_No = pay_ref
+                obj.Payment_Date = now
+                obj.Request_Status = 'PAID'
+                timeline.append({
+                    'step': f'Payment Confirmed ({pay_txn.Transaction_Id} / {pay_ref})',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                if _parse_bool_param(request.data.get('auto_activate')) is True:
+                    start_date = timezone.localdate()
+                    months = 12 if obj.Billing_Cycle == 'ANNUAL' else 1
+                    end_date = start_date + relativedelta(months=months)
+                    act_rec = obj.extension_activations.filter(
+                        Is_Deleted=False, Is_Active=True, Activation_Status='ACTIVATED'
+                    ).order_by('-id').first()
+                    if not act_rec:
+                        act_rec = ExtensionActivation.objects.create(
+                            Purchase_Request_Id=obj,
+                            Invoice_Id=inv,
+                            Payment_Id=pay_txn,
+                            Component_Id=obj.Component_Id,
+                            Customer_Id=obj.Customer_Id,
+                            Customer_Name=obj.Customer_Name,
+                            Project_Code=obj.Project_Code,
+                            Component_Key=obj.Component_Key,
+                            Component_Name=obj.Component_Name,
+                            Tenant_Slug=obj.Tenant_Slug,
+                            Organization_Id=obj.Organization_Id,
+                            Billing_Cycle=obj.Billing_Cycle,
+                            Plan_Start_Date=start_date,
+                            Plan_End_Date=end_date,
+                            Activation_Status='ACTIVATED',
+                            Activated_Date=now,
+                            Activated_By=request.user if getattr(request.user, 'is_authenticated', False) else None,
+                        )
+                    obj.Plan_Start_Date = start_date
+                    obj.Plan_End_Date = end_date
+                    obj.Activation_Status = 'ACTIVATED'
+                    obj.Activated_Date = now
+                    obj.Request_Status = 'ACTIVATED'
+                    timeline.append({
+                        'step': f'Extension Activated ({act_rec.Activation_Id})',
+                        'status': 'completed',
+                        'timestamp': now_iso,
+                    })
+                    msg = "Payment confirmed and extension activated"
+                else:
+                    msg = "Payment confirmed successfully"
+
+            elif action == 'activate':
+                force = _parse_bool_param(request.data.get('force')) is True
+                if obj.Payment_Status != 'PAID' and not force:
+                    return Response(
+                        {"Status": "Failed", "Message": "Payment must be confirmed before activating the extension."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+                pay_txn = obj.extension_payments.filter(Is_Deleted=False, Payment_Status='PAID').order_by('-id').first()
+                start_date = timezone.localdate()
+                req_items = list(obj.items.filter(Is_Deleted=False))
+                targets = req_items if req_items else [obj]
+                created_act_ids = []
+                for tgt in targets:
+                    c_key = tgt.Component_Key
+                    c_name = tgt.Component_Name
+                    c_id = tgt.Component_Id
+                    b_cycle = tgt.Billing_Cycle or obj.Billing_Cycle
+                    months = 12 if b_cycle == 'ANNUAL' else 1
+                    end_date = start_date + relativedelta(months=months)
+                    act_rec = obj.extension_activations.filter(
+                        Component_Key=c_key, Is_Deleted=False, Is_Active=True, Activation_Status='ACTIVATED'
+                    ).order_by('-id').first()
+                    if not act_rec:
+                        act_rec = ExtensionActivation.objects.create(
+                            Purchase_Request_Id=obj,
+                            Invoice_Id=inv,
+                            Payment_Id=pay_txn,
+                            Component_Id=c_id,
+                            Customer_Id=obj.Customer_Id,
+                            Customer_Name=obj.Customer_Name,
+                            Project_Code=obj.Project_Code,
+                            Component_Key=c_key,
+                            Component_Name=c_name,
+                            Tenant_Slug=obj.Tenant_Slug,
+                            Organization_Id=obj.Organization_Id,
+                            Billing_Cycle=b_cycle,
+                            Plan_Start_Date=start_date,
+                            Plan_End_Date=end_date,
+                            Activation_Status='ACTIVATED',
+                            Activated_Date=now,
+                            Activated_By=request.user if getattr(request.user, 'is_authenticated', False) else None,
+                        )
+                    created_act_ids.append(act_rec.Activation_Id)
+                default_months = 12 if obj.Billing_Cycle == 'ANNUAL' else 1
+                obj.Plan_Start_Date = start_date
+                obj.Plan_End_Date = start_date + relativedelta(months=default_months)
+                obj.Activation_Status = 'ACTIVATED'
+                obj.Activated_Date = now
+                obj.Request_Status = 'ACTIVATED'
+                if request.user and getattr(request.user, 'is_authenticated', False):
+                    obj.Activated_By = request.user
+                timeline.append({
+                    'step': f'Extension Activated ({", ".join(created_act_ids)})',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                msg = f"Extension '{obj.Component_Name}' activated for {obj.Tenant_Slug or obj.Organization_Id or 'Admin'}"
+
+            elif action == 'link_tenant':
+                t_slug = (request.data.get('Tenant_Slug') or '').strip()
+                org_id = request.data.get('Organization_Id')
+                if not t_slug and org_id is None:
+                    return Response(
+                        {"Status": "Failed", "Message": "Tenant_Slug or Organization_Id is required for link_tenant."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if t_slug:
+                    obj.Tenant_Slug = t_slug
+                if org_id is not None:
+                    obj.Organization_Id = str(org_id).strip()
+                obj.extension_invoices.filter(Is_Deleted=False).update(
+                    Tenant_Slug=obj.Tenant_Slug, Organization_Id=obj.Organization_Id
+                )
+                obj.extension_payments.filter(Is_Deleted=False).update(
+                    Tenant_Slug=obj.Tenant_Slug, Organization_Id=obj.Organization_Id
+                )
+                obj.extension_activations.filter(Is_Deleted=False).update(
+                    Tenant_Slug=obj.Tenant_Slug, Organization_Id=obj.Organization_Id
+                )
+                timeline.append({
+                    'step': f'Tenant Linked ({obj.Tenant_Slug or obj.Organization_Id})',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                msg = f"Tenant '{obj.Tenant_Slug or obj.Organization_Id}' linked to {obj.Purchase_Request_Id}"
+
+            elif action in ('reject', 'suspend'):
+                if action == 'reject':
+                    obj.Request_Status = 'REJECTED'
+                else:
+                    obj.Activation_Status = 'SUSPENDED'
+                    obj.extension_activations.filter(
+                        Is_Deleted=False, Is_Active=True
+                    ).update(Activation_Status='SUSPENDED', Is_Active=False, Updated_Date=now)
+                timeline.append({
+                    'step': f'Request {action.title()}ed',
+                    'status': 'failed',
+                    'timestamp': now_iso,
+                    'reason': request.data.get('reason') or '',
+                })
+                msg = f"Extension request {action}ed"
+            else:
+                return Response(
+                    {"Status": "Failed", "Message": "Unsupported action. Use generate_invoice, mark_paid, activate, reject, or suspend."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            obj.Timeline = timeline
+            obj.Updated_Date = now
+            obj.save()
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Message": msg,
+                    "Data": ExtensionPurchaseRequestSerializer(obj).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to execute extension purchase action")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionPurchaseKPI(APIView):
+    """KPI summary for SuperAdmin Extension Purchases dashboard."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+            project_code = request.query_params.get('Project_Code')
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code.strip())
+
+            paid_qs = qs.filter(Payment_Status='PAID')
+            total_revenue = sum((Decimal(str(x.Total_Amount or 0)) for x in paid_qs), Decimal('0.00'))
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Data": {
+                        "total_requests": qs.count(),
+                        "requested_count": qs.filter(Request_Status='REQUESTED').count(),
+                        "invoice_generated_count": qs.filter(Request_Status='INVOICE_GENERATED').count(),
+                        "paid_count": qs.filter(Request_Status='PAID').count(),
+                        "activated_count": qs.filter(Activation_Status='ACTIVATED').count(),
+                        "total_revenue": float(total_revenue),
+                    },
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to compute extension purchase KPIs")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionEntitlementStatus(APIView):
+    """CRM-facing endpoint to check activated extensions and pending/invoiced requests for a tenant/org."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            project_code = (request.query_params.get('Project_Code') or '').strip()
+            customer_id = request.query_params.get('Customer_Id')
+            tenant_slug = (request.query_params.get('Tenant_Slug') or tenant_name or '').strip()
+            org_id = (request.query_params.get('Organization_Id') or '').strip()
+
+            qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code)
+            if customer_id:
+                cust_obj = _resolve_customer_obj(customer_id)
+                if cust_obj:
+                    qs = qs.filter(Customer_Id=cust_obj)
+                elif str(customer_id).isdigit():
+                    qs = qs.filter(Customer_Id_id=int(customer_id))
+            if tenant_slug and org_id:
+                qs = qs.filter(Q(Tenant_Slug__iexact=tenant_slug) | Q(Organization_Id=org_id))
+            elif tenant_slug:
+                qs = qs.filter(Tenant_Slug__iexact=tenant_slug)
+            elif org_id:
+                qs = qs.filter(Organization_Id=org_id)
+
+            activated = qs.filter(Activation_Status='ACTIVATED')
+            act_table_qs = ExtensionActivation.objects.filter(Is_Deleted=False, Is_Active=True, Activation_Status='ACTIVATED')
+            if project_code:
+                act_table_qs = act_table_qs.filter(Project_Code__iexact=project_code)
+            if customer_id:
+                cust_obj = _resolve_customer_obj(customer_id)
+                if cust_obj:
+                    act_table_qs = act_table_qs.filter(Customer_Id=cust_obj)
+                elif str(customer_id).isdigit():
+                    act_table_qs = act_table_qs.filter(Customer_Id_id=int(customer_id))
+            if tenant_slug and org_id:
+                act_table_qs = act_table_qs.filter(Q(Tenant_Slug__iexact=tenant_slug) | Q(Organization_Id=org_id))
+            elif tenant_slug:
+                act_table_qs = act_table_qs.filter(Tenant_Slug__iexact=tenant_slug)
+            elif org_id:
+                act_table_qs = act_table_qs.filter(Organization_Id=org_id)
+
+            activated_keys = list(act_table_qs.values_list('Component_Key', flat=True).distinct())
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Project_Code": project_code or None,
+                    "Customer_Id": customer_id or None,
+                    "Tenant_Slug": tenant_slug or None,
+                    "Organization_Id": org_id or None,
+                    "Activated_Component_Keys": activated_keys,
+                    "Activated_Extensions": ExtensionActivationSerializer(act_table_qs, many=True).data,
+                    "All_Requests": ExtensionPurchaseRequestSerializer(qs, many=True).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to fetch extension entitlement status")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionInvoiceList(APIView):
+    """List records from ExtensionInvoice table."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ExtensionInvoice.objects.filter(Is_Deleted=False)
+            if request.query_params.get('Project_Code'):
+                qs = qs.filter(Project_Code__iexact=request.query_params['Project_Code'].strip())
+            if request.query_params.get('Tenant_Slug'):
+                qs = qs.filter(Tenant_Slug__iexact=request.query_params['Tenant_Slug'].strip())
+            if request.query_params.get('Organization_Id'):
+                qs = qs.filter(Organization_Id=str(request.query_params['Organization_Id']).strip())
+            if request.query_params.get('Customer_Id'):
+                cust = _resolve_customer_obj(request.query_params['Customer_Id'])
+                if cust:
+                    qs = qs.filter(Customer_Id=cust)
+            if request.query_params.get('Status'):
+                qs = qs.filter(Status__iexact=request.query_params['Status'].strip())
+            if request.query_params.get('search'):
+                s = request.query_params['search'].strip()
+                qs = qs.filter(
+                    Q(Invoice_No__icontains=s)
+                    | Q(Customer_Name__icontains=s)
+                    | Q(Organization_Name__icontains=s)
+                    | Q(Tenant_Slug__icontains=s)
+                    | Q(Component_Name__icontains=s)
+                    | Q(Admin_Email__icontains=s)
+                )
+            data = ExtensionInvoiceSerializer(qs, many=True).data
+            return Response({"Status": "Success", "Count": len(data), "Data": data}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionPaymentList(APIView):
+    """List records from ExtensionPaymentTransaction table."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ExtensionPaymentTransaction.objects.filter(Is_Deleted=False)
+            if request.query_params.get('Project_Code'):
+                qs = qs.filter(Project_Code__iexact=request.query_params['Project_Code'].strip())
+            if request.query_params.get('Tenant_Slug'):
+                qs = qs.filter(Tenant_Slug__iexact=request.query_params['Tenant_Slug'].strip())
+            if request.query_params.get('Payment_Status'):
+                qs = qs.filter(Payment_Status__iexact=request.query_params['Payment_Status'].strip())
+            data = ExtensionPaymentTransactionSerializer(qs, many=True).data
+            return Response({"Status": "Success", "Count": len(data), "Data": data}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionActivationList(APIView):
+    """List records from ExtensionActivation table (supports filtering by Customer / Tenant / Project)."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ExtensionActivation.objects.filter(Is_Deleted=False)
+            if request.query_params.get('Project_Code'):
+                qs = qs.filter(Project_Code__iexact=request.query_params['Project_Code'].strip())
+            if request.query_params.get('Tenant_Slug'):
+                qs = qs.filter(Tenant_Slug__iexact=request.query_params['Tenant_Slug'].strip())
+            if request.query_params.get('Organization_Id'):
+                qs = qs.filter(Organization_Id=str(request.query_params['Organization_Id']).strip())
+            if request.query_params.get('Customer_Id'):
+                cust = _resolve_customer_obj(request.query_params['Customer_Id'])
+                if cust:
+                    qs = qs.filter(Customer_Id=cust)
+            if request.query_params.get('Activation_Status'):
+                qs = qs.filter(Activation_Status__iexact=request.query_params['Activation_Status'].strip())
+            if request.query_params.get('search'):
+                s = request.query_params['search'].strip()
+                qs = qs.filter(
+                    Q(Activation_Id__icontains=s)
+                    | Q(Customer_Name__icontains=s)
+                    | Q(Tenant_Slug__icontains=s)
+                    | Q(Component_Name__icontains=s)
+                    | Q(Component_Key__icontains=s)
+                )
+            data = ExtensionActivationSerializer(qs, many=True).data
+            return Response({"Status": "Success", "Count": len(data), "Data": data}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+
+
 
             
 

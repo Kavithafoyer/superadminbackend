@@ -3,6 +3,7 @@ from uuid import uuid4
 # 1. Python Standard Library
 # =========================
 from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 from secrets import choice
 from random import choices
 from enum import unique
@@ -969,7 +970,7 @@ class Plan(models.Model):
     Is_Archived = models.BooleanField(default=False,blank=True,null=True)
     ##updated fields
     Max_Leads = models.IntegerField(null=True, blank=True)
-    ProductEdition_id = models.ForeignKey(ProductEdition,on_delete=models.CASCADE,related_name='created_productedition')
+    ProductEdition_id = models.ForeignKey(ProductEdition,on_delete=models.CASCADE,related_name='created_productedition',blank=True,null=True)
     ProductEdition_Name = models.CharField(max_length=100,blank=True,null=True)
     Max_account = models.IntegerField(null=True, blank=True)
     Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='created_Plan_SA1i',blank=True,null=True)
@@ -3720,7 +3721,7 @@ class PurchaseInvoice(models.Model):
 
     def save(self, *args, **kwargs):
         from datetime import timedelta as td
-        from decimal import Decimal, ROUND_HALF_UP
+        from decimal import Decimal, ROUND_HALF_UP, ROUND_HALF_UP
         if not self.Invoice_No:
             self.Invoice_No = PurchaseInvoice_I()
         if not self.Invoice_Code:
@@ -3777,6 +3778,537 @@ class PurchaseInvoice(models.Model):
 
     def __str__(self):
         return self.Invoice_No or ''
+
+
+def ProjectExtensionComponent_I():
+    Task = ProjectExtensionComponent.objects.all().order_by('id').last()
+    if not Task or not Task.Extension_Id:
+        return "EXT" + "000000001"
+    Tasking = Task.Extension_Id
+    try:
+        Tas = int(Tasking[3:]) + 1
+        return "EXT" + str(Tas).zfill(9)
+    except Exception:
+        import re
+        digits = re.findall(r'\d+', str(Tasking))
+        if digits:
+            return "EXT" + str(int(digits[-1]) + 1).zfill(9)
+        return "EXT" + "000000001"
+
+
+class ProjectExtensionComponent(models.Model):
+    OFFER_TYPE_CHOICES = [
+        ('NONE', 'None'),
+        ('PERCENTAGE', 'Percentage'),
+        ('FLAT', 'Flat'),
+        ('FREE_MONTHS', 'Free Months'),
+    ]
+
+    Extension_Id = models.CharField(max_length=50, unique=True, default=ProjectExtensionComponent_I)
+    Product_Id = models.ForeignKey(
+        ProductMaster,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_components',
+    )
+    Project_Code = models.CharField(max_length=100, help_text="e.g. IT_CRM, EDUCATION_CRM, REALESTATE_CRM")
+    Component_Key = models.CharField(max_length=120, help_text="e.g. call-management, chat, ai-research, whatsapp")
+    Component_Name = models.CharField(max_length=250)
+    Category = models.CharField(max_length=100, blank=True, null=True)
+    Route_Path = models.CharField(max_length=250, blank=True, null=True, help_text="e.g. /call-management/call-lists, /chats")
+    Description = models.TextField(blank=True, null=True)
+
+    # Pricing & Annual Free Months
+    Monthly_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Annual_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Annual_Free_Months = models.PositiveIntegerField(default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+
+    # Offer Configuration
+    Has_Offer = models.BooleanField(default=False)
+    Offer_Title = models.CharField(max_length=150, blank=True, null=True)
+    Offer_Type = models.CharField(max_length=30, choices=OFFER_TYPE_CHOICES, default='NONE')
+    Offer_Discount_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    Offer_Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Offer_Valid_From = models.DateField(blank=True, null=True)
+    Offer_Valid_Until = models.DateField(blank=True, null=True)
+
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='created_project_extensions',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='updated_project_extensions',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ProjectExtensionComponent'
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['Project_Code', 'Component_Key'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_active_project_component_key',
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.Extension_Id:
+            self.Extension_Id = ProjectExtensionComponent_I()
+        if self.Project_Code:
+            self.Project_Code = self.Project_Code.strip().upper()
+        if self.Component_Key:
+            self.Component_Key = self.Component_Key.strip().lower()
+
+        monthly = Decimal(str(self.Monthly_Price or 0))
+        annual = Decimal(str(self.Annual_Price or 0))
+        free_months = int(self.Annual_Free_Months or 0)
+        if monthly > 0 and annual == 0:
+            billable_months = max(1, 12 - min(free_months, 11))
+            self.Annual_Price = (monthly * Decimal(str(billable_months))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        self.Updated_Date = timezone.now()
+        super().save(*args, **kwargs)
+
+    def get_pricing_summary(self):
+        monthly = Decimal(str(self.Monthly_Price or 0))
+        annual = Decimal(str(self.Annual_Price or 0))
+        free_months = int(self.Annual_Free_Months or 0)
+        tax_pct = Decimal(str(self.Tax_Percentage if self.Tax_Percentage is not None else 18))
+
+        today = timezone.localdate()
+        offer_active = bool(self.Has_Offer)
+        if offer_active and self.Offer_Valid_From and today < self.Offer_Valid_From:
+            offer_active = False
+        if offer_active and self.Offer_Valid_Until and today > self.Offer_Valid_Until:
+            offer_active = False
+
+        eff_monthly = monthly
+        eff_annual = annual
+        if offer_active:
+            if self.Offer_Type == 'PERCENTAGE' and self.Offer_Discount_Percentage:
+                pct = Decimal(str(self.Offer_Discount_Percentage)) / Decimal('100')
+                eff_monthly = max(Decimal('0'), (monthly * (Decimal('1') - pct)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+                eff_annual = max(Decimal('0'), (annual * (Decimal('1') - pct)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+            elif self.Offer_Type == 'FLAT' and self.Offer_Discount_Amount:
+                flat = Decimal(str(self.Offer_Discount_Amount))
+                eff_monthly = max(Decimal('0'), (monthly - flat).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+                eff_annual = max(Decimal('0'), (annual - flat).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+        monthly_tax = (eff_monthly * (tax_pct / Decimal('100'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        annual_tax = (eff_annual * (tax_pct / Decimal('100'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        annual_list_price = (monthly * Decimal('12')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        annual_savings = max(Decimal('0'), (annual_list_price - eff_annual).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+        return {
+            'Currency_Code': self.Currency_Code,
+            'Monthly_Price': float(monthly),
+            'Annual_Price': float(annual),
+            'Annual_Free_Months': free_months,
+            'Offer_Active_Now': offer_active,
+            'Effective_Monthly_Price': float(eff_monthly),
+            'Effective_Annual_Price': float(eff_annual),
+            'Annual_List_Price': float(annual_list_price),
+            'Annual_Savings': float(annual_savings),
+            'Tax_Percentage': float(tax_pct),
+            'Monthly_Tax_Amount': float(monthly_tax),
+            'Monthly_Total_With_Tax': float(eff_monthly + monthly_tax),
+            'Annual_Tax_Amount': float(annual_tax),
+            'Annual_Total_With_Tax': float(eff_annual + annual_tax),
+        }
+
+    def __str__(self):
+        return f"{self.Project_Code} :: {self.Component_Key}"
+
+
+def ExtensionPurchaseRequest_I():
+    Task = ExtensionPurchaseRequest.objects.all().order_by('id').last()
+    if not Task or not Task.Purchase_Request_Id:
+        return "EXTPUR000000001"
+    Tasking = Task.Purchase_Request_Id
+    try:
+        Tas = int(Tasking[6:]) + 1
+        return "EXTPUR" + str(Tas).zfill(9)
+    except Exception:
+        import re
+        digits = re.findall(r'\d+', str(Tasking))
+        if digits:
+            return "EXTPUR" + str(int(digits[-1]) + 1).zfill(9)
+        return "EXTPUR000000001"
+
+
+class ExtensionPurchaseRequest(models.Model):
+    BILLING_CYCLE_CHOICES = [
+        ('MONTHLY', 'Monthly'),
+        ('ANNUAL', 'Annual'),
+    ]
+    REQUEST_STATUS_CHOICES = [
+        ('REQUESTED', 'Requested'),
+        ('INVOICE_GENERATED', 'Invoice Generated'),
+        ('PAID', 'Paid'),
+        ('ACTIVATED', 'Activated'),
+        ('REJECTED', 'Rejected'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+    PAYMENT_STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('PAID', 'Paid'),
+        ('FAILED', 'Failed'),
+    ]
+    ACTIVATION_STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('ACTIVATED', 'Activated'),
+        ('SUSPENDED', 'Suspended'),
+    ]
+
+    Purchase_Request_Id = models.CharField(max_length=50, unique=True, default=ExtensionPurchaseRequest_I)
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_purchase_requests',
+    )
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='purchase_requests',
+    )
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+
+    # Tenant & Admin Requester Info (from IT CRM / Education CRM)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_User_Id = models.CharField(max_length=100, blank=True, null=True)
+    Admin_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_Email = models.EmailField(blank=True, null=True)
+    Admin_Username = models.CharField(max_length=150, blank=True, null=True)
+
+    # Plan & Pricing Snapshot
+    Billing_Cycle = models.CharField(max_length=20, choices=BILLING_CYCLE_CHOICES, default='MONTHLY')
+    Base_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Offer_Title = models.CharField(max_length=150, blank=True, null=True)
+
+    # Workflow Statuses
+    Request_Status = models.CharField(max_length=30, choices=REQUEST_STATUS_CHOICES, default='REQUESTED')
+    Payment_Status = models.CharField(max_length=20, choices=PAYMENT_STATUS_CHOICES, default='PENDING')
+    Activation_Status = models.CharField(max_length=20, choices=ACTIVATION_STATUS_CHOICES, default='PENDING')
+
+    # Invoice Details
+    Invoice_No = models.CharField(max_length=60, blank=True, null=True)
+    Invoice_Generated_Date = models.DateTimeField(blank=True, null=True)
+    Invoice_Due_Date = models.DateField(blank=True, null=True)
+    Invoice_Notes = models.TextField(blank=True, null=True)
+
+    # Payment Details
+    Payment_Method = models.CharField(max_length=100, blank=True, null=True)
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Payment_Date = models.DateTimeField(blank=True, null=True)
+
+    # Activation Details
+    Plan_Start_Date = models.DateField(blank=True, null=True)
+    Plan_End_Date = models.DateField(blank=True, null=True)
+    Activated_Date = models.DateTimeField(blank=True, null=True)
+    Activated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='activated_extension_requests',
+        blank=True,
+        null=True,
+    )
+    Timeline = models.JSONField(default=list, blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionPurchaseRequest'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Purchase_Request_Id} :: {self.Project_Code} :: {self.Component_Key}"
+
+
+def ExtensionInvoice_I():
+    last = ExtensionInvoice.objects.all().order_by('id').last()
+    if not last or not last.Invoice_No:
+        return "EXTINV000000001"
+    digits = __import__('re').findall(r'\d+', str(last.Invoice_No))
+    if digits:
+        return "EXTINV" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTINV000000001"
+
+
+class ExtensionInvoice(models.Model):
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('PAID', 'Paid'),
+        ('OVERDUE', 'Overdue'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+
+    Invoice_No = models.CharField(max_length=60, unique=True, default=ExtensionInvoice_I)
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='extension_invoices',
+    )
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_invoices',
+    )
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_invoices',
+    )
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_Email = models.EmailField(blank=True, null=True)
+    Billing_Cycle = models.CharField(max_length=20, default='MONTHLY')
+    Invoice_Date = models.DateField(default=timezone.localdate)
+    Due_Date = models.DateField(blank=True, null=True)
+    Base_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    Payment_Link = models.URLField(max_length=500, blank=True, null=True)
+    Sent_Date = models.DateTimeField(blank=True, null=True)
+    Sent_To = models.EmailField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionInvoice'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Invoice_No} ({self.Status})"
+
+
+def ExtensionPaymentTransaction_I():
+    last = ExtensionPaymentTransaction.objects.all().order_by('id').last()
+    if not last or not last.Transaction_Id:
+        return "EXTPAY000000001"
+    digits = __import__('re').findall(r'\d+', str(last.Transaction_Id))
+    if digits:
+        return "EXTPAY" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTPAY000000001"
+
+
+class ExtensionPaymentTransaction(models.Model):
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('PAID', 'Paid'),
+        ('FAILED', 'Failed'),
+    ]
+
+    Transaction_Id = models.CharField(max_length=60, unique=True, default=ExtensionPaymentTransaction_I)
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='extension_payments',
+    )
+    Invoice_Id = models.ForeignKey(
+        ExtensionInvoice,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_payments',
+    )
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_payments',
+    )
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Payment_Method = models.CharField(max_length=100, default='UPI')
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Payment_Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PAID')
+    Payment_Date = models.DateTimeField(default=timezone.now)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionPaymentTransaction'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Transaction_Id} ({self.Payment_Status})"
+
+
+def ExtensionActivation_I():
+    last = ExtensionActivation.objects.all().order_by('id').last()
+    if not last or not last.Activation_Id:
+        return "EXTACT000000001"
+    digits = __import__('re').findall(r'\d+', str(last.Activation_Id))
+    if digits:
+        return "EXTACT" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTACT000000001"
+
+
+class ExtensionActivation(models.Model):
+    STATUS_CHOICES = [
+        ('ACTIVATED', 'Activated'),
+        ('SUSPENDED', 'Suspended'),
+        ('EXPIRED', 'Expired'),
+    ]
+
+    Activation_Id = models.CharField(max_length=60, unique=True, default=ExtensionActivation_I)
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='extension_activations',
+    )
+    Invoice_Id = models.ForeignKey(
+        ExtensionInvoice,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Payment_Id = models.ForeignKey(
+        ExtensionPaymentTransaction,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Billing_Cycle = models.CharField(max_length=20, default='MONTHLY')
+    Plan_Start_Date = models.DateField(default=timezone.localdate)
+    Plan_End_Date = models.DateField(blank=True, null=True)
+    Activation_Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVATED')
+    Activated_Date = models.DateTimeField(default=timezone.now)
+    Activated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='extension_activations_by_user',
+        blank=True,
+        null=True,
+    )
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionActivation'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Activation_Id} :: {self.Project_Code} :: {self.Component_Key} ({self.Activation_Status})"
+
+
+class ExtensionPurchaseRequestItem(models.Model):
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='items',
+    )
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='purchase_request_items',
+    )
+    Extension_Id = models.CharField(max_length=50, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+    Billing_Cycle = models.CharField(max_length=20, default='MONTHLY')
+    Base_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Offer_Title = models.CharField(max_length=150, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionPurchaseRequestItem'
+        ordering = ['id']
+
+    def __str__(self):
+        return f"{self.Purchase_Request_Id_id} :: {self.Component_Key} ({self.Billing_Cycle})"
+
+
+
 
 
 
