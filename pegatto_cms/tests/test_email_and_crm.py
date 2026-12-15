@@ -22,6 +22,7 @@ from pegatto_cms.services.email_service import (
     render_key_value_card,
     send_notification_email,
     send_partner_confirmation_email,
+    send_visitor_confirmation_email,
     verify_and_send_test_email,
 )
 
@@ -557,6 +558,211 @@ class EmailServiceTest(TestCase):
         self.assertFalse(res_no_email["success"])
         self.assertFalse(res_no_email["skipped"])
         self.assertTrue(res_no_email["error"])
+
+    def test_visitor_confirmation_email_contact_enquiry_and_assessment_demo(self):
+        # Visitor confirmation only checks master switch (enabled), bypassing channel toggles and recipient_emails
+        self.settings_obj.enabled = True
+        self.settings_obj.notify_contact = False
+        self.settings_obj.notify_product_enquiry = False
+        self.settings_obj.notify_assessment_demo = False
+        self.settings_obj.recipient_emails = []
+        self.settings_obj.save()
+
+        with patch.dict(
+            os.environ,
+            {"PEGATTO_SITE_URL": "https://pegatto.in/"},
+            clear=False,
+        ):
+            # 1. Contact confirmation
+            mock_contact_smtp = self._mock_smtp()
+            with patch(
+                "pegatto_cms.services.email_service.smtplib.SMTP",
+                return_value=mock_contact_smtp,
+            ), patch("django.core.mail.send_mail") as django_send_mail:
+                res_contact = send_visitor_confirmation_email(
+                    "contact",
+                    {
+                        "name": "Asha Rao",
+                        "email": "ASHA@School.EDU",
+                        "company": "Sunrise Academy",
+                        "topic": "Admissions Demo",
+                        "message": "Looking for a campus walkthrough.",
+                    },
+                )
+            self.assertEqual(res_contact, {"success": True, "skipped": False, "error": None})
+            django_send_mail.assert_not_called()
+            contact_msg = mock_contact_smtp.send_message.call_args.args[0]
+            self.assertEqual(contact_msg["To"], "asha@school.edu")
+            contact_body = contact_msg.get_content()
+            self.assertIn("Hi <strong>Asha Rao</strong>", contact_body)
+            self.assertIn("Admissions Demo", contact_body)
+            self.assertIn("Sunrise Academy", contact_body)
+            self.assertIn("Looking for a campus walkthrough.", contact_body)
+            self.assertIn("1 business day", contact_body)
+            self.assertIn("Visit Pegatto", contact_body)
+            self.assertIn("https://pegatto.in", contact_body)
+            self.assertIn("Explore Solutions", contact_body)
+            self.assertIn("https://pegatto.in/industries", contact_body)
+
+            # 2. Product enquiry confirmation
+            mock_enquiry_smtp = self._mock_smtp()
+            with patch(
+                "pegatto_cms.services.email_service.smtplib.SMTP",
+                return_value=mock_enquiry_smtp,
+            ):
+                res_enquiry = send_visitor_confirmation_email(
+                    "product_enquiry",
+                    {
+                        "name": "Rajesh Sharma",
+                        "email": "RAJESH@Retail.IN",
+                        "company": "Metro Retail",
+                        "teamSize": "50-200",
+                        "product": "retail",
+                        "message": "Need multi-store POS sync.",
+                    },
+                )
+            self.assertEqual(res_enquiry, {"success": True, "skipped": False, "error": None})
+            enquiry_msg = mock_enquiry_smtp.send_message.call_args.args[0]
+            self.assertEqual(enquiry_msg["To"], "rajesh@retail.in")
+            enquiry_body = enquiry_msg.get_content()
+            self.assertIn("Pegatto Retail", enquiry_body)
+            self.assertIn("Metro Retail", enquiry_body)
+            self.assertIn("50-200", enquiry_body)
+            self.assertIn("Need multi-store POS sync.", enquiry_body)
+            self.assertIn("Explore Pegatto Retail", enquiry_body)
+            self.assertIn("https://pegatto.in/industries/pegatto-retail", enquiry_body)
+            self.assertIn("Visit Pegatto", enquiry_body)
+
+            # 3. Assessment demo confirmation
+            mock_demo_smtp = self._mock_smtp()
+            with patch(
+                "pegatto_cms.services.email_service.smtplib.SMTP",
+                return_value=mock_demo_smtp,
+            ):
+                res_demo = send_visitor_confirmation_email(
+                    "assessment_demo",
+                    {
+                        "name": "Principal Davis",
+                        "email": "DAVIS@School.EDU",
+                        "companyName": "Greenwood High",
+                        "productKey": "education",
+                        "score": 6,
+                        "maxScore": 10,
+                        "band": "PARTLY CONNECTED",
+                    },
+                )
+            self.assertEqual(res_demo, {"success": True, "skipped": False, "error": None})
+            demo_msg = mock_demo_smtp.send_message.call_args.args[0]
+            self.assertEqual(demo_msg["To"], "davis@school.edu")
+            demo_body = demo_msg.get_content()
+            self.assertIn("Pegatto Education", demo_body)
+            self.assertIn("Greenwood High", demo_body)
+            self.assertIn("6/10", demo_body)
+            self.assertIn("PARTLY CONNECTED", demo_body)
+            self.assertIn("product specialist", demo_body.lower())
+            self.assertIn("Visit Pegatto", demo_body)
+            self.assertIn("https://pegatto.in", demo_body)
+
+    def test_visitor_confirmation_email_gating_validation_escaping_and_fail_safe(self):
+        # 1. Unsupported event type
+        mock_smtp = self._mock_smtp()
+        with patch("pegatto_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp):
+            bad_evt = send_visitor_confirmation_email("newsletter", {"email": "a@b.com"})
+        self.assertEqual(
+            bad_evt,
+            {
+                "success": False,
+                "skipped": False,
+                "error": "Unsupported visitor confirmation event type: newsletter",
+            },
+        )
+        mock_smtp.send_message.assert_not_called()
+
+        # 2. Master switch disabled -> skipped
+        self.settings_obj.enabled = False
+        self.settings_obj.save()
+        with patch("pegatto_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp):
+            skipped = send_visitor_confirmation_email(
+                "contact",
+                {"name": "Sarah", "email": "sarah@test.com", "company": "Acme"},
+            )
+        self.assertEqual(
+            skipped,
+            {
+                "success": True,
+                "skipped": True,
+                "reason": "Email notifications are disabled globally (master switch).",
+                "error": None,
+            },
+        )
+        mock_smtp.send_message.assert_not_called()
+
+        # 3. Missing email -> error
+        self.settings_obj.enabled = True
+        self.settings_obj.save()
+        missing_email = send_visitor_confirmation_email("contact", {"name": "No Email", "email": "   "})
+        self.assertEqual(
+            missing_email,
+            {
+                "success": False,
+                "skipped": False,
+                "error": "Visitor email address is required.",
+            },
+        )
+
+        # 4. XSS escaping and header sanitization
+        mock_xss_smtp = self._mock_smtp()
+        with patch("pegatto_cms.services.email_service.smtplib.SMTP", return_value=mock_xss_smtp):
+            res_xss = send_visitor_confirmation_email(
+                "contact",
+                {
+                    "name": '<script>alert("xss")</script>',
+                    "email": "user@example.com\r\nBcc: evil@attacker.com",
+                    "company": "Apex & <Co>",
+                    "topic": "Demo\r\nInjected",
+                    "message": '<img src=x onerror="alert(1)"> & <script>bad()</script>',
+                },
+            )
+        self.assertTrue(res_xss["success"])
+        xss_msg = mock_xss_smtp.send_message.call_args.args[0]
+        self.assertNotIn("\r", xss_msg["Subject"])
+        self.assertNotIn("\n", xss_msg["Subject"])
+        self.assertNotIn("\r", xss_msg["To"])
+        self.assertNotIn("\n", xss_msg["To"])
+        xss_body = xss_msg.get_content()
+        self.assertNotIn("<script>", xss_body)
+        self.assertIn("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;", xss_body)
+        self.assertIn("&lt;script&gt;bad()&lt;/script&gt;", xss_body)
+        self.assertIn("Apex &amp; &lt;Co&gt;", xss_body)
+
+        # 5. SMTPException fail-safe return + warning log
+        with patch(
+            "pegatto_cms.services.email_service.smtplib.SMTP",
+            side_effect=smtplib.SMTPException("SMTP connection dropped"),
+        ):
+            with self.assertLogs("pegatto_cms.services.email_service", level="WARNING"):
+                res_err = send_visitor_confirmation_email(
+                    "contact",
+                    {"name": "Sarah", "email": "sarah@test.com", "company": "Acme"},
+                )
+        self.assertFalse(res_err["success"])
+        self.assertFalse(res_err["skipped"])
+        self.assertIn("SMTP connection dropped", res_err["error"])
+
+        # 6. Missing active SMTP config -> fail-safe error
+        PegattoEmailConfig.objects.all().delete()
+        res_no_cfg = send_visitor_confirmation_email(
+            "contact",
+            {"name": "Sarah", "email": "sarah@test.com", "company": "Acme"},
+        )
+        self.assertEqual(
+            res_no_cfg,
+            {
+                "success": False,
+                "skipped": False,
+                "error": "No active PegattoEmailConfig SMTP configuration found.",
+            },
+        )
 
     @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
     def test_verify_and_send_test_email_smtp_and_smtp_ssl(self):

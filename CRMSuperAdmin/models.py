@@ -2678,7 +2678,7 @@ class TicketManagement(models.Model):
     Ticket_Description=models.CharField(max_length=100000)    #ITCRM
     Instance=models.CharField(max_length=1000,blank=True,null=True)
     # Type = models.ForeignKey(TicketTypeSupportConfiguration,on_delete=models.CASCADE, null=True, blank=True) # payment ,account,lead
-    Type_Name = models.CharField(max_length=100, blank=True, null=True)    #ITCRM
+    Type_Name = models.CharField(max_length=100, blank=True, null=True)  # To identify it (customer,Partner ,Internal)
     Category = models.CharField(max_length=250, blank=True, null=True)   #ITCRM
     Ticket_Level = models.CharField(max_length=100, blank=True, null=True)
     Allocated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
@@ -2706,7 +2706,9 @@ class TicketManagement(models.Model):
     SLA = models.CharField(max_length=1000, blank=True, null=True)
     Backup_Assigned_To = models.ForeignKey(User,on_delete=models.CASCADE,null=True,blank=True, related_name="backup_ticket_assignments")
    
-
+    # New Fields :-
+    Tenant_Id = models.ForeignKey(TenantLifecycleProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='tenant_tickets')
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, null=True, blank=True, related_name='product_tickets')
 
     class Meta:
         db_table ='TicketManagement'
@@ -5441,65 +5443,296 @@ class PaymentGatewayConfiguration(models.Model):
         return f"{self.Display_Name} ({self.Gateway_Type})"
 
 
-# Pegatto Models :-
+def ThirdPartyConnector_I():
+    return _generate_prefixed_code(ThirdPartyConnector, 'Connector_Id', 'TPC', 9)
 
 
-# class TicketManagementPegatto(models.Model):
-
-#     # Organization_Id = models.ForeignKey(Organizationmaster, on_delete=models.CASCADE)
-#     Email_UID = models.CharField(max_length=255, blank=True, null=True, unique=True)
-#     TicketManagement_Id=models.CharField(unique=True,max_length=100)
-#     Related_Module=models.CharField(max_length=1000,blank=True,null=True)
-#     Mail_Id=models.EmailField(blank=True,null=True)
-#     STATUS_CHOICES = [('New', 'New'),('Open', 'Open'),('In Progress', 'In Progress'), ('Pending', 'Pending'), ('Testing', 'Testing'),('Fixed', 'Fixed'),('Reopen', 'Reopen')]
-#     Ticket_Status = models.CharField(max_length=255, choices=STATUS_CHOICES, default='New')
-#     Assigned_Person=models.CharField(max_length=1000,blank=True,null=True)
-#     PRIORITY_STATUS_CHOICES= [('P0-Critical', 'P0-Critical'), ('P1-High', 'P1-High'), ('P2-Medium', 'P2-Medium'), ('P3-Low', 'P3-Low')]
-#     Priority=models.CharField(max_length=1000,choices=PRIORITY_STATUS_CHOICES)
-#     Name=models.CharField(max_length=1000,blank=True,null=True)
-#     Order_Number=models.CharField(max_length=1000,blank=True,null=True)
-#     Remarks=models.CharField(max_length=1000,blank=True,null=True)
-#     Due_Date=models.DateField(default=date.today(),blank=True,null=True)
-#     File=models.FileField(blank=True,null=True)
-#     Ticket_Description=models.CharField(max_length=100000)
-#     Completion_Date = models.DateTimeField(default=timezone.now, blank=True,null=True) #added 03-04
-#     Start_Date= models.DateTimeField(default=timezone.now, blank=True,null=True)  #added 03-04
-#     Estimation_Hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)  #added 03-04
-#     Completion_Hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)  #added 03-04
-#     Closed_Hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)  #added 03-04
-#     Attachment= models.ManyToManyField(UserFilesandUrls,blank=True,null=True, related_name='ticketmanagement_files_attachments')  #added 03-04
-#     Instance=models.CharField(max_length=1000,blank=True,null=True)
-#     # Type = models.ForeignKey(TicketTypeSupportConfiguration,on_delete=models.CASCADE, null=True, blank=True) # payment ,account,lead
-#     Type_Name = models.CharField(max_length=100, blank=True, null=True)
-#     # Ticket_Id=models.ManyToManyField(Ticket,blank=True,null=True)
-#     Category = models.CharField(max_length=250, blank=True, null=True)
-#     Ticket_Level = models.CharField(max_length=100, blank=True, null=True)
-#     Allocated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-#     Closed_Date = models.DateTimeField(blank=True, null=True)
-#     Assigned_History= models.JSONField(default=dict, blank=True, null= True)
-#     Assigned_To=models.ForeignKey(User, on_delete=models.CASCADE,related_name="updatedTicketManagement",blank=True,null=True )
-#     Is_Deleted = models.BooleanField(default=False)
-#     Subject = models.CharField(max_length=1000, blank=True, null=True)
-#     Sub_Category = models.CharField(max_length=1000, blank=True, null=True)
-#     Impact = models.CharField(max_length=1000, blank=True, null=True)
-#     Urgency = models.CharField(max_length=1000, blank=True, null=True)
-#     Source = models.CharField(max_length=1000,  default='Portal', blank=True, null=True)
-#     Requester_Phone = models.CharField(max_length=1000, blank=True, null=True)
-#     Requester_Department = models.CharField(max_length=1000, blank=True, null=True)
-#     Requester_Location = models.CharField(max_length=1000, blank=True, null=True)
-#     Team = models.CharField(max_length=1000, blank=True, null=True)
-#     SLA = models.CharField(max_length=1000, blank=True, null=True)
-#     Backup_Assigned_To = models.ForeignKey(User,on_delete=models.CASCADE,null=True,blank=True, related_name="backup_ticket_assignments")
-#     Created_By = models.ForeignKey(User, on_delete=models.CASCADE,blank=True,null=True)
-#     Created_Date = models.DateTimeField(default=timezone.now)
-#     Updated_By = models.ForeignKey(User, on_delete=models.CASCADE,related_name="updatedUserTicketManagement",blank=True,null=True)
-#     Updated_Date = models.DateTimeField(default=timezone.now)
-#     Project_Id = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="ticketproject",blank=True,null=True)
-#     Project_Name = models.CharField(max_length=255, blank=True, null=True)
-
-#     class Meta:
-#         db_table ='TicketManagement'
+def ConnectorSyncJob_I():
+    return _generate_prefixed_code(ConnectorSyncJob, 'SyncJob_Id', 'CSJ', 9)
 
 
+def APIKey_I():
+    return _generate_prefixed_code(APIKey, 'APIKey_Id', 'APK', 9)
 
-       
+
+def WebhookEndpoint_I():
+    return _generate_prefixed_code(WebhookEndpoint, 'Webhook_Id', 'WHE', 9)
+
+
+def WebhookDelivery_I():
+    return _generate_prefixed_code(WebhookDelivery, 'Delivery_Record_Id', 'WHD', 9)
+
+
+class ThirdPartyConnector(models.Model):
+    STATUS_CHOICES = (
+        ('Connected', 'Connected'),
+        ('Disconnected', 'Disconnected'),
+        ('Disabled', 'Disabled'),
+        ('Pending Auth', 'Pending Auth'),
+    )
+
+    Connector_Id = models.CharField(max_length=50, unique=True, default=ThirdPartyConnector_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='third_party_connectors', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='connectors', blank=True, null=True)
+    Connector_Name = models.CharField(max_length=200)
+    Connector_Code = models.CharField(max_length=100, blank=True, null=True)
+    Category = models.CharField(max_length=100, default='Productivity', blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Client_Id = models.CharField(max_length=300, blank=True, null=True)
+    Client_Secret = models.TextField(blank=True, null=True)
+    Admin_Email = models.EmailField(blank=True, null=True)
+    Redirect_URI = models.CharField(max_length=500, blank=True, null=True)
+    Sync_Modules = models.JSONField(default=list, blank=True)
+    Scopes = models.JSONField(default=list, blank=True)
+    Sync_Settings = models.JSONField(default=dict, blank=True)
+    Advanced_Settings = models.JSONField(default=dict, blank=True)
+    OAuth_Access_Token = models.TextField(blank=True, null=True)
+    OAuth_Refresh_Token = models.TextField(blank=True, null=True)
+    Token_Expires_At = models.DateTimeField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Disconnected')
+    Last_Sync_At = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_tp_connector_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_tp_connector_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ThirdPartyConnector'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Connector_Name or self.Connector_Id
+
+
+class ConnectorSyncJob(models.Model):
+    DIRECTION_CHOICES = (
+        ('Inbound', 'Inbound'),
+        ('Outbound', 'Outbound'),
+        ('Bidirectional', 'Bidirectional'),
+    )
+    STATUS_CHOICES = (
+        ('In Progress', 'In Progress'),
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+    )
+
+    SyncJob_Id = models.CharField(max_length=50, unique=True, default=ConnectorSyncJob_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='connector_sync_jobs', blank=True, null=True)
+    Connector_Id = models.ForeignKey(ThirdPartyConnector, on_delete=models.CASCADE, related_name='sync_jobs')
+    Sync_Module = models.CharField(max_length=100, default='contacts')
+    Direction = models.CharField(max_length=30, choices=DIRECTION_CHOICES, default='Bidirectional')
+    Trigger_Type = models.CharField(max_length=30, default='Manual')
+    Records_Processed = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Success')
+    Message = models.TextField(blank=True, null=True)
+    Started_At = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Completed_At = models.DateTimeField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_connector_sync_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ConnectorSyncJob'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.SyncJob_Id
+
+
+class APIKey(models.Model):
+    ENVIRONMENT_CHOICES = (
+        ('Test', 'Test'),
+        ('Production', 'Production'),
+    )
+    ACCESS_LEVEL_CHOICES = (
+        ('Read', 'Read'),
+        ('Read / Write', 'Read / Write'),
+    )
+
+    APIKey_Id = models.CharField(max_length=50, unique=True, default=APIKey_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='api_keys', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='api_keys', blank=True, null=True)
+    Key_Name = models.CharField(max_length=200)
+    Key_Prefix = models.CharField(max_length=20, default='pk_live_')
+    Key_Masked = models.CharField(max_length=100, blank=True, null=True)
+    Key_Hash = models.CharField(max_length=128, unique=True, blank=True, null=True)
+    Environment = models.CharField(max_length=20, choices=ENVIRONMENT_CHOICES, default='Production')
+    Access_Level = models.CharField(max_length=30, choices=ACCESS_LEVEL_CHOICES, default='Read / Write')
+    Permissions = models.JSONField(default=list, blank=True)
+    Rate_Limit_Per_Hour = models.PositiveIntegerField(default=10000)
+    Usage_Count_Current_Hour = models.PositiveIntegerField(default=0)
+    Usage_Window_Start = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Total_Requests = models.PositiveIntegerField(default=0)
+    Failed_Requests = models.PositiveIntegerField(default=0)
+    Rate_Limited_Requests = models.PositiveIntegerField(default=0)
+    Expires_At = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_api_key_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_api_key_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'APIKey'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Key_Name or self.APIKey_Id
+
+
+class WebhookEndpoint(models.Model):
+    DELIVERY_STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+    )
+
+    Webhook_Id = models.CharField(max_length=50, unique=True, default=WebhookEndpoint_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='webhook_endpoints', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='webhooks', blank=True, null=True)
+    Webhook_Name = models.CharField(max_length=200)
+    Endpoint_URL = models.URLField(max_length=500)
+    Subscribed_Events = models.JSONField(default=list, blank=True)
+    Signing_Secret = models.CharField(max_length=255, blank=True, null=True)
+    Retry_Max_Attempts = models.PositiveIntegerField(default=3)
+    Retry_Delays_Minutes = models.JSONField(default=list, blank=True)
+    Last_Delivery_At = models.DateTimeField(blank=True, null=True)
+    Last_Delivery_Status = models.CharField(max_length=30, choices=DELIVERY_STATUS_CHOICES, default='Pending')
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_webhook_endpoint_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_webhook_endpoint_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'WebhookEndpoint'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Webhook_Name or self.Webhook_Id
+
+
+class WebhookDelivery(models.Model):
+    STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+        ('Retrying', 'Retrying'),
+    )
+
+    Delivery_Record_Id = models.CharField(max_length=50, unique=True, default=WebhookDelivery_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='webhook_deliveries', blank=True, null=True)
+    Webhook_Id = models.ForeignKey(WebhookEndpoint, on_delete=models.CASCADE, related_name='deliveries')
+    Delivery_Id = models.CharField(max_length=100, unique=True)
+    Event_Name = models.CharField(max_length=150)
+    Payload = models.JSONField(default=dict, blank=True)
+    Attempt_No = models.PositiveIntegerField(default=1)
+    HTTP_Status = models.PositiveIntegerField(blank=True, null=True)
+    Response_Snippet = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Success')
+    Next_Retry_At = models.DateTimeField(blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'WebhookDelivery'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Delivery_Id
+
+
+
+
+# Product Admin Access :-
+
+class ProductAdminAccess(models.Model):
+
+    # Organization and User Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    User_Id = models.ForeignKey(User, on_delete=models.PROTECT)
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT)
+    Role_Id = models.ForeignKey(Group, on_delete=models.PROTECT)
+
+    # Access Configuration
+    Access_Scope = models.CharField(max_length=20,blank=True,null=True)
+    Status = models.CharField(max_length=20,blank=True,null=True)
+    Assigned_Tenants = models.ManyToManyField('tenant_management.TenantLifecycleProfile', blank=True)
+    Modules = models.ManyToManyField('ModuleMaster', blank=True)
+    Permissions = models.ManyToManyField(Permission, blank=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='product_admin_created', null=True, blank=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='product_admin_updated', null=True, blank=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'ProductAdminAccess'
+
+# Partner Admin Access :-
+
+class PartnerAdminAccess(models.Model):
+    # Organization and Partner Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Partner_Id = models.ForeignKey('partner.Partner', on_delete=models.PROTECT)
+    User_Id = models.ForeignKey(User, on_delete=models.PROTECT)
+    Role_Id = models.ForeignKey(Group, on_delete=models.PROTECT)
+
+    # Access Configuration
+    Products = models.ManyToManyField(ProductMaster, blank=True)
+    Permissions = models.ManyToManyField(Permission, blank=True)
+    Portal_Privileges = models.JSONField(default=list, blank=True)
+
+    # Status Management
+    Status = models.CharField(max_length=20,blank=True,null=True)
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='partner_admin_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='partner_admin_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'PartnerAdminAccess'
+
+
+class AccessGroup(models.Model):
+    # Organization and Group Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Group_Name = models.CharField(max_length=150)
+    Description = models.TextField(blank=True, null=True)
+
+    # Access Configuration
+    Users = models.ManyToManyField(User, related_name='access_groups', blank=True)
+    Roles = models.ManyToManyField(Group, related_name='access_group_roles', blank=True)
+    Products = models.ManyToManyField(ProductMaster, related_name='access_group_products', blank=True)
+    Permissions = models.ManyToManyField(Permission, related_name='access_group_permissions', blank=True)
+
+    # Status Management
+    Status = models.CharField(max_length=20,blank=True,null=True)
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_group_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_group_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'AccessGroup'
+
+
+from partner.models import *
+
