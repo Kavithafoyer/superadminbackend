@@ -1382,6 +1382,15 @@ class UserlookupCRUD(ListAPIView):
 
     def post(self, request, *args, **kwargs):
         try:
+            if request.data.get("profile") == "growth":
+                from CRMUserAdmin.growth_lookups import seed_growth_lookups
+
+                result = seed_growth_lookups(request.user, self.get_queryset().db)
+                return HttpResponse(
+                    JSONRenderer().render(result),
+                    content_type="application/json",
+                    status=status.HTTP_201_CREATED if result["created"] else status.HTTP_200_OK,
+                )
             data = request.data
             db=request.headers
             # data = request

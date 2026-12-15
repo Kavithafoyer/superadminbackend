@@ -1,0 +1,379 @@
+{
+  "info": {
+    "name": "Pegatto Superadmin - Integration Management (Phases 1-3 + Interlinks)",
+    "_postman_id": "9f2f7b1a-1234-4b5e-9a8d-integration-mgmt-v1",
+    "description": "Complete Postman collection for Integration Registry, WhatsApp & Email, Payment Gateways (including existing PurchasePaymentTransaction & RazorpayWebhookCRM), Third-Party Connectors, API Keys & Webhooks, Central Integration Logs, and Interlink APIs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "tenant", "value": "pegatto" },
+    { "key": "token", "value": "" },
+    { "key": "categoryId", "value": "1" },
+    { "key": "providerId", "value": "1" },
+    { "key": "credentialId", "value": "1" },
+    { "key": "templateId", "value": "1" },
+    { "key": "messageId", "value": "1" },
+    { "key": "campaignId", "value": "1" },
+    { "key": "gatewayId", "value": "1" },
+    { "key": "connectorId", "value": "1" },
+    { "key": "apiKeyId", "value": "1" },
+    { "key": "webhookId", "value": "1" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{token}}", "type": "string" }
+    ]
+  },
+  "item": [
+    {
+      "name": "Phase 1 - Integration Registry & Logs",
+      "item": [
+        {
+          "name": "1. Create Integration Category",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationCategoryCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Category_Name\": \"Communication\",\n  \"Category_Code\": \"COMM\",\n  \"Description\": \"WhatsApp, Email and SMS messaging providers\",\n  \"Is_Active\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "2. List Integration Categories",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationCategoryListwithPagination/"
+          }
+        },
+        {
+          "name": "3. Create Integration Provider (WhatsApp Cloud API)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationProviderCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Category_Id\": {{categoryId}},\n  \"Provider_Name\": \"WhatsApp Cloud API\",\n  \"Provider_Code\": \"WHATSAPP_CLOUD\",\n  \"Protocol\": \"REST API\",\n  \"Version\": \"v17.0\",\n  \"Description\": \"Send/receive WhatsApp messages\",\n  \"Webhook_URL\": \"https://app.pegatto.in/api/integrations/whatsapp/webhook\",\n  \"Sync_Settings\": {\n    \"sync_messages_to_tickets\": true,\n    \"auto_create_ticket\": false,\n    \"send_ticket_updates\": true\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "4. Save Integration Credentials (Masked on Read)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationCredentialCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Integration_Id\": {{providerId}},\n  \"App_Id\": \"1234567890124567\",\n  \"Phone_Instance_Id\": \"98765432103344\",\n  \"Access_Token\": \"EAAGm0PX4ZCpsBA_LIVE_TOKEN_9876\",\n  \"Verify_Token\": \"pegatto_verify_3210\"\n}"
+            }
+          }
+        },
+        {
+          "name": "5. Test Provider Connection",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationProviderTestConnection/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{providerId}}\n}"
+            }
+          }
+        },
+        {
+          "name": "6. Toggle Provider Status (Disable requires confirm=true)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationProviderToggleStatus/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{providerId}},\n  \"Is_Active\": false,\n  \"confirm\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "7. Filter Integration Providers",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationProviderFilter/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Status\": \"Connected\",\n  \"page\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "8. Integration Logs Summary KPI",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationLogsSummaryKPI/"
+          }
+        },
+        {
+          "name": "9. Filter Central Integration Logs",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationLogFilter/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Log_Type\": \"Connection Test\",\n  \"Status\": \"Success\",\n  \"page\": 1\n}"
+            }
+          }
+        },
+        {
+          "name": "10. Export Integration Logs CSV",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationLogExport/"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Phase 2 - WhatsApp & Email",
+      "item": [
+        {
+          "name": "1. Communication Overview KPI",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/CommunicationOverviewKPI/"
+          }
+        },
+        {
+          "name": "2. Create Communication Template",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/CommunicationTemplateCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Template_Name\": \"Ticket Resolved\",\n  \"Channel\": \"WhatsApp\",\n  \"Category\": \"Support\",\n  \"Body_Template\": \"Your ticket #{{ticket_no}} is resolved.\",\n  \"Approval_Status\": \"Approved\",\n  \"Status\": \"Active\"\n}"
+            }
+          }
+        },
+        {
+          "name": "3. Send / Schedule Message",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/CommunicationSend/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Provider_Id\": {{providerId}},\n  \"Template_Id\": {{templateId}},\n  \"Channel\": \"WhatsApp\",\n  \"Message_Type\": \"Notification\",\n  \"Recipient_Type\": \"Contact\",\n  \"Recipients\": [\"+919844012345\"],\n  \"Message_Body\": \"Your ticket #T-1042 is resolved.\",\n  \"Attachments\": [\n    { \"name\": \"receipt.pdf\", \"size_bytes\": 245760 }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "4. Update Message Delivery Status (Webhook Callback)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/CommunicationWebhookCallback/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Provider_Message_Id\": \"msg_replace_with_id\",\n  \"Delivery_Status\": \"Delivered\"\n}"
+            }
+          }
+        },
+        {
+          "name": "5. Create Communication Campaign",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/CommunicationCampaignCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Campaign_Name\": \"Education Demo Drive\",\n  \"Channel\": \"Email\",\n  \"Template_Id\": {{templateId}},\n  \"Audience_Type\": \"All Leads\",\n  \"Audience_Count\": 1250,\n  \"Status\": \"Scheduled\",\n  \"Scheduled_At\": \"2026-12-20T09:00:00Z\"\n}"
+            }
+          }
+        },
+        {
+          "name": "6. Filter Message History",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/CommunicationMessageFilter/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Channel\": \"WhatsApp\",\n  \"Delivery_Status\": \"Delivered\",\n  \"page\": 1\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Phase 2 - Payment Gateways",
+      "item": [
+        {
+          "name": "1. Create Payment Gateway Config (Razorpay)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/PaymentGatewayConfigurationCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Provider_Id\": {{providerId}},\n  \"Display_Name\": \"Razorpay\",\n  \"Gateway_Type\": \"Razorpay\",\n  \"Mode\": \"Test\",\n  \"Test_Key_Id\": \"rzp_test_XXXXXXXXXXXX\",\n  \"Test_Key_Secret\": \"rzp_secret_test_9876\",\n  \"Webhook_Secret\": \"whsec_razorpay_1234\",\n  \"Supported_Currency\": \"INR\",\n  \"Supported_Methods\": [\"Cards\", \"UPI\", \"NetBanking\", \"Wallets\"],\n  \"Enable_Subscriptions\": true,\n  \"Enable_Addons\": true,\n  \"Enable_Invoices\": true,\n  \"Is_Enabled\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "2. Test Payment Gateway Connection",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/PaymentGatewayTestConnection/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{gatewayId}}\n}"
+            }
+          }
+        },
+        {
+          "name": "3. Payment Gateway Transactions (Integrated PurchasePaymentTransaction)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/PaymentGatewayTransactions/"
+          }
+        },
+        {
+          "name": "4. Verify Payment Webhook (HMAC-SHA256 + Idempotency)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/PaymentGatewayWebhookVerify/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gateway_id\": {{gatewayId}},\n  \"event_id\": \"evt_razorpay_001\",\n  \"signature\": \"replace_with_hmac_sha256_hex\",\n  \"payload\": { \"event\": \"payment.captured\", \"amount\": 4999 }\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Phase 3 - Connectors, API Keys, Webhooks & Interlinks",
+      "item": [
+        {
+          "name": "1. Create Third-Party Connector (Google Workspace)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/ThirdPartyConnectorCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Provider_Id\": {{providerId}},\n  \"Connector_Name\": \"Google Workspace\",\n  \"Connector_Code\": \"GOOGLE_WORKSPACE\",\n  \"Category\": \"Productivity\",\n  \"Client_Id\": \"XXXXXXXXXXXX.apps.googleusercontent.com\",\n  \"Client_Secret\": \"GOCSPX-secret-9999\",\n  \"Admin_Email\": \"admin@foyertech.com\",\n  \"Redirect_URI\": \"https://app.pegatto.in/integrations/google/callback\",\n  \"Sync_Modules\": [\"Email\", \"Calendar\", \"Drive\", \"Contacts\", \"Meet\"],\n  \"Scopes\": [\"gmail.readonly\", \"calendar.events\", \"contacts.readonly\"]\n}"
+            }
+          }
+        },
+        {
+          "name": "2. Authorize Connector OAuth",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/ConnectorOAuthAuthorize/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{connectorId}},\n  \"OAuth_Access_Token\": \"ya29.a0AfH6SMC_OAUTH_TOKEN\",\n  \"OAuth_Refresh_Token\": \"1//0gREFRESH_TOKEN\"\n}"
+            }
+          }
+        },
+        {
+          "name": "3. Run Connector Sync Job",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/ConnectorSyncRun/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{connectorId}},\n  \"Sync_Module\": \"contacts\",\n  \"Direction\": \"Bidirectional\",\n  \"Records_Processed\": 150\n}"
+            }
+          }
+        },
+        {
+          "name": "4. Create API Key (Returns Full_Key_Once)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/APIKeyCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Provider_Id\": {{providerId}},\n  \"Key_Name\": \"CRM Integration\",\n  \"Environment\": \"Production\",\n  \"Access_Level\": \"Read / Write\",\n  \"Permissions\": [\"Leads\", \"Students\", \"Fees & Payments\", \"Attendance\", \"Reports & Analytics\"],\n  \"Rate_Limit_Per_Hour\": 10000\n}"
+            }
+          }
+        },
+        {
+          "name": "5. Validate API Key & Rate Limit",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-API-Key", "value": "pk_live_replace_with_full_key_once" }
+            ],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/APIKeyValidate/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"module\": \"Leads\"\n}"
+            }
+          }
+        },
+        {
+          "name": "6. Revoke API Key",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/APIKeyRevoke/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": {{apiKeyId}}\n}"
+            }
+          }
+        },
+        {
+          "name": "7. Create Webhook Endpoint (HTTPS Only)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/WebhookEndpointCRUD/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Provider_Id\": {{providerId}},\n  \"Webhook_Name\": \"CRM Lead Sync\",\n  \"Endpoint_URL\": \"https://crm.foyertech.com/hooks/pegatto-leads\",\n  \"Subscribed_Events\": [\"lead.created\", \"lead.updated\"],\n  \"Retry_Max_Attempts\": 3,\n  \"Retry_Delays_Minutes\": [5, 15, 30]\n}"
+            }
+          }
+        },
+        {
+          "name": "8. Dispatch Signed Webhook Event",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/WebhookDispatch/",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Webhook_Id\": {{webhookId}},\n  \"Event_Name\": \"lead.created\",\n  \"Payload\": { \"lead_id\": 101, \"name\": \"Acme Corp\" }\n}"
+            }
+          }
+        },
+        {
+          "name": "9. Interlink: Provider Detail (Credentials, Webhooks, API Keys, Gateways, Connectors, Logs)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationProviderInterlink/?id={{providerId}}"
+          }
+        },
+        {
+          "name": "10. Interlink: Unified Integration Overview Dashboard",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/{{tenant}}/superadmin/IntegrationOverviewDashboard/"
+          }
+        }
+      ]
+    }
+  ]
+}
