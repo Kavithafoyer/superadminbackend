@@ -34313,4 +34313,780 @@ class TicketManagementExport(APIView):
         return response
 
 
+# Login POlicies :-
+
+
+class LoginPolicyCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=LoginPolicySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=LoginPolicy.objects.get(id=data['id'])
+            serialize=LoginPolicySerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=LoginPolicy.objects.get(id=data['id'])
+            serialize=LoginPolicySerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=LoginPolicy.objects.get(id=data['id'])
+            serialize=LoginPolicySerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=LoginPolicy.objects.get(id=data['id'])
+            serialize=LoginPolicySerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+# Security Setting :-
+
+
+
+class SecuritySettingsCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SecuritySettingsSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SecuritySettings.objects.get(id=data['id'])
+            serialize=SecuritySettingsSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SecuritySettings.objects.get(id=data['id'])
+            serialize=SecuritySettingsSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SecuritySettings.objects.get(id=data['id'])
+            serialize=SecuritySettingsSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SecuritySettings.objects.get(id=data['id'])
+            serialize=SecuritySettingsSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+# Login Activity :-
+
+
+class LoginActivityCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=LoginActivitySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=LoginActivity.objects.get(id=data['id'])
+            serialize=LoginActivitySerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=LoginActivity.objects.get(id=data['id'])
+            serialize=LoginActivitySerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=LoginActivity.objects.get(id=data['id'])
+            serialize=LoginActivitySerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=LoginActivity.objects.get(id=data['id'])
+            serialize=LoginActivitySerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class LoginSecurityDashboard(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        try:
+            # Security Administrator Access
+            if not request.user.is_superuser:
+                return Response(
+                    {"Error": "Permission denied"},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            organization_id = request.user.Organization_Id_id
+
+            if not organization_id:
+                return Response(
+                    {"Error": "Organization not found"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # User Details
+            users = User.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False
+            )
+
+            user_counts = users.aggregate(
+                Total_Users=Count('id'),
+                Active_Users=Count(
+                    'id', filter=Q(is_active=True)
+                ),
+                Inactive_Users=Count(
+                    'id', filter=Q(is_active=False)
+                )
+            )
+
+            # Last 30 Days Login Activity
+            from_date = timezone.now() - timedelta(days=30)
+
+            login_activity = LoginActivity.objects.filter(
+                Organization_Id_id=organization_id,
+                Login_Date__gte=from_date
+            )
+
+            login_counts = login_activity.aggregate(
+                Login_Attempts=Count('id'),
+                Successful_Logins=Count(
+                    'id', filter=Q(Login_Status='Success')
+                ),
+                Failed_Logins=Count(
+                    'id', filter=Q(Login_Status='Failed')
+                )
+            )
+
+            total_attempts = login_counts['Login_Attempts']
+            successful_logins = login_counts['Successful_Logins']
+            failed_logins = login_counts['Failed_Logins']
+
+            success_percentage = round(
+                (successful_logins / total_attempts) * 100, 1
+            ) if total_attempts else 0
+
+            failed_percentage = round(
+                (failed_logins / total_attempts) * 100, 1
+            ) if total_attempts else 0
+
+            return Response({
+                "Status": "Success",
+                **user_counts,
+                **login_counts,
+                "Successful_Login_Percentage": success_percentage,
+                "Failed_Login_Percentage": failed_percentage,
+                "Login_Activity_Period_Days": 30
+            }, status=status.HTTP_200_OK)
+
+        except Exception:
+            return Response(
+                {"Error": "Unable to fetch login security dashboard"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+from rest_framework.pagination import PageNumberPagination
+from rest_framework import generics, status
+from django.utils.dateparse import parse_date
+
+
+class LoginActivityPagination(PageNumberPagination):
+
+    page_size = 10
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
+class LoginActivityBase(generics.GenericAPIView):
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = LoginActivitySerializer
+    pagination_class = LoginActivityPagination
+
+    def get_queryset(self):
+
+        if not self.request.user.is_superuser:
+            raise PermissionDenied("Permission denied")
+
+        organization_id = self.request.user.Organization_Id_id
+
+        if not organization_id:
+            raise ValidationError("Organization not found")
+
+        return LoginActivity.objects.filter(
+            Organization_Id_id=organization_id
+        ).select_related(
+            'User_Id'
+        ).order_by('-Login_Date', '-id')
+
+    def get_list_response(self, queryset):
+
+        page = self.paginate_queryset(queryset)
+
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(queryset, many=True)
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+
+class RecentLoginActivity(LoginActivityBase):
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = self.get_queryset()[:5]
+
+        serializer = self.get_serializer(
+            queryset,
+            many=True
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+
+class LoginActivityList(LoginActivityBase):
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = self.get_queryset()
+
+        return self.get_list_response(queryset)
+
+
+class LoginActivitySearch(LoginActivityBase):
+
+    def get(self, request, *args, **kwargs):
+
+        search = request.query_params.get(
+            'search', ''
+        ).strip()
+
+        queryset = self.get_queryset()
+
+        if search:
+
+            queryset = queryset.filter(
+                Q(User_Id__username__icontains=search) |
+                Q(User_Id__first_name__icontains=search) |
+                Q(User_Id__last_name__icontains=search) |
+                Q(User_Id__email__icontains=search) |
+                Q(Login_Identifier__icontains=search) |
+                Q(IP_Address__icontains=search) |
+                Q(Location__icontains=search) |
+                Q(Device__icontains=search) |
+                Q(Browser__icontains=search) |
+                Q(Login_Status__icontains=search)
+            )
+
+        return self.get_list_response(queryset)
+
+
+class LoginActivityFilter(LoginActivityBase):
+
+    def post(self, request, *args, **kwargs):
+
+        queryset = self.get_queryset()
+
+        user_id = request.data.get('User_Id')
+        login_status = request.data.get('Login_Status')
+        ip_address = request.data.get('IP_Address')
+        location = request.data.get('Location')
+        device = request.data.get('Device')
+        browser = request.data.get('Browser')
+        from_date = request.data.get('From_Date')
+        to_date = request.data.get('To_Date')
+
+        # User Filter
+        if user_id not in (None, ''):
+
+            try:
+                user_id = int(user_id)
+
+                if user_id <= 0:
+                    raise ValueError
+
+            except (ValueError, TypeError):
+                raise ValidationError({
+                    "User_Id": "Invalid user ID"
+                })
+
+            queryset = queryset.filter(
+                User_Id_id=user_id
+            )
+
+        # Login Status Filter
+        if login_status:
+
+            if login_status not in ['Success', 'Failed']:
+                raise ValidationError({
+                    "Login_Status": "Use Success or Failed"
+                })
+
+            queryset = queryset.filter(
+                Login_Status=login_status
+            )
+
+        # IP Address Filter
+        if ip_address:
+            queryset = queryset.filter(
+                IP_Address__icontains=ip_address
+            )
+
+        # Location Filter
+        if location:
+            queryset = queryset.filter(
+                Location__icontains=location
+            )
+
+        # Device Filter
+        if device:
+            queryset = queryset.filter(
+                Device__icontains=device
+            )
+
+        # Browser Filter
+        if browser:
+            queryset = queryset.filter(
+                Browser__icontains=browser
+            )
+
+        # Date Validation
+        try:
+
+            start_date = parse_date(from_date) if from_date else None
+            end_date = parse_date(to_date) if to_date else None
+
+        except (ValueError, TypeError):
+            raise ValidationError({
+                "Error": "Invalid date format. Use YYYY-MM-DD"
+            })
+
+        if from_date and not start_date:
+            raise ValidationError({
+                "From_Date": "Use YYYY-MM-DD format"
+            })
+
+        if to_date and not end_date:
+            raise ValidationError({
+                "To_Date": "Use YYYY-MM-DD format"
+            })
+
+        if start_date and end_date:
+
+            if start_date > end_date:
+                raise ValidationError({
+                    "Error": "From_Date cannot be greater than To_Date"
+                })
+
+        # Date Range Filter
+        if start_date:
+            queryset = queryset.filter(
+                Login_Date__date__gte=start_date
+            )
+
+        if end_date:
+            queryset = queryset.filter(
+                Login_Date__date__lte=end_date
+            )
+
+        return self.get_list_response(queryset)
+
+
+
+class LoginSecuritySummary(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+
+        now = timezone.now()
+        start_date = now - timedelta(days=30)
+
+        queryset = LoginActivity.objects.filter(
+            Login_Date__gte=start_date,
+            Login_Date__lte=now
+        )
+
+        summary = queryset.aggregate(
+
+            Total_Login_Attempts=Count("id"),
+
+            Successful_Logins=Count(
+                "id",
+                filter=Q(Login_Status__iexact="Success")
+            ),
+
+            Failed_Logins=Count(
+                "id",
+                filter=Q(Login_Status__iexact="Failed")
+            ),
+
+            Unique_Logged_In_Users=Count(
+                "User_Id",
+                distinct=True,
+                filter=Q(Login_Status__iexact="Success")
+            ),
+
+            Unique_IP_Addresses=Count(
+                "IP_Address",
+                distinct=True
+            )
+        )
+
+        total = summary["Total_Login_Attempts"]
+        success = summary["Successful_Logins"]
+        failed = summary["Failed_Logins"]
+
+        return Response({
+            "Status": "Success",
+            "Total_Login_Attempts": total,
+            "Successful_Logins": success,
+            "Failed_Logins": failed,
+
+            "Login_Success_Rate": round(
+                (success / total) * 100, 2
+            ) if total else 0.0,
+
+            "Login_Failure_Rate": round(
+                (failed / total) * 100, 2
+            ) if total else 0.0,
+
+            "Unique_Logged_In_Users": summary[
+                "Unique_Logged_In_Users"
+            ],
+
+            "Unique_IP_Addresses": summary[
+                "Unique_IP_Addresses"
+            ]
+        })
+
+
+
+# ----
+
+class MFASettingsCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=MFASettingsSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=MFASettings.objects.get(id=data['id'])
+            serialize=MFASettingsSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=MFASettings.objects.get(id=data['id'])
+            serialize=MFASettingsSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=MFASettings.objects.get(id=data['id'])
+            serialize=MFASettingsSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=MFASettings.objects.get(id=data['id'])
+            serialize=MFASettingsSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+
+
+class SSOProviderCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SSOProviderSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SSOProvider.objects.get(id=data['id'])
+            serialize=SSOProviderSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SSOProvider.objects.get(id=data['id'])
+            serialize=SSOProviderSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SSOProvider.objects.get(id=data['id'])
+            serialize=SSOProviderSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SSOProvider.objects.get(id=data['id'])
+            serialize=SSOProviderSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class SSOProviderListwithPagination(ListAPIView):
+    queryset = SSOProvider.objects.all()
+    serializer_class = SSOProviderSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=SSOProvider.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SSOProviderSearch(ListAPIView):
+    queryset=SSOProvider.objects.all()
+    serializer_class = SSOProviderSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = SSOProvider.objects.filter(
+                (
+                    Q(Provider_Name__icontains=data) |
+                    Q(Provider_Type__icontains=data) |
+                    Q(Client_Secret_Reference__icontains=data)                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SSOProviderlistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = SSOProvider.objects.filter(Is_Deleted=False)
+        serialize = SSOProviderSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class SSOProviderFilter(ListAPIView):
+    queryset=SSOProvider.objects.all()
+    serializer_class=SSOProviderSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Provider_Name"):
+                filter_data["Provider_Name__icontains"]=data.get("Provider_Name")
+        
+            if data.get("Provider_Type"):
+                filter_data["Provider_Type__icontains"]=data.get("Provider_Type")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=SSOProvider,serializer=SSOProviderSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+
 

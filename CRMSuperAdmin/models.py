@@ -4908,6 +4908,19 @@ class CountryCurrencySettings(models.Model):
 
 # Incident Management :--
 
+
+def IncidentConfiguration_I():
+    Task= IncidentConfiguration.objects.all().order_by('id').last()
+    if not Task:
+        return "ICA" + "000000001"
+    Tasking = Task.Configuration_Code
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "ICA" + str(Tas).zfill(9)
+    return Configur
+
+
+
 class IncidentConfiguration(models.Model):
 
     # Configuration Details
@@ -4962,13 +4975,29 @@ class IncidentSLAPolicy(models.Model):
 
     class Meta:
         db_table = 'IncidentSLAPolicy'
-    
+
+
+
+
+
+def IncidentMaster_I():
+    Task= IncidentMaster.objects.all().order_by('id').last()
+    if not Task:
+        return "IMA" + "000000001"
+    Tasking = Task.Incident_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "IMA" + str(Tas).zfill(9)
+    return Configur
+
+
+
 
 class IncidentMaster(models.Model):
 
     # Incident Details
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
-    Incident_Id = models.CharField(max_length=50, unique=True)
+    Incident_Id = models.CharField(max_length=50, default=IncidentMaster_I,unique=True)
     Incident_Title = models.CharField(max_length=250)
     Description = models.TextField()
 
@@ -5175,4 +5204,145 @@ class AccessGroup(models.Model):
 
 
 from partner.models import *
+
+
+
+class LoginPolicy(models.Model):
+    # Organization Details
+    Organization_Id = models.OneToOneField(Userorganizationmaster, on_delete=models.PROTECT, related_name='login_policy')
+
+    # Password Policy
+    Min_Password_Length = models.PositiveIntegerField(default=10, validators=[MinValueValidator(8)])
+    Require_Uppercase = models.BooleanField(default=True)
+    Require_Lowercase = models.BooleanField(default=True)
+    Require_Number = models.BooleanField(default=True)
+    Require_Special_Character = models.BooleanField(default=True)
+    Password_Expiry_Days = models.PositiveIntegerField(default=0)
+
+    # Login and Account Lockout Policy
+    Max_Login_Attempts = models.PositiveIntegerField(default=5, validators=[MinValueValidator(1)])
+    Account_Lockout_Minutes = models.PositiveIntegerField(default=30, validators=[MinValueValidator(1)])
+
+    # Session Management
+    Idle_Timeout_Minutes = models.PositiveIntegerField(default=30, validators=[MinValueValidator(1)])
+    Max_Concurrent_Sessions = models.PositiveIntegerField(default=2, validators=[MinValueValidator(1)])
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='login_policy_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='login_policy_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'LoginPolicy'
+
+
+class SecuritySettings(models.Model):
+    # Organization Details
+    Organization_Id = models.OneToOneField(Userorganizationmaster, on_delete=models.PROTECT, related_name='security_settings')
+
+    # Security Settings
+    Enforce_HTTPS = models.BooleanField(default=True)
+    Remember_Me = models.BooleanField(default=True)
+    Device_Tracking = models.BooleanField(default=True)
+    Login_Notifications = models.BooleanField(default=True)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='security_settings_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='security_settings_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'SecuritySettings'
+
+
+
+
+# Login Activity :-
+
+class LoginActivity(models.Model):
+   
+    # Organization and User Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT, blank=True, null=True)
+    User_Id = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='login_activities', blank=True, null=True)
+
+    # Login Details
+    Login_Identifier = models.CharField(max_length=255, blank=True, null=True)
+    IP_Address = models.GenericIPAddressField(blank=True, null=True)
+    Location = models.CharField(max_length=255, blank=True, null=True)
+    Device = models.CharField(max_length=100, blank=True, null=True)
+    Browser = models.CharField(max_length=100, blank=True, null=True)
+
+    # Login Status
+    Login_Status = models.CharField(max_length=20, blank=True,null=True)
+    Failure_Reason = models.CharField(max_length=255, blank=True, null=True)
+    Login_Date = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'LoginActivity'
+
+
+class MFASettings(models.Model):
+    # Organization Details
+    Organization_Id = models.OneToOneField(Userorganizationmaster, on_delete=models.PROTECT, related_name='mfa_settings')
+
+    # MFA Configuration
+    MFA_Enabled = models.BooleanField(default=False)
+    Email_OTP = models.BooleanField(default=False)
+    SMS_OTP = models.BooleanField(default=False)
+    Authenticator_App = models.BooleanField(default=False)
+    Security_Key = models.BooleanField(default=False)
+
+    # MFA Enforcement
+    MFA_Required_Roles = models.ManyToManyField(Group, related_name='mfa_required_roles', blank=True)
+
+    # SSO Configuration
+    SSO_Enabled = models.BooleanField(default=False)
+    SSO_Required_Roles = models.ManyToManyField(Group, related_name='sso_required_roles', blank=True)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='mfa_settings_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='mfa_settings_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'MFASettings'
+
+
+
+
+class SSOProvider(models.Model):
+
+    # Organization and Provider Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT, related_name='sso_providers')
+    Provider_Name = models.CharField(max_length=150)
+    Provider_Type = models.CharField(max_length=50,blank=True,null=True)
+
+    # SSO Configuration
+    Client_Id = models.CharField(max_length=500)
+    Client_Secret_Reference = models.CharField(max_length=500, blank=True, null=True)
+    Tenant_Id = models.CharField(max_length=255, blank=True, null=True)
+    Issuer_URL = models.URLField(max_length=500)
+    Redirect_URL = models.URLField(max_length=500)
+    Allowed_Domains = models.JSONField(default=list, blank=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=False)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='sso_provider_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='sso_provider_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'SSOProvider'
+
+
+
+
+
 

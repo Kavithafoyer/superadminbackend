@@ -1041,6 +1041,24 @@ path('AccessGroupWithUserCount/',AccessGroupWithUserCount.as_view()),
 path('TicketManagementDashboard/',TicketManagementDashboard.as_view()),
 path('TicketManagementExport/',TicketManagementExport.as_view()),
 
+path('LoginPolicyCRUD/',LoginPolicyCRUD.as_view()),
+path('SecuritySettingsCRUD/',SecuritySettingsCRUD.as_view()),
+path('LoginSecurityDashboard/',LoginSecurityDashboard.as_view()),
+
+path('RecentLoginActivity/', RecentLoginActivity.as_view()),
+path('LoginActivityList/', LoginActivityList.as_view()),
+path('LoginActivitySearch/', LoginActivitySearch.as_view()),
+path('LoginActivityFilter/', LoginActivityFilter.as_view()),
+path('LoginSecuritySummary/',LoginSecuritySummary.as_view()),
+
+path('MFASettingsCRUD/',MFASettingsCRUD.as_view()),
+path('SSOProviderCRUD/',SSOProviderCRUD.as_view()),
+path('SSOProviderListwithPagination/',SSOProviderListwithPagination.as_view()),
+path('SSOProviderSearch/',SSOProviderSearch.as_view()),
+path('SSOProviderlistwithoutpaginaton/',SSOProviderlistwithoutpaginaton.as_view()),
+path('SSOProviderFilter/',SSOProviderFilter.as_view()),
+
+
 
 
 ]

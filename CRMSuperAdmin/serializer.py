@@ -5675,3 +5675,76 @@ class TicketManagementSerializers(serializers.ModelSerializer):
     class Meta:
         model = TicketManagement
         fields = '__all__'
+
+
+class LoginPolicySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = LoginPolicy
+        fields = '__all__'
+
+class LoginPolicySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = LoginPolicy
+        fields = '__all__'
+        depth = 1
+
+
+class SecuritySettingsSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SecuritySettings
+        fields = '__all__'
+
+class SecuritySettingsSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SecuritySettings
+        fields = '__all__'
+        depth = 1
+
+
+
+class LoginActivitySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = LoginActivity
+        fields = '__all__'
+
+class LoginActivitySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = LoginActivity
+        fields = '__all__'
+        depth = 1
+
+
+
+class MFASettingsSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = MFASettings
+        fields = '__all__'
+
+class MFASettingsSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = MFASettings
+        fields = '__all__'
+        depth = 1
+
+
+
+class SSOProviderSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SSOProvider
+        fields = '__all__'
+
+class SSOProviderSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SSOProvider
+        fields = '__all__'
+        depth = 1
