@@ -3,7 +3,7 @@ from uuid import uuid4
 # 1. Python Standard Library
 # =========================
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from secrets import choice
 from random import choices
 from enum import unique
@@ -978,7 +978,7 @@ class Plan(models.Model):
     Is_Archived = models.BooleanField(default=False,blank=True,null=True)
     ##updated fields
     Max_Leads = models.IntegerField(null=True, blank=True)
-    ProductEdition_id = models.ForeignKey(ProductEdition,on_delete=models.CASCADE,related_name='created_productedition')
+    ProductEdition_id = models.ForeignKey(ProductEdition,on_delete=models.CASCADE,related_name='created_productedition',blank=True,null=True)
     ProductEdition_Name = models.CharField(max_length=100,blank=True,null=True)
     Max_account = models.IntegerField(null=True, blank=True)
     Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='created_Plan_SA1i',blank=True,null=True)
@@ -2679,6 +2679,7 @@ class TicketManagement(models.Model):
     Instance=models.CharField(max_length=1000,blank=True,null=True)
     # Type = models.ForeignKey(TicketTypeSupportConfiguration,on_delete=models.CASCADE, null=True, blank=True) # payment ,account,lead
     Type_Name = models.CharField(max_length=100, blank=True, null=True)  # To identify it (customer,Partner ,Internal)
+    Type_Name = models.CharField(max_length=100, blank=True, null=True)  # To identify it (customer,Partner ,Internal)
     Category = models.CharField(max_length=250, blank=True, null=True)   #ITCRM
     Ticket_Level = models.CharField(max_length=100, blank=True, null=True)
     Allocated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
@@ -2706,6 +2707,9 @@ class TicketManagement(models.Model):
     SLA = models.CharField(max_length=1000, blank=True, null=True)
     Backup_Assigned_To = models.ForeignKey(User,on_delete=models.CASCADE,null=True,blank=True, related_name="backup_ticket_assignments")
    
+    # New Fields :-
+    Tenant_Id = models.ForeignKey(TenantLifecycleProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='tenant_tickets')
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, null=True, blank=True, related_name='product_tickets')
     # New Fields :-
     Tenant_Id = models.ForeignKey(TenantLifecycleProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='tenant_tickets')
     Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, null=True, blank=True, related_name='product_tickets')
@@ -3700,7 +3704,7 @@ class PurchaseInvoice(models.Model):
     Invoice_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
     Due_Date = models.DateField(blank=True, null=True)
     Amount_Excl_Tax = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
-    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18, blank=True, null=True)
+    Tax_Percentage = models.DecimalField(max_digits=7, decimal_places=4, default=18, blank=True, null=True)
     Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
     Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
     Currency = models.CharField(max_length=10, default='INR', blank=True, null=True)
@@ -3745,7 +3749,7 @@ class PurchaseInvoice(models.Model):
 
     def save(self, *args, **kwargs):
         from datetime import timedelta as td
-        from decimal import Decimal, ROUND_HALF_UP
+        from decimal import Decimal, ROUND_HALF_UP, ROUND_HALF_UP
         if not self.Invoice_No:
             self.Invoice_No = PurchaseInvoice_I()
         if not self.Invoice_Code:
@@ -3804,606 +3808,545 @@ class PurchaseInvoice(models.Model):
         return self.Invoice_No or ''
 
 
-# ========================================== Demo Requests & Campaign Management =========================================== #
 
 
-def Demo_Request_ID_I():
-    year = timezone.localdate().year
-    prefix = f"DR-{year}-"
-    last_obj = DemoRequest.objects.filter(Demo_Request_ID__startswith=prefix).order_by('id').last()
-    if not last_obj or not last_obj.Demo_Request_ID:
-        return prefix + "0001"
+
+
+       
+
+def ProjectExtensionComponent_I():
+    Task = ProjectExtensionComponent.objects.all().order_by('id').last()
+    if not Task or not Task.Extension_Id:
+        return "EXT" + "000000001"
+    Tasking = Task.Extension_Id
     try:
-        last_num = int(last_obj.Demo_Request_ID[len(prefix):])
-        return prefix + str(last_num + 1).zfill(4)
+        Tas = int(Tasking[3:]) + 1
+        return "EXT" + str(Tas).zfill(9)
     except Exception:
-        return prefix + "0001"
+        import re
+        digits = re.findall(r'\d+', str(Tasking))
+        if digits:
+            return "EXT" + str(int(digits[-1]) + 1).zfill(9)
+        return "EXT" + "000000001"
 
 
-class DemoRequest(models.Model):
-    STATUS_CHOICES = [
-        ('New', 'New'),
-        ('Scheduled', 'Scheduled'),
-        ('Completed', 'Completed'),
-        ('Converted', 'Converted'),
-        ('Cancelled / No-show', 'Cancelled / No-show'),
+class ProjectExtensionComponent(models.Model):
+    OFFER_TYPE_CHOICES = [
+        ('NONE', 'None'),
+        ('PERCENTAGE', 'Percentage'),
+        ('FLAT', 'Flat'),
+        ('FREE_MONTHS', 'Free Months'),
     ]
 
-    Demo_Request_ID = models.CharField(max_length=30, unique=True, default=Demo_Request_ID_I, blank=True)
-    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
-    Company_Name = models.CharField(max_length=250)
-    City = models.CharField(max_length=100, blank=True, null=True)
-    Contact_Name = models.CharField(max_length=150)
-    Contact_Email = models.EmailField()
-    Phone_Number = models.CharField(max_length=20)
-    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='demo_requests')
-    Product = models.CharField(max_length=150, blank=True, null=True)
-    Request_Source = models.CharField(max_length=100)
-    Demo_Mode = models.CharField(max_length=100)
-    Preferred_Demo_Date = models.DateField()
-    Preferred_Time_Slot = models.CharField(max_length=50)
-    Assigned_Specialist = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='assigned_demo_requests')
-    Status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='New')
-    Demo_Notes = models.TextField(blank=True, null=True)
-    Requested_On = models.DateTimeField(auto_now_add=True)
-    Updated_At = models.DateTimeField(auto_now=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_demo_request_set', blank=True, null=True)
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_demo_request_set', blank=True, null=True)
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'Demo_Requests'
-        ordering = ['-id']
-
-
-def Campaign_ID_I():
-    year = timezone.localdate().year
-    prefix = f"CAM-{year}-"
-    last_obj = Campaign.objects.filter(Campaign_ID__startswith=prefix).order_by('id').last()
-    if not last_obj or not last_obj.Campaign_ID:
-        return prefix + "0001"
-    try:
-        last_num = int(last_obj.Campaign_ID[len(prefix):])
-        return prefix + str(last_num + 1).zfill(4)
-    except Exception:
-        return prefix + "0001"
-
-
-class Campaign(models.Model):
-    STATUS_CHOICES = [
-        ('Draft', 'Draft'),
-        ('Scheduled', 'Scheduled'),
-        ('Running', 'Running'),
-        ('Completed', 'Completed'),
-    ]
-
-    Campaign_ID = models.CharField(max_length=30, unique=True, default=Campaign_ID_I, blank=True)
-    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
-    Campaign_Name = models.CharField(max_length=250)
-    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='campaigns')
-    Product = models.CharField(max_length=150, blank=True, null=True)
-    Objective = models.CharField(max_length=150)
-    Target_Audience = models.CharField(max_length=500)
-    Start_Date = models.DateField()
-    End_Date = models.DateField()
-    Budget = models.DecimalField(max_digits=12, decimal_places=2, blank=True, null=True, validators=[MinValueValidator(0)])
-    Target_Leads = models.PositiveIntegerField(default=0, blank=True, null=True)
-    Channels = models.JSONField(default=list)
-    Status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Draft')
-    Campaign_Notes = models.TextField(blank=True, null=True)
-    Created_At = models.DateTimeField(auto_now_add=True)
-    Updated_At = models.DateTimeField(auto_now=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_campaign_set', blank=True, null=True)
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_campaign_set', blank=True, null=True)
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'Campaign_Management'
-        ordering = ['-id']
-
-
-def Referral_ID_I():
-    year = timezone.localdate().year
-    prefix = f"REF-{year}-"
-    last_obj = ReferralTracking.objects.filter(Referral_ID__startswith=prefix).order_by('id').last()
-    if not last_obj or not last_obj.Referral_ID:
-        return prefix + "0001"
-    try:
-        last_num = int(last_obj.Referral_ID[len(prefix):])
-        return prefix + str(last_num + 1).zfill(4)
-    except Exception:
-        return prefix + "0001"
-
-
-class ReferralTracking(models.Model):
-    REFERRER_TYPE_CHOICES = [
-        ('Partner', 'Partner'),
-        ('Customer', 'Customer'),
-        ('Employee', 'Employee'),
-        ('Other', 'Other'),
-    ]
-
-    STATUS_CHOICES = [
-        ('Submitted', 'Submitted'),
-        ('Contacted', 'Contacted'),
-        ('Qualified', 'Qualified'),
-        ('Demo Scheduled', 'Demo Scheduled'),
-        ('Proposal Sent', 'Proposal Sent'),
-        ('Converted', 'Converted'),
-        ('Rejected', 'Rejected'),
-        ('Expired', 'Expired'),
-    ]
-
-    Referral_ID = models.CharField(max_length=1000, unique=True, default=Referral_ID_I, blank=True)
-    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
-    Referrer_Type = models.CharField(max_length=1000, choices=REFERRER_TYPE_CHOICES)
-    Referrer_Name = models.CharField(max_length=1000, blank=True, null=True)
-    Referred_Company = models.CharField(max_length=1000, blank=True, null=True)
-    Referred_Name = models.CharField(max_length=1000, blank=True, null=True)
-    Referred_Email = models.EmailField(blank=True, null=True)
-    Referred_Phone = models.CharField(max_length=1000, blank=True, null=True)
-    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='referral_trackings')
-    Product = models.CharField(max_length=1000, blank=True, null=True)
-    Status = models.CharField(max_length=1000, choices=STATUS_CHOICES, default='Submitted')
-    Referred_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
-    Deal_Value = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True, validators=[MinValueValidator(0)])
-    Reward_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True, validators=[MinValueValidator(0)])
-    Payout_Date = models.DateField(blank=True, null=True)
-    Notes = models.TextField(blank=True, null=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_referral_tracking_set', blank=True, null=True)
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_referral_tracking_set', blank=True, null=True)
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'Referral_Tracking'
-        ordering = ['-id']
-
-
-
-# ==========================================
-# Tax Masters Module
-# ==========================================
-
-def TaxMaster_I():
-    return _generate_prefixed_code(TaxMaster, 'Tax_Id', 'TAX', 9)
-
-
-def TaxRate_I():
-    return _generate_prefixed_code(TaxRate, 'TaxRate_Id', 'TXR', 9)
-
-
-def TaxRule_I():
-    return _generate_prefixed_code(TaxRule, 'TaxRule_Id', 'TXL', 9)
-
-
-def TaxMapping_I():
-    return _generate_prefixed_code(TaxMapping, 'TaxMapping_Id', 'TXM', 9)
-
-
-def TaxExemption_I():
-    return _generate_prefixed_code(TaxExemption, 'Exemption_Id', 'TEX', 9)
-
-
-def InvoiceTaxDetail_I():
-    return _generate_prefixed_code(InvoiceTaxDetail, 'InvoiceTaxDetail_Id', 'TXD', 9)
-
-
-class TaxMaster(models.Model):
-    TAX_TYPE_CHOICES = (
-        ('GST', 'GST'),
-        ('IGST', 'IGST'),
-        ('CGST', 'CGST'),
-        ('SGST', 'SGST'),
-        ('VAT', 'VAT'),
-        ('Custom', 'Custom'),
-    )
-    APPLICABILITY_CHOICES = (
-        ('Goods', 'Goods'),
-        ('Services', 'Services'),
-        ('Both', 'Both'),
-    )
-
-    Tax_Id = models.CharField(max_length=50, unique=True, default=TaxMaster_I)
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-    )
-    Tax_Name = models.CharField(max_length=150)
-    Tax_Code = models.CharField(max_length=100, blank=True, null=True)
-    Tax_Type = models.CharField(max_length=50, choices=TAX_TYPE_CHOICES, default='GST')
-    Country = models.CharField(max_length=100, blank=True, null=True)
-    Applicability = models.CharField(max_length=30, choices=APPLICABILITY_CHOICES, default='Both')
-    Tax_Category = models.CharField(max_length=100, blank=True, null=True)
-    Description = models.TextField(blank=True, null=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_tax_master_set',
-        blank=True,
-        null=True,
-    )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_tax_master_set',
-        blank=True,
-        null=True,
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'TaxMaster'
-        ordering = ['-id']
-
-
-class TaxRate(models.Model):
-    STATUS_CHOICES = (
-        ('Draft', 'Draft'),
-        ('Published', 'Published'),
-        ('Inactive', 'Inactive'),
-    )
-
-    TaxRate_Id = models.CharField(max_length=50, unique=True, default=TaxRate_I)
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-    )
-    Tax_Id = models.ForeignKey(
-        TaxMaster,
-        on_delete=models.PROTECT,
-        related_name='tax_rates',
-    )
-    Rate = models.DecimalField(
-        max_digits=10,
-        decimal_places=4,
-        validators=[MinValueValidator(Decimal('0.0000')), MaxValueValidator(Decimal('100.0000'))],
-    )
-    Effective_From = models.DateField()
-    Effective_To = models.DateField(blank=True, null=True)
-    Version = models.PositiveIntegerField(default=1)
-    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Draft')
-    Change_Reason = models.TextField(blank=True, null=True)
-    Published_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.SET_NULL,
-        related_name='published_tax_rate_set',
-        blank=True,
-        null=True,
-    )
-    Published_Date = models.DateTimeField(blank=True, null=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_tax_rate_set',
-        blank=True,
-        null=True,
-    )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_tax_rate_set',
-        blank=True,
-        null=True,
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'TaxRate'
-        ordering = ['-id']
-
-
-class TaxRule(models.Model):
-    TRANSACTION_TYPE_CHOICES = (
-        ('Purchase', 'Purchase'),
-        ('Subscription', 'Subscription'),
-        ('Renewal', 'Renewal'),
-        ('Addon', 'Addon'),
-        ('Storage', 'Storage'),
-        ('Service', 'Service'),
-    )
-    CALCULATION_METHOD_CHOICES = (
-        ('Exclusive', 'Exclusive'),
-        ('Inclusive', 'Inclusive'),
-    )
-
-    TaxRule_Id = models.CharField(max_length=50, unique=True, default=TaxRule_I)
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-    )
-    Rule_Name = models.CharField(max_length=200)
-    Rule_Code = models.CharField(max_length=100, blank=True, null=True)
-    Tax_Id = models.ForeignKey(
-        TaxMaster,
-        on_delete=models.PROTECT,
-        related_name='tax_rules',
-    )
-    Transaction_Type = models.CharField(max_length=50, choices=TRANSACTION_TYPE_CHOICES)
-    Applicability = models.CharField(max_length=30, choices=TaxMaster.APPLICABILITY_CHOICES, default='Both')
-    Calculation_Method = models.CharField(max_length=30, choices=CALCULATION_METHOD_CHOICES, default='Exclusive')
-    Conditions = models.JSONField(default=dict, blank=True)
-    Priority = models.PositiveIntegerField(default=1)
-    Effective_From = models.DateField()
-    Effective_To = models.DateField(blank=True, null=True)
-    Status = models.CharField(max_length=20, choices=TaxRate.STATUS_CHOICES, default='Draft')
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_tax_rule_set',
-        blank=True,
-        null=True,
-    )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_tax_rule_set',
-        blank=True,
-        null=True,
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'TaxRule'
-        ordering = ['-id']
-
-
-class TaxMapping(models.Model):
-    MAPPING_TYPE_CHOICES = (
-        ('Product', 'Product'),
-        ('Plan', 'Plan'),
-        ('Addon', 'Addon'),
-        ('Storage', 'Storage'),
-        ('Service', 'Service'),
-    )
-
-    TaxMapping_Id = models.CharField(max_length=50, unique=True, default=TaxMapping_I)
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-    )
-    Mapping_Name = models.CharField(max_length=200)
-    Mapping_Type = models.CharField(max_length=30, choices=MAPPING_TYPE_CHOICES)
+    Extension_Id = models.CharField(max_length=50, unique=True, default=ProjectExtensionComponent_I)
     Product_Id = models.ForeignKey(
         ProductMaster,
-        on_delete=models.CASCADE,
-        related_name='tax_mappings',
-        blank=True,
+        on_delete=models.SET_NULL,
         null=True,
-    )
-    Plan_Id = models.ForeignKey(
-        Plan,
-        on_delete=models.CASCADE,
-        related_name='tax_mappings',
         blank=True,
-        null=True,
+        related_name='extension_components',
     )
-    Mapping_Reference_Id = models.CharField(max_length=100, blank=True, null=True)
-    TaxRule_Id = models.ForeignKey(
-        TaxRule,
-        on_delete=models.PROTECT,
-        related_name='tax_mappings',
-    )
-    Effective_From = models.DateField()
-    Effective_To = models.DateField(blank=True, null=True)
-    Status = models.CharField(max_length=20, choices=TaxRate.STATUS_CHOICES, default='Draft')
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100, help_text="e.g. IT_CRM, EDUCATION_CRM, REALESTATE_CRM")
+    Component_Key = models.CharField(max_length=120, help_text="e.g. call-management, chat, ai-research, whatsapp")
+    Component_Name = models.CharField(max_length=250)
+    Category = models.CharField(max_length=100, blank=True, null=True)
+    Route_Path = models.CharField(max_length=250, blank=True, null=True, help_text="e.g. /call-management/call-lists, /chats")
+    Description = models.TextField(blank=True, null=True)
+
+    # Pricing & Annual Free Months
+    Monthly_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Annual_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Annual_Free_Months = models.PositiveIntegerField(default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+
+    # Offer Configuration
+    Has_Offer = models.BooleanField(default=False)
+    Offer_Title = models.CharField(max_length=150, blank=True, null=True)
+    Offer_Type = models.CharField(max_length=30, choices=OFFER_TYPE_CHOICES, default='NONE')
+    Offer_Discount_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    Offer_Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Offer_Valid_From = models.DateField(blank=True, null=True)
+    Offer_Valid_Until = models.DateField(blank=True, null=True)
+
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
     Created_By = models.ForeignKey(
         UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_tax_mapping_set',
+        on_delete=models.SET_NULL,
+        related_name='created_project_extensions',
         blank=True,
         null=True,
     )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
     Updated_By = models.ForeignKey(
         UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_tax_mapping_set',
+        on_delete=models.SET_NULL,
+        related_name='updated_project_extensions',
         blank=True,
         null=True,
     )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now)
 
     class Meta:
-        db_table = 'TaxMapping'
+        db_table = 'ProjectExtensionComponent'
         ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['Project_Code', 'Component_Key'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_active_project_component_key',
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.Extension_Id:
+            self.Extension_Id = ProjectExtensionComponent_I()
+        if self.Project_Code:
+            self.Project_Code = self.Project_Code.strip().upper()
+        if self.Component_Key:
+            self.Component_Key = self.Component_Key.strip().lower()
+
+        monthly = Decimal(str(self.Monthly_Price or 0))
+        annual = Decimal(str(self.Annual_Price or 0))
+        free_months = int(self.Annual_Free_Months or 0)
+        if monthly > 0 and annual == 0:
+            billable_months = max(1, 12 - min(free_months, 11))
+            self.Annual_Price = (monthly * Decimal(str(billable_months))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        self.Updated_Date = timezone.now()
+        super().save(*args, **kwargs)
+
+    def get_pricing_summary(self):
+        monthly = Decimal(str(self.Monthly_Price or 0))
+        annual = Decimal(str(self.Annual_Price or 0))
+        free_months = int(self.Annual_Free_Months or 0)
+        tax_pct = Decimal(str(self.Tax_Percentage if self.Tax_Percentage is not None else 18))
+
+        today = timezone.localdate()
+        offer_active = bool(self.Has_Offer)
+        if offer_active and self.Offer_Valid_From and today < self.Offer_Valid_From:
+            offer_active = False
+        if offer_active and self.Offer_Valid_Until and today > self.Offer_Valid_Until:
+            offer_active = False
+
+        eff_monthly = monthly
+        eff_annual = annual
+        if offer_active:
+            if self.Offer_Type == 'PERCENTAGE' and self.Offer_Discount_Percentage:
+                pct = Decimal(str(self.Offer_Discount_Percentage)) / Decimal('100')
+                eff_monthly = max(Decimal('0'), (monthly * (Decimal('1') - pct)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+                eff_annual = max(Decimal('0'), (annual * (Decimal('1') - pct)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+            elif self.Offer_Type == 'FLAT' and self.Offer_Discount_Amount:
+                flat = Decimal(str(self.Offer_Discount_Amount))
+                eff_monthly = max(Decimal('0'), (monthly - flat).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+                eff_annual = max(Decimal('0'), (annual - flat).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+        monthly_tax = (eff_monthly * (tax_pct / Decimal('100'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        annual_tax = (eff_annual * (tax_pct / Decimal('100'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        annual_list_price = (monthly * Decimal('12')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        annual_savings = max(Decimal('0'), (annual_list_price - eff_annual).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+        return {
+            'Currency_Code': self.Currency_Code,
+            'Monthly_Price': float(monthly),
+            'Annual_Price': float(annual),
+            'Annual_Free_Months': free_months,
+            'Offer_Active_Now': offer_active,
+            'Effective_Monthly_Price': float(eff_monthly),
+            'Effective_Annual_Price': float(eff_annual),
+            'Annual_List_Price': float(annual_list_price),
+            'Annual_Savings': float(annual_savings),
+            'Tax_Percentage': float(tax_pct),
+            'Monthly_Tax_Amount': float(monthly_tax),
+            'Monthly_Total_With_Tax': float(eff_monthly + monthly_tax),
+            'Annual_Tax_Amount': float(annual_tax),
+            'Annual_Total_With_Tax': float(eff_annual + annual_tax),
+        }
+
+    def __str__(self):
+        return f"{self.Project_Code} :: {self.Component_Key}"
 
 
-class TaxExemption(models.Model):
-    EXEMPTION_TYPE_CHOICES = (
-        ('Full', 'Full'),
-        ('Partial', 'Partial'),
-        ('Reduced', 'Reduced'),
+def ExtensionPurchaseRequest_I():
+    Task = ExtensionPurchaseRequest.objects.all().order_by('id').last()
+    if not Task or not Task.Purchase_Request_Id:
+        return "EXTPUR000000001"
+    Tasking = Task.Purchase_Request_Id
+    try:
+        Tas = int(Tasking[6:]) + 1
+        return "EXTPUR" + str(Tas).zfill(9)
+    except Exception:
+        import re
+        digits = re.findall(r'\d+', str(Tasking))
+        if digits:
+            return "EXTPUR" + str(int(digits[-1]) + 1).zfill(9)
+        return "EXTPUR000000001"
+
+
+class ExtensionPurchaseRequest(models.Model):
+    BILLING_CYCLE_CHOICES = [
+        ('MONTHLY', 'Monthly'),
+        ('ANNUAL', 'Annual'),
+    ]
+    REQUEST_STATUS_CHOICES = [
+        ('REQUESTED', 'Requested'),
+        ('INVOICE_GENERATED', 'Invoice Generated'),
+        ('PAID', 'Paid'),
+        ('ACTIVATED', 'Activated'),
+        ('REJECTED', 'Rejected'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+    PAYMENT_STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('PAID', 'Paid'),
+        ('FAILED', 'Failed'),
+    ]
+    ACTIVATION_STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('ACTIVATED', 'Activated'),
+        ('SUSPENDED', 'Suspended'),
+    ]
+
+    Purchase_Request_Id = models.CharField(max_length=50, unique=True, default=ExtensionPurchaseRequest_I)
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_purchase_requests',
     )
-    APPROVAL_STATUS_CHOICES = (
-        ('Pending', 'Pending'),
-        ('Approved', 'Approved'),
-        ('Rejected', 'Rejected'),
-        ('Revoked', 'Revoked'),
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='purchase_requests',
     )
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
 
-    Exemption_Id = models.CharField(max_length=50, unique=True, default=TaxExemption_I)
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
+    # Tenant & Admin Requester Info (from IT CRM / Education CRM)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_User_Id = models.CharField(max_length=100, blank=True, null=True)
+    Admin_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_Email = models.EmailField(blank=True, null=True)
+    Admin_Username = models.CharField(max_length=150, blank=True, null=True)
+
+    # Plan & Pricing Snapshot
+    Billing_Cycle = models.CharField(max_length=20, choices=BILLING_CYCLE_CHOICES, default='MONTHLY')
+    Base_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Offer_Title = models.CharField(max_length=150, blank=True, null=True)
+
+    # Workflow Statuses
+    Request_Status = models.CharField(max_length=30, choices=REQUEST_STATUS_CHOICES, default='REQUESTED')
+    Payment_Status = models.CharField(max_length=20, choices=PAYMENT_STATUS_CHOICES, default='PENDING')
+    Activation_Status = models.CharField(max_length=20, choices=ACTIVATION_STATUS_CHOICES, default='PENDING')
+
+    # Invoice Details
+    Invoice_No = models.CharField(max_length=60, blank=True, null=True)
+    Invoice_Generated_Date = models.DateTimeField(blank=True, null=True)
+    Invoice_Due_Date = models.DateField(blank=True, null=True)
+    Invoice_Notes = models.TextField(blank=True, null=True)
+
+    # Payment Details
+    Payment_Method = models.CharField(max_length=100, blank=True, null=True)
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Payment_Date = models.DateTimeField(blank=True, null=True)
+
+    # Activation Details
+    Plan_Start_Date = models.DateField(blank=True, null=True)
+    Plan_End_Date = models.DateField(blank=True, null=True)
+    Activated_Date = models.DateTimeField(blank=True, null=True)
+    Activated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='activated_extension_requests',
         blank=True,
         null=True,
+    )
+    Timeline = models.JSONField(default=list, blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionPurchaseRequest'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Purchase_Request_Id} :: {self.Project_Code} :: {self.Component_Key}"
+
+
+def ExtensionInvoice_I():
+    last = ExtensionInvoice.objects.all().order_by('id').last()
+    if not last or not last.Invoice_No:
+        return "EXTINV000000001"
+    digits = __import__('re').findall(r'\d+', str(last.Invoice_No))
+    if digits:
+        return "EXTINV" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTINV000000001"
+
+
+class ExtensionInvoice(models.Model):
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('PAID', 'Paid'),
+        ('OVERDUE', 'Overdue'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+
+    Invoice_No = models.CharField(max_length=60, unique=True, default=ExtensionInvoice_I)
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='extension_invoices',
     )
     Customer_Id = models.ForeignKey(
         Account,
-        on_delete=models.CASCADE,
-        related_name='tax_exemptions',
-    )
-    Tax_Id = models.ForeignKey(
-        TaxMaster,
-        on_delete=models.PROTECT,
-        related_name='tax_exemptions',
-    )
-    Exemption_Name = models.CharField(max_length=200)
-    Exemption_Type = models.CharField(max_length=30, choices=EXEMPTION_TYPE_CHOICES, default='Full')
-    Exemption_Percentage = models.DecimalField(
-        max_digits=10,
-        decimal_places=4,
-        validators=[MinValueValidator(Decimal('0.0000')), MaxValueValidator(Decimal('100.0000'))],
-    )
-    Certificate_Number = models.CharField(max_length=150, blank=True, null=True)
-    Certificate_Document = models.CharField(max_length=500, blank=True, null=True)
-    Valid_From = models.DateField()
-    Valid_To = models.DateField(blank=True, null=True)
-    Reason = models.TextField(blank=True, null=True)
-    Approval_Status = models.CharField(max_length=20, choices=APPROVAL_STATUS_CHOICES, default='Pending')
-    Approved_By = models.ForeignKey(
-        UserAdmin,
         on_delete=models.SET_NULL,
-        related_name='approved_tax_exemption_set',
-        blank=True,
         null=True,
-    )
-    Approved_Date = models.DateTimeField(blank=True, null=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_tax_exemption_set',
         blank=True,
-        null=True,
+        related_name='extension_invoices',
     )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_tax_exemption_set',
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
         blank=True,
-        null=True,
+        related_name='extension_invoices',
     )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_Email = models.EmailField(blank=True, null=True)
+    Billing_Cycle = models.CharField(max_length=20, default='MONTHLY')
+    Invoice_Date = models.DateField(default=timezone.localdate)
+    Due_Date = models.DateField(blank=True, null=True)
+    Base_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    Payment_Link = models.URLField(max_length=500, blank=True, null=True)
+    Sent_Date = models.DateTimeField(blank=True, null=True)
+    Sent_To = models.EmailField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
 
     class Meta:
-        db_table = 'TaxExemption'
+        db_table = 'ExtensionInvoice'
         ordering = ['-id']
 
+    def __str__(self):
+        return f"{self.Invoice_No} ({self.Status})"
 
-class InvoiceTaxDetail(models.Model):
-    InvoiceTaxDetail_Id = models.CharField(max_length=50, unique=True, default=InvoiceTaxDetail_I)
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
+
+def ExtensionPaymentTransaction_I():
+    last = ExtensionPaymentTransaction.objects.all().order_by('id').last()
+    if not last or not last.Transaction_Id:
+        return "EXTPAY000000001"
+    digits = __import__('re').findall(r'\d+', str(last.Transaction_Id))
+    if digits:
+        return "EXTPAY" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTPAY000000001"
+
+
+class ExtensionPaymentTransaction(models.Model):
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('PAID', 'Paid'),
+        ('FAILED', 'Failed'),
+    ]
+
+    Transaction_Id = models.CharField(max_length=60, unique=True, default=ExtensionPaymentTransaction_I)
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
         on_delete=models.CASCADE,
-        blank=True,
-        null=True,
+        related_name='extension_payments',
     )
     Invoice_Id = models.ForeignKey(
-        Invoice,
-        on_delete=models.PROTECT,
-        related_name='tax_details',
-        blank=True,
+        ExtensionInvoice,
+        on_delete=models.SET_NULL,
         null=True,
-    )
-    InvoiceLineItem_Id = models.ForeignKey(
-        InvoiceLineItem,
-        on_delete=models.PROTECT,
-        related_name='tax_details',
         blank=True,
-        null=True,
+        related_name='extension_payments',
     )
-    PurchaseInvoice_Id = models.ForeignKey(
-        PurchaseInvoice,
-        on_delete=models.PROTECT,
-        related_name='tax_details',
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
         blank=True,
-        null=True,
+        related_name='extension_payments',
     )
-    Tax_Id = models.ForeignKey(
-        TaxMaster,
-        on_delete=models.PROTECT,
-        related_name='invoice_tax_details',
-    )
-    TaxRate_Id = models.ForeignKey(
-        TaxRate,
-        on_delete=models.PROTECT,
-        related_name='invoice_tax_details',
-    )
-    TaxRule_Id = models.ForeignKey(
-        TaxRule,
-        on_delete=models.PROTECT,
-        related_name='invoice_tax_details',
-        blank=True,
-        null=True,
-    )
-    Tax_Code = models.CharField(max_length=100)
-    Tax_Name = models.CharField(max_length=150)
-    Tax_Rate = models.DecimalField(
-        max_digits=10,
-        decimal_places=4,
-        validators=[MinValueValidator(Decimal('0.0000')), MaxValueValidator(Decimal('100.0000'))],
-    )
-    Taxable_Amount = models.DecimalField(
-        max_digits=15,
-        decimal_places=2,
-        validators=[MinValueValidator(Decimal('0.00'))],
-    )
-    Tax_Amount = models.DecimalField(
-        max_digits=15,
-        decimal_places=2,
-        validators=[MinValueValidator(Decimal('0.00'))],
-    )
-    Total_Amount = models.DecimalField(
-        max_digits=15,
-        decimal_places=2,
-        validators=[MinValueValidator(Decimal('0.00'))],
-    )
-    Calculation_Method = models.CharField(
-        max_length=30,
-        choices=TaxRule.CALCULATION_METHOD_CHOICES,
-        default='Exclusive',
-    )
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_invoice_tax_detail_set',
-        blank=True,
-        null=True,
-    )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_invoice_tax_detail_set',
-        blank=True,
-        null=True,
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Payment_Method = models.CharField(max_length=100, default='UPI')
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Payment_Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PAID')
+    Payment_Date = models.DateTimeField(default=timezone.now)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
 
     class Meta:
-        db_table = 'InvoiceTaxDetail'
+        db_table = 'ExtensionPaymentTransaction'
         ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Transaction_Id} ({self.Payment_Status})"
+
+
+def ExtensionActivation_I():
+    last = ExtensionActivation.objects.all().order_by('id').last()
+    if not last or not last.Activation_Id:
+        return "EXTACT000000001"
+    digits = __import__('re').findall(r'\d+', str(last.Activation_Id))
+    if digits:
+        return "EXTACT" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTACT000000001"
+
+
+class ExtensionActivation(models.Model):
+    STATUS_CHOICES = [
+        ('ACTIVATED', 'Activated'),
+        ('SUSPENDED', 'Suspended'),
+        ('EXPIRED', 'Expired'),
+    ]
+
+    Activation_Id = models.CharField(max_length=60, unique=True, default=ExtensionActivation_I)
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='extension_activations',
+    )
+    Invoice_Id = models.ForeignKey(
+        ExtensionInvoice,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Payment_Id = models.ForeignKey(
+        ExtensionPaymentTransaction,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Billing_Cycle = models.CharField(max_length=20, default='MONTHLY')
+    Plan_Start_Date = models.DateField(default=timezone.localdate)
+    Plan_End_Date = models.DateField(blank=True, null=True)
+    Activation_Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVATED')
+    Activated_Date = models.DateTimeField(default=timezone.now)
+    Activated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='extension_activations_by_user',
+        blank=True,
+        null=True,
+    )
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionActivation'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Activation_Id} :: {self.Project_Code} :: {self.Component_Key} ({self.Activation_Status})"
+
+
+class ExtensionPurchaseRequestItem(models.Model):
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='items',
+    )
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='purchase_request_items',
+    )
+    Extension_Id = models.CharField(max_length=50, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+    Billing_Cycle = models.CharField(max_length=20, default='MONTHLY')
+    Base_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Offer_Title = models.CharField(max_length=150, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionPurchaseRequestItem'
+        ordering = ['id']
+
+    def __str__(self):
+        return f"{self.Purchase_Request_Id_id} :: {self.Component_Key} ({self.Billing_Cycle})"
+
+
+
+
+
+
+
 
 
 
@@ -5112,6 +5055,1171 @@ class IncidentReview(models.Model):
 
     class Meta:
         db_table = 'IncidentReview'
+
+
+
+
+
+def Demo_Request_ID_I():
+    year = timezone.localdate().year
+    prefix = f"DR-{year}-"
+    last_obj = DemoRequest.objects.filter(Demo_Request_ID__startswith=prefix).order_by('id').last()
+    if not last_obj or not last_obj.Demo_Request_ID:
+        return prefix + "0001"
+    try:
+        last_num = int(last_obj.Demo_Request_ID[len(prefix):])
+        return prefix + str(last_num + 1).zfill(4)
+    except Exception:
+        return prefix + "0001"
+
+
+class DemoRequest(models.Model):
+    STATUS_CHOICES = [
+        ('New', 'New'),
+        ('Scheduled', 'Scheduled'),
+        ('Completed', 'Completed'),
+        ('Converted', 'Converted'),
+        ('Cancelled / No-show', 'Cancelled / No-show'),
+    ]
+
+    Demo_Request_ID = models.CharField(max_length=30, unique=True, default=Demo_Request_ID_I, blank=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Company_Name = models.CharField(max_length=250)
+    City = models.CharField(max_length=100, blank=True, null=True)
+    Contact_Name = models.CharField(max_length=150)
+    Contact_Email = models.EmailField()
+    Phone_Number = models.CharField(max_length=20)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='demo_requests')
+    Product = models.CharField(max_length=150, blank=True, null=True)
+    Request_Source = models.CharField(max_length=100)
+    Demo_Mode = models.CharField(max_length=100)
+    Preferred_Demo_Date = models.DateField()
+    Preferred_Time_Slot = models.CharField(max_length=50)
+    Assigned_Specialist = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='assigned_demo_requests')
+    Status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='New')
+    Demo_Notes = models.TextField(blank=True, null=True)
+    Requested_On = models.DateTimeField(auto_now_add=True)
+    Updated_At = models.DateTimeField(auto_now=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_demo_request_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_demo_request_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Demo_Requests'
+        ordering = ['-id']
+
+
+def Campaign_ID_I():
+    year = timezone.localdate().year
+    prefix = f"CAM-{year}-"
+    last_obj = Campaign.objects.filter(Campaign_ID__startswith=prefix).order_by('id').last()
+    if not last_obj or not last_obj.Campaign_ID:
+        return prefix + "0001"
+    try:
+        last_num = int(last_obj.Campaign_ID[len(prefix):])
+        return prefix + str(last_num + 1).zfill(4)
+    except Exception:
+        return prefix + "0001"
+
+
+class Campaign(models.Model):
+    STATUS_CHOICES = [
+        ('Draft', 'Draft'),
+        ('Scheduled', 'Scheduled'),
+        ('Running', 'Running'),
+        ('Completed', 'Completed'),
+    ]
+
+    Campaign_ID = models.CharField(max_length=30, unique=True, default=Campaign_ID_I, blank=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Campaign_Name = models.CharField(max_length=250)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='campaigns')
+    Product = models.CharField(max_length=150, blank=True, null=True)
+    Objective = models.CharField(max_length=150)
+    Target_Audience = models.CharField(max_length=500)
+    Start_Date = models.DateField()
+    End_Date = models.DateField()
+    Budget = models.DecimalField(max_digits=12, decimal_places=2, blank=True, null=True, validators=[MinValueValidator(0)])
+    Target_Leads = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Channels = models.JSONField(default=list)
+    Status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Draft')
+    Campaign_Notes = models.TextField(blank=True, null=True)
+    Created_At = models.DateTimeField(auto_now_add=True)
+    Updated_At = models.DateTimeField(auto_now=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_campaign_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_campaign_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Campaign_Management'
+        ordering = ['-id']
+
+
+def Referral_ID_I():
+    year = timezone.localdate().year
+    prefix = f"REF-{year}-"
+    last_obj = ReferralTracking.objects.filter(Referral_ID__startswith=prefix).order_by('id').last()
+    if not last_obj or not last_obj.Referral_ID:
+        return prefix + "0001"
+    try:
+        last_num = int(last_obj.Referral_ID[len(prefix):])
+        return prefix + str(last_num + 1).zfill(4)
+    except Exception:
+        return prefix + "0001"
+
+
+class ReferralTracking(models.Model):
+    REFERRER_TYPE_CHOICES = [
+        ('Partner', 'Partner'),
+        ('Customer', 'Customer'),
+        ('Employee', 'Employee'),
+        ('Other', 'Other'),
+    ]
+
+    STATUS_CHOICES = [
+        ('Submitted', 'Submitted'),
+        ('Contacted', 'Contacted'),
+        ('Qualified', 'Qualified'),
+        ('Demo Scheduled', 'Demo Scheduled'),
+        ('Proposal Sent', 'Proposal Sent'),
+        ('Converted', 'Converted'),
+        ('Rejected', 'Rejected'),
+        ('Expired', 'Expired'),
+    ]
+
+    Referral_ID = models.CharField(max_length=1000, unique=True, default=Referral_ID_I, blank=True)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Referrer_Type = models.CharField(max_length=1000, choices=REFERRER_TYPE_CHOICES)
+    Referrer_Name = models.CharField(max_length=1000, blank=True, null=True)
+    Referred_Company = models.CharField(max_length=1000, blank=True, null=True)
+    Referred_Name = models.CharField(max_length=1000, blank=True, null=True)
+    Referred_Email = models.EmailField(blank=True, null=True)
+    Referred_Phone = models.CharField(max_length=1000, blank=True, null=True)
+    Product_Id = models.ForeignKey('ProductMaster', on_delete=models.CASCADE, blank=True, null=True, db_column='Product_Id', related_name='referral_trackings')
+    Product = models.CharField(max_length=1000, blank=True, null=True)
+    Status = models.CharField(max_length=1000, choices=STATUS_CHOICES, default='Submitted')
+    Referred_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
+    Deal_Value = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True, validators=[MinValueValidator(0)])
+    Reward_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True, validators=[MinValueValidator(0)])
+    Payout_Date = models.DateField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_referral_tracking_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_referral_tracking_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Referral_Tracking'
+        ordering = ['-id']
+
+
+
+# ==========================================
+# Tax Masters Module
+# ==========================================
+
+def TaxMaster_I():
+    return _generate_prefixed_code(TaxMaster, 'Tax_Id', 'TAX', 9)
+
+
+def TaxRate_I():
+    return _generate_prefixed_code(TaxRate, 'TaxRate_Id', 'TXR', 9)
+
+
+def TaxRule_I():
+    return _generate_prefixed_code(TaxRule, 'TaxRule_Id', 'TXL', 9)
+
+
+def TaxMapping_I():
+    return _generate_prefixed_code(TaxMapping, 'TaxMapping_Id', 'TXM', 9)
+
+
+def TaxExemption_I():
+    return _generate_prefixed_code(TaxExemption, 'Exemption_Id', 'TEX', 9)
+
+
+def InvoiceTaxDetail_I():
+    return _generate_prefixed_code(InvoiceTaxDetail, 'InvoiceTaxDetail_Id', 'TXD', 9)
+
+
+class TaxMaster(models.Model):
+    TAX_TYPE_CHOICES = (
+        ('GST', 'GST'),
+        ('IGST', 'IGST'),
+        ('CGST', 'CGST'),
+        ('SGST', 'SGST'),
+        ('VAT', 'VAT'),
+        ('Custom', 'Custom'),
+    )
+    APPLICABILITY_CHOICES = (
+        ('Goods', 'Goods'),
+        ('Services', 'Services'),
+        ('Both', 'Both'),
+    )
+
+    Tax_Id = models.CharField(max_length=50, unique=True, default=TaxMaster_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Tax_Name = models.CharField(max_length=150)
+    Tax_Code = models.CharField(max_length=100, blank=True, null=True)
+    Tax_Type = models.CharField(max_length=50, choices=TAX_TYPE_CHOICES, default='GST')
+    Country = models.CharField(max_length=100, blank=True, null=True)
+    Applicability = models.CharField(max_length=30, choices=APPLICABILITY_CHOICES, default='Both')
+    Tax_Category = models.CharField(max_length=100, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_master_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_master_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxMaster'
+        ordering = ['-id']
+
+
+class TaxRate(models.Model):
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Published', 'Published'),
+        ('Inactive', 'Inactive'),
+    )
+
+    TaxRate_Id = models.CharField(max_length=50, unique=True, default=TaxRate_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Tax_Id = models.ForeignKey(
+        TaxMaster,
+        on_delete=models.PROTECT,
+        related_name='tax_rates',
+    )
+    Rate = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal('0.0000')), MaxValueValidator(Decimal('100.0000'))],
+    )
+    Effective_From = models.DateField()
+    Effective_To = models.DateField(blank=True, null=True)
+    Version = models.PositiveIntegerField(default=1)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Draft')
+    Change_Reason = models.TextField(blank=True, null=True)
+    Published_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='published_tax_rate_set',
+        blank=True,
+        null=True,
+    )
+    Published_Date = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_rate_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_rate_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxRate'
+        ordering = ['-id']
+
+
+class TaxRule(models.Model):
+    TRANSACTION_TYPE_CHOICES = (
+        ('Purchase', 'Purchase'),
+        ('Subscription', 'Subscription'),
+        ('Renewal', 'Renewal'),
+        ('Addon', 'Addon'),
+        ('Storage', 'Storage'),
+        ('Service', 'Service'),
+    )
+    CALCULATION_METHOD_CHOICES = (
+        ('Exclusive', 'Exclusive'),
+        ('Inclusive', 'Inclusive'),
+    )
+
+    TaxRule_Id = models.CharField(max_length=50, unique=True, default=TaxRule_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Rule_Name = models.CharField(max_length=200)
+    Rule_Code = models.CharField(max_length=100, blank=True, null=True)
+    Tax_Id = models.ForeignKey(
+        TaxMaster,
+        on_delete=models.PROTECT,
+        related_name='tax_rules',
+    )
+    Transaction_Type = models.CharField(max_length=50, choices=TRANSACTION_TYPE_CHOICES)
+    Applicability = models.CharField(max_length=30, choices=TaxMaster.APPLICABILITY_CHOICES, default='Both')
+    Calculation_Method = models.CharField(max_length=30, choices=CALCULATION_METHOD_CHOICES, default='Exclusive')
+    Conditions = models.JSONField(default=dict, blank=True)
+    Priority = models.PositiveIntegerField(default=1)
+    Effective_From = models.DateField()
+    Effective_To = models.DateField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=TaxRate.STATUS_CHOICES, default='Draft')
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_rule_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_rule_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxRule'
+        ordering = ['-id']
+
+
+class TaxMapping(models.Model):
+    MAPPING_TYPE_CHOICES = (
+        ('Product', 'Product'),
+        ('Plan', 'Plan'),
+        ('Addon', 'Addon'),
+        ('Storage', 'Storage'),
+        ('Service', 'Service'),
+    )
+
+    TaxMapping_Id = models.CharField(max_length=50, unique=True, default=TaxMapping_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Mapping_Name = models.CharField(max_length=200)
+    Mapping_Type = models.CharField(max_length=30, choices=MAPPING_TYPE_CHOICES)
+    Product_Id = models.ForeignKey(
+        ProductMaster,
+        on_delete=models.CASCADE,
+        related_name='tax_mappings',
+        blank=True,
+        null=True,
+    )
+    Plan_Id = models.ForeignKey(
+        Plan,
+        on_delete=models.CASCADE,
+        related_name='tax_mappings',
+        blank=True,
+        null=True,
+    )
+    Mapping_Reference_Id = models.CharField(max_length=100, blank=True, null=True)
+    TaxRule_Id = models.ForeignKey(
+        TaxRule,
+        on_delete=models.PROTECT,
+        related_name='tax_mappings',
+    )
+    Effective_From = models.DateField()
+    Effective_To = models.DateField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=TaxRate.STATUS_CHOICES, default='Draft')
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_mapping_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_mapping_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxMapping'
+        ordering = ['-id']
+
+
+class TaxExemption(models.Model):
+    EXEMPTION_TYPE_CHOICES = (
+        ('Full', 'Full'),
+        ('Partial', 'Partial'),
+        ('Reduced', 'Reduced'),
+    )
+    APPROVAL_STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+        ('Revoked', 'Revoked'),
+    )
+
+    Exemption_Id = models.CharField(max_length=50, unique=True, default=TaxExemption_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.CASCADE,
+        related_name='tax_exemptions',
+    )
+    Tax_Id = models.ForeignKey(
+        TaxMaster,
+        on_delete=models.PROTECT,
+        related_name='tax_exemptions',
+    )
+    Exemption_Name = models.CharField(max_length=200)
+    Exemption_Type = models.CharField(max_length=30, choices=EXEMPTION_TYPE_CHOICES, default='Full')
+    Exemption_Percentage = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal('0.0000')), MaxValueValidator(Decimal('100.0000'))],
+    )
+    Certificate_Number = models.CharField(max_length=150, blank=True, null=True)
+    Certificate_Document = models.CharField(max_length=500, blank=True, null=True)
+    Valid_From = models.DateField()
+    Valid_To = models.DateField(blank=True, null=True)
+    Reason = models.TextField(blank=True, null=True)
+    Approval_Status = models.CharField(max_length=20, choices=APPROVAL_STATUS_CHOICES, default='Pending')
+    Approved_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='approved_tax_exemption_set',
+        blank=True,
+        null=True,
+    )
+    Approved_Date = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_tax_exemption_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_tax_exemption_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'TaxExemption'
+        ordering = ['-id']
+
+
+class InvoiceTaxDetail(models.Model):
+    InvoiceTaxDetail_Id = models.CharField(max_length=50, unique=True, default=InvoiceTaxDetail_I)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Invoice_Id = models.ForeignKey(
+        Invoice,
+        on_delete=models.PROTECT,
+        related_name='tax_details',
+        blank=True,
+        null=True,
+    )
+    InvoiceLineItem_Id = models.ForeignKey(
+        InvoiceLineItem,
+        on_delete=models.PROTECT,
+        related_name='tax_details',
+        blank=True,
+        null=True,
+    )
+    PurchaseInvoice_Id = models.ForeignKey(
+        PurchaseInvoice,
+        on_delete=models.PROTECT,
+        related_name='tax_details',
+        blank=True,
+        null=True,
+    )
+    Tax_Id = models.ForeignKey(
+        TaxMaster,
+        on_delete=models.PROTECT,
+        related_name='invoice_tax_details',
+    )
+    TaxRate_Id = models.ForeignKey(
+        TaxRate,
+        on_delete=models.PROTECT,
+        related_name='invoice_tax_details',
+    )
+    TaxRule_Id = models.ForeignKey(
+        TaxRule,
+        on_delete=models.PROTECT,
+        related_name='invoice_tax_details',
+        blank=True,
+        null=True,
+    )
+    Tax_Code = models.CharField(max_length=100)
+    Tax_Name = models.CharField(max_length=150)
+    Tax_Rate = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal('0.0000')), MaxValueValidator(Decimal('100.0000'))],
+    )
+    Taxable_Amount = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.00'))],
+    )
+    Tax_Amount = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.00'))],
+    )
+    Total_Amount = models.DecimalField(
+        max_digits=15,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.00'))],
+    )
+    Calculation_Method = models.CharField(
+        max_length=30,
+        choices=TaxRule.CALCULATION_METHOD_CHOICES,
+        default='Exclusive',
+    )
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_invoice_tax_detail_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_invoice_tax_detail_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'InvoiceTaxDetail'
+        ordering = ['-id']
+
+
+
+
+
+def IntegrationCategory_I():
+    return _generate_prefixed_code(IntegrationCategory, 'Category_Id', 'ICT', 9)
+
+
+def IntegrationProvider_I():
+    return _generate_prefixed_code(IntegrationProvider, 'Integration_Id', 'IPR', 9)
+
+
+def IntegrationCredential_I():
+    return _generate_prefixed_code(IntegrationCredential, 'Credential_Id', 'ICR', 9)
+
+
+def IntegrationLog_I():
+    return _generate_prefixed_code(IntegrationLog, 'Log_Id', 'ILG', 9)
+
+
+def mask_integration_secret(value):
+    if value in (None, ''):
+        return ''
+    s = str(value).strip()
+    if len(s) <= 4:
+        return '*' * len(s)
+    return ('*' * min(12, len(s) - 4)) + s[-4:]
+
+
+class IntegrationCategory(models.Model):
+    Category_Id = models.CharField(max_length=50, unique=True, default=IntegrationCategory_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='integration_categories', blank=True, null=True)
+    Category_Name = models.CharField(max_length=150)
+    Category_Code = models.CharField(max_length=100, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_integration_category_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_integration_category_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IntegrationCategory'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Category_Name or self.Category_Id
+
+
+class IntegrationProvider(models.Model):
+    PROTOCOL_CHOICES = (
+        ('REST API', 'REST API'),
+        ('SMTP', 'SMTP'),
+        ('OAuth2', 'OAuth2'),
+        ('GraphQL', 'GraphQL'),
+        ('Webhook', 'Webhook'),
+    )
+    STATUS_CHOICES = (
+        ('Connected', 'Connected'),
+        ('Disconnected', 'Disconnected'),
+        ('Disabled', 'Disabled'),
+        ('Error', 'Error'),
+    )
+
+    Integration_Id = models.CharField(max_length=50, unique=True, default=IntegrationProvider_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='integration_providers', blank=True, null=True)
+    Category_Id = models.ForeignKey(IntegrationCategory, on_delete=models.SET_NULL, related_name='providers', blank=True, null=True)
+    Provider_Name = models.CharField(max_length=200)
+    Provider_Code = models.CharField(max_length=100, blank=True, null=True)
+    Protocol = models.CharField(max_length=30, choices=PROTOCOL_CHOICES, default='REST API')
+    Version = models.CharField(max_length=50, default='v1.0', blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Disconnected')
+    Last_Sync_At = models.DateTimeField(blank=True, null=True)
+    Last_Tested_At = models.DateTimeField(blank=True, null=True)
+    Last_Test_Message = models.TextField(blank=True, null=True)
+    Webhook_URL = models.CharField(max_length=500, blank=True, null=True)
+    Sync_Settings = models.JSONField(default=dict, blank=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_integration_provider_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_integration_provider_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IntegrationProvider'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Provider_Name or self.Integration_Id
+
+
+class IntegrationCredential(models.Model):
+    Credential_Id = models.CharField(max_length=50, unique=True, default=IntegrationCredential_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='integration_credentials', blank=True, null=True)
+    Integration_Id = models.ForeignKey(IntegrationProvider, on_delete=models.CASCADE, related_name='credentials')
+    App_Id = models.CharField(max_length=250, blank=True, null=True)
+    Phone_Instance_Id = models.CharField(max_length=250, blank=True, null=True)
+    Access_Token = models.TextField(blank=True, null=True)
+    Verify_Token = models.CharField(max_length=500, blank=True, null=True)
+    Api_Key = models.CharField(max_length=500, blank=True, null=True)
+    Api_Secret = models.TextField(blank=True, null=True)
+    Extra_Config = models.JSONField(default=dict, blank=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_integration_credential_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_integration_credential_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IntegrationCredential'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Credential_Id
+
+
+class IntegrationLog(models.Model):
+    LOG_TYPE_CHOICES = (
+        ('API Call', 'API Call'),
+        ('Webhook', 'Webhook'),
+        ('Sync', 'Sync'),
+        ('Connection Test', 'Connection Test'),
+        ('Auth', 'Auth'),
+    )
+    STATUS_CHOICES = (
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+        ('In Progress', 'In Progress'),
+    )
+
+    Log_Id = models.CharField(max_length=50, unique=True, default=IntegrationLog_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='integration_logs', blank=True, null=True)
+    Integration_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='logs', blank=True, null=True)
+    Request_Id = models.CharField(max_length=100, db_index=True, blank=True, null=True)
+    Integration_Name = models.CharField(max_length=200, blank=True, null=True)
+    Log_Type = models.CharField(max_length=50, choices=LOG_TYPE_CHOICES, default='API Call')
+    Endpoint_Or_Event = models.CharField(max_length=300, blank=True, null=True)
+    Method = models.CharField(max_length=20, default='POST', blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Success')
+    Response_Time_Ms = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Message = models.TextField(blank=True, null=True)
+    Request_Metadata = models.JSONField(default=dict, blank=True)
+    Response_Metadata = models.JSONField(default=dict, blank=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_integration_log_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IntegrationLog'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Request_Id or self.Log_Id
+
+
+def CommunicationTemplate_I():
+    return _generate_prefixed_code(CommunicationTemplate, 'Template_Id', 'CMT', 9)
+
+
+def CommunicationMessage_I():
+    return _generate_prefixed_code(CommunicationMessage, 'Message_Id', 'CMD', 9)
+
+
+def CommunicationCampaign_I():
+    return _generate_prefixed_code(CommunicationCampaign, 'Campaign_Id', 'CMC', 9)
+
+
+def PaymentGatewayConfiguration_I():
+    return _generate_prefixed_code(PaymentGatewayConfiguration, 'Gateway_Id', 'PGC', 9)
+
+
+class CommunicationTemplate(models.Model):
+    CHANNEL_CHOICES = (
+        ('WhatsApp', 'WhatsApp'),
+        ('Email', 'Email'),
+    )
+    APPROVAL_STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Approved', 'Approved'),
+        ('Rejected', 'Rejected'),
+    )
+    STATUS_CHOICES = (
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+    )
+
+    Template_Id = models.CharField(max_length=50, unique=True, default=CommunicationTemplate_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='communication_templates', blank=True, null=True)
+    Template_Name = models.CharField(max_length=200)
+    Channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default='WhatsApp')
+    Category = models.CharField(max_length=100, default='Support', blank=True, null=True)
+    Subject = models.CharField(max_length=300, blank=True, null=True)
+    Body_Template = models.TextField()
+    Html_Enabled = models.BooleanField(default=True, blank=True, null=True)
+    Approval_Status = models.CharField(max_length=20, choices=APPROVAL_STATUS_CHOICES, default='Approved')
+    Provider_Template_Id = models.CharField(max_length=150, blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active')
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_comm_template_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_comm_template_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CommunicationTemplate'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Template_Name or self.Template_Id
+
+
+class CommunicationMessage(models.Model):
+    CHANNEL_CHOICES = (
+        ('WhatsApp', 'WhatsApp'),
+        ('Email', 'Email'),
+    )
+    RECIPIENT_TYPE_CHOICES = (
+        ('Contact', 'Contact'),
+        ('Lead', 'Lead'),
+        ('Customer', 'Customer'),
+        ('Multiple', 'Multiple'),
+    )
+    DELIVERY_STATUS_CHOICES = (
+        ('Scheduled', 'Scheduled'),
+        ('Accepted', 'Accepted'),
+        ('Delivered', 'Delivered'),
+        ('Read', 'Read'),
+        ('Bounced', 'Bounced'),
+        ('Failed', 'Failed'),
+    )
+
+    Message_Id = models.CharField(max_length=50, unique=True, default=CommunicationMessage_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='communication_messages', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='communication_messages', blank=True, null=True)
+    Template_Id = models.ForeignKey(CommunicationTemplate, on_delete=models.SET_NULL, related_name='messages', blank=True, null=True)
+    Channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default='WhatsApp')
+    Message_Type = models.CharField(max_length=50, default='Notification', blank=True, null=True)
+    Recipient_Type = models.CharField(max_length=30, choices=RECIPIENT_TYPE_CHOICES, default='Contact')
+    Recipients = models.JSONField(default=list, blank=True)
+    Subject = models.CharField(max_length=300, blank=True, null=True)
+    Message_Body = models.TextField()
+    Attachments = models.JSONField(default=list, blank=True)
+    Scheduled_At = models.DateTimeField(blank=True, null=True)
+    Sent_At = models.DateTimeField(blank=True, null=True)
+    Provider_Message_Id = models.CharField(max_length=150, db_index=True, blank=True, null=True)
+    Delivery_Status = models.CharField(max_length=30, choices=DELIVERY_STATUS_CHOICES, default='Accepted')
+    Error_Message = models.TextField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_comm_message_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_comm_message_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CommunicationMessage'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Message_Id
+
+
+class CommunicationCampaign(models.Model):
+    CHANNEL_CHOICES = (
+        ('WhatsApp', 'WhatsApp'),
+        ('Email', 'Email'),
+    )
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Scheduled', 'Scheduled'),
+        ('In Progress', 'In Progress'),
+        ('Completed', 'Completed'),
+        ('Failed', 'Failed'),
+        ('Cancelled', 'Cancelled'),
+    )
+
+    Campaign_Id = models.CharField(max_length=50, unique=True, default=CommunicationCampaign_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='communication_campaigns', blank=True, null=True)
+    Linked_Campaign_Id = models.ForeignKey(Campaign, on_delete=models.SET_NULL, related_name='communication_campaigns', blank=True, null=True)
+    Template_Id = models.ForeignKey(CommunicationTemplate, on_delete=models.SET_NULL, related_name='campaigns', blank=True, null=True)
+    Campaign_Name = models.CharField(max_length=250)
+    Channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default='WhatsApp')
+    Audience_Type = models.CharField(max_length=100, default='All Contacts', blank=True, null=True)
+    Audience_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Audience_Filters = models.JSONField(default=dict, blank=True)
+    Scheduled_At = models.DateTimeField(blank=True, null=True)
+    Sent_At = models.DateTimeField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Draft')
+    Sent_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Delivered_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Opened_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Failed_Count = models.PositiveIntegerField(default=0, blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_comm_campaign_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_comm_campaign_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CommunicationCampaign'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Campaign_Name or self.Campaign_Id
+
+
+class PaymentGatewayConfiguration(models.Model):
+    GATEWAY_TYPE_CHOICES = (
+        ('Razorpay', 'Razorpay'),
+        ('Cashfree', 'Cashfree'),
+        ('PayU', 'PayU'),
+        ('Stripe', 'Stripe'),
+        ('PayPal', 'PayPal'),
+    )
+    MODE_CHOICES = (
+        ('Test', 'Test'),
+        ('Live', 'Live'),
+    )
+
+    Gateway_Id = models.CharField(max_length=50, unique=True, default=PaymentGatewayConfiguration_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='payment_gateway_configs', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='payment_gateways', blank=True, null=True)
+    Display_Name = models.CharField(max_length=150)
+    Gateway_Type = models.CharField(max_length=30, choices=GATEWAY_TYPE_CHOICES, default='Razorpay')
+    Mode = models.CharField(max_length=20, choices=MODE_CHOICES, default='Test')
+    Test_Key_Id = models.CharField(max_length=250, blank=True, null=True)
+    Test_Key_Secret = models.TextField(blank=True, null=True)
+    Live_Key_Id = models.CharField(max_length=250, blank=True, null=True)
+    Live_Key_Secret = models.TextField(blank=True, null=True)
+    Webhook_Secret = models.CharField(max_length=500, blank=True, null=True)
+    Supported_Currency = models.CharField(max_length=20, default='INR')
+    Supported_Methods = models.JSONField(default=list, blank=True)
+    Description = models.TextField(blank=True, null=True)
+    Enable_Subscriptions = models.BooleanField(default=False, blank=True, null=True)
+    Enable_Addons = models.BooleanField(default=False, blank=True, null=True)
+    Enable_Invoices = models.BooleanField(default=False, blank=True, null=True)
+    Timeout_Seconds = models.PositiveIntegerField(default=30, blank=True, null=True)
+    Retry_Count = models.PositiveIntegerField(default=3, blank=True, null=True)
+    Api_Version = models.CharField(max_length=50, blank=True, null=True)
+    Is_Enabled = models.BooleanField(default=False, blank=True, null=True)
+    Last_Tested_At = models.DateTimeField(blank=True, null=True)
+    Last_Test_Message = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_pg_config_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_pg_config_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'PaymentGatewayConfiguration'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Display_Name} ({self.Gateway_Type})"
+
+
+def ThirdPartyConnector_I():
+    return _generate_prefixed_code(ThirdPartyConnector, 'Connector_Id', 'TPC', 9)
+
+
+def ConnectorSyncJob_I():
+    return _generate_prefixed_code(ConnectorSyncJob, 'SyncJob_Id', 'CSJ', 9)
+
+
+def APIKey_I():
+    return _generate_prefixed_code(APIKey, 'APIKey_Id', 'APK', 9)
+
+
+def WebhookEndpoint_I():
+    return _generate_prefixed_code(WebhookEndpoint, 'Webhook_Id', 'WHE', 9)
+
+
+def WebhookDelivery_I():
+    return _generate_prefixed_code(WebhookDelivery, 'Delivery_Record_Id', 'WHD', 9)
+
+
+class ThirdPartyConnector(models.Model):
+    STATUS_CHOICES = (
+        ('Connected', 'Connected'),
+        ('Disconnected', 'Disconnected'),
+        ('Disabled', 'Disabled'),
+        ('Pending Auth', 'Pending Auth'),
+    )
+
+    Connector_Id = models.CharField(max_length=50, unique=True, default=ThirdPartyConnector_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='third_party_connectors', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='connectors', blank=True, null=True)
+    Connector_Name = models.CharField(max_length=200)
+    Connector_Code = models.CharField(max_length=100, blank=True, null=True)
+    Category = models.CharField(max_length=100, default='Productivity', blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Client_Id = models.CharField(max_length=300, blank=True, null=True)
+    Client_Secret = models.TextField(blank=True, null=True)
+    Admin_Email = models.EmailField(blank=True, null=True)
+    Redirect_URI = models.CharField(max_length=500, blank=True, null=True)
+    Sync_Modules = models.JSONField(default=list, blank=True)
+    Scopes = models.JSONField(default=list, blank=True)
+    Sync_Settings = models.JSONField(default=dict, blank=True)
+    Advanced_Settings = models.JSONField(default=dict, blank=True)
+    OAuth_Access_Token = models.TextField(blank=True, null=True)
+    OAuth_Refresh_Token = models.TextField(blank=True, null=True)
+    Token_Expires_At = models.DateTimeField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Disconnected')
+    Last_Sync_At = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_tp_connector_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_tp_connector_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ThirdPartyConnector'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Connector_Name or self.Connector_Id
+
+
+class ConnectorSyncJob(models.Model):
+    DIRECTION_CHOICES = (
+        ('Inbound', 'Inbound'),
+        ('Outbound', 'Outbound'),
+        ('Bidirectional', 'Bidirectional'),
+    )
+    STATUS_CHOICES = (
+        ('In Progress', 'In Progress'),
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+    )
+
+    SyncJob_Id = models.CharField(max_length=50, unique=True, default=ConnectorSyncJob_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='connector_sync_jobs', blank=True, null=True)
+    Connector_Id = models.ForeignKey(ThirdPartyConnector, on_delete=models.CASCADE, related_name='sync_jobs')
+    Sync_Module = models.CharField(max_length=100, default='contacts')
+    Direction = models.CharField(max_length=30, choices=DIRECTION_CHOICES, default='Bidirectional')
+    Trigger_Type = models.CharField(max_length=30, default='Manual')
+    Records_Processed = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Success')
+    Message = models.TextField(blank=True, null=True)
+    Started_At = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Completed_At = models.DateTimeField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_connector_sync_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ConnectorSyncJob'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.SyncJob_Id
+
+
+class APIKey(models.Model):
+    ENVIRONMENT_CHOICES = (
+        ('Test', 'Test'),
+        ('Production', 'Production'),
+    )
+    ACCESS_LEVEL_CHOICES = (
+        ('Read', 'Read'),
+        ('Read / Write', 'Read / Write'),
+    )
+
+    APIKey_Id = models.CharField(max_length=50, unique=True, default=APIKey_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='api_keys', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='api_keys', blank=True, null=True)
+    Key_Name = models.CharField(max_length=200)
+    Key_Prefix = models.CharField(max_length=20, default='pk_live_')
+    Key_Masked = models.CharField(max_length=100, blank=True, null=True)
+    Key_Hash = models.CharField(max_length=128, unique=True, blank=True, null=True)
+    Environment = models.CharField(max_length=20, choices=ENVIRONMENT_CHOICES, default='Production')
+    Access_Level = models.CharField(max_length=30, choices=ACCESS_LEVEL_CHOICES, default='Read / Write')
+    Permissions = models.JSONField(default=list, blank=True)
+    Rate_Limit_Per_Hour = models.PositiveIntegerField(default=10000)
+    Usage_Count_Current_Hour = models.PositiveIntegerField(default=0)
+    Usage_Window_Start = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Total_Requests = models.PositiveIntegerField(default=0)
+    Failed_Requests = models.PositiveIntegerField(default=0)
+    Rate_Limited_Requests = models.PositiveIntegerField(default=0)
+    Expires_At = models.DateTimeField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_api_key_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_api_key_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'APIKey'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Key_Name or self.APIKey_Id
+
+
+class WebhookEndpoint(models.Model):
+    DELIVERY_STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+    )
+
+    Webhook_Id = models.CharField(max_length=50, unique=True, default=WebhookEndpoint_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='webhook_endpoints', blank=True, null=True)
+    Provider_Id = models.ForeignKey(IntegrationProvider, on_delete=models.SET_NULL, related_name='webhooks', blank=True, null=True)
+    Webhook_Name = models.CharField(max_length=200)
+    Endpoint_URL = models.URLField(max_length=500)
+    Subscribed_Events = models.JSONField(default=list, blank=True)
+    Signing_Secret = models.CharField(max_length=255, blank=True, null=True)
+    Retry_Max_Attempts = models.PositiveIntegerField(default=3)
+    Retry_Delays_Minutes = models.JSONField(default=list, blank=True)
+    Last_Delivery_At = models.DateTimeField(blank=True, null=True)
+    Last_Delivery_Status = models.CharField(max_length=30, choices=DELIVERY_STATUS_CHOICES, default='Pending')
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_webhook_endpoint_set', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_webhook_endpoint_set', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'WebhookEndpoint'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Webhook_Name or self.Webhook_Id
+
+
+class WebhookDelivery(models.Model):
+    STATUS_CHOICES = (
+        ('Pending', 'Pending'),
+        ('Success', 'Success'),
+        ('Failed', 'Failed'),
+        ('Retrying', 'Retrying'),
+    )
+
+    Delivery_Record_Id = models.CharField(max_length=50, unique=True, default=WebhookDelivery_I)
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='webhook_deliveries', blank=True, null=True)
+    Webhook_Id = models.ForeignKey(WebhookEndpoint, on_delete=models.CASCADE, related_name='deliveries')
+    Delivery_Id = models.CharField(max_length=100, unique=True)
+    Event_Name = models.CharField(max_length=150)
+    Payload = models.JSONField(default=dict, blank=True)
+    Attempt_No = models.PositiveIntegerField(default=1)
+    HTTP_Status = models.PositiveIntegerField(blank=True, null=True)
+    Response_Snippet = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Success')
+    Next_Retry_At = models.DateTimeField(blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'WebhookDelivery'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Delivery_Id
 
 
 

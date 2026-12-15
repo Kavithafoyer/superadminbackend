@@ -93,6 +93,60 @@ EMAIL_PURPOSE_CHOICES = (
     ("other", "Other"),
 )
 
+PAGE_TITLES: dict[str, str] = {
+    "home-page": "Home Page",
+    "about-page": "About Us Page",
+    "products-page": "Products & Solutions Hub",
+    "partners-page": "Implementation Partners Page",
+    "contact-page": "Contact Us & Channel Guides",
+    "site-settings": "Site Settings & Footer",
+}
+
+PAGE_SLUG_CHOICES: tuple[tuple[str, str], ...] = tuple(
+    (slug, label) for slug, label in PAGE_TITLES.items()
+)
+VALID_PAGE_SLUGS: frozenset[str] = frozenset(PAGE_TITLES.keys())
+
+PRODUCT_PAGE_META = (
+    {
+        "slug": "education",
+        "title": "Pegatto Education",
+        "order": 1,
+        "route": "/industries/pegatto-education",
+    },
+    {
+        "slug": "it",
+        "title": "Pegatto IT",
+        "order": 2,
+        "route": "/industries/pegatto-it",
+    },
+    {
+        "slug": "retail",
+        "title": "Pegatto Retail",
+        "order": 3,
+        "route": "/industries/pegatto-retail",
+    },
+    {
+        "slug": "real-estate",
+        "title": "Pegatto Real Estate",
+        "order": 4,
+        "route": "/industries/pegatto-real-estate",
+    },
+    {
+        "slug": "people",
+        "title": "Pegatto People",
+        "order": 5,
+        "route": "/products/pegatto-people",
+    },
+)
+
+PRODUCT_PAGE_SLUG_CHOICES: tuple[tuple[str, str], ...] = tuple(
+    (item["slug"], item["title"]) for item in PRODUCT_PAGE_META
+)
+VALID_PRODUCT_PAGE_SLUGS: frozenset[str] = frozenset(
+    item["slug"] for item in PRODUCT_PAGE_META
+)
+
 
 def format_slug(value: str) -> str:
     """Normalize arbitrary text into a lowercase hyphenated URL slug."""

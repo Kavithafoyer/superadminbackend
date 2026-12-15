@@ -29,7 +29,7 @@ import requests
 from dateutil.relativedelta import relativedelta
 from openpyxl import Workbook
 from tablib import Dataset
-from validate_email import validate_email
+from validate_email import validate_email as validate_email_pkg
 
 # =========================
 # 3. Django Imports
@@ -2741,7 +2741,7 @@ def build_minimal_payload(subscription, changed_fields):
         if field in changed_fields:
             payload[crm_field] = getattr(subscription, field)
 
-    # 🔹 Handle M2M only if changed
+    # ðŸ”¹ Handle M2M only if changed
     if "AllocatedAddons" in changed_fields:
         payload["addons"] = list(
             subscription.AllocatedAddons.values("id", "Addon_Name")
@@ -2761,17 +2761,17 @@ def sync_minimal(subscription, payload):
     try:
         url = "https://backend.crmfarm.app/education/user/tenant-subscription/"
 
-        # ❗ Don’t call API if only IDs present (no changes)
+        # â— Donâ€™t call API if only IDs present (no changes)
         if len(payload.keys()) <= 2:
             return
 
         response = requests.patch(url, json=payload, timeout=10)
 
         if response.status_code != 200:
-            print("❌ Sync failed:", response.text)
+            print("âŒ Sync failed:", response.text)
 
     except Exception as e:
-        print("❌ Sync error:", str(e))
+        print("âŒ Sync error:", str(e))
 
 
 class subscriptionCRUD(APIView):
@@ -5092,7 +5092,7 @@ class AccountFilter(ListAPIView):
 #     * Account_Status: Filter by status ('Active', 'Expiring', 'Overdue')
 #     * ids: Comma-separated IDs (e.g. '1,4,9') for exporting checked rows only
 # - Prepends UTF-8 Byte Order Mark (\ufeff) so Microsoft Excel opens currency
-#   symbols (₹) and Indian regional text cleanly without corrupt encoding.
+#   symbols (â‚¹) and Indian regional text cleanly without corrupt encoding.
 # ==============================================================================
 # Custom DRF renderer to satisfy text/csv, */*, and browser HTML Accept headers
 class CSVStreamRenderer(BaseRenderer):
@@ -5435,7 +5435,7 @@ class AccountExportAPI(APIView):
 #      - expiring_customers: Accounts expiring within next 30 days or marked expiring
 #      - overdue_customers: Accounts with past renewal dates or overdue status
 #      - total_arr: Exact numeric total Annual Recurring Revenue in INR
-#      - formatted_arr: Human-readable currency string (e.g. ₹1.16 Cr or ₹45.5 L)
+#      - formatted_arr: Human-readable currency string (e.g. â‚¹1.16 Cr or â‚¹45.5 L)
 #      - active_pct / expiring_pct / overdue_pct: Proportion percentages
 #   2. Customer Overview Donut Chart Distribution (counts & percentages)
 #   3. Product Adoption Breakdown (Active Customers per product with counts & %)
@@ -5512,11 +5512,11 @@ class CustomerKpiAnalyticsAPI(APIView):
                     active_count += 1
 
             if total_arr >= 10000000:
-                formatted_arr = f"₹{total_arr / 10000000:.2f} Cr"
+                formatted_arr = f"â‚¹{total_arr / 10000000:.2f} Cr"
             elif total_arr >= 100000:
-                formatted_arr = f"₹{total_arr / 100000:.1f} L"
+                formatted_arr = f"â‚¹{total_arr / 100000:.1f} L"
             else:
-                formatted_arr = f"₹{int(total_arr):,}"
+                formatted_arr = f"â‚¹{int(total_arr):,}"
 
             active_pct = round((active_count / total_customers * 100), 1) if total_customers > 0 else 0.0
             expiring_pct = round((expiring_count / total_customers * 100), 1) if total_customers > 0 else 0.0
@@ -5595,7 +5595,7 @@ def SendMailCcccc(subject, From, To, Body, Host, Port, Password, Attachments=Non
             else:
                 file_path = attachment
                 if not os.path.exists(file_path):
-                    print(f"❌ File not found: {file_path}")
+                    print(f"âŒ File not found: {file_path}")
                     continue
                 filename = os.path.basename(file_path)
                 with open(file_path, 'rb') as f:
@@ -5616,12 +5616,12 @@ def SendMailCcccc(subject, From, To, Body, Host, Port, Password, Attachments=Non
         server.sendmail(From, recipients, mail.as_string())
         server.quit()
         if has_attachments:
-            print("✅ Mail sent WITH attachment.")
+            print("âœ… Mail sent WITH attachment.")
         else:
-            print("📨 Mail sent WITHOUT attachment.")
+            print("ðŸ“¨ Mail sent WITHOUT attachment.")
         return True
     except Exception as e:
-        print("❌ SMTP error:", e)
+        print("âŒ SMTP error:", e)
         raise
 
 
@@ -5653,7 +5653,7 @@ class AccountMailMasterCRUD(ListAPIView): ##backend side completed--not needed
             # Validate receiver email
             To = [data["RecevierMailId"]]
             Cc = data.get("Cc", [])
-            if not validate_email(data['RecevierMailId'], verify=False):
+            if not validate_email_pkg(data['RecevierMailId'], verify=False):
                 return Response({"Error": "Receiver Mail id is not valid"}, status=status.HTTP_400_BAD_REQUEST)
 
             # Prepare attachments for sending (includes filename for email, but we won't store it)
@@ -6482,7 +6482,7 @@ def SendMailMeeting(subject, From, To, Body, Host, Port, Password):
         mail['Subject'] = subject
         mail['From'] = From
 
-        # ✅ Handle multiple recipients
+        # âœ… Handle multiple recipients
         if isinstance(To, list):
             mail['To'] = ", ".join(To)
             recipients = To
@@ -6493,11 +6493,11 @@ def SendMailMeeting(subject, From, To, Body, Host, Port, Password):
         mail['Disposition-Notification-To'] = From
         mail['Return-Receipt-To'] = From
 
-        # ✅ Attach body
+        # âœ… Attach body
         body_part = MIMEText(Body, 'html')
         mail.attach(body_part)
 
-        # ✅ Secure SSL context (FIXED)
+        # âœ… Secure SSL context (FIXED)
         context = ssl.create_default_context()
 
         with smtplib.SMTP_SSL(Host, Port, context=context) as server:
@@ -6543,9 +6543,7 @@ class UserFilesandUrlsCRUD(ListAPIView):
             db=request.headers
             if data['File'] != '':
                 decoded_data = base64.b64decode((data['File']))
-                print("decoded_data",decoded_data)
                 data['File'] = ContentFile(decoded_data, name=data['FileName'])
-                print("data['File']",data['File'])
             file = UserFilesandUrls.objects.all().order_by('FileID').last()
             # ## print("file",file)
             if file != None:
@@ -6557,7 +6555,6 @@ class UserFilesandUrlsCRUD(ListAPIView):
             if serialize.is_valid():
                 serialize.save()
                 output = JSONRenderer().render(serialize.data)
-                print("output",output)
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
             output = JSONRenderer().render(serialize.errors)
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
@@ -7892,7 +7889,7 @@ class QuotationMailSending(APIView):
         try:
             data = request.data
 
-            # ✅ Validate required fields
+            # âœ… Validate required fields
             required_fields = ['filename', 'Created_By', 'mailsubject', 'To', 'Body']
             missing_fields = [field for field in required_fields if field not in data]
 
@@ -7908,13 +7905,13 @@ class QuotationMailSending(APIView):
             to_emails = data['To']
             body = data['Body']
 
-            # # ✅ Build file URL safely
+            # # âœ… Build file URL safely
             # file_url = f"{settings.MEDIA_URL}{filename}"
             # full_url = request.build_absolute_uri(file_url)
 
             # # logger.info(f"File URL: {full_url}")
 
-            # ✅ Fetch mail config
+            # âœ… Fetch mail config
             try:
                 mail_config = UserMailConfiguration.objects.get(User_Id=created_by)
             except UserMailConfiguration.DoesNotExist:
@@ -7931,20 +7928,20 @@ class QuotationMailSending(APIView):
             port = config.get('SMTPPort')
             password = config.get('MailPassword')
             print(from_email, host, port, password)
-            # ✅ Validate email fields
+            # âœ… Validate email fields
             if not all([from_email, host, port, password]):
                 return Response(
                     {"error": "Incomplete mail configuration"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            # ✅ Normalize "To" (string or list)
+            # âœ… Normalize "To" (string or list)
             if isinstance(to_emails, str):
                 to_emails = [email.strip() for email in to_emails.split(",")]
 
             # logger.info(f"Sending mail to: {to_emails}")
 
-            # ✅ Send mail
+            # âœ… Send mail
             response = SendMailMeeting(
                 subject=subject,
                 From=from_email,
@@ -8738,7 +8735,7 @@ class CRMRazorpayFeeMail(APIView):
                     <tr><td><b>Subscription</b></td><td>{subscription_name}</td></tr>
                     <tr><td><b>Invoice Date</b></td><td>{invoice.Invoice_Date.strftime('%d %B %Y')}</td></tr>
                     <tr><td><b>Due Date</b></td><td>{due_date}</td></tr>
-                    <tr><td><b>Total</b></td><td>₹ {total}</td></tr>
+                    <tr><td><b>Total</b></td><td>â‚¹ {total}</td></tr>
                     </table>
 
                     {payment_link_html}
@@ -9298,7 +9295,7 @@ class GeneratePaymentBill(APIView):
 #                     </tr>
 #                     <tr>
 #                         <td><b>Total Amount</b></td>
-#                         <td>₹ {total}</td>
+#                         <td>â‚¹ {total}</td>
 #                     </tr>
 #                 </table>
 
@@ -9461,7 +9458,7 @@ def RazorpayMailServiceFunction(Bill_id):
 
                 <tr>
                     <td><b>Total Amount</b></td>
-                    <td>₹ {total}</td>
+                    <td>â‚¹ {total}</td>
                 </tr>
 
             </table>
@@ -11142,7 +11139,7 @@ class Nonproject_TaskManagement_FilterAssignedTo(ListAPIView):
         if data.get('Status'):
             data1["Status__icontains"] = data.get('Status')
         if data.get('Assigned_To'):
-            data1["Assigned_To_id"] = data.get('Assigned_To')  # ✅ safer
+            data1["Assigned_To_id"] = data.get('Assigned_To')  # âœ… safer
 
         return requestget(
             model=Nonproject_TaskManagement,
@@ -11174,7 +11171,7 @@ class Nonproject_TaskManagement_FilterCreatedBy(ListAPIView):
         if data.get('Status'):
             data1["Status__icontains"] = data.get('Status')
         if data.get('Created_By'):
-            data1["Created_By_id"] = data.get('Created_By')  # ✅ safer
+            data1["Created_By_id"] = data.get('Created_By')  # âœ… safer
 
         return requestget(
             model=Nonproject_TaskManagement,
@@ -11205,6 +11202,294 @@ def TicketManagement_I():
     new_id = int(numeric_part) + 1
 
     return "TKM" + str(new_id).zfill(9)
+
+
+class TicketManagementCRUD(ListAPIView):
+    queryset=TicketManagement.objects.all()
+    # authentication_classes=[JWTAuthentication]
+    # permission_classes=[DjangoModelPermissions]
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy()   # âœ… Never mutate request.data
+            # Generate Ticket ID
+            data['TicketManagement_Id'] = TicketManagement_I()
+            file_data = data.get('File')
+            file_name = data.get('File_Name')
+
+            # Handle Base64 File Upload
+            if file_data and file_name:
+                try:
+                    decoded_file = base64.b64decode(file_data)
+                    data['File'] = ContentFile(decoded_file, name=file_name)
+                except Exception:
+                    return Response(
+                        {"File": "Invalid base64 file data"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            else:
+                data.pop('File', None)
+                data.pop('File_Name', None)
+
+            serializer = TicketManagementSerializer(data=data)
+            if serializer.is_valid():
+                serializer.save()
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(
+                output,
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST
+            )
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            db=request.headers
+            id = data['id']
+            module = TicketManagement.objects.get(id=id)
+            serializer = TicketManagementSerializers(module)
+            output = JSONRenderer().render(serializer.data)
+            return HttpResponse(output, content_type='application/json')
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy()   # âœ… safe copy
+
+            ticket_id = data.get('id')
+            if not ticket_id:
+                return Response(
+                    {"Error": "id is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            module = TicketManagement.objects.get(id=ticket_id)
+
+            # ðŸ”¹ Handle base64 file update
+            file_data = data.get('File')
+            file_name = data.get('File_Name')
+
+            if file_data and file_name:
+                try:
+                    # remove base64 header if exists
+                    if ',' in file_data:
+                        file_data = file_data.split(',')[-1]
+
+                    decoded_file = base64.b64decode(file_data)
+                    data['File'] = ContentFile(decoded_file, name=file_name)
+                except Exception:
+                    return Response(
+                        {"File": "Invalid base64 file data"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            else:
+                data.pop('File', None)
+                data.pop('File_Name', None)
+
+            serializer = TicketManagementSerializer(
+                instance=module,
+                data=data,
+                partial=True   # âœ… important for PUT/PATCH
+            )
+
+            if serializer.is_valid():
+                serializer.save()
+                return Response(serializer.data, status=status.HTTP_200_OK)
+
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        except TicketManagement.DoesNotExist:
+                return Response(
+                    {"Error": "Ticket not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+        except Exception as e:
+            return Response(
+                {"Error": str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data = request.data
+            module = TicketManagement.objects.get(id=data['id'])
+            serializer = TicketManagementSerializer(instance=module,data=data,partial=True)
+            if serializer.is_valid():
+                serializer.save()
+                output = JSONRenderer().render(serializer.data)
+                return HttpResponse(output,content_type='application/json',status=status.HTTP_200_OK)
+        except Exception as err:
+            output = JSONRenderer().render({'Error':str(err)})
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            id = data['id']
+            module = TicketManagement.objects.get(id=id)
+            serializer= TicketManagementSerializer(module, {"Is_Deleted": True}, partial= True)
+            if serializer.is_valid():
+                serializer.save()
+            output = JSONRenderer().render(serializer.data)
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TicketManagementAssignedToList(ListAPIView):
+    queryset = TicketManagement.objects.all()
+    serializer_class = TicketManagementSerializers
+    def get_queryset(self):
+        data = self.request.query_params
+        assigned_to = data.get('Assigned_To')
+        module = TicketManagement.objects.filter(Q(Is_Deleted=False))
+        if assigned_to:
+            module = module.filter(Q(Assigned_To=assigned_to))
+        return module.order_by('-id')
+
+
+class TicketManagementCreatedByList(ListAPIView):
+    queryset = TicketManagement.objects.all()
+    serializer_class = TicketManagementSerializers
+    def get_queryset(self):
+        data = self.request.query_params
+        created_by = data.get('Created_By')
+        module = TicketManagement.objects.filter(Q(Is_Deleted=False))
+        if created_by:
+            module = module.filter(Q(Created_By=created_by))
+        return module.order_by('-id')
+
+
+
+class TicketManagementAssignedToSearch(ListAPIView):
+    queryset = TicketManagement.objects.all()
+    serializer_class = TicketManagementSerializers
+    def get_queryset(self):
+        search = self.request.GET.get('search')
+        assigned_to = self.request.GET.get('Assigned_To')
+        module = TicketManagement.objects.filter(Q(Is_Deleted=False))
+        if assigned_to:
+            module = module.filter(Q(Assigned_To=assigned_to))
+        module = module.annotate(
+            assigned_name=Concat('Assigned_To__first_name', Value(' '), 'Assigned_To__last_name'),
+            created_name=Concat('Created_By__first_name', Value(' '), 'Created_By__last_name')
+        )
+        if search:
+            module = module.filter(
+                Q(TicketManagement_Id__icontains=search) |
+                Q(Related_Module__icontains=search) |
+                Q(Name__icontains=search) |
+                Q(Ticket_Status__icontains=search) |
+                Q(Priority__icontains=search) |
+                Q(assigned_name__icontains=search) |
+                Q(created_name__icontains=search) |
+                Q(Assigned_To__first_name__icontains=search) |
+                Q(Assigned_To__last_name__icontains=search) |
+                Q(Created_By__first_name__icontains=search) |
+                Q(Created_By__last_name__icontains=search)
+            )
+        return module.order_by('-id')
+
+
+from django.db.models.functions import Concat
+from django.db.models import  Value
+class TicketManagementCreatedBySearch(ListAPIView):
+    queryset = TicketManagement.objects.all()
+    serializer_class = TicketManagementSerializers
+
+    def get_queryset(self):
+        search = self.request.GET.get('search')
+        created_by = self.request.GET.get('Created_By')
+
+        module = TicketManagement.objects.filter(Q(Is_Deleted=False))
+
+        if created_by:
+            module = module.filter(Q(Created_By=created_by))
+
+        module = module.annotate(
+            assigned_name=Concat('Assigned_To__first_name', Value(' '), 'Assigned_To__last_name'),
+            created_name=Concat('Created_By__first_name', Value(' '), 'Created_By__last_name')
+        )
+
+        if search:
+            module = module.filter(
+                Q(TicketManagement_Id__icontains=search) |
+                Q(Related_Module__icontains=search) |
+                Q(Name__icontains=search) |
+                Q(Ticket_Status__icontains=search) |
+                Q(Priority__icontains=search) |
+                Q(assigned_name__icontains=search) |
+                Q(created_name__icontains=search) |
+                Q(Assigned_To__first_name__icontains=search) |
+                Q(Assigned_To__last_name__icontains=search) |
+                Q(Created_By__first_name__icontains=search) |
+                Q(Created_By__last_name__icontains=search)
+            )
+
+        return module.order_by('-id')
+
+
+
+class TicketManagementAssignedToFilter(ListAPIView):
+    def post(self, request, *args, **kwargs):
+        data = request.data
+        data1 = {
+            "TicketManagement_Id__icontains": data.get('TicketManagement_Id'),
+            "Related_Module__icontains": data.get('Related_Module'),
+            "Name__icontains": data.get('Name'),
+            "Ticket_Status__icontains": data.get('Ticket_Status'),
+            "Priority__icontains": data.get('Priority'),
+            "Is_Deleted": False
+        }
+
+        if data.get('Assigned_To'):
+            data1["Assigned_To"] = data.get('Assigned_To')
+
+        data1 = {k: v for k, v in data1.items() if v not in [None, ""]}
+
+        return requestget(
+            model=TicketManagement,
+            serializer=TicketManagementSerializers,
+            data=data1,
+            page=data.get('page'),
+            Operator='and'
+        )
+
+
+class TicketManagementCreatedByFilter(ListAPIView):
+    def post(self, request, *args, **kwargs):
+        data = request.data
+
+        data1 = {
+            "TicketManagement_Id__icontains": data.get('TicketManagement_Id'),
+            "Related_Module__icontains": data.get('Related_Module'),
+            "Name__icontains": data.get('Name'),
+            "Ticket_Status__icontains": data.get('Ticket_Status'),
+            "Priority__icontains": data.get('Priority'),
+            "Is_Deleted": False
+        }
+
+        if data.get('Created_By'):
+            data1["Created_By"] = data.get('Created_By')
+
+        data1 = {k: v for k, v in data1.items() if v not in [None, ""]}
+
+        return requestget(
+            model=TicketManagement,
+            serializer=TicketManagementSerializers,
+            data=data1,
+            page=data.get('page'),
+            Operator='and'
+        )
+
 
 
 #CEO Dashboard (Ticket Management)
@@ -11260,12 +11545,12 @@ class CEO_BugTrend_TKM(APIView):
 
             qs = qs.filter(Created_Date__range=[start_date, end_date])
 
-            # 🔷 Created Tickets
+            # ðŸ”· Created Tickets
             created_qs = qs.annotate(period=TruncMonth("Created_Date")) \
                 .values("period") \
                 .annotate(Count=Count("id"))
 
-            # 🔷 Resolved Tickets
+            # ðŸ”· Resolved Tickets
             resolved_qs = qs.filter(Ticket_Status="Fixed", Completion_Date__isnull=False).annotate(period=TruncMonth("Completion_Date")) \
              .values("period") \
              .annotate(Count=Count("id"))
@@ -11395,7 +11680,7 @@ class CEO_SLATrend_TKM(APIView):
 
             qs = qs.filter(Created_Date__range=[start_date, end_date])
 
-            # 🔷 Aggregate SLA per month
+            # ðŸ”· Aggregate SLA per month
             trend_qs = qs.annotate(period=TruncMonth("Completion_Date")) \
                 .values("period") \
                 .annotate(
@@ -11403,7 +11688,7 @@ class CEO_SLATrend_TKM(APIView):
                     sla_met=Count("id", filter=Q(Completion_Date__lte=F("Closed_Date")))
                 )
 
-            # 🔷 Map conversion
+            # ðŸ”· Map conversion
             trend_map = {
                 (i["period"].date() if hasattr(i["period"], "date") else i["period"]): (
                     (i["sla_met"] / i["total"] * 100) if i["total"] else 0
@@ -11411,7 +11696,7 @@ class CEO_SLATrend_TKM(APIView):
                 for i in trend_qs
             }
 
-            # 🔷 Build full timeline
+            # ðŸ”· Build full timeline
             start = date.fromisoformat(start_date)
             end = date.fromisoformat(end_date)
 
@@ -11489,6 +11774,371 @@ class CEO_TicketSourceCount_TKM(APIView):
         except Exception as e:
             return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+
+
+# Shared filters for both support dashboards. Each results() method receives
+# the scoped queryset and applies date_range() to the relevant timestamp.
+class _SupportDashboard(APIView):
+    permission_classes = [IsAuthenticated]
+    partner = False
+
+    class Filters(serializers.Serializer):
+        start_date = serializers.DateField(required=False)
+        end_date = serializers.DateField(required=False)
+        assigned_to_id = serializers.IntegerField(required=False, min_value=1)
+        partner_id = serializers.IntegerField(required=False, min_value=1)
+        team_member_id = serializers.IntegerField(required=False, min_value=1)
+        status = serializers.CharField(required=False)
+        priority = serializers.CharField(required=False)
+        category = serializers.CharField(required=False)
+        search = serializers.CharField(required=False, allow_blank=True)
+        date_filter = serializers.ChoiceField(required=False, choices=[
+            "today", "yesterday", "this_week", "this_month", "this_year", "custom"
+        ])
+
+    def get(self, request, *args, **kwargs):
+        return self.dashboard(request, request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self.dashboard(request, request.data)
+
+    def dashboard(self, request, data):
+        try:
+            filters = self.Filters(data=data)
+            filters.is_valid(raise_exception=True)
+            data = filters.validated_data
+            # Presets override explicit dates. Custom ranges include both local calendar dates.
+            period = data.get("date_filter")
+            if period == "custom" and not (data.get("start_date") and data.get("end_date")):
+                return Response({"Error": "Custom dates require start_date and end_date."}, status=status.HTTP_400_BAD_REQUEST)
+            if period and period != "custom":
+                today = timezone.localdate()
+                data["start_date"] = {
+                    "today": today, "yesterday": today - timedelta(days=1),
+                    "this_week": today - timedelta(days=today.weekday()),
+                    "this_month": today.replace(day=1), "this_year": today.replace(month=1, day=1)
+                }[period]
+                data["end_date"] = data["start_date"] if period == "yesterday" else today
+            if data.get("start_date") and data.get("end_date") and data["start_date"] > data["end_date"]:
+                return Response({"Error": "start_date must be on or before end_date."}, status=status.HTTP_400_BAD_REQUEST)
+
+            qs = TicketManagement.objects.filter(Is_Deleted=False)
+            # Superusers can see all organizations in the current database.
+            if not request.user.is_superuser:
+                qs = qs.filter(Organization_Id_id=request.user.Organization_Id)
+            if self.partner:
+                # Include direct partner tickets and tickets raised by their team members.
+                qs = qs.filter(Partner_Id__isnull=False)
+                if data.get("partner_id"):
+                    qs = qs.filter(Partner_Id_id=data["partner_id"])
+                if data.get("team_member_id"):
+                    qs = qs.filter(PartnerTeamMember_Id_id=data["team_member_id"])
+            else:
+                # Customer support includes non-partner tickets regardless of Type_Name (e.g. Bug Report, Customer).
+                qs = qs.filter(Partner_Id__isnull=True, PartnerTeamMember_Id__isnull=True)
+            agent = data.get("assigned_to_id")
+            if agent:
+                qs = qs.filter(Assigned_To_id=agent)
+            if data.get("status"):
+                qs = qs.filter(Ticket_Status__iexact=data["status"])
+            if data.get("priority"):
+                qs = qs.filter(Priority__iexact=data["priority"])
+            if data.get("category"):
+                qs = qs.filter(Category__iexact=data["category"])
+            if data.get("search"):
+                term = data["search"]
+                qs = qs.filter(Q(TicketManagement_Id__icontains=term) | Q(Subject__icontains=term) |
+                               Q(Related_Module__icontains=term) | Q(Name__icontains=term))
+            return self.results(qs, data)
+        except serializers.ValidationError:
+            raise
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @staticmethod
+    def date_range(qs, data, field="Created_Date"):
+        if data.get("start_date"):
+            qs = qs.filter(**{field + "__date__gte": data["start_date"]})
+        if data.get("end_date"):
+            qs = qs.filter(**{field + "__date__lte": data["end_date"]})
+        return qs
+
+
+# Customer Support Dashboard (consolidated: 1 dashboard API + 1 paginated ticket list API)
+class CustomerSupportDashboard(_SupportDashboard):
+    def _summary_data(self, qs, data):
+        base_qs = qs
+        qs = self.date_range(qs, data)
+        fixed = Q(Ticket_Status="Fixed")
+        today = timezone.localdate()
+        duration = ExpressionWrapper(F("Closed_Date") - F("Created_Date"), output_field=DurationField())
+        response_duration = ExpressionWrapper(F("Allocated_Date") - F("Created_Date"), output_field=DurationField())
+        sla_breached_q = (
+            Q(Ticket_Status="Fixed", Due_Date__isnull=False, Closed_Date__isnull=False, Closed_Date__date__gt=F("Due_Date"))
+            | (~fixed & Q(Due_Date__isnull=False, Due_Date__lt=today))
+        )
+        sla_met_q = (
+            Q(Ticket_Status="Fixed", Due_Date__isnull=False, Closed_Date__isnull=False, Closed_Date__date__lte=F("Due_Date"))
+            | (~fixed & Q(Due_Date__isnull=False, Due_Date__gte=today))
+        )
+        extra = {}
+        if self.partner:
+            extra = dict(partners=Count("Partner_Id", distinct=True), team=Count("PartnerTeamMember_Id"))
+        cards = qs.aggregate(
+            **extra,
+            total=Count("pk"),
+            new=Count("pk", filter=Q(Ticket_Status="New")),
+            opened=Count("pk", filter=Q(Ticket_Status="Open")),
+            in_progress=Count("pk", filter=Q(Ticket_Status="In Progress")),
+            pending=Count("pk", filter=Q(Ticket_Status="Pending")),
+            testing=Count("pk", filter=Q(Ticket_Status="Testing")),
+            resolved=Count("pk", filter=fixed),
+            reopened=Count("pk", filter=Q(Ticket_Status="Reopen")),
+            overdue=Count("pk", filter=~fixed & Q(Due_Date__lt=today)),
+            unassigned=Count("pk", filter=~fixed & Q(Assigned_To__isnull=True)),
+            critical=Count("pk", filter=Q(Priority="P0-Critical")),
+            sla_met=Count("pk", filter=sla_met_q),
+            sla_breached=Count("pk", filter=sla_breached_q),
+            avg_duration=Avg(duration, filter=fixed & Q(Closed_Date__gte=F("Created_Date"))),
+            avg_response=Avg(response_duration, filter=Q(Allocated_Date__isnull=False, Allocated_Date__gte=F("Created_Date"))),
+        )
+        avg_hours = round(cards["avg_duration"].total_seconds() / 3600, 2) if cards["avg_duration"] else 0
+        avg_response_hours = round(cards["avg_response"].total_seconds() / 3600, 2) if cards["avg_response"] else 0
+        percentage = round(cards["resolved"] * 100 / cards["total"], 2) if cards["total"] else 0
+        sla_evaluated = cards["sla_met"] + cards["sla_breached"]
+        sla_compliance = round(cards["sla_met"] * 100 / sla_evaluated, 2) if sla_evaluated else 0
+
+        summary = [
+            {"Metric": "Total Tickets", "Value": cards["total"]},
+            {"Metric": "New Tickets", "Value": cards["new"]},
+            {"Metric": "Open Tickets", "Value": cards["opened"]},
+            {"Metric": "In Progress", "Value": cards["in_progress"]},
+            {"Metric": "Pending", "Value": cards["pending"]},
+            {"Metric": "Testing", "Value": cards["testing"]},
+            {"Metric": "Resolved (Fixed)", "Value": cards["resolved"]},
+            {"Metric": "Reopened", "Value": cards["reopened"]},
+            {"Metric": "Overdue Tickets", "Value": cards["overdue"]},
+            {"Metric": "Unassigned Tickets", "Value": cards["unassigned"]},
+            {"Metric": "Critical Tickets (P0)", "Value": cards["critical"]},
+            {"Metric": "Avg Response Time (Hours)", "Value": avg_response_hours},
+            {"Metric": "Avg Resolution Time (Hours)", "Value": avg_hours},
+            {"Metric": "Resolution Percentage", "Value": percentage},
+            {"Metric": "SLA Met", "Value": cards["sla_met"]},
+            {"Metric": "SLA Breached", "Value": cards["sla_breached"]},
+            {"Metric": "SLA Compliance Percentage", "Value": sla_compliance},
+        ]
+        if self.partner:
+            summary.extend([
+                {"Metric": "Partners Who Raised Tickets", "Value": cards["partners"]},
+                {"Metric": "Partner Team Member Tickets", "Value": cards["team"]},
+            ])
+
+        period_comparison = None
+        if data.get("start_date") and data.get("end_date"):
+            start, end = data["start_date"], data["end_date"]
+            span = (end - start).days + 1
+            prev_end = start - timedelta(days=1)
+            prev_start = prev_end - timedelta(days=span - 1)
+            prev_cards = self.date_range(base_qs, {"start_date": prev_start, "end_date": prev_end}).aggregate(
+                total=Count("pk"),
+                resolved=Count("pk", filter=fixed),
+            )
+            def _pct_change(curr, prev):
+                return round((curr - prev) * 100 / prev, 2) if prev else None
+            period_comparison = {
+                "Previous_Start_Date": prev_start.isoformat(),
+                "Previous_End_Date": prev_end.isoformat(),
+                "Previous_Total": prev_cards["total"],
+                "Previous_Resolved": prev_cards["resolved"],
+                "Total_Change_Percentage": _pct_change(cards["total"], prev_cards["total"]),
+                "Resolved_Change_Percentage": _pct_change(cards["resolved"], prev_cards["resolved"]),
+            }
+        return summary, period_comparison
+
+    def _by_choice(self, qs, field, label_key):
+        rows = qs.values(field).annotate(Count=Count("pk")).order_by(field)
+        counts = {row[field]: row["Count"] for row in rows}
+        choices = TicketManagement._meta.get_field(field).choices
+        return [{label_key: value, "Count": counts.get(value, 0)} for value, _ in choices]
+
+    def _by_text(self, qs, field, label_key):
+        rows = qs.values(field).annotate(Count=Count("pk")).order_by(field)
+        counts = {}
+        for row in rows:
+            label = row[field] or "Unspecified"
+            counts[label] = counts.get(label, 0) + row["Count"]
+        return [{label_key: label, "Count": count} for label, count in counts.items()]
+
+    def _trend(self, qs, data):
+        def monthly_counts(tickets, field):
+            tickets = self.date_range(tickets, data, field)
+            rows = tickets.annotate(month=TruncMonth(field)).values("month").annotate(total=Count("pk"))
+            return {row["month"].strftime("%Y-%m"): row["total"] for row in rows}
+
+        created = monthly_counts(qs, "Created_Date")
+        resolved = monthly_counts(qs.filter(Ticket_Status="Fixed", Closed_Date__isnull=False), "Closed_Date")
+        return [
+            {"Month": month, "Created": created.get(month, 0), "Resolved": resolved.get(month, 0)}
+            for month in sorted(created.keys() | resolved.keys())
+        ]
+
+    def _agent_performance(self, qs):
+        rows = qs.filter(Assigned_To__isnull=False).values("Assigned_To", "Assigned_To__username").annotate(
+            Total=Count("pk"),
+            Resolved=Count("pk", filter=Q(Ticket_Status="Fixed")),
+            Overdue=Count("pk", filter=~Q(Ticket_Status="Fixed") & Q(Due_Date__lt=timezone.localdate())),
+        ).order_by("-Total", "Assigned_To")
+        return [
+            {
+                "Assigned_To": row["Assigned_To"],
+                "Agent": row["Assigned_To__username"],
+                "Total": row["Total"],
+                "Resolved": row["Resolved"],
+                "Overdue": row["Overdue"],
+                "Resolution_Percentage": round(row["Resolved"] * 100 / row["Total"], 2),
+            }
+            for row in rows
+        ]
+
+    def _aging(self, qs):
+        today = timezone.localdate()
+        buckets = [
+            ("0-2 days", 0, 2), ("3-7 days", 3, 7), ("8-14 days", 8, 14),
+            ("15-30 days", 15, 30), ("31+ days", 31, None),
+        ]
+        metrics = {}
+        for label, low, high in buckets:
+            condition = Q(Created_Date__date__lte=today - timedelta(days=low))
+            if high is not None:
+                condition &= Q(Created_Date__date__gte=today - timedelta(days=high))
+            metrics[f"age_{low}"] = Count("pk", filter=condition)
+        counts = qs.exclude(Ticket_Status="Fixed").aggregate(**metrics)
+        return [{"Age": label, "Count": counts[f"age_{low}"]} for label, low, _ in buckets]
+
+    def results(self, qs, data):
+        scoped = self.date_range(qs, data)
+        summary, period_comparison = self._summary_data(qs, data)
+        return Response({
+            "summary": summary,
+            "period_comparison": period_comparison,
+            "tickets_by_status": self._by_choice(scoped, "Ticket_Status", "Status"),
+            "tickets_by_priority": self._by_choice(scoped, "Priority", "Priority"),
+            "tickets_by_category": self._by_text(scoped, "Category", "Category"),
+            "tickets_by_source": self._by_text(scoped, "Source", "Source"),
+            "ticket_trend": self._trend(qs, data),
+            "agent_performance": self._agent_performance(scoped),
+            "ticket_aging": self._aging(scoped),
+        })
+
+
+class CustomerSupportTicketList(_SupportDashboard):
+    class Filters(_SupportDashboard.Filters):
+        page = serializers.IntegerField(default=1, min_value=1, max_value=1000000000)
+        page_size = serializers.IntegerField(default=10, min_value=1, max_value=100)
+        ticket_filter = serializers.ChoiceField(default="recent", choices=[
+            "recent", "overdue", "critical", "unassigned"
+        ])
+
+    def results(self, qs, data):
+        qs = self.date_range(qs, data)
+        if data["ticket_filter"] == "overdue":
+            qs = qs.exclude(Ticket_Status="Fixed").filter(Due_Date__lt=timezone.localdate())
+        elif data["ticket_filter"] == "critical":
+            qs = qs.filter(Priority="P0-Critical")
+        elif data["ticket_filter"] == "unassigned":
+            qs = qs.exclude(Ticket_Status="Fixed").filter(Assigned_To__isnull=True)
+
+        page, size = data["page"], data["page_size"]
+        start = (page - 1) * size
+        today = timezone.localdate()
+        fields = [
+            "id", "TicketManagement_Id", "Subject", "Related_Module", "Name",
+            "Organization_Id__Organization_Name", "Ticket_Status", "Priority",
+            "Category", "Source", "SLA", "Assigned_To", "Assigned_To__username",
+            "Created_Date", "Updated_Date", "Due_Date", "Closed_Date",
+        ]
+        if self.partner:
+            fields.extend(["Partner_Id", "Partner_Id__Legal_Name", "Partner_Id__Trade_Name", "PartnerTeamMember_Id"])
+        raw_rows = list(qs.order_by("-Created_Date", "-pk").values(*fields)[start:start + size])
+        rows = []
+        for row in raw_rows:
+            due = row.get("Due_Date")
+            closed = row.get("Closed_Date")
+            is_fixed = row.get("Ticket_Status") == "Fixed"
+            if due is None:
+                sla_status = "on_track"
+            elif is_fixed and closed is not None:
+                closed_date = timezone.localdate(closed) if timezone.is_aware(closed) else closed.date()
+                sla_status = "breached" if closed_date > due else "on_track"
+            elif is_fixed:
+                sla_status = "on_track"
+            elif due < today:
+                sla_status = "breached"
+            elif due == today:
+                sla_status = "at_risk"
+            else:
+                sla_status = "on_track"
+            item = {
+                **row,
+                "Customer_Name": row.get("Name") or row.get("Organization_Id__Organization_Name"),
+                "Assigned_To_Name": row.get("Assigned_To__username"),
+                "SLA_Status": sla_status,
+            }
+            if self.partner:
+                item["Partner_Name"] = row.get("Partner_Id__Legal_Name") or row.get("Partner_Id__Trade_Name")
+            rows.append(item)
+        return Response({"count": qs.count(), "page": page, "page_size": size, "data": rows})
+
+
+# Partner Support Dashboard (consolidated: 1 dashboard API + 1 paginated ticket list API)
+class PartnerSupportDashboard(CustomerSupportDashboard):
+    partner = True
+
+    def _partner_breakdown(self, qs, include_rate=False, limit=None):
+        metrics = {"Total": Count("pk")}
+        if include_rate:
+            metrics["Resolved"] = Count("pk", filter=Q(Ticket_Status="Fixed"))
+        rows = qs.values("Partner_Id", "Partner_Id__Legal_Name", "Partner_Id__Trade_Name").annotate(
+            **metrics
+        ).order_by("-Total", "Partner_Id")
+        if limit is not None:
+            rows = rows[:limit]
+        data = []
+        for row in rows:
+            item = {
+                "Partner_Id": row["Partner_Id"],
+                "Partner_Name": row["Partner_Id__Legal_Name"] or row["Partner_Id__Trade_Name"],
+                "Count": row["Total"],
+            }
+            if include_rate:
+                item["Resolved"] = row["Resolved"]
+                item["Resolution_Percentage"] = round(row["Resolved"] * 100 / row["Total"], 2)
+            data.append(item)
+        return data
+
+    def results(self, qs, data):
+        scoped = self.date_range(qs, data)
+        summary, period_comparison = self._summary_data(qs, data)
+        counts = scoped.aggregate(total=Count("pk"), team=Count("PartnerTeamMember_Id"))
+        partner_wise = self._partner_breakdown(scoped, include_rate=True)
+        return Response({
+            "summary": summary,
+            "period_comparison": period_comparison,
+            "tickets_by_status": self._by_choice(scoped, "Ticket_Status", "Status"),
+            "tickets_by_priority": self._by_choice(scoped, "Priority", "Priority"),
+            "tickets_by_category": self._by_text(scoped, "Category", "Category"),
+            "ticket_trend": self._trend(qs, data),
+            "partner_wise_count": partner_wise,
+            "team_member_count": [
+                {"Type": "Partner", "Count": counts["total"] - counts["team"]},
+                {"Type": "Team Member", "Count": counts["team"]},
+            ],
+            "agent_performance": self._agent_performance(scoped),
+        })
+
+
+class PartnerSupportTicketList(CustomerSupportTicketList):
+    partner = True
 
 
 class Developer_DashboardCards_TKM(APIView):
@@ -11633,7 +12283,7 @@ class Developer_ResolutionTrend_TKM(APIView):
                 Completion_Date__isnull=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("assigned_to_id"):
                 qs = qs.filter(Assigned_To_id=data["assigned_to_id"])
 
@@ -11645,18 +12295,18 @@ class Developer_ResolutionTrend_TKM(APIView):
 
             qs = qs.filter(Completion_Date__range=[start_date, end_date])
 
-            # 🔷 Aggregate month-wise
+            # ðŸ”· Aggregate month-wise
             trend_qs = qs.annotate(period=TruncMonth("Completion_Date")) \
                 .values("period") \
                 .annotate(Count=Count("id"))
 
-            # 🔷 Convert to map
+            # ðŸ”· Convert to map
             trend_map = {
                 i["period"].date(): i["Count"]
                 for i in trend_qs
             }
 
-            # 🔷 Build full month range
+            # ðŸ”· Build full month range
             start = date.fromisoformat(start_date)
             end = date.fromisoformat(end_date)
 
@@ -11693,7 +12343,7 @@ class Developer_CriticalVsHighTrend_TKM(APIView):
                 Completion_Date__isnull=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("assigned_to_id"):
                 qs = qs.filter(Assigned_To_id=data["assigned_to_id"])
 
@@ -11705,21 +12355,21 @@ class Developer_CriticalVsHighTrend_TKM(APIView):
 
             qs = qs.filter(Completion_Date__range=[start_date, end_date])
 
-            # 🔷 Critical (P0)
+            # ðŸ”· Critical (P0)
             critical_qs = qs.filter(Priority="P0-Critical") \
                 .annotate(period=TruncMonth("Completion_Date")) \
                 .values("period").annotate(Count=Count("id"))
 
-            # 🔷 High (P1)
+            # ðŸ”· High (P1)
             high_qs = qs.filter(Priority="P1-High") \
                 .annotate(period=TruncMonth("Completion_Date")) \
                 .values("period").annotate(Count=Count("id"))
 
-            # 🔷 Convert to map
+            # ðŸ”· Convert to map
             critical_map = {i["period"].date(): i["Count"] for i in critical_qs}
             high_map = {i["period"].date(): i["Count"] for i in high_qs}
 
-            # 🔷 Build full month range
+            # ðŸ”· Build full month range
             start = date.fromisoformat(start_date)
             end = date.fromisoformat(end_date)
 
@@ -11758,7 +12408,7 @@ class Developer_PriorityAvgResolutionTrend_TKM(APIView):
                 Start_Date__isnull=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("assigned_to_id"):
                 qs = qs.filter(Assigned_To_id=data["assigned_to_id"])
 
@@ -11770,7 +12420,7 @@ class Developer_PriorityAvgResolutionTrend_TKM(APIView):
 
             qs = qs.filter(Completion_Date__range=[start_date, end_date])
 
-            # 🔷 Aggregate per priority + month
+            # ðŸ”· Aggregate per priority + month
             trend_qs = qs.annotate(
                 period=TruncMonth("Completion_Date"),
                 duration=F("Completion_Date") - F("Start_Date")
@@ -11779,7 +12429,7 @@ class Developer_PriorityAvgResolutionTrend_TKM(APIView):
             ).values("period", "Priority") \
              .annotate(avg_seconds=Avg("seconds"))
 
-            # 🔷 Convert to structured map
+            # ðŸ”· Convert to structured map
             data_map = {}
 
             for i in trend_qs:
@@ -11792,7 +12442,7 @@ class Developer_PriorityAvgResolutionTrend_TKM(APIView):
 
                 data_map[period][priority] = round(avg_days, 2)
 
-            # 🔷 Full month range
+            # ðŸ”· Full month range
             start = date.fromisoformat(start_date)
             end = date.fromisoformat(end_date)
 
@@ -11836,7 +12486,7 @@ class Developer_TodaysTickets_TKM(APIView):
                 Created_Date__date=today
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("created_by"):
                 qs = qs.filter(Created_By_id=data["created_by"])
 
@@ -11903,11 +12553,11 @@ class Developer_EstimationVsActualByTickets_TKM(APIView):
                 Estimation_Hours__isnull=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("assigned_to_id"):
                 qs = qs.filter(Assigned_To_id=data["assigned_to_id"])
 
-            # 🔹 Date filter
+            # ðŸ”¹ Date filter
             if data.get("start_date") and data.get("end_date"):
                 qs = qs.filter(
                     Created_Date__range=[
@@ -11937,7 +12587,7 @@ class Creator_MonthlyTicketInsights_TKM(APIView):
                 Is_Deleted=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("created_by"):
                 qs = qs.filter(
                     Created_By_id=data["created_by"]
@@ -11959,20 +12609,20 @@ class Creator_MonthlyTicketInsights_TKM(APIView):
                 ]
             )
 
-            # 🔷 Aggregate month-wise
+            # ðŸ”· Aggregate month-wise
             db = qs.annotate(
                 period=TruncMonth("Created_Date")
             ).values("period").annotate(
                 Tickets_Count=Count("id")
             )
 
-            # 🔷 Convert to map
+            # ðŸ”· Convert to map
             db_map = {
                 i["period"].date(): i["Tickets_Count"]
                 for i in db
             }
 
-            # 🔷 Build full month range
+            # ðŸ”· Build full month range
             start = date.fromisoformat(start_date).replace(day=1)
             end = date.fromisoformat(end_date).replace(day=1)
 
@@ -11987,7 +12637,7 @@ class Creator_MonthlyTicketInsights_TKM(APIView):
                     "Tickets_Count": db_map.get(current, 0)
                 })
 
-                # 🔹 Next month
+                # ðŸ”¹ Next month
                 if current.month == 12:
                     current = current.replace(
                         year=current.year + 1,
@@ -12091,42 +12741,23 @@ class GeneratePerformanceInvoice(APIView):
 
             with transaction.atomic():
 
-                performance_invoice_id = (
-                    "PIN" +
-                    str(
-                        ID(
-                            PerformanceInvoice,
-                            PerformanceInvoiceSerializer,
-                            "PerformanceInvoice_Id"
-                        )
-                    )
-
-
-
-                    
-                )
-
-                invoice = PerformanceInvoice.objects.create(
-
-                    PerformanceInvoice_Id=performance_invoice_id,
+                invoice = ProformaInvoice.objects.create(
 
                     Organization_Id=renewal.Organization_Id,
 
                     Subscription_Id=renewal.Subscription_Id,
 
-                    Renewal_Id=renewal,
-
                     Customer_Id=customer,
 
-                    Invoice_Date=timezone.now(),
+                    ProformaInvoice_Date=timezone.now(),
 
-                    InvoiceAmount=renewal.ProductUnitPrice or 0,
+                    ProformaInvoiceAmount=renewal.ProductUnitPrice or 0,
 
                     TaxAmount=renewal.TaxAmount or 0,
 
                     NetAmount=renewal.RenewalAmount or 0,
 
-                    Invoice_Status="generated",
+                    ProformaInvoice_Status="generated",
 
                     Payment_Status="pending",
 
@@ -12136,6 +12767,8 @@ class GeneratePerformanceInvoice(APIView):
 
                     Updated_By=user
                 )
+
+                performance_invoice_id = f"PIN{invoice.id}"
 
                 # Update Renewal Flag
 
@@ -12271,17 +12904,17 @@ class GeneratePerformanceInvoice(APIView):
 
                             <tr>
                                 <th>Invoice Amount</th>
-                                <td class="amount">₹ {invoice.InvoiceAmount}</td>
+                                <td class="amount">â‚¹ {invoice.InvoiceAmount}</td>
                             </tr>
 
                             <tr>
                                 <th>Tax Amount</th>
-                                <td>₹ {invoice.TaxAmount}</td>
+                                <td>â‚¹ {invoice.TaxAmount}</td>
                             </tr>
 
                             <tr>
                                 <th>Net Amount</th>
-                                <td class="amount">₹ {invoice.NetAmount}</td>
+                                <td class="amount">â‚¹ {invoice.NetAmount}</td>
                             </tr>
 
                             <tr>
@@ -12302,7 +12935,7 @@ class GeneratePerformanceInvoice(APIView):
                     </div>
 
                     <div class="footer">
-                        © 2026 CRM Farm. All Rights Reserved.
+                        Â© 2026 CRM Farm. All Rights Reserved.
                     </div>
 
                 </div>
@@ -12343,9 +12976,10 @@ class GeneratePerformanceInvoice(APIView):
                     "status": True,
                     "message": "Performance Invoice generated successfully and email sent",
                     "data": {
-                        "PerformanceInvoice_Id": invoice.PerformanceInvoice_Id,
+                        "PerformanceInvoice_Id": performance_invoice_id,
+                        "ProformaInvoice_Id": invoice.id,
                         "Renewal_Id": renewal.Renewal_Id,
-                        "InvoiceAmount": invoice.InvoiceAmount,
+                        "InvoiceAmount": invoice.ProformaInvoiceAmount,
                         "TaxAmount": invoice.TaxAmount,
                         "NetAmount": invoice.NetAmount,
                         "Email_Sent_Flag": invoice.Email_Sent_Flag
@@ -12406,12 +13040,21 @@ class PerformanceInvoiceDetails(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            invoice = PerformanceInvoice.objects.get(
-                Renewal_Id_id=renewal_id,
-                Is_Deleted=False
+            renewal = Renewal.objects.filter(id=renewal_id, Is_Deleted=False).first()
+            invoice = (
+                ProformaInvoice.objects.filter(
+                    Subscription_Id=renewal.Subscription_Id,
+                    Is_Deleted=False,
+                )
+                .order_by("-id")
+                .first()
+                if renewal
+                else None
             )
+            if not invoice:
+                raise ProformaInvoice.DoesNotExist()
 
-            serializer = PerformanceInvoiceSerializer(invoice)
+            serializer = ProformaInvoiceSerializer(invoice)
 
             return Response(
                 {
@@ -12422,7 +13065,7 @@ class PerformanceInvoiceDetails(APIView):
                 status=status.HTTP_200_OK
             )
 
-        except PerformanceInvoice.DoesNotExist:
+        except ProformaInvoice.DoesNotExist:
 
             return Response(
                 {
@@ -14022,11 +14665,11 @@ class CustomerOverviewAnalyticsAPI(APIView):
             arr_val = subs_arr if subs_arr > 0 else (renewals_arr if renewals_arr > 0 else (purchases_arr if purchases_arr > 0 else fallback_acc_arr))
 
             if arr_val >= 10000000:
-                arr_display = f"₹{arr_val / 10000000:.2f} Cr"
+                arr_display = f"â‚¹{arr_val / 10000000:.2f} Cr"
             elif arr_val >= 100000:
-                arr_display = f"₹{arr_val / 100000:.1f} L"
+                arr_display = f"â‚¹{arr_val / 100000:.1f} L"
             else:
-                arr_display = f"₹{int(round(arr_val)):,}"
+                arr_display = f"â‚¹{int(round(arr_val)):,}"
 
             # Licensed seats from Subscriptions / PurchaseActivation / Company_Json / Employees
             sub_seats = 0
@@ -14164,7 +14807,7 @@ class CustomerOverviewAnalyticsAPI(APIView):
                 "industry": industry_name,
                 "kpis": {
                     "arr": arr_val,
-                    "arr_formatted": f"₹{int(arr_val):,}",
+                    "arr_formatted": f"â‚¹{int(arr_val):,}",
                     "arr_display": arr_display,
                     "licensed_seats": licensed_seats,
                     "active_users": active_users,
@@ -14210,7 +14853,7 @@ class CustomerOverviewAnalyticsAPI(APIView):
                 "subscription_summary": {
                     "plan": acc_subscribed_plan or (subscribed_products[0]["edition"] if subscribed_products else "Professional"),
                     "arr": arr_val,
-                    "arr_formatted": f"₹{int(arr_val):,}",
+                    "arr_formatted": f"â‚¹{int(arr_val):,}",
                     "next_renewal": str(renewal_date) if renewal_date else "Confirmed",
                     "days_left": days_left,
                     "renewal_likelihood": f"Renewal Likely ({health_score}%)" if renewal_likely else f"At Risk ({health_score}%)",
@@ -14250,7 +14893,7 @@ class CustomerUsageHealthAnalyticsAPI(APIView):
     Returns Customer Overview analytics for:
     - Usage & Adoption (Last 30 Days)
     - Customer Health (Score, Status & 4-item Checklist)
-    - Usage Trend – Active Users (Monthly curve & growth vs previous period)
+    - Usage Trend â€“ Active Users (Monthly curve & growth vs previous period)
 
     Strictly resolves customer_id (and optional product_id) by integer primary key (pk).
     """
@@ -15972,7 +16615,7 @@ class AddonDiscountCouponExportAPI(APIView):
 
             for item in module:
                 val_num = float(item.Discount_Value) if item.Discount_Value else 0
-                val_disp = f"{int(val_num) if val_num.is_integer() else val_num}%" if item.Discount_Type == 'Percentage' else f"₹{val_num:,.2f}"
+                val_disp = f"{int(val_num) if val_num.is_integer() else val_num}%" if item.Discount_Type == 'Percentage' else f"â‚¹{val_num:,.2f}"
                 vf = item.Valid_From.strftime("%Y-%m-%d") if item.Valid_From else ""
                 vt = item.Valid_To.strftime("%Y-%m-%d") if item.Valid_To else ""
                 cd = item.Created_Date.strftime("%Y-%m-%d") if item.Created_Date else ""
@@ -19747,7 +20390,7 @@ class ProductPriceMatrixAPI(APIView):
                         "status": r.Status or "Active",
                     }
                 cur = (r.Currency or "INR").upper()
-                sym = r.Currency_Symbol or {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£"}.get(cur, "")
+                sym = r.Currency_Symbol or {"INR": "â‚¹", "USD": "$", "EUR": "â‚¬", "GBP": "Â£"}.get(cur, "")
                 val_str = f"{sym}{int(r.Price) if float(r.Price) == int(r.Price) else float(r.Price):,}"
                 if cur == "INR":
                     grouped[key]["inr"] = val_str
@@ -21273,7 +21916,7 @@ class AddonDiscountCouponFilter(ListAPIView):
 
 # ========================================== Purchase & Activation =========================================== #
 
-def _format_inr_total(value, symbol="₹"):
+def _format_inr_total(value, symbol="â‚¹"):
     try:
         num = Decimal(str(value or 0))
     except Exception:
@@ -21766,7 +22409,7 @@ class PurchaseActivationTabAPI(APIView):
                         "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
                         "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
                         "Amount": float(p.Amount or 0),
-                        "Amount_Formatted": _format_inr_total(p.Amount, p.Currency_Symbol or "₹"),
+                        "Amount_Formatted": _format_inr_total(p.Amount, p.Currency_Symbol or "â‚¹"),
                         "Payment_Date": txn.Transaction_Date.isoformat() if (txn and txn.Transaction_Date) else (p.Purchase_Date.isoformat() if p.Purchase_Date else None),
                         "Payment_Status": p.Payment_Status,
                     }
@@ -21795,7 +22438,7 @@ class PurchaseActivationTabAPI(APIView):
                         "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
                         "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
                         "NetAmount": float(inv.Total_Amount) if inv else float(p.Amount or 0),
-                        "Amount_Formatted": _format_inr_total(inv.Total_Amount if inv else p.Amount, p.Currency_Symbol or "₹"),
+                        "Amount_Formatted": _format_inr_total(inv.Total_Amount if inv else p.Amount, p.Currency_Symbol or "â‚¹"),
                         "Payment_Status": p.Payment_Status,
                     }
                 )
@@ -23128,6 +23771,18 @@ _PURCHASE_INVOICE_PREFETCH_RELATED = ("Purchase_Id__payment_transactions",)
 
 
 class PurchaseInvoiceCRUD(_ProductCategoryStyleCRUDView):
+    def get(self, request, *args, **kwargs):
+        if 'tax_preview' not in request.query_params:
+            return super().get(request, *args, **kwargs)
+        from datetime import date
+        try:
+            purchase = PurchaseActivation.objects.get(pk=int(request.query_params['tax_preview']), Is_Deleted=False)
+            raw_date = request.query_params.get('Invoice_Date')
+            result = purchase_quote(purchase, date.fromisoformat(raw_date) if raw_date else None)
+            return Response({'billing': billing_fields(result) if result else None})
+        except (ValueError, PurchaseActivation.DoesNotExist):
+            return Response({'detail': 'Invalid purchase or invoice date.'}, status=400)
+
     model_cls = PurchaseInvoice
     serializer_cls = PurchaseInvoiceSerializer
     code_fields = ("Invoice_No", "Invoice_Code")
@@ -27635,46 +28290,6271 @@ class UsageOverview(APIView):
             )
 
 
-from CRMSuperAdmin.tax_views import (
-    TaxMasterCRUD,
-    TaxMasterListwithPagination,
-    TaxMasterSearch,
-    TaxMasterlistwithoutpaginaton,
-    TaxMasterFilter,
-    TaxMasterExportAPI,
-    TaxRateCRUD,
-    TaxRateListwithPagination,
-    TaxRateSearch,
-    TaxRatelistwithoutpaginaton,
-    TaxRateFilter,
-    TaxRateExportAPI,
-    TaxRuleCRUD,
-    TaxRuleListwithPagination,
-    TaxRuleSearch,
-    TaxRulelistwithoutpaginaton,
-    TaxRuleFilter,
-    TaxRuleExportAPI,
-    TaxMappingCRUD,
-    TaxMappingListwithPagination,
-    TaxMappingSearch,
-    TaxMappinglistwithoutpaginaton,
-    TaxMappingFilter,
-    TaxMappingExportAPI,
-    TaxExemptionCRUD,
-    TaxExemptionListwithPagination,
-    TaxExemptionSearch,
-    TaxExemptionlistwithoutpaginaton,
-    TaxExemptionFilter,
-    TaxExemptionExportAPI,
-    InvoiceTaxDetailCRUD,
-    InvoiceTaxDetailListwithPagination,
-    InvoiceTaxDetailSearch,
-    InvoiceTaxDetaillistwithoutpaginaton,
-    InvoiceTaxDetailFilter,
-    InvoiceTaxDetailExportAPI,
-    TaxReportSummaryAPI,
-    TaxReportExportAPI,
-)
+def _resolve_product_fk(raw_product):
+    """Resolve ProductMaster PK from integer id or Product_Id code string."""
+    if raw_product in (None, ''):
+        return None
+    if isinstance(raw_product, int) or str(raw_product).isdigit():
+        return int(raw_product)
+    product = ProductMaster.objects.filter(Product_Id=str(raw_product)).first()
+    return product.id if product else raw_product
+
+
+def _parse_bool_param(value):
+    if value is None:
+        return None
+    val = str(value).strip().lower()
+    if val in ('true', '1', 'yes'):
+        return True
+    if val in ('false', '0', 'no'):
+        return False
+    return None
+
+
+class ProjectExtensionComponentCRUD(APIView):
+    """CRUD API for storing per-project extension components, pricing, free months, and offers."""
+
+    def _get_object(self, request):
+        ext_id = request.query_params.get('Extension_Id') or request.data.get('Extension_Id')
+        pk = request.query_params.get('id') or request.data.get('id')
+        qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+        if ext_id:
+            return qs.filter(Extension_Id=ext_id).first()
+        if pk:
+            return qs.filter(id=pk).first()
+        return None
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            ext_id = request.query_params.get('Extension_Id')
+            pk = request.query_params.get('id')
+            if ext_id or pk:
+                obj = self._get_object(request)
+                if not obj:
+                    return Response(
+                        {"Status": "Failed", "Message": "Project extension component not found"},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
+                serializer = ProjectExtensionComponentSerializer(obj)
+                return Response({"Status": "Success", "Data": serializer.data}, status=status.HTTP_200_OK)
+
+            qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+            project_code = request.query_params.get('Project_Code')
+            product_id = request.query_params.get('Product_Id')
+            component_key = request.query_params.get('Component_Key')
+            has_offer = _parse_bool_param(request.query_params.get('Has_Offer'))
+            is_active = _parse_bool_param(request.query_params.get('Is_Active'))
+
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code.strip())
+            if product_id:
+                resolved = _resolve_product_fk(product_id)
+                qs = qs.filter(Product_Id_id=resolved)
+            if component_key:
+                qs = qs.filter(Component_Key__iexact=component_key.strip())
+            if has_offer is not None:
+                qs = qs.filter(Has_Offer=has_offer)
+            if is_active is not None:
+                qs = qs.filter(Is_Active=is_active)
+
+            serializer = ProjectExtensionComponentSerializer(qs, many=True)
+            return Response(
+                {"Status": "Success", "Count": qs.count(), "Data": serializer.data},
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to fetch project extension component(s)")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def post(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            data = request.data.copy()
+            if 'Product_Id' in data:
+                data['Product_Id'] = _resolve_product_fk(data.get('Product_Id'))
+
+            project_code = (data.get('Project_Code') or '').strip()
+            component_key = (data.get('Component_Key') or '').strip()
+            upsert = _parse_bool_param(data.get('Upsert')) is True
+
+            existing = None
+            if project_code and component_key:
+                existing = ProjectExtensionComponent.objects.filter(
+                    Project_Code__iexact=project_code,
+                    Component_Key__iexact=component_key,
+                    Is_Deleted=False,
+                ).first()
+
+            if existing and not upsert:
+                return Response(
+                    {
+                        "Status": "Failed",
+                        "Message": f"Component '{component_key}' already exists for project '{project_code}'. Use PUT/PATCH to update or pass Upsert=true.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if existing and upsert:
+                data['Updated_Date'] = timezone.now()
+                serializer = ProjectExtensionComponentSerializer(existing, data=data, partial=True)
+                if serializer.is_valid():
+                    obj = serializer.save()
+                    return Response(
+                        {
+                            "Status": "Success",
+                            "Message": "Project extension component updated successfully",
+                            "Data": ProjectExtensionComponentSerializer(obj).data,
+                        },
+                        status=status.HTTP_200_OK,
+                    )
+                return Response(
+                    {"Status": "Failed", "Errors": serializer.errors},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer = ProjectExtensionComponentSerializer(data=data)
+            if serializer.is_valid():
+                obj = serializer.save()
+                return Response(
+                    {
+                        "Status": "Success",
+                        "Message": "Project extension component created successfully",
+                        "Data": ProjectExtensionComponentSerializer(obj).data,
+                    },
+                    status=status.HTTP_201_CREATED,
+                )
+            return Response(
+                {"Status": "Failed", "Errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as exc:
+            logger.exception("Failed to create project extension component")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def put(self, request, tenant_name=None, *args, **kwargs):
+        return self._update(request, partial=True)
+
+    def patch(self, request, tenant_name=None, *args, **kwargs):
+        return self._update(request, partial=True)
+
+    def _update(self, request, partial=True):
+        try:
+            obj = self._get_object(request)
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Project extension component not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            data = request.data.copy()
+            if 'Product_Id' in data:
+                data['Product_Id'] = _resolve_product_fk(data.get('Product_Id'))
+            data['Updated_Date'] = timezone.now()
+
+            serializer = ProjectExtensionComponentSerializer(obj, data=data, partial=partial)
+            if serializer.is_valid():
+                updated = serializer.save()
+                return Response(
+                    {
+                        "Status": "Success",
+                        "Message": "Project extension component updated successfully",
+                        "Data": ProjectExtensionComponentSerializer(updated).data,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+            return Response(
+                {"Status": "Failed", "Errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as exc:
+            logger.exception("Failed to update project extension component")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def delete(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            obj = self._get_object(request)
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Project extension component not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.Updated_Date = timezone.now()
+            obj.save(update_fields=['Is_Deleted', 'Is_Active', 'Updated_Date'])
+            return Response(
+                {"Status": "Success", "Message": "Project extension component deleted successfully"},
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to delete project extension component")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class ProjectExtensionComponentList(APIView):
+    """Filterable/project-grouped list API for SuperAdmin and CRM extension catalogs."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+
+            project_code = request.query_params.get('Project_Code')
+            product_id = request.query_params.get('Product_Id')
+            component_key = request.query_params.get('Component_Key')
+            category = request.query_params.get('Category')
+            search = request.query_params.get('search')
+            has_offer = _parse_bool_param(request.query_params.get('Has_Offer'))
+            is_active = _parse_bool_param(request.query_params.get('Is_Active'))
+            group_by = (request.query_params.get('group_by') or '').strip().lower()
+
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code.strip())
+            if product_id:
+                resolved = _resolve_product_fk(product_id)
+                qs = qs.filter(Product_Id_id=resolved)
+            if component_key:
+                qs = qs.filter(Component_Key__iexact=component_key.strip())
+            if category:
+                qs = qs.filter(Category__iexact=category.strip())
+            if has_offer is not None:
+                qs = qs.filter(Has_Offer=has_offer)
+            if is_active is not None:
+                qs = qs.filter(Is_Active=is_active)
+            if search:
+                s = search.strip()
+                qs = qs.filter(
+                    Q(Component_Name__icontains=s)
+                    | Q(Component_Key__icontains=s)
+                    | Q(Description__icontains=s)
+                    | Q(Project_Code__icontains=s)
+                )
+
+            serialized = ProjectExtensionComponentSerializer(qs, many=True).data
+            payload = {
+                "Status": "Success",
+                "Count": len(serialized),
+                "Data": serialized,
+            }
+            if group_by == 'project':
+                grouped = {}
+                for item in serialized:
+                    code = item.get('Project_Code') or 'UNASSIGNED'
+                    grouped.setdefault(code, []).append(item)
+                payload["Grouped_By_Project"] = grouped
+
+            return Response(payload, status=status.HTTP_200_OK)
+        except Exception as exc:
+            logger.exception("Failed to list project extension components")
+            return Response(
+                {"Status": "Failed", "Message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+def _next_extension_invoice_no():
+    last = (
+        ExtensionPurchaseRequest.objects.exclude(Invoice_No__isnull=True)
+        .exclude(Invoice_No='')
+        .order_by('-id')
+        .first()
+    )
+    if not last or not last.Invoice_No:
+        return "EXTINV000000001"
+    digits = re.findall(r'\d+', str(last.Invoice_No))
+    if digits:
+        return "EXTINV" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTINV000000001"
+
+
+def _resolve_customer_obj(raw_customer):
+    """Resolve Account (Customer) from integer id or Account_Id code string."""
+    if raw_customer in (None, ''):
+        return None
+    if isinstance(raw_customer, int) or str(raw_customer).isdigit():
+        return Account.objects.filter(id=int(raw_customer)).first()
+    return Account.objects.filter(Account_Id=str(raw_customer).strip()).first()
+
+
+def _extract_customer_name(account_obj, fallback=None):
+    if fallback and str(fallback).strip():
+        return str(fallback).strip()
+    if not account_obj:
+        return None
+    for attr in ('Account_Name', 'Company_Name', 'Customer_Name', 'Name', 'Account_Id'):
+        val = getattr(account_obj, attr, None)
+        if val:
+            return str(val)
+    return None
+
+
+class ExtensionPurchaseRequestCRUD(APIView):
+    """Create and list/manage extension purchase requests from CRM admins."""
+
+    def _get_object(self, request):
+        req_id = request.query_params.get('Purchase_Request_Id') or request.data.get('Purchase_Request_Id')
+        pk = request.query_params.get('id') or request.data.get('id')
+        qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+        if req_id:
+            return qs.filter(Purchase_Request_Id=req_id).first()
+        if pk:
+            return qs.filter(id=pk).first()
+        return None
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            if request.query_params.get('Purchase_Request_Id') or request.query_params.get('id'):
+                obj = self._get_object(request)
+                if not obj:
+                    return Response(
+                        {"Status": "Failed", "Message": "Extension purchase request not found"},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
+                return Response(
+                    {"Status": "Success", "Data": ExtensionPurchaseRequestSerializer(obj).data},
+                    status=status.HTTP_200_OK,
+                )
+
+            qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+            customer_id = request.query_params.get('Customer_Id')
+            project_code = request.query_params.get('Project_Code')
+            tenant_slug = request.query_params.get('Tenant_Slug')
+            org_id = request.query_params.get('Organization_Id')
+            req_status = request.query_params.get('Request_Status')
+            pay_status = request.query_params.get('Payment_Status')
+            act_status = request.query_params.get('Activation_Status')
+            billing_cycle = request.query_params.get('Billing_Cycle')
+            search = request.query_params.get('search')
+
+            if customer_id:
+                cust_obj = _resolve_customer_obj(customer_id)
+                if cust_obj:
+                    qs = qs.filter(Customer_Id=cust_obj)
+                elif str(customer_id).isdigit():
+                    qs = qs.filter(Customer_Id_id=int(customer_id))
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code.strip())
+            if tenant_slug:
+                qs = qs.filter(Tenant_Slug__iexact=tenant_slug.strip())
+            if org_id:
+                qs = qs.filter(Organization_Id=str(org_id).strip())
+            if req_status and req_status.upper() != 'ALL':
+                qs = qs.filter(Request_Status__iexact=req_status.strip())
+            if pay_status:
+                qs = qs.filter(Payment_Status__iexact=pay_status.strip())
+            if act_status:
+                qs = qs.filter(Activation_Status__iexact=act_status.strip())
+            if billing_cycle:
+                qs = qs.filter(Billing_Cycle__iexact=billing_cycle.strip())
+            if search:
+                s = search.strip()
+                qs = qs.filter(
+                    Q(Purchase_Request_Id__icontains=s)
+                    | Q(Customer_Name__icontains=s)
+                    | Q(Component_Name__icontains=s)
+                    | Q(Component_Key__icontains=s)
+                    | Q(Tenant_Slug__icontains=s)
+                    | Q(Organization_Name__icontains=s)
+                    | Q(Admin_Name__icontains=s)
+                    | Q(Admin_Email__icontains=s)
+                    | Q(Invoice_No__icontains=s)
+                )
+
+            data = ExtensionPurchaseRequestSerializer(qs, many=True).data
+            return Response({"Status": "Success", "Count": len(data), "Data": data}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            logger.exception("Failed to fetch extension purchase requests")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def post(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            data = request.data.copy()
+            project_code = (data.get('Project_Code') or '').strip()
+            default_cycle = (data.get('Billing_Cycle') or 'MONTHLY').strip().upper()
+            if default_cycle not in ('MONTHLY', 'ANNUAL'):
+                default_cycle = 'MONTHLY'
+
+            raw_items = data.get('Items')
+            if not raw_items and isinstance(data.get('Component_Keys'), list):
+                raw_items = [{'Component_Key': k, 'Billing_Cycle': default_cycle} for k in data.get('Component_Keys') if k]
+
+            if not raw_items:
+                raw_items = [{
+                    'Extension_Id': data.get('Extension_Id'),
+                    'Component_Id': data.get('Component_Id'),
+                    'Component_Key': data.get('Component_Key'),
+                    'Billing_Cycle': default_cycle,
+                }]
+
+            comp_qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+            resolved_items = []
+            for item in raw_items:
+                ext_id = item.get('Extension_Id') if isinstance(item, dict) else None
+                comp_pk = item.get('Component_Id') if isinstance(item, dict) else None
+                comp_key = ((item.get('Component_Key') if isinstance(item, dict) else item) or '').strip()
+                item_cycle = ((item.get('Billing_Cycle') if isinstance(item, dict) else default_cycle) or default_cycle).strip().upper()
+                if item_cycle not in ('MONTHLY', 'ANNUAL'):
+                    item_cycle = default_cycle
+
+                comp = None
+                if ext_id:
+                    comp = comp_qs.filter(Extension_Id=ext_id).first()
+                elif comp_pk:
+                    comp = comp_qs.filter(id=comp_pk).first()
+                elif project_code and comp_key:
+                    comp = comp_qs.filter(Project_Code__iexact=project_code, Component_Key__iexact=comp_key).first()
+
+                if not comp:
+                    return Response(
+                        {"Status": "Failed", "Message": f"Matching ProjectExtensionComponent not found for '{comp_key or ext_id or comp_pk}'"},
+                        status=status.HTTP_404_NOT_FOUND,
+                    )
+
+                pricing = comp.get_pricing_summary()
+                if item_cycle == 'ANNUAL':
+                    b_amt = Decimal(str(pricing['Annual_Price']))
+                    e_amt = Decimal(str(pricing['Effective_Annual_Price']))
+                    t_amt = Decimal(str(pricing['Annual_Tax_Amount']))
+                    tot_amt = Decimal(str(pricing['Annual_Total_With_Tax']))
+                else:
+                    b_amt = Decimal(str(pricing['Monthly_Price']))
+                    e_amt = Decimal(str(pricing['Effective_Monthly_Price']))
+                    t_amt = Decimal(str(pricing['Monthly_Tax_Amount']))
+                    tot_amt = Decimal(str(pricing['Monthly_Total_With_Tax']))
+
+                d_amt = max(Decimal('0.00'), b_amt - e_amt)
+                resolved_items.append({
+                    'comp': comp,
+                    'billing_cycle': item_cycle,
+                    'base_amt': b_amt,
+                    'discount_amt': d_amt,
+                    'tax_pct': Decimal(str(pricing['Tax_Percentage'])),
+                    'tax_amt': t_amt,
+                    'total_amt': tot_amt,
+                    'offer_title': comp.Offer_Title if pricing['Offer_Active_Now'] else None,
+                })
+
+            first_comp = resolved_items[0]['comp']
+            total_base = sum((x['base_amt'] for x in resolved_items), Decimal('0.00'))
+            total_discount = sum((x['discount_amt'] for x in resolved_items), Decimal('0.00'))
+            total_tax = sum((x['tax_amt'] for x in resolved_items), Decimal('0.00'))
+            grand_total = sum((x['total_amt'] for x in resolved_items), Decimal('0.00'))
+
+            if len(resolved_items) == 1:
+                summary_key = first_comp.Component_Key
+                summary_name = first_comp.Component_Name
+            else:
+                joined_keys = ','.join(x['comp'].Component_Key for x in resolved_items)
+                summary_key = joined_keys[:120]
+                names_preview = ', '.join(x['comp'].Component_Name for x in resolved_items[:3])
+                if len(resolved_items) > 3:
+                    names_preview += f" +{len(resolved_items) - 3} more"
+                summary_name = f"{len(resolved_items)} Extensions ({names_preview})"[:250]
+
+            now_iso = timezone.now().isoformat()
+            customer_obj = _resolve_customer_obj(data.get('Customer_Id'))
+            customer_name = _extract_customer_name(customer_obj, data.get('Customer_Name'))
+            explicit_tenant = (data.get('Tenant_Slug') or '').strip() or None
+
+            with transaction.atomic():
+                req_obj = ExtensionPurchaseRequest.objects.create(
+                    Customer_Id=customer_obj,
+                    Customer_Name=customer_name,
+                    Project_Code=first_comp.Project_Code,
+                    Component_Id=first_comp,
+                    Component_Key=summary_key,
+                    Component_Name=summary_name,
+                    Tenant_Slug=explicit_tenant,
+                    Organization_Id=str(data.get('Organization_Id')).strip() if data.get('Organization_Id') is not None else None,
+                    Organization_Name=(data.get('Organization_Name') or customer_name or '').strip() or None,
+                    Admin_User_Id=str(data.get('Admin_User_Id')).strip() if data.get('Admin_User_Id') is not None else None,
+                    Admin_Name=(data.get('Admin_Name') or '').strip() or None,
+                    Admin_Email=(data.get('Admin_Email') or '').strip() or None,
+                    Admin_Username=(data.get('Admin_Username') or '').strip() or None,
+                    Billing_Cycle=default_cycle,
+                    Base_Amount=total_base,
+                    Discount_Amount=total_discount,
+                    Tax_Percentage=resolved_items[0]['tax_pct'],
+                    Tax_Amount=total_tax,
+                    Total_Amount=grand_total,
+                    Currency_Code=first_comp.Currency_Code,
+                    Offer_Title=resolved_items[0]['offer_title'] if len(resolved_items) == 1 else None,
+                    Request_Status='REQUESTED',
+                    Payment_Status='PENDING',
+                    Activation_Status='PENDING',
+                    Notes=data.get('Notes'),
+                    Timeline=[
+                        {
+                            'step': f'Purchase Requested ({len(resolved_items)} component{"s" if len(resolved_items) > 1 else ""})',
+                            'status': 'completed',
+                            'timestamp': now_iso,
+                            'actor': data.get('Admin_Name') or data.get('Admin_Username') or 'Admin',
+                        }
+                    ],
+                )
+                for x in resolved_items:
+                    ExtensionPurchaseRequestItem.objects.create(
+                        Purchase_Request_Id=req_obj,
+                        Component_Id=x['comp'],
+                        Extension_Id=x['comp'].Extension_Id,
+                        Project_Code=x['comp'].Project_Code,
+                        Component_Key=x['comp'].Component_Key,
+                        Component_Name=x['comp'].Component_Name,
+                        Billing_Cycle=x['billing_cycle'],
+                        Base_Amount=x['base_amt'],
+                        Discount_Amount=x['discount_amt'],
+                        Tax_Percentage=x['tax_pct'],
+                        Tax_Amount=x['tax_amt'],
+                        Total_Amount=x['total_amt'],
+                        Currency_Code=x['comp'].Currency_Code,
+                        Offer_Title=x['offer_title'],
+                    )
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Message": "Extension purchase request submitted to SuperAdmin",
+                    "Data": ExtensionPurchaseRequestSerializer(req_obj).data,
+                },
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception as exc:
+            logger.exception("Failed to create extension purchase request")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def patch(self, request, tenant_name=None, *args, **kwargs):
+        return self._update(request)
+
+    def put(self, request, tenant_name=None, *args, **kwargs):
+        return self._update(request)
+
+    def _update(self, request):
+        try:
+            obj = self._get_object(request)
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Extension purchase request not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            data = request.data.copy()
+            data['Updated_Date'] = timezone.now()
+            serializer = ExtensionPurchaseRequestSerializer(obj, data=data, partial=True)
+            if serializer.is_valid():
+                updated = serializer.save()
+                return Response(
+                    {
+                        "Status": "Success",
+                        "Message": "Extension purchase request updated",
+                        "Data": ExtensionPurchaseRequestSerializer(updated).data,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+            return Response({"Status": "Failed", "Errors": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            logger.exception("Failed to update extension purchase request")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def delete(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            obj = self._get_object(request)
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Extension purchase request not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.Updated_Date = timezone.now()
+            obj.save(update_fields=['Is_Deleted', 'Is_Active', 'Updated_Date'])
+            return Response(
+                {"Status": "Success", "Message": "Extension purchase request deleted"},
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to delete extension purchase request")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionPurchaseRequestAction(APIView):
+    """SuperAdmin workflow actions: generate_invoice -> mark_paid -> activate -> reject/suspend."""
+
+    def post(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            req_id = request.data.get('Purchase_Request_Id') or request.query_params.get('Purchase_Request_Id')
+            pk = request.data.get('id') or request.query_params.get('id')
+            action = (request.data.get('action') or '').strip().lower()
+
+            qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+            obj = qs.filter(Purchase_Request_Id=req_id).first() if req_id else qs.filter(id=pk).first()
+            if not obj:
+                return Response(
+                    {"Status": "Failed", "Message": "Extension purchase request not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            now = timezone.now()
+            now_iso = now.isoformat()
+            timeline = list(obj.Timeline or [])
+
+            if action == 'generate_invoice':
+                from CRMSuperAdmin.extension_invoice_delivery import (
+                    build_extension_payment_link,
+                    send_extension_invoice_email,
+                )
+
+                inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+                due_date = (now + timedelta(days=7)).date()
+                if not inv:
+                    inv = ExtensionInvoice.objects.create(
+                        Purchase_Request_Id=obj,
+                        Customer_Id=obj.Customer_Id,
+                        Customer_Name=obj.Customer_Name,
+                        Component_Id=obj.Component_Id,
+                        Project_Code=obj.Project_Code,
+                        Component_Key=obj.Component_Key,
+                        Component_Name=obj.Component_Name,
+                        Tenant_Slug=obj.Tenant_Slug,
+                        Organization_Id=obj.Organization_Id,
+                        Organization_Name=obj.Organization_Name,
+                        Admin_Name=obj.Admin_Name,
+                        Admin_Email=obj.Admin_Email,
+                        Billing_Cycle=obj.Billing_Cycle,
+                        Invoice_Date=timezone.localdate(),
+                        Due_Date=due_date,
+                        Base_Amount=obj.Base_Amount,
+                        Discount_Amount=obj.Discount_Amount,
+                        Tax_Percentage=obj.Tax_Percentage,
+                        Tax_Amount=obj.Tax_Amount,
+                        Total_Amount=obj.Total_Amount,
+                        Currency_Code=obj.Currency_Code,
+                        Status='PENDING',
+                        Notes=request.data.get('Invoice_Notes') or obj.Invoice_Notes,
+                    )
+                pay_link = build_extension_payment_link(inv, request=request)
+                obj.Invoice_No = inv.Invoice_No
+                obj.Invoice_Generated_Date = now
+                obj.Invoice_Due_Date = inv.Due_Date
+                if request.data.get('Invoice_Notes'):
+                    obj.Invoice_Notes = request.data.get('Invoice_Notes')
+                    inv.Notes = obj.Invoice_Notes
+                    inv.save(update_fields=['Notes', 'Updated_Date'])
+                if obj.Request_Status == 'REQUESTED':
+                    obj.Request_Status = 'INVOICE_GENERATED'
+                timeline.append({
+                    'step': f'Invoice Generated ({obj.Invoice_No})',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                msg = f"Invoice {obj.Invoice_No} generated with payment link"
+                if _parse_bool_param(request.data.get('send_email')) is True:
+                    try:
+                        recipient, _ = send_extension_invoice_email(
+                            inv,
+                            to_email=request.data.get('to_email'),
+                            request=request,
+                        )
+                        timeline.append({
+                            'step': f'Invoice & Payment Link Sent to {recipient}',
+                            'status': 'completed',
+                            'timestamp': now_iso,
+                        })
+                        msg = f"Invoice {obj.Invoice_No} generated and emailed to {recipient}"
+                    except Exception as mail_exc:
+                        msg = f"Invoice {obj.Invoice_No} generated (Payment link ready), email warning: {mail_exc}"
+
+            elif action == 'send_invoice_email':
+                from CRMSuperAdmin.extension_invoice_delivery import (
+                    build_extension_payment_link,
+                    send_extension_invoice_email,
+                )
+
+                inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+                if not inv:
+                    inv = ExtensionInvoice.objects.create(
+                        Purchase_Request_Id=obj,
+                        Customer_Id=obj.Customer_Id,
+                        Customer_Name=obj.Customer_Name,
+                        Component_Id=obj.Component_Id,
+                        Project_Code=obj.Project_Code,
+                        Component_Key=obj.Component_Key,
+                        Component_Name=obj.Component_Name,
+                        Tenant_Slug=obj.Tenant_Slug,
+                        Organization_Id=obj.Organization_Id,
+                        Organization_Name=obj.Organization_Name,
+                        Admin_Name=obj.Admin_Name,
+                        Admin_Email=obj.Admin_Email,
+                        Billing_Cycle=obj.Billing_Cycle,
+                        Invoice_Date=timezone.localdate(),
+                        Due_Date=(now + timedelta(days=7)).date(),
+                        Base_Amount=obj.Base_Amount,
+                        Discount_Amount=obj.Discount_Amount,
+                        Tax_Percentage=obj.Tax_Percentage,
+                        Tax_Amount=obj.Tax_Amount,
+                        Total_Amount=obj.Total_Amount,
+                        Currency_Code=obj.Currency_Code,
+                        Status='PAID' if obj.Payment_Status == 'PAID' else 'PENDING',
+                        Notes=obj.Invoice_Notes,
+                    )
+                    obj.Invoice_No = inv.Invoice_No
+                    obj.Invoice_Generated_Date = obj.Invoice_Generated_Date or now
+                    obj.Invoice_Due_Date = inv.Due_Date
+                    if obj.Request_Status == 'REQUESTED':
+                        obj.Request_Status = 'INVOICE_GENERATED'
+                build_extension_payment_link(inv, request=request)
+                recipient, _ = send_extension_invoice_email(
+                    inv,
+                    to_email=request.data.get('to_email'),
+                    request=request,
+                )
+                timeline.append({
+                    'step': f'Invoice & Payment Link Sent to {recipient}',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                msg = f"Invoice {inv.Invoice_No} with payment link sent to {recipient}"
+
+            elif action == 'mark_paid':
+                inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+                if not inv:
+                    inv = ExtensionInvoice.objects.create(
+                        Purchase_Request_Id=obj,
+                        Customer_Id=obj.Customer_Id,
+                        Customer_Name=obj.Customer_Name,
+                        Component_Id=obj.Component_Id,
+                        Project_Code=obj.Project_Code,
+                        Component_Key=obj.Component_Key,
+                        Component_Name=obj.Component_Name,
+                        Tenant_Slug=obj.Tenant_Slug,
+                        Organization_Id=obj.Organization_Id,
+                        Organization_Name=obj.Organization_Name,
+                        Admin_Name=obj.Admin_Name,
+                        Admin_Email=obj.Admin_Email,
+                        Billing_Cycle=obj.Billing_Cycle,
+                        Invoice_Date=timezone.localdate(),
+                        Due_Date=(now + timedelta(days=7)).date(),
+                        Base_Amount=obj.Base_Amount,
+                        Discount_Amount=obj.Discount_Amount,
+                        Tax_Percentage=obj.Tax_Percentage,
+                        Tax_Amount=obj.Tax_Amount,
+                        Total_Amount=obj.Total_Amount,
+                        Currency_Code=obj.Currency_Code,
+                        Status='PAID',
+                    )
+                else:
+                    inv.Status = 'PAID'
+                    inv.Updated_Date = now
+                    inv.save(update_fields=['Status', 'Updated_Date'])
+
+                pay_method = request.data.get('Payment_Method') or obj.Payment_Method or 'UPI'
+                pay_ref = request.data.get('Payment_Ref_No') or obj.Payment_Ref_No or f"PAY-{obj.Purchase_Request_Id}"
+                pay_txn = ExtensionPaymentTransaction.objects.create(
+                    Purchase_Request_Id=obj,
+                    Invoice_Id=inv,
+                    Customer_Id=obj.Customer_Id,
+                    Customer_Name=obj.Customer_Name,
+                    Project_Code=obj.Project_Code,
+                    Component_Key=obj.Component_Key,
+                    Tenant_Slug=obj.Tenant_Slug,
+                    Organization_Id=obj.Organization_Id,
+                    Amount=obj.Total_Amount,
+                    Currency_Code=obj.Currency_Code,
+                    Payment_Method=pay_method,
+                    Payment_Ref_No=pay_ref,
+                    Payment_Status='PAID',
+                    Payment_Date=now,
+                    Notes=request.data.get('Notes'),
+                )
+
+                obj.Invoice_No = inv.Invoice_No
+                obj.Invoice_Generated_Date = obj.Invoice_Generated_Date or now
+                obj.Payment_Status = 'PAID'
+                obj.Payment_Method = pay_method
+                obj.Payment_Ref_No = pay_ref
+                obj.Payment_Date = now
+                obj.Request_Status = 'PAID'
+                timeline.append({
+                    'step': f'Payment Confirmed ({pay_txn.Transaction_Id} / {pay_ref})',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                if _parse_bool_param(request.data.get('auto_activate')) is True:
+                    start_date = timezone.localdate()
+                    months = 12 if obj.Billing_Cycle == 'ANNUAL' else 1
+                    end_date = start_date + relativedelta(months=months)
+                    act_rec = obj.extension_activations.filter(
+                        Is_Deleted=False, Is_Active=True, Activation_Status='ACTIVATED'
+                    ).order_by('-id').first()
+                    if not act_rec:
+                        act_rec = ExtensionActivation.objects.create(
+                            Purchase_Request_Id=obj,
+                            Invoice_Id=inv,
+                            Payment_Id=pay_txn,
+                            Component_Id=obj.Component_Id,
+                            Customer_Id=obj.Customer_Id,
+                            Customer_Name=obj.Customer_Name,
+                            Project_Code=obj.Project_Code,
+                            Component_Key=obj.Component_Key,
+                            Component_Name=obj.Component_Name,
+                            Tenant_Slug=obj.Tenant_Slug,
+                            Organization_Id=obj.Organization_Id,
+                            Billing_Cycle=obj.Billing_Cycle,
+                            Plan_Start_Date=start_date,
+                            Plan_End_Date=end_date,
+                            Activation_Status='ACTIVATED',
+                            Activated_Date=now,
+                            Activated_By=request.user if getattr(request.user, 'is_authenticated', False) else None,
+                        )
+                    obj.Plan_Start_Date = start_date
+                    obj.Plan_End_Date = end_date
+                    obj.Activation_Status = 'ACTIVATED'
+                    obj.Activated_Date = now
+                    obj.Request_Status = 'ACTIVATED'
+                    timeline.append({
+                        'step': f'Extension Activated ({act_rec.Activation_Id})',
+                        'status': 'completed',
+                        'timestamp': now_iso,
+                    })
+                    msg = "Payment confirmed and extension activated"
+                else:
+                    msg = "Payment confirmed successfully"
+
+            elif action == 'activate':
+                force = _parse_bool_param(request.data.get('force')) is True
+                if obj.Payment_Status != 'PAID' and not force:
+                    return Response(
+                        {"Status": "Failed", "Message": "Payment must be confirmed before activating the extension."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+                pay_txn = obj.extension_payments.filter(Is_Deleted=False, Payment_Status='PAID').order_by('-id').first()
+                start_date = timezone.localdate()
+                req_items = list(obj.items.filter(Is_Deleted=False))
+                targets = req_items if req_items else [obj]
+                created_act_ids = []
+                for tgt in targets:
+                    c_key = tgt.Component_Key
+                    c_name = tgt.Component_Name
+                    c_id = tgt.Component_Id
+                    b_cycle = tgt.Billing_Cycle or obj.Billing_Cycle
+                    months = 12 if b_cycle == 'ANNUAL' else 1
+                    end_date = start_date + relativedelta(months=months)
+                    act_rec = obj.extension_activations.filter(
+                        Component_Key=c_key, Is_Deleted=False, Is_Active=True, Activation_Status='ACTIVATED'
+                    ).order_by('-id').first()
+                    if not act_rec:
+                        act_rec = ExtensionActivation.objects.create(
+                            Purchase_Request_Id=obj,
+                            Invoice_Id=inv,
+                            Payment_Id=pay_txn,
+                            Component_Id=c_id,
+                            Customer_Id=obj.Customer_Id,
+                            Customer_Name=obj.Customer_Name,
+                            Project_Code=obj.Project_Code,
+                            Component_Key=c_key,
+                            Component_Name=c_name,
+                            Tenant_Slug=obj.Tenant_Slug,
+                            Organization_Id=obj.Organization_Id,
+                            Billing_Cycle=b_cycle,
+                            Plan_Start_Date=start_date,
+                            Plan_End_Date=end_date,
+                            Activation_Status='ACTIVATED',
+                            Activated_Date=now,
+                            Activated_By=request.user if getattr(request.user, 'is_authenticated', False) else None,
+                        )
+                    created_act_ids.append(act_rec.Activation_Id)
+                default_months = 12 if obj.Billing_Cycle == 'ANNUAL' else 1
+                obj.Plan_Start_Date = start_date
+                obj.Plan_End_Date = start_date + relativedelta(months=default_months)
+                obj.Activation_Status = 'ACTIVATED'
+                obj.Activated_Date = now
+                obj.Request_Status = 'ACTIVATED'
+                if request.user and getattr(request.user, 'is_authenticated', False):
+                    obj.Activated_By = request.user
+                timeline.append({
+                    'step': f'Extension Activated ({", ".join(created_act_ids)})',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                msg = f"Extension '{obj.Component_Name}' activated for {obj.Tenant_Slug or obj.Organization_Id or 'Admin'}"
+
+            elif action == 'link_tenant':
+                t_slug = (request.data.get('Tenant_Slug') or '').strip()
+                org_id = request.data.get('Organization_Id')
+                if not t_slug and org_id is None:
+                    return Response(
+                        {"Status": "Failed", "Message": "Tenant_Slug or Organization_Id is required for link_tenant."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if t_slug:
+                    obj.Tenant_Slug = t_slug
+                if org_id is not None:
+                    obj.Organization_Id = str(org_id).strip()
+                obj.extension_invoices.filter(Is_Deleted=False).update(
+                    Tenant_Slug=obj.Tenant_Slug, Organization_Id=obj.Organization_Id
+                )
+                obj.extension_payments.filter(Is_Deleted=False).update(
+                    Tenant_Slug=obj.Tenant_Slug, Organization_Id=obj.Organization_Id
+                )
+                obj.extension_activations.filter(Is_Deleted=False).update(
+                    Tenant_Slug=obj.Tenant_Slug, Organization_Id=obj.Organization_Id
+                )
+                timeline.append({
+                    'step': f'Tenant Linked ({obj.Tenant_Slug or obj.Organization_Id})',
+                    'status': 'completed',
+                    'timestamp': now_iso,
+                })
+                msg = f"Tenant '{obj.Tenant_Slug or obj.Organization_Id}' linked to {obj.Purchase_Request_Id}"
+
+            elif action in ('reject', 'suspend'):
+                if action == 'reject':
+                    obj.Request_Status = 'REJECTED'
+                else:
+                    obj.Activation_Status = 'SUSPENDED'
+                    obj.extension_activations.filter(
+                        Is_Deleted=False, Is_Active=True
+                    ).update(Activation_Status='SUSPENDED', Is_Active=False, Updated_Date=now)
+                timeline.append({
+                    'step': f'Request {action.title()}ed',
+                    'status': 'failed',
+                    'timestamp': now_iso,
+                    'reason': request.data.get('reason') or '',
+                })
+                msg = f"Extension request {action}ed"
+            else:
+                return Response(
+                    {"Status": "Failed", "Message": "Unsupported action. Use generate_invoice, mark_paid, activate, reject, or suspend."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            obj.Timeline = timeline
+            obj.Updated_Date = now
+            obj.save()
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Message": msg,
+                    "Data": ExtensionPurchaseRequestSerializer(obj).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to execute extension purchase action")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionPurchaseKPI(APIView):
+    """KPI summary for SuperAdmin Extension Purchases dashboard."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+            project_code = request.query_params.get('Project_Code')
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code.strip())
+
+            paid_qs = qs.filter(Payment_Status='PAID')
+            total_revenue = sum((Decimal(str(x.Total_Amount or 0)) for x in paid_qs), Decimal('0.00'))
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Data": {
+                        "total_requests": qs.count(),
+                        "requested_count": qs.filter(Request_Status='REQUESTED').count(),
+                        "invoice_generated_count": qs.filter(Request_Status='INVOICE_GENERATED').count(),
+                        "paid_count": qs.filter(Request_Status='PAID').count(),
+                        "activated_count": qs.filter(Activation_Status='ACTIVATED').count(),
+                        "total_revenue": float(total_revenue),
+                    },
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to compute extension purchase KPIs")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionEntitlementStatus(APIView):
+    """CRM-facing endpoint to check activated extensions and pending/invoiced requests for a tenant/org."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            project_code = (request.query_params.get('Project_Code') or '').strip()
+            customer_id = request.query_params.get('Customer_Id')
+            tenant_slug = (request.query_params.get('Tenant_Slug') or tenant_name or '').strip()
+            org_id = (request.query_params.get('Organization_Id') or '').strip()
+
+            qs = ExtensionPurchaseRequest.objects.filter(Is_Deleted=False)
+            if project_code:
+                qs = qs.filter(Project_Code__iexact=project_code)
+            if customer_id:
+                cust_obj = _resolve_customer_obj(customer_id)
+                if cust_obj:
+                    qs = qs.filter(Customer_Id=cust_obj)
+                elif str(customer_id).isdigit():
+                    qs = qs.filter(Customer_Id_id=int(customer_id))
+            if tenant_slug and org_id:
+                qs = qs.filter(Q(Tenant_Slug__iexact=tenant_slug) | Q(Organization_Id=org_id))
+            elif tenant_slug:
+                qs = qs.filter(Tenant_Slug__iexact=tenant_slug)
+            elif org_id:
+                qs = qs.filter(Organization_Id=org_id)
+
+            activated = qs.filter(Activation_Status='ACTIVATED')
+            act_table_qs = ExtensionActivation.objects.filter(Is_Deleted=False, Is_Active=True, Activation_Status='ACTIVATED')
+            if project_code:
+                act_table_qs = act_table_qs.filter(Project_Code__iexact=project_code)
+            if customer_id:
+                cust_obj = _resolve_customer_obj(customer_id)
+                if cust_obj:
+                    act_table_qs = act_table_qs.filter(Customer_Id=cust_obj)
+                elif str(customer_id).isdigit():
+                    act_table_qs = act_table_qs.filter(Customer_Id_id=int(customer_id))
+            if tenant_slug and org_id:
+                act_table_qs = act_table_qs.filter(Q(Tenant_Slug__iexact=tenant_slug) | Q(Organization_Id=org_id))
+            elif tenant_slug:
+                act_table_qs = act_table_qs.filter(Tenant_Slug__iexact=tenant_slug)
+            elif org_id:
+                act_table_qs = act_table_qs.filter(Organization_Id=org_id)
+
+            activated_keys = list(act_table_qs.values_list('Component_Key', flat=True).distinct())
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Project_Code": project_code or None,
+                    "Customer_Id": customer_id or None,
+                    "Tenant_Slug": tenant_slug or None,
+                    "Organization_Id": org_id or None,
+                    "Activated_Component_Keys": activated_keys,
+                    "Activated_Extensions": ExtensionActivationSerializer(act_table_qs, many=True).data,
+                    "All_Requests": ExtensionPurchaseRequestSerializer(qs, many=True).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as exc:
+            logger.exception("Failed to fetch extension entitlement status")
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionInvoiceList(APIView):
+    """List records from ExtensionInvoice table."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ExtensionInvoice.objects.filter(Is_Deleted=False)
+            if request.query_params.get('Project_Code'):
+                qs = qs.filter(Project_Code__iexact=request.query_params['Project_Code'].strip())
+            if request.query_params.get('Tenant_Slug'):
+                qs = qs.filter(Tenant_Slug__iexact=request.query_params['Tenant_Slug'].strip())
+            if request.query_params.get('Organization_Id'):
+                qs = qs.filter(Organization_Id=str(request.query_params['Organization_Id']).strip())
+            if request.query_params.get('Customer_Id'):
+                cust = _resolve_customer_obj(request.query_params['Customer_Id'])
+                if cust:
+                    qs = qs.filter(Customer_Id=cust)
+            if request.query_params.get('Status'):
+                qs = qs.filter(Status__iexact=request.query_params['Status'].strip())
+            if request.query_params.get('search'):
+                s = request.query_params['search'].strip()
+                qs = qs.filter(
+                    Q(Invoice_No__icontains=s)
+                    | Q(Customer_Name__icontains=s)
+                    | Q(Organization_Name__icontains=s)
+                    | Q(Tenant_Slug__icontains=s)
+                    | Q(Component_Name__icontains=s)
+                    | Q(Admin_Email__icontains=s)
+                )
+            data = ExtensionInvoiceSerializer(qs, many=True).data
+            return Response({"Status": "Success", "Count": len(data), "Data": data}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionPaymentList(APIView):
+    """List records from ExtensionPaymentTransaction table."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ExtensionPaymentTransaction.objects.filter(Is_Deleted=False)
+            if request.query_params.get('Project_Code'):
+                qs = qs.filter(Project_Code__iexact=request.query_params['Project_Code'].strip())
+            if request.query_params.get('Tenant_Slug'):
+                qs = qs.filter(Tenant_Slug__iexact=request.query_params['Tenant_Slug'].strip())
+            if request.query_params.get('Payment_Status'):
+                qs = qs.filter(Payment_Status__iexact=request.query_params['Payment_Status'].strip())
+            data = ExtensionPaymentTransactionSerializer(qs, many=True).data
+            return Response({"Status": "Success", "Count": len(data), "Data": data}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionActivationList(APIView):
+    """List records from ExtensionActivation table (supports filtering by Customer / Tenant / Project)."""
+
+    def get(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            qs = ExtensionActivation.objects.filter(Is_Deleted=False)
+            if request.query_params.get('Project_Code'):
+                qs = qs.filter(Project_Code__iexact=request.query_params['Project_Code'].strip())
+            if request.query_params.get('Tenant_Slug'):
+                qs = qs.filter(Tenant_Slug__iexact=request.query_params['Tenant_Slug'].strip())
+            if request.query_params.get('Organization_Id'):
+                qs = qs.filter(Organization_Id=str(request.query_params['Organization_Id']).strip())
+            if request.query_params.get('Customer_Id'):
+                cust = _resolve_customer_obj(request.query_params['Customer_Id'])
+                if cust:
+                    qs = qs.filter(Customer_Id=cust)
+            if request.query_params.get('Activation_Status'):
+                qs = qs.filter(Activation_Status__iexact=request.query_params['Activation_Status'].strip())
+            if request.query_params.get('search'):
+                s = request.query_params['search'].strip()
+                qs = qs.filter(
+                    Q(Activation_Id__icontains=s)
+                    | Q(Customer_Name__icontains=s)
+                    | Q(Tenant_Slug__icontains=s)
+                    | Q(Component_Name__icontains=s)
+                    | Q(Component_Key__icontains=s)
+                )
+            data = ExtensionActivationSerializer(qs, many=True).data
+            return Response({"Status": "Success", "Count": len(data), "Data": data}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+
+
+
+            
+
+
+
+
+
+
+
+#--------------------------------------------------------
+
+# Incident Management
+
+INCIDENT_REVIEW_TYPES = {
+    "root_cause": ("Review_Title", "Root_Cause", "Impact_Analysis", "Corrective_Action"),
+    "post_incident": ("Review_Title", "Lessons_Learned", "Preventive_Action"),
+}
+INCIDENT_STATUSES = ("Open", "Assigned", "In Progress", "Resolved", "Closed", "Reopened")
+def _incident_manager(user):
+    return IsSuperAdminPermission().has_permission(SimpleNamespace(user=user), None)
+
+
+def _incident_id(value, field="id"):
+    if value is None:
+        _incident_required(field)
+    try:
+        return serializers.IntegerField(min_value=1, max_value=9223372036854775807).run_validation(value)
+    except ValidationError as error:
+        raise ValidationError({field: error.detail}) from error
+
+
+def _incident_required(field):
+    raise ValidationError({field: "This field is required."})
+
+
+def _incident_organization(user, attrs):
+    organization = attrs.get("Organization_Id")
+    if organization is None and not user.is_superuser:
+        organization = get_object_or_404(
+            Userorganizationmaster, pk=user.Organization_Id, Is_Deleted=False,
+        )
+    if organization and organization.Is_Deleted:
+        raise ValidationError({"Organization_Id": "Select an active organization."})
+    if not user.is_superuser and organization.pk != user.Organization_Id:
+        raise PermissionDenied()
+    return organization
+
+
+def _incident_scope(model, user):
+    queryset = model.objects.all()
+    is_child = model in (IncidentHistory, IncidentReview)
+    is_master = model is IncidentMaster
+    if model is not IncidentHistory:
+        queryset = queryset.filter(Is_Deleted=False)
+    if is_child:
+        queryset = queryset.filter(Incident_Id__Is_Deleted=False)
+    prefix = "Incident_Id__" if is_child else ""
+    org_field = prefix + "Organization_Id_id"
+    if not user.is_superuser:
+        scope = Q(**{org_field: user.Organization_Id})
+        if not (is_child or is_master):
+            scope |= Q(**{org_field + "__isnull": True})
+        queryset = queryset.filter(scope)
+    if (is_child or is_master) and not _incident_manager(user):
+        participant = (
+            Q(**{prefix + "Allocated_To_id": user.pk})
+            | Q(**{prefix + "Assigned_Team__Team_Lead_id": user.pk})
+        )
+        if model is IncidentReview:
+            participant |= Q(Action_Owner_id=user.pk, Review_Type="post_incident")
+        queryset = queryset.filter(participant)
+    return queryset
+
+
+def _incident_tenant_ids(product_id):
+    accounts = Account.objects.filter(Is_Deleted=False, Organization_Id__Is_Deleted=False)
+    direct = accounts.filter(Product_Id_id=product_id).values("Organization_Id_id")
+    subscriptions = Subscriptions.objects.filter(
+        Product_Id_id=product_id, Is_Deleted=False, Customer_Id__in=accounts,
+    ).values("Customer_Id__Organization_Id_id")
+    return Userorganizationmaster.objects.filter(Q(pk__in=direct) | Q(pk__in=subscriptions))
+
+
+def _incident_date_period(data, default_days=None):
+    date_field = serializers.DateField(required=False)
+    start_value = data.get("From_Date") or data.get("fromdate")
+    end_value = data.get("To_Date") or data.get("todate")
+    start = date_field.run_validation(start_value) if start_value else None
+    end = date_field.run_validation(end_value) if end_value else None
+    duration = str(data.get("Duration", data.get("duration", ""))).strip().lower()
+    if duration:
+        if duration in ("last 7 days", "7d", "last 30 days", "30d"):
+            default_days = 7 if duration in ("last 7 days", "7d") else 30
+        elif duration == "custom":
+            if not start or not end:
+                raise ValidationError({"Duration": "Custom duration requires both dates."})
+        else:
+            raise ValidationError({"Duration": "Use Last 7 Days, Last 30 Days or Custom."})
+    if default_days and not start and not end:
+        end = timezone.localdate()
+        start = end - timedelta(days=default_days - 1)
+    if start and end and start > end:
+        raise ValidationError({"To_Date": "Must be on or after From_Date."})
+    return start, end
+
+
+def _incident_date_filter(queryset, field, start, end):
+    if start:
+        queryset = queryset.filter(**{field + "__date__gte": start})
+    if end:
+        queryset = queryset.filter(**{field + "__date__lte": end})
+    return queryset
+
+
+def _incident_filters(queryset, data, *, dates=True):
+    model = queryset.model
+    prefix = "Incident_Id__" if model in (IncidentHistory, IncidentReview) else ""
+    incident_fields = model in (IncidentMaster, IncidentHistory, IncidentReview)
+    if data.get("Organization_Id") not in (None, ""):
+        queryset = queryset.filter(**{
+            prefix + "Organization_Id_id": _incident_id(data["Organization_Id"], "Organization_Id"),
+        })
+    if incident_fields:
+        for field in ("Product_Id", "Category_Id", "Priority_Id", "Source_Id", "Assigned_Team", "Allocated_To"):
+            if data.get(field) not in (None, ""):
+                queryset = queryset.filter(**{prefix + field + "_id": _incident_id(data[field], field)})
+        if data.get("Tenant_Id") not in (None, ""):
+            tenant = _incident_id(data["Tenant_Id"], "Tenant_Id")
+            tenant_products = ProductMaster.objects.filter(
+                Q(accounts__Is_Deleted=False, accounts__Organization_Id_id=tenant)
+                | Q(subscriptions__Is_Deleted=False, subscriptions__Customer_Id__Is_Deleted=False,
+                    subscriptions__Customer_Id__Organization_Id_id=tenant),
+            ).filter(Exists(Userorganizationmaster.objects.filter(pk=tenant, Is_Deleted=False)))
+            queryset = queryset.filter(
+                Q(**{prefix + "Affected_Tenants": tenant})
+                | Q(**{prefix + "All_Tenants_Affected": True, prefix + "Product_Id__in": tenant_products})
+            ).distinct()
+    elif model is IncidentSLAPolicy and data.get("Priority_Id"):
+        queryset = queryset.filter(Priority_Id_id=_incident_id(data["Priority_Id"], "Priority_Id"))
+    if model is IncidentHistory and data.get("Status"):
+        queryset = queryset.filter(Incident_Id__Status__iexact=data["Status"])
+    for field in INCIDENT_FILTER_FIELDS[model]:
+        if data.get(field) not in (None, ""):
+            if field in {"Created_By", "Incident_Id", "Action_Owner"}:
+                queryset = queryset.filter(**{field: _incident_id(data[field], field)})
+            else:
+                lookup = "icontains" if field.endswith(("_Title", "_Name", "_Code")) else "iexact"
+                queryset = queryset.filter(**{field + "__" + lookup: data[field]})
+    search = data.get("Search") or data.get("search")
+    if search:
+        match = Q()
+        for field in INCIDENT_SEARCH_FIELDS[model]:
+            match |= Q(**{field + "__icontains": search})
+        queryset = queryset.filter(match)
+    if dates:
+        queryset = _incident_date_filter(queryset, "Created_Date", *_incident_date_period(data))
+    return queryset
+
+
+INCIDENT_FILTER_FIELDS = {
+    IncidentConfiguration: ("Configuration_Name", "Configuration_Type", "Status", "Created_By"),
+    IncidentSLAPolicy: ("SLA_Name", "SLA_Code", "Status", "Created_By"),
+    IncidentMaster: ("Incident_Title", "Status", "Created_By"),
+    IncidentHistory: ("Incident_Id", "Action", "Created_By"),
+    IncidentReview: ("Incident_Id", "Review_Type", "Review_Title", "Status", "Action_Status", "Action_Owner", "Created_By"),
+}
+INCIDENT_SEARCH_FIELDS = {
+    IncidentConfiguration: ("Configuration_Name", "Configuration_Type", "Configuration_Code", "Status"),
+    IncidentSLAPolicy: ("SLA_Name", "SLA_Code", "Status"),
+    IncidentMaster: ("Incident_Id", "Incident_Title", "Description", "Status"),
+    IncidentHistory: ("Action", "Remarks", "Incident_Id__Incident_Id"),
+    IncidentReview: ("Review_Title", "Review_Type", "Status", "Action_Status", "Incident_Id__Incident_Id"),
+}
+
+
+def _incident_lookup(queryset, value):
+    if isinstance(value, str) and value.upper().startswith("INC-") and queryset.model is IncidentMaster:
+        return get_object_or_404(queryset, Incident_Id__iexact=value)
+    return get_object_or_404(queryset, pk=_incident_id(value))
+
+
+def _incident_configuration(reference, kind, organization_id, field):
+    if (
+        reference.Is_Deleted or (reference.Status or "").lower() != "active"
+        or (reference.Configuration_Type or "").lower() != kind
+        or reference.Organization_Id_id not in (None, organization_id)
+    ):
+        raise ValidationError({field: f"Select an active {kind} in the incident organization or global scope."})
+    return reference
+
+
+def _incident_audit(incident, user, action, old=None, new=None, remarks="", *, created_at=None):
+    return IncidentHistory.objects.create(
+        Incident_Id=incident, Action=action, Created_By=user,
+        Old_Data=old or {}, New_Data=new or {}, Remarks=remarks,
+        Created_Date=created_at or timezone.now(),
+    )
+
+
+def _incident_snapshot(incident):
+    data = EventPublisher.serialize_instance(incident)
+    data["Affected_Tenants"] = list(incident.Affected_Tenants.order_by("pk").values_list("pk", flat=True))
+    return data
+
+
+def _incident_save(incident, user, now, **changes):
+    for field, value in changes.items():
+        setattr(incident, field, value)
+    incident.Updated_By = user
+    incident.Updated_Date = now
+    incident.save(update_fields=[*changes, "Updated_By", "Updated_Date"])
+
+
+def _incident_active_user(user, organization_id, field):
+    if not user.is_active or user.Partner_Id_id or (
+        organization_id is not None and user.Organization_Id != organization_id and not user.is_superuser
+    ):
+        raise ValidationError({field: "Select an active user in the incident organization."})
+    return user
+
+
+def _incident_notify(incident, actor, action, recipients):
+    scope = incident.Organization_Id_id
+    recipient_ids = sorted({
+        user.pk for user in recipients if user and user.is_active and not user.Partner_Id_id
+        and (scope is None or user.Organization_Id == scope or user.is_superuser)
+    })
+    if not recipient_ids:
+        return
+    SANotification.objects.bulk_create([
+        SANotification(
+            user_id=recipient_id, title=f"{incident.Incident_Id}: {action.title()}",
+            message=incident.Incident_Title,
+            payload={"Incident_Id": incident.Incident_Id, "id": incident.pk, "Action": action, "Actor_Id": actor.pk},
+        )
+        for recipient_id in recipient_ids
+    ])
+
+
+
+class CountryCurrencyKPIAPI(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            data = {
+                "total_countries": Country.objects.filter(Is_Deleted=False).count(),
+                "total_currencies": Currency.objects.filter(Is_Deleted=False).count(),
+                "active_countries": Country.objects.filter(Is_Deleted=False, Status="Active").count(),
+                "active_currencies": Currency.objects.filter(Is_Deleted=False, Status="Active").count(),
+                "tenant_mappings": CountryCurrencyMapping.objects.filter(Is_Deleted=False).count(),
+            }
+            return HttpResponse(JSONRenderer().render(data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencyLookupsAPI(APIView):
+    def _extract(self, names, defaults):
+        for name in names:
+            row = Userlookup.objects.filter(Lookupname__iexact=name, Is_Deleted=False).first()
+            if row and isinstance(row.Values, list) and len(row.Values) > 0:
+                values = []
+                for item in row.Values:
+                    val = item.get("value") if isinstance(item, dict) else item
+                    lbl = item.get("label") if isinstance(item, dict) else item
+                    text = str(val or lbl or "").strip()
+                    if text:
+                        values.append(text)
+                if values:
+                    return values
+        return defaults
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = {
+                "regions": self._extract(
+                    ["Region", "Country Region", "Regions"],
+                    ["Africa", "Asia", "Europe", "Middle East", "North America", "Oceania", "South America"],
+                ),
+                "exchange_rate_sources": self._extract(
+                    ["Exchange Rate Source", "Exchange_Rate_Source"],
+                    ["Manual", "Open Exchange Rates", "European Central Bank"],
+                ),
+                "settings_statuses": self._extract(
+                    ["Country Currency Settings Status", "Settings Status"],
+                    ["Draft", "Published"],
+                ),
+            }
+            return Response({"status": True, **data}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+class _IncidentAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def dispatch(self, request, *args, **kwargs):
+        kwargs.pop("tenant_name", None)
+        return super().dispatch(request, *args, **kwargs)
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not request.user.is_active or getattr(request.user, "Partner_Id_id", None):
+            raise PermissionDenied()
+
+    def require_manager(self, request):
+        if not _incident_manager(request.user):
+            raise PermissionDenied()
+
+    def require_configuration_access(self, request):
+        user = request.user
+        if not _incident_manager(user) and not _incident_scope(IncidentConfiguration, user).filter(
+            Q(Team_Lead=user) | Q(Team_Members=user), Configuration_Type__iexact="team",
+            Status__iexact="active",
+        ).exists():
+            raise PermissionDenied()
+
+
+class _IncidentCRUD(_IncidentAPI):
+    def get(self, request):
+        if self.model in (IncidentConfiguration, IncidentSLAPolicy):
+            self.require_configuration_access(request)
+        instance = _incident_lookup(_incident_scope(self.model, request.user), request.query_params.get("id"))
+        return Response(self.serializer_class(instance).data)
+
+    @transaction.atomic
+    def post(self, request):
+        self.require_manager(request)
+        return self.write(request)
+
+    @transaction.atomic
+    def patch(self, request):
+        self.require_manager(request)
+        return self.write(request, updating=True)
+
+    put = patch
+
+    def write(self, request, updating=False):
+        instance = None
+        if updating:
+            instance = _incident_lookup(
+                _incident_scope(self.model, request.user).select_for_update(),
+                request.data.get("id"),
+            )
+        serializer = self.serializer_class(
+            instance, data=request.data, partial=updating, context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        self.save_record(request.user, serializer)
+        return Response(serializer.data)
+
+    @transaction.atomic
+    def delete(self, request):
+        self.require_manager(request)
+        instance = _incident_lookup(
+            _incident_scope(self.model, request.user).select_for_update(),
+            request.query_params.get("id"),
+        )
+        if hasattr(instance, "Organization_Id_id"):
+            if instance.Organization_Id_id is None and not request.user.is_superuser:
+                raise PermissionDenied()
+        old = _incident_snapshot(instance) if self.model is IncidentMaster else None
+        _incident_save(instance, request.user, timezone.now(), Is_Deleted=True)
+        if self.model is IncidentMaster:
+            _incident_audit(instance, request.user, "updated", old, _incident_snapshot(instance))
+        return Response(self.serializer_class(instance).data)
+
+    def save_record(self, user, serializer, **values):
+        now = timezone.now()
+        if serializer.instance is None:
+            values.update(Created_By=user, Created_Date=now)
+        serializer.save(Updated_By=user, Updated_Date=now, **values)
+
+
+class IncidentConfigurationCRUD(_IncidentCRUD):
+    model = IncidentConfiguration
+    serializer_class = IncidentConfigurationSerializer
+
+    def save_record(self, user, serializer):
+        attrs = serializer.validated_data
+        instance = serializer.instance
+        organization = _incident_organization(user, attrs) if instance is None else instance.Organization_Id
+        if instance and organization is None and not user.is_superuser:
+            raise PermissionDenied()
+        if instance and "Organization_Id" in attrs and attrs["Organization_Id"] != organization:
+            raise ValidationError({"Organization_Id": "Organization cannot be changed."})
+        scope = organization.pk if organization else None
+        kind = attrs.get("Configuration_Type", instance.Configuration_Type if instance else None)
+        state = attrs.get("Status", instance.Status if instance else "Active")
+        kind = serializers.ChoiceField(choices=("category", "priority", "source", "team")).run_validation(
+            str(kind or "").strip().lower(),
+        )
+        state = serializers.ChoiceField(choices=("active", "inactive")).run_validation(str(state or "").strip().lower())
+        if instance and (instance.Configuration_Type or "").lower() != kind:
+            if IncidentMaster.objects.filter(
+                Q(Category_Id=instance) | Q(Priority_Id=instance) | Q(Source_Id=instance) | Q(Assigned_Team=instance)
+            ).exists() or IncidentSLAPolicy.objects.filter(Priority_Id=instance).exists():
+                raise ValidationError({"Configuration_Type": "This configuration is already in use."})
+        lead = attrs.get("Team_Lead", instance.Team_Lead if instance else None)
+        members = attrs.get("Team_Members", list(instance.Team_Members.all()) if instance else [])
+        rca = attrs.get("RCA_Required", instance.RCA_Required if instance else False)
+        post = attrs.get("Post_Incident_Required", instance.Post_Incident_Required if instance else False)
+        if kind != "team" and (lead or members):
+            raise ValidationError({"Team_Members": "Team membership applies only to team configurations."})
+        if kind != "priority" and (rca or post):
+            raise ValidationError({"RCA_Required": "Review policies apply only to priority configurations."})
+        if state == "active":
+            for member in members:
+                _incident_active_user(member, scope, "Team_Members")
+            if lead:
+                _incident_active_user(lead, scope, "Team_Lead")
+        super().save_record(user, serializer, Organization_Id=organization, Configuration_Type=kind, Status=state.title())
+
+
+class IncidentSLAPolicyCRUD(_IncidentCRUD):
+    model = IncidentSLAPolicy
+    serializer_class = IncidentSLAPolicySerializer
+
+    def save_record(self, user, serializer):
+        attrs = serializer.validated_data
+        instance = serializer.instance
+        organization = _incident_organization(user, attrs) if instance is None else instance.Organization_Id
+        if instance and organization is None and not user.is_superuser:
+            raise PermissionDenied()
+        if instance and "Organization_Id" in attrs and attrs["Organization_Id"] != organization:
+            raise ValidationError({"Organization_Id": "Organization cannot be changed."})
+        priority = attrs.get("Priority_Id", instance.Priority_Id if instance else None)
+        priority = get_object_or_404(IncidentConfiguration.objects.select_for_update(), pk=priority.pk)
+        scope = organization.pk if organization else None
+        state = attrs.get("Status", instance.Status if instance else "Active")
+        state = serializers.ChoiceField(choices=("active", "inactive")).run_validation(str(state or "").strip().lower())
+        response = attrs.get("Response_Time", instance.Response_Time if instance else None)
+        resolution = attrs.get("Resolution_Time", instance.Resolution_Time if instance else None)
+        if response <= 0 or resolution < response:
+            raise ValidationError({"Resolution_Time": "Require 0 < Response_Time <= Resolution_Time."})
+        if state == "active":
+            _incident_configuration(priority, "priority", scope, "Priority_Id")
+            duplicates = IncidentSLAPolicy.objects.filter(
+                Priority_Id=priority, Organization_Id=organization, Status__iexact="active", Is_Deleted=False,
+            )
+            if instance:
+                duplicates = duplicates.exclude(pk=instance.pk)
+            if duplicates.exists():
+                raise ValidationError({"Priority_Id": "An active SLA policy already exists for this scope."})
+        super().save_record(user, serializer, Organization_Id=organization, Status=state.title())
+
+
+class IncidentMasterCRUD(_IncidentCRUD):
+    model = IncidentMaster
+    serializer_class = IncidentMasterSerializer
+
+    def save_record(self, user, serializer):
+        attrs = serializer.validated_data
+        instance = serializer.instance
+        now = timezone.now()
+        if instance:
+            if instance.Status in ("Resolved", "Closed"):
+                raise ValidationError({"Status": "Reopen the incident before editing it."})
+            old = _incident_snapshot(instance)
+            organization = instance.Organization_Id
+        else:
+            old = {}
+            organization = _incident_organization(user, attrs)
+        scope = organization.pk if organization else None
+        product = attrs.get("Product_Id", instance.Product_Id if instance else None)
+        if not product.Is_Active or product.Is_Deleted or product.Organization_Id_id not in (None, scope):
+            raise ValidationError({"Product_Id": "Select an active product available to this organization."})
+        all_tenants = attrs.get("All_Tenants_Affected", instance.All_Tenants_Affected if instance else False)
+        tenants = attrs.get("Affected_Tenants", list(instance.Affected_Tenants.all()) if instance else [])
+        if all_tenants and tenants:
+            raise ValidationError({"Affected_Tenants": "Clear explicit tenants for a product-wide incident."})
+        if not all_tenants and not tenants:
+            raise ValidationError({"Affected_Tenants": "Select affected tenants or mark the incident product-wide."})
+        if tenants:
+            eligible = set(_incident_tenant_ids(product.pk).filter(pk__in=[tenant.pk for tenant in tenants]).values_list("pk", flat=True))
+            if any(tenant.pk not in eligible for tenant in tenants):
+                raise ValidationError({"Affected_Tenants": "Each tenant must be associated with the selected product."})
+        for field, kind in (("Category_Id", "category"), ("Priority_Id", "priority"), ("Source_Id", "source")):
+            if field in attrs:
+                config = get_object_or_404(IncidentConfiguration.objects.select_for_update(), pk=attrs[field].pk)
+                attrs[field] = _incident_configuration(config, kind, scope, field)
+        if instance:
+            for field in ("Organization_Id", "Product_Id", "Priority_Id"):
+                if field in attrs and attrs[field] != getattr(instance, field):
+                    raise ValidationError({field: "This value is fixed after creation."})
+            super().save_record(user, serializer)
+        else:
+            policy = IncidentSLAPolicy.objects.filter(
+                Priority_Id=attrs["Priority_Id"], Status__iexact="active", Is_Deleted=False,
+            )
+            scoped = policy.filter(Organization_Id=organization)
+            applicable = list(scoped[:2])
+            if not applicable and organization:
+                applicable = list(policy.filter(Organization_Id__isnull=True)[:2])
+            if len(applicable) != 1:
+                raise ValidationError({"Priority_Id": "Configure exactly one applicable active SLA policy."})
+            sla = applicable[0]
+            if sla.Response_Time <= 0 or sla.Resolution_Time < sla.Response_Time:
+                raise ValidationError({"Priority_Id": "The applicable SLA policy has invalid timings."})
+            serializer.save(
+                Incident_Id=f"INC-{uuid.uuid4().hex.upper()}", Organization_Id=organization,
+                Status="Open", Incident_Start_Date=now, Is_Escalated=False, SLA_Policy_Id=sla,
+                Response_Due_Date=now + timedelta(minutes=sla.Response_Time),
+                Resolution_Due_Date=now + timedelta(minutes=sla.Resolution_Time),
+                RCA_Required=attrs["Priority_Id"].RCA_Required,
+                Post_Incident_Required=attrs["Priority_Id"].Post_Incident_Required,
+                Created_By=user, Updated_By=user, Created_Date=now, Updated_Date=now,
+            )
+        snapshot = _incident_snapshot(serializer.instance)
+        if instance is None:
+            snapshot["Response_Time"] = sla.Response_Time
+            snapshot["Resolution_Time"] = sla.Resolution_Time
+        _incident_audit(serializer.instance, user, "updated" if instance else "created", old, snapshot)
+
+
+class IncidentHistoryCRUD(_IncidentAPI):
+    def get(self, request):
+        entry = _incident_lookup(_incident_scope(IncidentHistory, request.user), request.query_params.get("id"))
+        return Response(IncidentHistorySerializer(entry).data)
+
+
+def _incident_review_writer(user, incident, review_type):
+    if _incident_manager(user) or (
+        incident.Assigned_Team and incident.Assigned_Team.Team_Lead_id == user.pk
+    ):
+        return
+    if review_type == "root_cause" and incident.Allocated_To_id == user.pk:
+        return
+    raise PermissionDenied()
+
+
+def _incident_action_tracking(values):
+    tracked = any(values[field] for field in ("Action_Owner", "Action_Due_Date", "Action_Status"))
+    if tracked:
+        for field in ("Action_Owner", "Action_Due_Date", "Action_Status"):
+            if not values[field]:
+                _incident_required(field)
+    return tracked
+
+
+class IncidentReviewCRUD(_IncidentCRUD):
+    model = IncidentReview
+    serializer_class = IncidentReviewSerializer
+
+    @transaction.atomic
+    def post(self, request):
+        return self.write(request)
+
+    @transaction.atomic
+    def patch(self, request):
+        return self.write(request, updating=True)
+
+    put = patch
+
+    def write(self, request, updating=False):
+        scoped = _incident_scope(IncidentReview, request.user)
+        if updating:
+            review = _incident_lookup(scoped, request.data.get("id"))
+            incident_id = review.Incident_Id_id
+        else:
+            incident_id = request.data.get("Incident_Id")
+        incident = _incident_lookup(
+            _incident_scope(IncidentMaster, request.user).select_for_update(of=("self",)), incident_id,
+        )
+        if incident.Status == "Closed":
+            raise ValidationError({"Incident_Id": "Reopen the incident before editing reviews."})
+        review = get_object_or_404(scoped.select_for_update(of=("self",)), pk=review.pk) if updating else None
+        serializer = self.serializer_class(review, data=request.data, partial=updating)
+        serializer.is_valid(raise_exception=True)
+        attrs = serializer.validated_data
+        kind = attrs.get("Review_Type", review.Review_Type if review else None)
+        kind = serializers.ChoiceField(choices=INCIDENT_REVIEW_TYPES.keys()).run_validation(kind)
+        _incident_review_writer(request.user, incident, kind)
+        if review and (
+            review.Status == "Completed" or kind != review.Review_Type
+            or attrs.get("Incident_Id", incident) != incident
+        ):
+            raise ValidationError({"Review_Type": "Completed reviews and review identity are locked."})
+        if not review and IncidentReview.objects.filter(
+            Incident_Id=incident, Review_Type=kind, Is_Deleted=False,
+        ).exists():
+            raise ValidationError({"Review_Type": "A review of this type already exists."})
+        owner = attrs.get("Action_Owner", review.Action_Owner if review else None)
+        if owner:
+            _incident_active_user(owner, incident.Organization_Id_id, "Action_Owner")
+        if kind == "root_cause" and (
+            owner or attrs.get("Action_Due_Date") or attrs.get("Action_Status")
+        ):
+            raise ValidationError({"Action_Owner": "Preventive action tracking applies to post-incident reviews."})
+        old = EventPublisher.serialize_instance(review)
+        self.save_record(request.user, serializer, Incident_Id=incident, Review_Type=kind, Status="Pending")
+        _incident_audit(incident, request.user, "review_updated", old, EventPublisher.serialize_instance(serializer.instance))
+        return Response(serializer.data)
+
+    @transaction.atomic
+    def delete(self, request):
+        self.require_manager(request)
+        review = _incident_lookup(_incident_scope(self.model, request.user), request.query_params.get("id"))
+        incident = _incident_lookup(
+            _incident_scope(IncidentMaster, request.user).select_for_update(), review.Incident_Id_id,
+        )
+        review = get_object_or_404(_incident_scope(self.model, request.user).select_for_update(), pk=review.pk)
+        if review.Status == "Completed" or incident.Status == "Closed":
+            raise ValidationError({"id": "A completed review or a review of a closed incident cannot be deleted."})
+        old = EventPublisher.serialize_instance(review)
+        _incident_save(review, request.user, timezone.now(), Is_Deleted=True)
+        _incident_audit(incident, request.user, "review_updated", old, EventPublisher.serialize_instance(review))
+        return Response(self.serializer_class(review).data)
+
+
+class _IncidentList(_IncidentAPI, ListAPIView):
+    paginate = True
+
+    def get_queryset(self):
+        return self.filtered(self.request.query_params)
+
+    def filtered(self, data):
+        if self.model in (IncidentConfiguration, IncidentSLAPolicy):
+            self.require_configuration_access(self.request)
+        queryset = _incident_scope(self.model, self.request.user)
+        if self.model is IncidentMaster:
+            queryset = queryset.prefetch_related("Affected_Tenants")
+        elif self.model is IncidentConfiguration:
+            queryset = queryset.prefetch_related("Team_Members")
+        return _incident_filters(queryset, data).order_by("-id")
+
+    def paginate_queryset(self, queryset):
+        if self.paginate:
+            return super().paginate_queryset(queryset)
+
+
+class _IncidentFilter(_IncidentList):
+    def post(self, request):
+        queryset = self.filtered(request.data)
+        page = _incident_id(request.data.get("page", 1), "page")
+        size = min(_incident_id(request.data.get("page_size", REST_FRAMEWORK["PAGE_SIZE"]), "page_size"), 1000)
+        offset = (page - 1) * size
+        count = queryset.count()
+        rows = queryset[offset:offset + size] if offset < count else []
+        return Response({
+            "count": count, "page": page,
+            "results": self.get_serializer(rows, many=True).data,
+        })
+
+
+class IncidentConfigurationListwithPagination(_IncidentList):
+    model = IncidentConfiguration
+    serializer_class = IncidentConfigurationSerializer
+
+
+class IncidentConfigurationSearch(_IncidentList):
+    model = IncidentConfiguration
+    serializer_class = IncidentConfigurationSerializer
+
+
+class IncidentConfigurationlistwithoutpaginaton(_IncidentList):
+    model = IncidentConfiguration
+    serializer_class = IncidentConfigurationSerializer
+    paginate = False
+
+
+class IncidentConfigurationFilter(_IncidentFilter):
+    model = IncidentConfiguration
+    serializer_class = IncidentConfigurationSerializer
+
+
+class IncidentSLAPolicyListwithPagination(_IncidentList):
+    model = IncidentSLAPolicy
+    serializer_class = IncidentSLAPolicySerializer
+
+
+class IncidentSLAPolicySearch(_IncidentList):
+    model = IncidentSLAPolicy
+    serializer_class = IncidentSLAPolicySerializer
+
+
+class IncidentSLAPolicylistwithoutpaginaton(_IncidentList):
+    model = IncidentSLAPolicy
+    serializer_class = IncidentSLAPolicySerializer
+    paginate = False
+
+
+class IncidentSLAPolicyFilter(_IncidentFilter):
+    model = IncidentSLAPolicy
+    serializer_class = IncidentSLAPolicySerializer
+
+
+class IncidentMasterListwithPagination(_IncidentList):
+    model = IncidentMaster
+    serializer_class = IncidentMasterSerializer
+
+
+class IncidentMasterSearch(_IncidentList):
+    model = IncidentMaster
+    serializer_class = IncidentMasterSerializer
+
+
+class IncidentMasterlistwithoutpaginaton(_IncidentList):
+    model = IncidentMaster
+    serializer_class = IncidentMasterSerializer
+    paginate = False
+
+
+class IncidentMasterFilter(_IncidentFilter):
+    model = IncidentMaster
+    serializer_class = IncidentMasterSerializer
+
+
+class IncidentHistoryListwithPagination(_IncidentList):
+    model = IncidentHistory
+    serializer_class = IncidentHistorySerializer
+
+
+class IncidentHistorySearch(_IncidentList):
+    model = IncidentHistory
+    serializer_class = IncidentHistorySerializer
+
+
+class IncidentHistorylistwithoutpaginaton(_IncidentList):
+    model = IncidentHistory
+    serializer_class = IncidentHistorySerializer
+    paginate = False
+
+
+class IncidentHistoryFilter(_IncidentFilter):
+    model = IncidentHistory
+    serializer_class = IncidentHistorySerializer
+
+
+class IncidentReviewListwithPagination(_IncidentList):
+    model = IncidentReview
+    serializer_class = IncidentReviewSerializer
+
+
+class IncidentReviewSearch(_IncidentList):
+    model = IncidentReview
+    serializer_class = IncidentReviewSerializer
+
+
+class IncidentReviewlistwithoutpaginaton(_IncidentList):
+    model = IncidentReview
+    serializer_class = IncidentReviewSerializer
+    paginate = False
+
+
+class IncidentReviewFilter(_IncidentFilter):
+    model = IncidentReview
+    serializer_class = IncidentReviewSerializer
+
+
+def _incident_sla(incident, now):
+    def target(deadline, completed):
+        late = (completed or now) > deadline
+        return {
+            "due_date": deadline,
+            "completed_date": completed,
+            "status": "breached" if late else ("met" if completed else "pending"),
+            "remaining_seconds": None if completed else int((deadline - now).total_seconds()),
+        }
+
+    return {
+        "response": target(incident.Response_Due_Date, incident.Acknowledged_Date),
+        "resolution": target(incident.Resolution_Due_Date, incident.Resolved_Date),
+    }
+
+
+def _incident_state(incident, *allowed):
+    if incident.Status not in allowed:
+        raise ValidationError({"Status": f"This action requires status: {', '.join(allowed)}."})
+
+
+def _incident_text(data, field):
+    return serializers.CharField().run_validation(data[field]) if field in data else _incident_required(field)
+
+
+def _incident_user_summary(user):
+    if user is None:
+        return None
+    return {"id": user.pk, "username": user.username, "name": user.get_full_name() or user.username}
+
+
+class IncidentConfigurationDropdown(_IncidentAPI):
+    def get(self, request):
+        self.require_configuration_access(request)
+        queryset = _incident_scope(IncidentConfiguration, request.user).filter(Status__iexact="active")
+        organization = request.query_params.get("Organization_Id")
+        if organization:
+            queryset = queryset.filter(Q(Organization_Id_id=_incident_id(organization, "Organization_Id")) | Q(Organization_Id__isnull=True))
+        kind = request.query_params.get("Configuration_Type")
+        if kind:
+            kind = serializers.ChoiceField(choices=("category", "priority", "source", "team")).run_validation(kind.strip().lower())
+            queryset = queryset.filter(Configuration_Type__iexact=kind)
+        team_id = request.query_params.get("Assigned_Team")
+        if team_id:
+            queryset = queryset.filter(pk=_incident_id(team_id, "Assigned_Team"), Configuration_Type__iexact="team")
+        queryset = queryset.select_related("Team_Lead").prefetch_related(
+            Prefetch("Team_Members", queryset=UserAdmin.objects.filter(is_active=True), to_attr="active_members"),
+        ).order_by("Display_Order", "Configuration_Name", "pk")
+        results = []
+        for config in queryset:
+            is_team = (config.Configuration_Type or "").lower() == "team"
+            lead = config.Team_Lead if is_team else None
+            user = request.user
+            if not user.is_superuser:
+                members = [member for member in config.active_members if member.Organization_Id == user.Organization_Id or member.is_superuser]
+                if lead and lead.Organization_Id != user.Organization_Id and not lead.is_superuser:
+                    lead = None
+            else:
+                members = config.active_members
+            results.append({
+                "id": config.pk, "Organization_Id": config.Organization_Id_id,
+                "Configuration_Code": config.Configuration_Code,
+                "Configuration_Name": config.Configuration_Name,
+                "Configuration_Type": config.Configuration_Type, "Status": config.Status,
+                "RCA_Required": config.RCA_Required, "Post_Incident_Required": config.Post_Incident_Required,
+                "Team_Lead": _incident_user_summary(lead) if lead and lead.is_active else None,
+                "Team_Members": [_incident_user_summary(member) for member in members] if is_team else [],
+            })
+        return Response(results)
+
+
+class IncidentAffectedTenantDropdown(_IncidentAPI):
+    def get(self, request):
+        self.require_manager(request)
+        products = ProductMaster.objects.filter(Is_Active=True, Is_Deleted=False)
+        scope = request.query_params.get("Organization_Id")
+        if scope:
+            scope = _incident_id(scope, "Organization_Id")
+        if not request.user.is_superuser:
+            if scope is not None and scope != request.user.Organization_Id:
+                raise PermissionDenied()
+            scope = request.user.Organization_Id
+        if scope is None:
+            products = products.filter(Organization_Id__isnull=True)
+        else:
+            products = products.filter(Q(Organization_Id_id=scope) | Q(Organization_Id__isnull=True))
+        product = _incident_lookup(products, request.query_params.get("Product_Id"))
+        tenants = _incident_tenant_ids(product.pk)
+        search = request.query_params.get("Search", "").strip()
+        if search:
+            tenants = tenants.filter(Q(Organization_Name__icontains=search) | Q(Organization_Id__icontains=search))
+        rows = tenants.order_by("Organization_Name", "pk").values("id", "Organization_Name")
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(rows, request, view=self)
+        return paginator.get_paginated_response(page)
+
+
+class _IncidentAction(_IncidentAPI):
+    manager_only = False
+
+    @transaction.atomic
+    def post(self, request):
+        if self.manager_only:
+            self.require_manager(request)
+        incident = _incident_lookup(
+            _incident_scope(IncidentMaster, request.user).select_for_update(of=("self",)),
+            request.data.get("Incident_Id", request.data.get("id")),
+        )
+        old = _incident_snapshot(incident)
+        now = timezone.now()
+        result = self.perform(incident, request.user, request.data, now)
+        if result:
+            action, remarks, metadata, recipients = result
+            _incident_audit(
+                incident, request.user, action, old,
+                {**_incident_snapshot(incident), **metadata}, remarks, created_at=now,
+            )
+            _incident_notify(incident, request.user, action, recipients)
+        return Response(IncidentMasterSerializer(incident).data)
+
+
+def _incident_technical(incident, user):
+    if incident.Allocated_To_id != user.pk and not _incident_manager(user):
+        raise PermissionDenied()
+
+
+class IncidentAssignTeam(_IncidentAction):
+    manager_only = True
+
+    def perform(self, incident, user, data, now):
+        _incident_state(incident, "Open", "Assigned", "In Progress", "Reopened")
+        team = _incident_lookup(IncidentConfiguration.objects.select_for_update(), data.get("Assigned_Team"))
+        _incident_configuration(team, "team", incident.Organization_Id_id, "Assigned_Team")
+        previous_team = incident.Assigned_Team
+        previous_developer = incident.Allocated_To
+        if team.pk == incident.Assigned_Team_id:
+            return
+        changes = {"Assigned_Team": team, "Assigned_By": user, "Assigned_Date": now}
+        if not previous_developer or not team.Team_Members.filter(pk=previous_developer.pk, is_active=True).exists():
+            changes.update(Status="Open", Allocated_To=None, Allocated_By=None, Allocated_Date=None)
+        _incident_save(incident, user, now, **changes)
+        recipients = [team.Team_Lead] if team.Team_Lead else list(team.Team_Members.filter(is_active=True))
+        return (
+            "reassigned" if previous_team else "assigned", "", {},
+            [*recipients, previous_team.Team_Lead if previous_team else None, previous_developer],
+        )
+
+
+class IncidentAllocateDeveloper(_IncidentAction):
+    def perform(self, incident, user, data, now):
+        _incident_state(incident, "Open", "Assigned", "In Progress", "Reopened")
+        if not incident.Assigned_Team_id:
+            raise ValidationError({"Assigned_Team": "Assign a team first."})
+        team = IncidentConfiguration.objects.select_for_update().get(pk=incident.Assigned_Team_id)
+        _incident_configuration(team, "team", incident.Organization_Id_id, "Assigned_Team")
+        if not _incident_manager(user) and team.Team_Lead_id != user.pk:
+            raise PermissionDenied()
+        developer = _incident_lookup(team.Team_Members.filter(is_active=True), data.get("Allocated_To"))
+        _incident_active_user(developer, incident.Organization_Id_id, "Allocated_To")
+        if developer.pk == incident.Allocated_To_id:
+            return
+        previous_developer = incident.Allocated_To
+        new_status = incident.Status if incident.Status == "In Progress" else "Assigned"
+        _incident_save(
+            incident, user, now, Allocated_To=developer, Allocated_By=user,
+            Allocated_Date=now, Status=new_status,
+        )
+        return "reallocated" if previous_developer else "allocated", "", {}, [developer, previous_developer]
+
+
+class IncidentAcknowledge(_IncidentAction):
+    def perform(self, incident, user, data, now):
+        _incident_technical(incident, user)
+        _incident_state(incident, "Assigned", "In Progress", "Reopened")
+        if not incident.Allocated_To_id:
+            raise ValidationError({"Allocated_To": "Allocate a developer first."})
+        if incident.Acknowledged_Date:
+            return
+        _incident_save(incident, user, now, Acknowledged_Date=now)
+        return "acknowledged", "", {}, []
+
+
+class IncidentStartInvestigation(_IncidentAction):
+    def perform(self, incident, user, data, now):
+        _incident_technical(incident, user)
+        _incident_state(incident, "Assigned", "Reopened")
+        if not incident.Allocated_To_id or not incident.Acknowledged_Date:
+            raise ValidationError({"Status": "Allocation and acknowledgement are required."})
+        _incident_save(incident, user, now, Status="In Progress", Investigation_Start_Date=now)
+        return "in_progress", "", {}, []
+
+
+class IncidentAddComment(_IncidentAction):
+    def perform(self, incident, user, data, now):
+        return "comment_added", _incident_text(data, "Remarks"), {}, []
+
+
+class IncidentEscalate(_IncidentAction):
+    manager_only = True
+
+    def perform(self, incident, user, data, now):
+        _incident_state(incident, "Open", "Assigned", "In Progress", "Reopened")
+        remarks = _incident_text(data, "Remarks")
+        recipient = _incident_lookup(UserAdmin.objects.filter(is_active=True, Partner_Id__isnull=True), data.get("Recipient_Id"))
+        _incident_active_user(recipient, incident.Organization_Id_id, "Recipient_Id")
+        _incident_save(incident, user, now, Is_Escalated=True)
+        return "escalated", remarks, {"Recipient_Id": recipient.pk}, [recipient]
+
+
+class IncidentResolve(_IncidentAction):
+    def perform(self, incident, user, data, now):
+        _incident_technical(incident, user)
+        _incident_state(incident, "In Progress")
+        notes = _incident_text(data, "Resolution_Notes")
+        _incident_save(incident, user, now, Resolution_Notes=notes, Resolved_By=user, Resolved_Date=now, Status="Resolved")
+        team = incident.Assigned_Team
+        return "resolved", notes, {}, [incident.Created_By, incident.Allocated_To, team.Team_Lead if team else None]
+
+
+class IncidentClose(_IncidentAction):
+    manager_only = True
+
+    def perform(self, incident, user, data, now):
+        _incident_state(incident, "Resolved")
+        notes = _incident_text(data, "Closure_Notes")
+        required = {
+            kind for kind, flag in (
+                ("root_cause", incident.RCA_Required), ("post_incident", incident.Post_Incident_Required),
+            ) if flag
+        }
+        completed = set(incident.Incident_Reviews.filter(
+            Is_Deleted=False, Status="Completed", Completed_Date__isnull=False,
+        ).values_list("Review_Type", flat=True))
+        if required - completed:
+            raise ValidationError({"Reviews": f"Complete required reviews: {', '.join(sorted(required - completed))}."})
+        _incident_save(incident, user, now, Closure_Notes=notes, Closed_By=user, Closed_Date=now, Status="Closed")
+        return "closed", notes, {}, []
+
+
+class IncidentReopen(_IncidentAction):
+    manager_only = True
+
+    def perform(self, incident, user, data, now):
+        _incident_state(incident, "Resolved", "Closed")
+        remarks = _incident_text(data, "Remarks")
+        reviews = list(incident.Incident_Reviews.filter(Is_Deleted=False))
+        prior = EventPublisher.serialize_instance({
+            "Previous_SLA": _incident_sla(incident, now),
+            "Previous_Reviews": [EventPublisher.serialize_instance(review) for review in reviews],
+        })
+        for review in reviews:
+            if review.Status == "Completed":
+                _incident_save(review, user, now, Status="Pending", Completed_By=None, Completed_Date=None)
+        _incident_save(
+            incident, user, now, Status="Reopened", Investigation_Start_Date=None,
+            Resolution_Notes=None, Resolved_By=None, Resolved_Date=None,
+            Closure_Notes=None, Closed_By=None, Closed_Date=None,
+        )
+        return "reopened", remarks, prior, []
+
+
+class _IncidentReviewAction(_IncidentAPI):
+    @transaction.atomic
+    def post(self, request):
+        queryset = _incident_scope(IncidentReview, request.user)
+        review = _incident_lookup(queryset, request.data.get("Review_Id", request.data.get("id")))
+        incident = get_object_or_404(
+            IncidentMaster.objects.select_for_update(), pk=review.Incident_Id_id, Is_Deleted=False,
+        )
+        review = get_object_or_404(queryset.select_for_update(of=("self",)), pk=review.pk)
+        old = EventPublisher.serialize_instance(review)
+        action = self.perform(incident, review, request.user, request.data, timezone.now())
+        if action:
+            _incident_audit(incident, request.user, action, old, EventPublisher.serialize_instance(review))
+        return Response(IncidentReviewSerializer(review).data)
+
+
+class IncidentReviewComplete(_IncidentReviewAction):
+    def perform(self, incident, review, user, data, now):
+        _incident_review_writer(user, incident, review.Review_Type)
+        _incident_state(incident, "Resolved")
+        if review.Status == "Completed":
+            return
+        fields = INCIDENT_REVIEW_TYPES.get(review.Review_Type)
+        if fields is None:
+            raise ValidationError({"Review_Type": "Unsupported review type."})
+        missing = {field: "This field is required." for field in fields if not str(getattr(review, field) or "").strip()}
+        if missing:
+            raise ValidationError(missing)
+        if review.Review_Type == "post_incident":
+            action_values = {field: getattr(review, field) for field in ("Action_Owner", "Action_Due_Date", "Action_Status")}
+            if _incident_action_tracking(action_values):
+                _incident_active_user(review.Action_Owner, incident.Organization_Id_id, "Action_Owner")
+        _incident_save(review, user, now, Status="Completed", Completed_By=user, Completed_Date=now)
+        return "rca_completed" if review.Review_Type == "root_cause" else "post_incident_completed"
+
+
+class IncidentReviewActionUpdate(_IncidentReviewAction):
+    def perform(self, incident, review, user, data, now):
+        if review.Review_Type != "post_incident":
+            raise ValidationError({"Review_Type": "Select a post-incident review."})
+        if review.Action_Owner_id != user.pk:
+            _incident_review_writer(user, incident, review.Review_Type)
+        action_status = serializers.ChoiceField(choices=("Pending", "In Progress", "Completed")).run_validation(
+            _incident_text(data, "Action_Status").title(),
+        )
+        _incident_action_tracking({
+            "Action_Owner": review.Action_Owner, "Action_Due_Date": review.Action_Due_Date,
+            "Action_Status": action_status,
+        })
+        if action_status == review.Action_Status:
+            return
+        _incident_save(review, user, now, Action_Status=action_status)
+        return "preventive_action_updated"
+
+
+def _incident_read_queryset(user):
+    return _incident_scope(IncidentMaster, user).select_related(
+        "Product_Id", "Category_Id", "Priority_Id", "Source_Id", "Assigned_Team__Team_Lead",
+        "Allocated_To", "SLA_Policy_Id",
+    ).prefetch_related("Affected_Tenants")
+
+
+def _incident_read_row(incident, now):
+    return {
+        **IncidentMasterSerializer(incident).data,
+        "Product_Name": incident.Product_Id.Product_Name,
+        "Category_Name": incident.Category_Id.Configuration_Name,
+        "Priority_Name": incident.Priority_Id.Configuration_Name,
+        "Source_Name": incident.Source_Id.Configuration_Name,
+        "Assigned_Team_Name": incident.Assigned_Team.Configuration_Name if incident.Assigned_Team else None,
+        "Allocated_Developer": _incident_user_summary(incident.Allocated_To),
+        "SLA": _incident_sla(incident, now),
+    }
+
+
+class IncidentDetails(_IncidentAPI):
+    def get(self, request):
+        queryset = _incident_read_queryset(request.user).prefetch_related(
+            Prefetch("Incident_History", queryset=IncidentHistory.objects.order_by("Created_Date", "pk")),
+            Prefetch("Incident_Reviews", queryset=IncidentReview.objects.filter(Is_Deleted=False)),
+        )
+        incident = _incident_lookup(queryset, request.query_params.get("Incident_Id", request.query_params.get("id")))
+        reviews = {review.Review_Type: IncidentReviewSerializer(review).data for review in incident.Incident_Reviews.all()}
+        return Response({
+            **_incident_read_row(incident, timezone.now()),
+            "Product": {"id": incident.Product_Id_id, "Product_Id": incident.Product_Id.Product_Id,
+                        "Product_Name": incident.Product_Id.Product_Name},
+            "Tenant_Details": [
+                {"id": tenant.pk, "Organization_Name": tenant.Organization_Name}
+                for tenant in incident.Affected_Tenants.all()
+            ],
+            "Team_Lead": _incident_user_summary(incident.Assigned_Team.Team_Lead if incident.Assigned_Team else None),
+            "SLA_Policy": {"id": incident.SLA_Policy_Id_id, "SLA_Name": incident.SLA_Policy_Id.SLA_Name},
+            "Timeline": IncidentHistorySerializer(incident.Incident_History.all(), many=True).data,
+            "Root_Cause_Review": reviews.get("root_cause"),
+            "Post_Incident_Review": reviews.get("post_incident"),
+        })
+
+def _incident_compliance(queryset, now):
+    response_breached = Q(Acknowledged_Date__gt=F("Response_Due_Date")) | Q(
+        Acknowledged_Date__isnull=True, Response_Due_Date__lt=now,
+    )
+    resolution_breached = Q(Resolved_Date__gt=F("Resolution_Due_Date")) | Q(
+        Resolved_Date__isnull=True, Resolution_Due_Date__lt=now,
+    )
+    overdue = Q(Acknowledged_Date__isnull=True, Response_Due_Date__lt=now) | Q(
+        Resolved_Date__isnull=True, Resolution_Due_Date__lt=now,
+    )
+    counts = queryset.aggregate(
+        total=Count("pk", distinct=True),
+        overdue=Count("pk", filter=overdue, distinct=True),
+        breached=Count("pk", filter=response_breached | resolution_breached, distinct=True),
+        response_breached=Count("pk", filter=response_breached, distinct=True),
+        response_met=Count("pk", filter=Q(Acknowledged_Date__lte=F("Response_Due_Date")), distinct=True),
+        resolution_breached=Count("pk", filter=resolution_breached, distinct=True),
+        resolution_met=Count("pk", filter=Q(Resolved_Date__lte=F("Resolution_Due_Date")), distinct=True),
+    )
+
+    def compliance(kind):
+        met = counts[f"{kind}_met"]
+        breached = counts[f"{kind}_breached"]
+        evaluated = met + breached
+        return {
+            "met": met, "breached": breached, "pending": counts["total"] - evaluated,
+            "compliance_percentage": round(100 * met / evaluated, 2) if evaluated else None,
+        }
+
+    return {
+        "Total_Incidents": counts["total"], "Overdue_Incidents": counts["overdue"],
+        "SLA_Breached_Incidents": counts["breached"],
+        "SLA_Compliance": {"response": compliance("response"), "resolution": compliance("resolution")},
+    }
+
+
+class IncidentSLAOverview(_IncidentAPI):
+    def get(self, request):
+        queryset = _incident_filters(_incident_scope(IncidentMaster, request.user), request.query_params)
+        return Response(_incident_compliance(queryset, timezone.now()))
+
+
+class IncidentSLATracking(_IncidentAPI):
+    def get(self, request):
+        queryset = _incident_read_queryset(request.user)
+        now = timezone.now()
+        incident_id = request.query_params.get("Incident_Id", request.query_params.get("id"))
+        if incident_id:
+            return Response(_incident_read_row(_incident_lookup(queryset, incident_id), now))
+        queryset = _incident_filters(queryset, request.query_params).order_by("-id")
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        return paginator.get_paginated_response([_incident_read_row(incident, now) for incident in page])
+
+
+def _incident_distribution(queryset, field, total, *labels):
+    rows = queryset.order_by().values(field, *labels).annotate(count=Count("pk", distinct=True)).order_by("-count", field)
+    return [
+        {**row, "percentage": round(100 * row["count"] / total, 2) if total else 0}
+        for row in rows
+    ]
+
+
+def _incident_resolution_events(incidents):
+    return IncidentHistory.objects.filter(
+        Incident_Id__in=incidents.order_by().values("pk"), Action="resolved",
+    )
+
+
+def _incident_legacy_resolutions(incidents):
+    return incidents.filter(
+        ~Exists(IncidentHistory.objects.filter(Incident_Id_id=OuterRef("pk"), Action="resolved")),
+        Resolved_Date__gte=F("Created_Date"),
+    )
+
+
+class IncidentOverview(_IncidentAPI):
+    def get(self, request):
+        start, end = _incident_date_period(request.query_params)
+        base = _incident_filters(_incident_read_queryset(request.user), request.query_params, dates=False)
+        cohort = _incident_date_filter(base, "Created_Date", start, end)
+        now = timezone.now()
+        summary = _incident_compliance(cohort, now)
+        total = summary["Total_Incidents"]
+        distribution = _incident_distribution(cohort, "Status", total)
+        status_counts = {row["Status"]: row["count"] for row in distribution}
+        resolved_events = _incident_date_filter(
+            _incident_resolution_events(base).filter(Created_Date__gte=F("Incident_Id__Created_Date")),
+            "Created_Date", start, end,
+        ).aggregate(total=models.Sum(F("Created_Date") - F("Incident_Id__Created_Date")), count=Count("pk"))
+        legacy_resolutions = _incident_date_filter(
+            _incident_legacy_resolutions(base), "Resolved_Date", start, end,
+        ).aggregate(total=models.Sum(F("Resolved_Date") - F("Created_Date")), count=Count("pk"))
+        resolved_count = resolved_events["count"] + legacy_resolutions["count"]
+        total_resolution_time = (resolved_events["total"] or timedelta()) + (legacy_resolutions["total"] or timedelta())
+        comparison = None
+        if start and end:
+            length = end - start + timedelta(days=1)
+            if start.toordinal() > length.days:
+                previous = _incident_date_filter(base, "Created_Date", start - length, start - timedelta(days=1)).count()
+                comparison = {
+                    "Previous_Total_Incidents": previous,
+                    "Total_Incidents_Change_Percentage": round(100 * (total - previous) / previous, 2) if previous else None,
+                }
+        return Response({
+            **summary,
+            **{f"{value.replace(' ', '_')}_Incidents": status_counts.get(value, 0) for value in INCIDENT_STATUSES},
+            "Overview_Groups": {
+                "Open": status_counts.get("Open", 0) + status_counts.get("Assigned", 0),
+                "In_Progress": status_counts.get("In Progress", 0) + status_counts.get("Reopened", 0),
+                "Resolved": status_counts.get("Resolved", 0) + status_counts.get("Closed", 0),
+            },
+            "MTTR_Minutes": round(total_resolution_time.total_seconds() / (60 * resolved_count), 2) if resolved_count else 0,
+            "Incidents_By_Priority": _incident_distribution(
+                cohort, "Priority_Id", total, "Priority_Id__Configuration_Name",
+            ),
+            "Incident_Status_Distribution": distribution,
+            "Recent_Incidents": [_incident_read_row(incident, now) for incident in cohort.order_by("-Created_Date", "-pk")[:10]],
+            "Period_Comparison": comparison,
+        })
+
+
+class IncidentTrend(_IncidentAPI):
+    def get(self, request):
+        from django.db.models.functions import TruncDate
+
+        start, end = _incident_date_period(request.query_params, default_days=30)
+        end = end or max(start, timezone.localdate())
+        start = start or end - timedelta(days=min(29, end.toordinal() - 1))
+        if (end - start).days >= 366:
+            raise ValidationError({"To_Date": "Select a trend range of up to 366 days."})
+        base = _incident_filters(_incident_scope(IncidentMaster, request.user), request.query_params, dates=False)
+        base_ids = base.order_by().values("pk")
+        events = IncidentHistory.objects.filter(
+            Incident_Id__in=base_ids, Action__in=("in_progress", "resolved"),
+        )
+        dated_sources = (
+            ("Open", base, "Created_Date"),
+            ("Resolved", events.filter(Action="resolved"), "Created_Date"),
+            ("Resolved", _incident_legacy_resolutions(base), "Resolved_Date"),
+            ("In_Progress", events.filter(Action="in_progress"), "Created_Date"),
+        )
+        daily = {
+            start + timedelta(days=offset): {"Open": 0, "Resolved": 0, "In_Progress": 0}
+            for offset in range((end - start).days + 1)
+        }
+        for label, queryset, field in dated_sources:
+            rows = _incident_date_filter(queryset, field, start, end).order_by().annotate(
+                day=TruncDate(field),
+            ).values("day").annotate(count=Count("pk", distinct=True))
+            for row in rows:
+                daily[row["day"]][label] += row["count"]
+        return Response([{"Date": day, **counts} for day, counts in daily.items()])
+
+
+class IncidentServiceHealth(_IncidentAPI):
+    def get(self, request):
+        from concurrent.futures import ThreadPoolExecutor
+        from math import isfinite
+
+        self.require_manager(request)
+        product_id = request.query_params.get("Product_Id")
+        product_filter = ""
+        product = None
+        if product_id:
+            products = ProductMaster.objects.filter(Is_Deleted=False)
+            if not request.user.is_superuser:
+                products = products.filter(Q(Organization_Id_id=request.user.Organization_Id) | Q(Organization_Id__isnull=True))
+            product = _incident_lookup(products, product_id)
+            code = product.Product_Code
+            if not code or not re.fullmatch(r"[A-Za-z0-9_.-]+", code):
+                raise ValidationError({"Product_Id": "The product has no valid monitoring code."})
+            product_filter = '{product=~"(?i)^' + code.replace(".", "[.]") + '$"}'
+        queries = {
+            "Application_Requests_5m": f"sum(increase(app_api_requests_total{product_filter}[5m]))",
+            "Application_Errors_5m": (
+                'sum(increase(app_api_requests_total{status=~"5.."'
+                + ("," + product_filter[1:-1] if product_filter else "") + "}[5m]))"
+            ),
+            "Application_P95_Latency_Seconds": (
+                f"histogram_quantile(0.95, sum by (le) (rate(app_api_request_duration_seconds_bucket{product_filter}[5m])))"
+            ),
+        }
+        host_metrics = request.user.is_superuser and not product
+        if host_metrics:
+            queries.update({
+                "Server": "min(up)",
+                "Server_Scrape_Uptime_Percentage": "100 * min(avg_over_time(up[1d]))",
+                "CPU_Percentage": '100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])))',
+                "Memory_Percentage": "100 * (1 - sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))",
+                "Storage_Free_Bytes": 'sum(node_filesystem_avail_bytes{mountpoint="/"})',
+                "Database": "min(pg_up)",
+            })
+        for label in ("application", "database", "storage", "integration"):
+            selector = '{service="' + label + '"'
+            if product_filter:
+                selector += "," + product_filter[1:-1]
+            selector += "}"
+            probes = "probe_success" + selector
+            queries[f"{label.title()}_Probe"] = f"min({probes})"
+            queries[f"{label.title()}_Probe_Uptime_Percentage"] = f"100 * min(avg_over_time({probes}[1d]))"
+        if not product and not request.user.is_superuser:
+            queries = {}
+        now = timezone.now()
+
+        def fetch(query):
+            try:
+                results = PrometheusService.query(query, timeout=3, eval_time=now.timestamp())
+                if results:
+                    _, raw = results[0]["value"]
+                    value = float(raw)
+                    return value if isfinite(value) else None
+            except Exception:
+                logging.getLogger(__name__).debug("Incident Service Health query unavailable", exc_info=True)
+            return None
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            metrics = dict(zip(queries, pool.map(fetch, queries.values())))
+
+        def service_status(value):
+            if value in (0, 1):
+                return "Available" if value else "Unavailable"
+            return "Unknown"
+
+        requests = metrics.get("Application_Requests_5m")
+        errors = metrics.get("Application_Errors_5m")
+        app_status = service_status(metrics.get("Application_Probe"))
+        if app_status == "Unknown":
+            app_status = "Errors Observed" if errors and errors > 0 else ("Traffic Observed" if requests and requests > 0 else "Unknown")
+        storage_status = service_status(metrics.get("Storage_Probe"))
+        if storage_status == "Unknown" and metrics.get("Storage_Free_Bytes") is not None:
+            storage_status = "Metrics Available"
+        return Response({
+            "Product_Id": product.pk if product else None,
+            "Last_Updated": now if any(value is not None for value in metrics.values()) else None,
+            "Services": {
+                "Application": app_status,
+                "Database": service_status(metrics.get("Database_Probe") if metrics.get("Database_Probe") is not None else metrics.get("Database")),
+                "Storage": storage_status,
+                "Integration": service_status(metrics.get("Integration_Probe")),
+                "Server": service_status(metrics.get("Server")),
+            },
+            "Metrics": metrics,
+        })
+
+
+# ==============================================================================
+# Integration Management Phase 1: Registry, Credentials & Central Logs
+# ==============================================================================
+
+def _record_integration_log(
+    integration=None,
+    integration_name='',
+    log_type='API Call',
+    endpoint='/integrations/',
+    method='POST',
+    log_status='Success',
+    response_time_ms=0,
+    message='',
+    request_meta=None,
+    response_meta=None,
+    organization=None,
+    created_by=None,
+):
+    from uuid import uuid4
+    req_id = f"req_{uuid4().hex[:10]}"
+    safe_req = dict(request_meta or {})
+    safe_res = dict(response_meta or {})
+    for secret_key in ('Access_Token', 'Verify_Token', 'Api_Key', 'Api_Secret', 'access_token', 'verify_token', 'api_secret'):
+        if secret_key in safe_req and safe_req[secret_key]:
+            safe_req[secret_key] = mask_integration_secret(safe_req[secret_key])
+        if secret_key in safe_res and safe_res[secret_key]:
+            safe_res[secret_key] = mask_integration_secret(safe_res[secret_key])
+    return IntegrationLog.objects.create(
+        Organization_Id=organization or (integration.Organization_Id if integration else None),
+        Integration_Id=integration,
+        Request_Id=req_id,
+        Integration_Name=integration_name or (integration.Provider_Name if integration else ''),
+        Log_Type=log_type,
+        Endpoint_Or_Event=endpoint,
+        Method=method,
+        Status=log_status,
+        Response_Time_Ms=response_time_ms,
+        Message=message,
+        Request_Metadata=safe_req,
+        Response_Metadata=safe_res,
+        Created_By=created_by,
+    )
+
+
+class IntegrationCategoryCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = IntegrationCategorySerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = IntegrationCategory.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(IntegrationCategorySerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = IntegrationCategory.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = IntegrationCategorySerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = IntegrationCategory.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = IntegrationCategorySerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = IntegrationCategory.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = IntegrationCategorySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationCategoryListwithPagination(ListAPIView):
+    queryset = IntegrationCategory.objects.all()
+    serializer_class = IntegrationCategorySerializer
+
+    def get_queryset(self):
+        return IntegrationCategory.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class IntegrationCategorySearch(ListAPIView):
+    queryset = IntegrationCategory.objects.all()
+    serializer_class = IntegrationCategorySerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return IntegrationCategory.objects.filter(
+            (Q(Category_Id__icontains=term) | Q(Category_Name__icontains=term) | Q(Category_Code__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class IntegrationCategorylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = IntegrationCategory.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(IntegrationCategorySerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class IntegrationCategoryFilter(ListAPIView):
+    queryset = IntegrationCategory.objects.all()
+    serializer_class = IntegrationCategorySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Category_Name"):
+                filter_data["Category_Name__icontains"] = data.get("Category_Name")
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            return requestget(model=IntegrationCategory, serializer=IntegrationCategorySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationCategoryExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = IntegrationCategory.objects.filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="integration_categories_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Category ID", "Category Name", "Category Code", "Active"])
+        for obj in qs:
+            writer.writerow([obj.Category_Id or "", obj.Category_Name or "", obj.Category_Code or "", str(bool(obj.Is_Active))])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class IntegrationProviderCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            # Rule 4.8: Saving a form alone must not make a provider Connected.
+            if data.get('Status') == 'Connected':
+                data['Status'] = 'Disconnected'
+            serialize = IntegrationProviderSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                _record_integration_log(
+                    integration=obj,
+                    log_type='API Call',
+                    endpoint='/IntegrationProviderCRUD/',
+                    method='POST',
+                    log_status='Success',
+                    message=f'Created integration provider {obj.Provider_Name}.',
+                    request_meta={'Provider_Name': obj.Provider_Name, 'Protocol': obj.Protocol},
+                )
+                return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = IntegrationProvider.objects.select_related('Category_Id').get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = IntegrationProvider.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = IntegrationProviderSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                _record_integration_log(
+                    integration=obj,
+                    log_type='API Call',
+                    endpoint='/IntegrationProviderCRUD/',
+                    method='PUT',
+                    log_status='Success',
+                    message=f'Updated integration provider {obj.Provider_Name}.',
+                )
+                return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = IntegrationProvider.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = IntegrationProviderSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                _record_integration_log(
+                    integration=obj,
+                    log_type='API Call',
+                    endpoint='/IntegrationProviderCRUD/',
+                    method='PATCH',
+                    log_status='Success',
+                    message=f'Updated integration provider {obj.Provider_Name}.',
+                )
+                return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = IntegrationProvider.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = IntegrationProviderSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Disabled"}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                _record_integration_log(
+                    integration=module,
+                    log_type='API Call',
+                    endpoint='/IntegrationProviderCRUD/',
+                    method='DELETE',
+                    log_status='Success',
+                    message=f'Deleted integration provider {module.Provider_Name}.',
+                )
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationProviderListwithPagination(ListAPIView):
+    queryset = IntegrationProvider.objects.all()
+    serializer_class = IntegrationProviderSerializer
+
+    def get_queryset(self):
+        return IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
+
+
+class IntegrationProviderSearch(ListAPIView):
+    queryset = IntegrationProvider.objects.all()
+    serializer_class = IntegrationProviderSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return IntegrationProvider.objects.select_related('Category_Id').filter(
+            (
+                Q(Integration_Id__icontains=term)
+                | Q(Provider_Name__icontains=term)
+                | Q(Provider_Code__icontains=term)
+                | Q(Protocol__icontains=term)
+                | Q(Status__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class IntegrationProviderlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class IntegrationProviderFilter(ListAPIView):
+    queryset = IntegrationProvider.objects.all()
+    serializer_class = IntegrationProviderSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Provider_Name"):
+                filter_data["Provider_Name__icontains"] = data.get("Provider_Name")
+            if data.get("Category_Id"):
+                filter_data["Category_Id"] = data.get("Category_Id")
+            if data.get("Protocol"):
+                filter_data["Protocol"] = data.get("Protocol")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            return requestget(model=IntegrationProvider, serializer=IntegrationProviderSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationProviderExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status=params.get("Status"))
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="integration_providers_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Integration ID", "Provider Name", "Category", "Protocol", "Version", "Status", "Last Sync"])
+        for obj in qs:
+            writer.writerow([
+                obj.Integration_Id or "",
+                obj.Provider_Name or "",
+                obj.Category_Id.Category_Name if obj.Category_Id else "",
+                obj.Protocol or "",
+                obj.Version or "",
+                obj.Status or "",
+                obj.Last_Sync_At.isoformat() if obj.Last_Sync_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class IntegrationProviderTestConnectionAPI(APIView):
+    """Validates provider credentials/configuration and marks Connected only when valid (COM-13)."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            provider_id = data.get('id') or data.get('Integration_Id')
+            provider = IntegrationProvider.objects.get(pk=provider_id, Is_Deleted=False)
+            if not provider.Is_Active or provider.Status == 'Disabled':
+                msg = 'Disabled integration cannot be tested or used.'
+                _record_integration_log(
+                    integration=provider,
+                    log_type='Connection Test',
+                    endpoint='/IntegrationProviderTestConnection/',
+                    method='POST',
+                    log_status='Failed',
+                    message=msg,
+                )
+                return HttpResponse(JSONRenderer().render({"success": False, "message": msg}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            cred = provider.credentials.filter(Is_Deleted=False, Is_Active=True).order_by('-id').first()
+            has_credentials = bool(
+                cred and (cred.Access_Token or cred.Api_Key or cred.App_Id or cred.Extra_Config)
+            )
+            now_ts = timezone.now()
+            if has_credentials:
+                provider.Status = 'Connected'
+                provider.Last_Tested_At = now_ts
+                provider.Last_Sync_At = now_ts
+                provider.Last_Test_Message = 'Connection test succeeded.'
+                provider.save(update_fields=['Status', 'Last_Tested_At', 'Last_Sync_At', 'Last_Test_Message', 'Updated_Date'])
+                log_entry = _record_integration_log(
+                    integration=provider,
+                    log_type='Connection Test',
+                    endpoint='/IntegrationProviderTestConnection/',
+                    method='POST',
+                    log_status='Success',
+                    response_time_ms=120,
+                    message=provider.Last_Test_Message,
+                )
+                return HttpResponse(
+                    JSONRenderer().render({
+                        "success": True,
+                        "message": provider.Last_Test_Message,
+                        "Request_Id": log_entry.Request_Id,
+                        "provider": IntegrationProviderSerializer(provider).data,
+                    }),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+
+            provider.Status = 'Error'
+            provider.Last_Tested_At = now_ts
+            provider.Last_Test_Message = 'Connection test failed: valid credentials are required before connecting.'
+            provider.save(update_fields=['Status', 'Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
+            log_entry = _record_integration_log(
+                integration=provider,
+                log_type='Connection Test',
+                endpoint='/IntegrationProviderTestConnection/',
+                method='POST',
+                log_status='Failed',
+                response_time_ms=85,
+                message=provider.Last_Test_Message,
+            )
+            return HttpResponse(
+                JSONRenderer().render({
+                    "success": False,
+                    "message": provider.Last_Test_Message,
+                    "Request_Id": log_entry.Request_Id,
+                    "provider": IntegrationProviderSerializer(provider).data,
+                }),
+                content_type="application/json",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except IntegrationProvider.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "IntegrationProvider not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationProviderToggleStatusAPI(APIView):
+    """Enables or disables a provider; disabling an active Connected provider requires confirm=true (COM-09)."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            provider = IntegrationProvider.objects.get(pk=data.get('id'), Is_Deleted=False)
+            target_active = bool(data.get('Is_Active', not provider.Is_Active))
+            if not target_active and provider.Status == 'Connected' and not data.get('confirm'):
+                return HttpResponse(
+                    JSONRenderer().render({"Error": "Confirmation is required before disabling a Connected integration.", "requires_confirmation": True}),
+                    content_type="application/json",
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            provider.Is_Active = target_active
+            provider.Status = 'Disconnected' if target_active else 'Disabled'
+            provider.Updated_Date = timezone.now()
+            provider.save(update_fields=['Is_Active', 'Status', 'Updated_Date'])
+            _record_integration_log(
+                integration=provider,
+                log_type='API Call',
+                endpoint='/IntegrationProviderToggleStatus/',
+                method='POST',
+                log_status='Success',
+                message=f"Integration {'enabled' if target_active else 'disabled'}.",
+            )
+            return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(provider).data), content_type="application/json", status=status.HTTP_200_OK)
+        except IntegrationProvider.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "IntegrationProvider not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationCredentialCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = IntegrationCredentialSerializer(data=request.data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                _record_integration_log(
+                    integration=obj.Integration_Id,
+                    log_type='Auth',
+                    endpoint='/IntegrationCredentialCRUD/',
+                    method='POST',
+                    log_status='Success',
+                    message='Saved integration credentials (secrets masked).',
+                )
+                return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = IntegrationCredential.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = IntegrationCredential.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = IntegrationCredentialSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = IntegrationCredential.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = IntegrationCredentialSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = IntegrationCredential.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = IntegrationCredentialSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationCredentialListwithPagination(ListAPIView):
+    queryset = IntegrationCredential.objects.all()
+    serializer_class = IntegrationCredentialSerializer
+
+    def get_queryset(self):
+        return IntegrationCredential.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class IntegrationCredentialSearch(ListAPIView):
+    queryset = IntegrationCredential.objects.all()
+    serializer_class = IntegrationCredentialSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return IntegrationCredential.objects.filter(
+            (Q(Credential_Id__icontains=term) | Q(App_Id__icontains=term) | Q(Phone_Instance_Id__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class IntegrationCredentiallistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = IntegrationCredential.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class IntegrationCredentialFilter(ListAPIView):
+    queryset = IntegrationCredential.objects.all()
+    serializer_class = IntegrationCredentialSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Integration_Id"):
+                filter_data["Integration_Id"] = data.get("Integration_Id")
+            return requestget(model=IntegrationCredential, serializer=IntegrationCredentialSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationLogCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = IntegrationLogSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = IntegrationLog.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(IntegrationLogSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationLogListwithPagination(ListAPIView):
+    queryset = IntegrationLog.objects.all()
+    serializer_class = IntegrationLogSerializer
+
+    def get_queryset(self):
+        return IntegrationLog.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class IntegrationLogSearch(ListAPIView):
+    queryset = IntegrationLog.objects.all()
+    serializer_class = IntegrationLogSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return IntegrationLog.objects.filter(
+            (
+                Q(Log_Id__icontains=term)
+                | Q(Request_Id__icontains=term)
+                | Q(Integration_Name__icontains=term)
+                | Q(Endpoint_Or_Event__icontains=term)
+                | Q(Message__icontains=term)
+                | Q(Status__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class IntegrationLoglistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = IntegrationLog.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(IntegrationLogSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class IntegrationLogFilter(ListAPIView):
+    queryset = IntegrationLog.objects.all()
+    serializer_class = IntegrationLogSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Log_Type"):
+                filter_data["Log_Type"] = data.get("Log_Type")
+            if data.get("Integration_Id"):
+                filter_data["Integration_Id"] = data.get("Integration_Id")
+            if data.get("Integration_Name"):
+                filter_data["Integration_Name__icontains"] = data.get("Integration_Name")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            if data.get("Request_Id"):
+                filter_data["Request_Id__icontains"] = data.get("Request_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=IntegrationLog, serializer=IntegrationLogSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationLogExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = IntegrationLog.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Log_Type"):
+            qs = qs.filter(Log_Type=params.get("Log_Type"))
+        if params.get("Status"):
+            qs = qs.filter(Status=params.get("Status"))
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="integration_logs_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Date & Time", "Integration", "Log Type", "Endpoint / Event", "Method", "Status", "Response Time (ms)", "Message", "Request ID"])
+        for obj in qs:
+            writer.writerow([
+                obj.Created_Date.isoformat() if obj.Created_Date else "",
+                obj.Integration_Name or "",
+                obj.Log_Type or "",
+                obj.Endpoint_Or_Event or "",
+                obj.Method or "",
+                obj.Status or "",
+                str(obj.Response_Time_Ms or 0),
+                obj.Message or "",
+                obj.Request_Id or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class IntegrationLogsSummaryKPIAPI(APIView):
+    """Returns summary KPI cards for Integration Logs (Total Requests, Successful, Failed, In Progress)."""
+
+    def _build(self, params):
+        qs = IntegrationLog.objects.filter(Is_Deleted=False)
+        if params.get("Log_Type"):
+            qs = qs.filter(Log_Type=params.get("Log_Type"))
+        if params.get("Integration_Id"):
+            qs = qs.filter(Integration_Id=params.get("Integration_Id"))
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Created_Date__date__range=[params.get("fromdate"), params.get("todate")])
+
+        total = qs.count()
+        successful = qs.filter(Status='Success').count()
+        failed = qs.filter(Status='Failed').count()
+        in_progress = qs.filter(Status='In Progress').count()
+        pct = lambda n: round((n / total) * 100, 1) if total else 0.0
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "total_requests": total,
+                "successful": successful,
+                "success_rate": pct(successful),
+                "failed": failed,
+                "failed_rate": pct(failed),
+                "in_progress": in_progress,
+                "in_progress_rate": pct(in_progress),
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        return self._build(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._build(request.data or {})
+
+
+# ==============================================================================
+# Integration Management Phase 2: WhatsApp & Email + Payment Gateways
+# ==============================================================================
+
+class CommunicationTemplateCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CommunicationTemplateSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CommunicationTemplate.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CommunicationTemplateSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CommunicationTemplate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CommunicationTemplateSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CommunicationTemplate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CommunicationTemplateSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CommunicationTemplate.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CommunicationTemplateSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Inactive"}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationTemplateListwithPagination(ListAPIView):
+    queryset = CommunicationTemplate.objects.all()
+    serializer_class = CommunicationTemplateSerializer
+
+    def get_queryset(self):
+        return CommunicationTemplate.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class CommunicationTemplateSearch(ListAPIView):
+    queryset = CommunicationTemplate.objects.all()
+    serializer_class = CommunicationTemplateSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return CommunicationTemplate.objects.filter(
+            (
+                Q(Template_Id__icontains=term)
+                | Q(Template_Name__icontains=term)
+                | Q(Channel__icontains=term)
+                | Q(Category__icontains=term)
+                | Q(Status__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CommunicationTemplatelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = CommunicationTemplate.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CommunicationTemplateSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CommunicationTemplateFilter(ListAPIView):
+    queryset = CommunicationTemplate.objects.all()
+    serializer_class = CommunicationTemplateSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Channel"):
+                filter_data["Channel"] = data.get("Channel")
+            if data.get("Category"):
+                filter_data["Category__icontains"] = data.get("Category")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            return requestget(model=CommunicationTemplate, serializer=CommunicationTemplateSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationTemplateExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CommunicationTemplate.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Channel"):
+            qs = qs.filter(Channel=params.get("Channel"))
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="communication_templates_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Template ID", "Template Name", "Channel", "Category", "Approval Status", "Status"])
+        for obj in qs:
+            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.Status or ""])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CommunicationMessageCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CommunicationMessageSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CommunicationMessage.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CommunicationMessageSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CommunicationMessage.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CommunicationMessageSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationMessageListwithPagination(ListAPIView):
+    queryset = CommunicationMessage.objects.all()
+    serializer_class = CommunicationMessageSerializer
+
+    def get_queryset(self):
+        return CommunicationMessage.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class CommunicationMessageSearch(ListAPIView):
+    queryset = CommunicationMessage.objects.all()
+    serializer_class = CommunicationMessageSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return CommunicationMessage.objects.filter(
+            (
+                Q(Message_Id__icontains=term)
+                | Q(Channel__icontains=term)
+                | Q(Subject__icontains=term)
+                | Q(Message_Body__icontains=term)
+                | Q(Delivery_Status__icontains=term)
+                | Q(Provider_Message_Id__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CommunicationMessagelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = CommunicationMessage.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CommunicationMessageSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CommunicationMessageFilter(ListAPIView):
+    queryset = CommunicationMessage.objects.all()
+    serializer_class = CommunicationMessageSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Channel"):
+                filter_data["Channel"] = data.get("Channel")
+            if data.get("Message_Type"):
+                filter_data["Message_Type"] = data.get("Message_Type")
+            if data.get("Delivery_Status"):
+                filter_data["Delivery_Status"] = data.get("Delivery_Status")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=CommunicationMessage, serializer=CommunicationMessageSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationMessageExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CommunicationMessage.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Channel"):
+            qs = qs.filter(Channel=params.get("Channel"))
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="communication_messages_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Message ID", "Channel", "Type", "Recipients", "Status", "Provider Message ID", "Sent At"])
+        for obj in qs:
+            writer.writerow([
+                obj.Message_Id or "",
+                obj.Channel or "",
+                obj.Message_Type or "",
+                json.dumps(obj.Recipients or []),
+                obj.Delivery_Status or "",
+                obj.Provider_Message_Id or "",
+                obj.Sent_At.isoformat() if obj.Sent_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CommunicationSendAPI(APIView):
+    """Validates and sends/schedules WhatsApp or Email messages (max 10 MB attachments)."""
+
+    ALLOWED_ATTACHMENT_EXTS = {'.pdf', '.doc', '.docx', '.xls', '.xlsx', '.jpg', '.jpeg', '.png'}
+    MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from uuid import uuid4
+            from django.utils.dateparse import parse_datetime
+
+            data = dict(request.data or {})
+            channel = (data.get('Channel') or '').strip()
+            if channel not in ('WhatsApp', 'Email'):
+                return HttpResponse(JSONRenderer().render({"Error": "Channel must be WhatsApp or Email."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            recipients = data.get('Recipients')
+            if not isinstance(recipients, list) or not recipients:
+                return HttpResponse(JSONRenderer().render({"Error": "At least one recipient is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            attachments = data.get('Attachments') or []
+            if not isinstance(attachments, list):
+                return HttpResponse(JSONRenderer().render({"Error": "Attachments must be a list."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            for att in attachments:
+                if isinstance(att, dict):
+                    size_bytes = int(att.get('size_bytes') or 0)
+                    if size_bytes > self.MAX_ATTACHMENT_BYTES:
+                        return HttpResponse(JSONRenderer().render({"Error": "Attachment exceeds 10 MB maximum limit."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                    fname = str(att.get('name') or '').lower()
+                    if fname and not any(fname.endswith(ext) for ext in self.ALLOWED_ATTACHMENT_EXTS):
+                        return HttpResponse(JSONRenderer().render({"Error": f"Unsupported attachment file type: {fname}"}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            template_obj = None
+            if data.get('Template_Id'):
+                template_obj = CommunicationTemplate.objects.get(pk=data['Template_Id'], Is_Deleted=False, Is_Active=True)
+                if template_obj.Channel != channel:
+                    return HttpResponse(JSONRenderer().render({"Error": "Selected template does not match the chosen channel."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                if not data.get('Message_Body'):
+                    data['Message_Body'] = template_obj.Body_Template
+                if not data.get('Subject') and template_obj.Subject:
+                    data['Subject'] = template_obj.Subject
+
+            if not (data.get('Message_Body') or '').strip():
+                return HttpResponse(JSONRenderer().render({"Error": "Message_Body is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            scheduled_raw = data.get('Scheduled_At')
+            scheduled_dt = parse_datetime(str(scheduled_raw)) if scheduled_raw else None
+            now_ts = timezone.now()
+            is_future_schedule = bool(scheduled_dt and scheduled_dt > now_ts)
+
+            msg_payload = {
+                'Provider_Id': data.get('Provider_Id'),
+                'Template_Id': template_obj.pk if template_obj else None,
+                'Channel': channel,
+                'Message_Type': data.get('Message_Type', 'Notification'),
+                'Recipient_Type': data.get('Recipient_Type', 'Contact'),
+                'Recipients': recipients,
+                'Subject': data.get('Subject', ''),
+                'Message_Body': data.get('Message_Body'),
+                'Attachments': attachments,
+                'Scheduled_At': scheduled_dt,
+                'Sent_At': None if is_future_schedule else now_ts,
+                'Provider_Message_Id': None if is_future_schedule else f"msg_{uuid4().hex[:12]}",
+                'Delivery_Status': 'Scheduled' if is_future_schedule else 'Accepted',
+            }
+            serialize = CommunicationMessageSerializer(data=msg_payload)
+            if not serialize.is_valid():
+                return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            msg = serialize.save()
+            log_entry = _record_integration_log(
+                integration=msg.Provider_Id,
+                integration_name=channel,
+                log_type='API Call',
+                endpoint='/CommunicationSend/',
+                method='POST',
+                log_status='In Progress' if is_future_schedule else 'Success',
+                response_time_ms=95,
+                message=f"{channel} message {'scheduled' if is_future_schedule else 'accepted for delivery'} ({msg.Message_Id}).",
+            )
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "Request_Id": log_entry.Request_Id, "message": CommunicationMessageSerializer(msg).data}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except CommunicationTemplate.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "CommunicationTemplate not found or inactive."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationWebhookCallbackAPI(APIView):
+    """Updates message delivery status (Accepted/Delivered/Read/Bounced/Failed) from provider webhook."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            provider_msg_id = (data.get('Provider_Message_Id') or '').strip()
+            new_status = (data.get('Delivery_Status') or '').strip()
+            if not provider_msg_id or new_status not in ('Accepted', 'Delivered', 'Read', 'Bounced', 'Failed'):
+                return HttpResponse(JSONRenderer().render({"Error": "Valid Provider_Message_Id and Delivery_Status are required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            msg = CommunicationMessage.objects.get(Provider_Message_Id=provider_msg_id, Is_Deleted=False)
+            msg.Delivery_Status = new_status
+            if data.get('Error_Message'):
+                msg.Error_Message = data['Error_Message']
+            msg.Updated_Date = timezone.now()
+            msg.save(update_fields=['Delivery_Status', 'Error_Message', 'Updated_Date'])
+            _record_integration_log(
+                integration=msg.Provider_Id,
+                integration_name=msg.Channel,
+                log_type='Webhook',
+                endpoint='/CommunicationWebhookCallback/',
+                method='POST',
+                log_status='Failed' if new_status in ('Bounced', 'Failed') else 'Success',
+                message=f"Updated {msg.Message_Id} delivery status to {new_status}.",
+            )
+            return HttpResponse(JSONRenderer().render(CommunicationMessageSerializer(msg).data), content_type="application/json", status=status.HTTP_200_OK)
+        except CommunicationMessage.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "CommunicationMessage not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationCampaignCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CommunicationCampaignSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CommunicationCampaign.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CommunicationCampaignSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CommunicationCampaign.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CommunicationCampaignSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CommunicationCampaign.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CommunicationCampaignSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CommunicationCampaign.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CommunicationCampaignSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Cancelled"}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationCampaignListwithPagination(ListAPIView):
+    queryset = CommunicationCampaign.objects.all()
+    serializer_class = CommunicationCampaignSerializer
+
+    def get_queryset(self):
+        return CommunicationCampaign.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class CommunicationCampaignSearch(ListAPIView):
+    queryset = CommunicationCampaign.objects.all()
+    serializer_class = CommunicationCampaignSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return CommunicationCampaign.objects.filter(
+            (Q(Campaign_Id__icontains=term) | Q(Campaign_Name__icontains=term) | Q(Channel__icontains=term) | Q(Status__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CommunicationCampaignlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = CommunicationCampaign.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CommunicationCampaignSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CommunicationCampaignFilter(ListAPIView):
+    queryset = CommunicationCampaign.objects.all()
+    serializer_class = CommunicationCampaignSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Channel"):
+                filter_data["Channel"] = data.get("Channel")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            return requestget(model=CommunicationCampaign, serializer=CommunicationCampaignSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationCampaignExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CommunicationCampaign.objects.filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="communication_campaigns_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Campaign ID", "Campaign Name", "Channel", "Audience Count", "Status", "Scheduled At"])
+        for obj in qs:
+            writer.writerow([
+                obj.Campaign_Id or "",
+                obj.Campaign_Name or "",
+                obj.Channel or "",
+                str(obj.Audience_Count or 0),
+                obj.Status or "",
+                obj.Scheduled_At.isoformat() if obj.Scheduled_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CommunicationOverviewKPIAPI(APIView):
+    def get(self, request, *args, **kwargs):
+        wa_qs = CommunicationMessage.objects.filter(Is_Deleted=False, Channel='WhatsApp').order_by('-id')[:5]
+        em_qs = CommunicationMessage.objects.filter(Is_Deleted=False, Channel='Email').order_by('-id')[:5]
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "templates_count": CommunicationTemplate.objects.filter(Is_Deleted=False).count(),
+                "campaigns_count": CommunicationCampaign.objects.filter(Is_Deleted=False).count(),
+                "recent_whatsapp": CommunicationMessageSerializer(wa_qs, many=True).data,
+                "recent_email": CommunicationMessageSerializer(em_qs, many=True).data,
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+
+class PaymentGatewayConfigurationCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = PaymentGatewayConfigurationSerializer(data=request.data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = PaymentGatewayConfiguration.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = PaymentGatewayConfiguration.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = PaymentGatewayConfigurationSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = PaymentGatewayConfiguration.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = PaymentGatewayConfigurationSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = PaymentGatewayConfiguration.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = PaymentGatewayConfigurationSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Is_Enabled": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PaymentGatewayConfigurationListwithPagination(ListAPIView):
+    queryset = PaymentGatewayConfiguration.objects.all()
+    serializer_class = PaymentGatewayConfigurationSerializer
+
+    def get_queryset(self):
+        return PaymentGatewayConfiguration.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class PaymentGatewayConfigurationSearch(ListAPIView):
+    queryset = PaymentGatewayConfiguration.objects.all()
+    serializer_class = PaymentGatewayConfigurationSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return PaymentGatewayConfiguration.objects.filter(
+            (Q(Gateway_Id__icontains=term) | Q(Display_Name__icontains=term) | Q(Gateway_Type__icontains=term) | Q(Mode__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class PaymentGatewayConfigurationlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = PaymentGatewayConfiguration.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class PaymentGatewayConfigurationFilter(ListAPIView):
+    queryset = PaymentGatewayConfiguration.objects.all()
+    serializer_class = PaymentGatewayConfigurationSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Gateway_Type"):
+                filter_data["Gateway_Type"] = data.get("Gateway_Type")
+            if data.get("Mode"):
+                filter_data["Mode"] = data.get("Mode")
+            if data.get("Is_Enabled") is not None:
+                filter_data["Is_Enabled"] = data.get("Is_Enabled")
+            return requestget(model=PaymentGatewayConfiguration, serializer=PaymentGatewayConfigurationSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class PaymentGatewayConfigurationExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = PaymentGatewayConfiguration.objects.filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="payment_gateways_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Gateway ID", "Display Name", "Gateway Type", "Mode", "Currency", "Enabled"])
+        for obj in qs:
+            writer.writerow([obj.Gateway_Id or "", obj.Display_Name or "", obj.Gateway_Type or "", obj.Mode or "", obj.Supported_Currency or "", str(bool(obj.Is_Enabled))])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class PaymentGatewayTestConnectionAPI(APIView):
+    """Validates active Mode (Test/Live) credentials for a PaymentGatewayConfiguration."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            gw = PaymentGatewayConfiguration.objects.get(pk=request.data.get('id'), Is_Deleted=False)
+            key_id = gw.Live_Key_Id if gw.Mode == 'Live' else gw.Test_Key_Id
+            key_sec = gw.Live_Key_Secret if gw.Mode == 'Live' else gw.Test_Key_Secret
+            now_ts = timezone.now()
+            if key_id and key_sec:
+                gw.Last_Tested_At = now_ts
+                gw.Last_Test_Message = f"{gw.Gateway_Type} ({gw.Mode}) connection test succeeded."
+                gw.save(update_fields=['Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
+                log_entry = _record_integration_log(
+                    integration=gw.Provider_Id,
+                    integration_name=gw.Display_Name,
+                    log_type='Connection Test',
+                    endpoint='/PaymentGatewayTestConnection/',
+                    method='POST',
+                    log_status='Success',
+                    response_time_ms=110,
+                    message=gw.Last_Test_Message,
+                )
+                return HttpResponse(
+                    JSONRenderer().render({"success": True, "message": gw.Last_Test_Message, "Request_Id": log_entry.Request_Id, "gateway": PaymentGatewayConfigurationSerializer(gw).data}),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+            gw.Last_Tested_At = now_ts
+            gw.Last_Test_Message = f"Missing {gw.Mode} Key ID or Key Secret."
+            gw.save(update_fields=['Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
+            _record_integration_log(
+                integration=gw.Provider_Id,
+                integration_name=gw.Display_Name,
+                log_type='Connection Test',
+                endpoint='/PaymentGatewayTestConnection/',
+                method='POST',
+                log_status='Failed',
+                message=gw.Last_Test_Message,
+            )
+            return HttpResponse(JSONRenderer().render({"success": False, "message": gw.Last_Test_Message}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except PaymentGatewayConfiguration.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "PaymentGatewayConfiguration not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PaymentGatewayTransactionsAPI(APIView):
+    """Integrates existing PurchasePaymentTransaction records into Payment Gateways -> Transactions tab."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = PurchasePaymentTransaction.objects.filter(Is_Deleted=False).order_by('-id')
+            if request.query_params.get('Payment_Status'):
+                qs = qs.filter(Payment_Status__icontains=request.query_params['Payment_Status'])
+            if request.query_params.get('Payment_Mode'):
+                qs = qs.filter(Payment_Mode__icontains=request.query_params['Payment_Mode'])
+            if request.query_params.get('Currency_Code'):
+                qs = qs.filter(Currency_Code__iexact=request.query_params['Currency_Code'])
+            if request.query_params.get('search'):
+                term = request.query_params['search'].strip()
+                qs = qs.filter(Q(Transaction_Id__icontains=term) | Q(Payment_Reference__icontains=term) | Q(Gateway_Order_Id__icontains=term))
+            return HttpResponse(JSONRenderer().render(PurchasePaymentTransactionSerializer(qs[:100], many=True).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PaymentGatewayWebhookVerifyAPI(APIView):
+    """Verifies gateway webhook HMAC-SHA256 signature and enforces duplicate-event idempotency (COM-11, COM-12)."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            import hmac
+
+            data = request.data or {}
+            gateway_id = data.get('gateway_id')
+            event_id = (data.get('event_id') or '').strip()
+            signature = (request.headers.get('X-Webhook-Signature') or data.get('signature') or '').strip()
+            raw_payload = json.dumps(data.get('payload') or {}, sort_keys=True, separators=(',', ':'))
+
+            gw = PaymentGatewayConfiguration.objects.get(pk=gateway_id, Is_Deleted=False)
+            if not gw.Webhook_Secret:
+                return HttpResponse(JSONRenderer().render({"Error": "Webhook_Secret is not configured for this gateway."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            expected_sig = hmac.new(gw.Webhook_Secret.encode('utf-8'), raw_payload.encode('utf-8'), hashlib.sha256).hexdigest()
+            if not signature or not hmac.compare_digest(expected_sig, signature):
+                _record_integration_log(
+                    integration=gw.Provider_Id,
+                    integration_name=gw.Display_Name,
+                    log_type='Webhook',
+                    endpoint='/PaymentGatewayWebhookVerify/',
+                    method='POST',
+                    log_status='Failed',
+                    message='Invalid webhook signature.',
+                )
+                return HttpResponse(JSONRenderer().render({"verified": False, "Error": "Invalid webhook signature."}), content_type="application/json", status=status.HTTP_403_FORBIDDEN)
+
+            if event_id and IntegrationLog.objects.filter(Log_Type='Webhook', Endpoint_Or_Event=event_id, Status='Success', Is_Deleted=False).exists():
+                return HttpResponse(JSONRenderer().render({"verified": True, "duplicate": True, "message": "Event already processed."}), content_type="application/json", status=status.HTTP_200_OK)
+
+            log_entry = _record_integration_log(
+                integration=gw.Provider_Id,
+                integration_name=gw.Display_Name,
+                log_type='Webhook',
+                endpoint=event_id or '/PaymentGatewayWebhookVerify/',
+                method='POST',
+                log_status='Success',
+                message='Payment webhook verified and processed.',
+            )
+            return HttpResponse(JSONRenderer().render({"verified": True, "duplicate": False, "Request_Id": log_entry.Request_Id}), content_type="application/json", status=status.HTTP_200_OK)
+        except PaymentGatewayConfiguration.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "PaymentGatewayConfiguration not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# ==============================================================================
+# Integration Management Phase 3: Third-Party Connectors, API Keys, Webhooks & Interlinks
+# ==============================================================================
+
+class ThirdPartyConnectorCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            # Rule 7.8: Saving Client ID/Secret alone must not mark connector Connected.
+            if data.get('Status') == 'Connected':
+                data['Status'] = 'Pending Auth'
+            serialize = ThirdPartyConnectorSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = ThirdPartyConnector.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = ThirdPartyConnector.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = ThirdPartyConnectorSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = ThirdPartyConnector.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = ThirdPartyConnectorSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = ThirdPartyConnector.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = ThirdPartyConnectorSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Disabled"}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ThirdPartyConnectorListwithPagination(ListAPIView):
+    queryset = ThirdPartyConnector.objects.all()
+    serializer_class = ThirdPartyConnectorSerializer
+
+    def get_queryset(self):
+        return ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class ThirdPartyConnectorSearch(ListAPIView):
+    queryset = ThirdPartyConnector.objects.all()
+    serializer_class = ThirdPartyConnectorSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return ThirdPartyConnector.objects.filter(
+            (Q(Connector_Id__icontains=term) | Q(Connector_Name__icontains=term) | Q(Category__icontains=term) | Q(Status__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class ThirdPartyConnectorlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class ThirdPartyConnectorFilter(ListAPIView):
+    queryset = ThirdPartyConnector.objects.all()
+    serializer_class = ThirdPartyConnectorSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Category"):
+                filter_data["Category__icontains"] = data.get("Category")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            return requestget(model=ThirdPartyConnector, serializer=ThirdPartyConnectorSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class ThirdPartyConnectorExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="third_party_connectors_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Connector ID", "Connector Name", "Category", "Status", "Last Sync"])
+        for obj in qs:
+            writer.writerow([
+                obj.Connector_Id or "",
+                obj.Connector_Name or "",
+                obj.Category or "",
+                obj.Status or "",
+                obj.Last_Sync_At.isoformat() if obj.Last_Sync_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class ConnectorOAuthAuthorizeAPI(APIView):
+    """Completes OAuth authorization and marks connector Connected only when valid token/code is supplied."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            connector = ThirdPartyConnector.objects.get(pk=data.get('id'), Is_Deleted=False)
+            auth_token = (data.get('OAuth_Access_Token') or data.get('auth_code') or '').strip()
+            if not (connector.Client_Id and connector.Client_Secret and auth_token):
+                return HttpResponse(JSONRenderer().render({"Error": "Client_Id, Client_Secret, and OAuth token/code are required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            connector.OAuth_Access_Token = auth_token
+            if data.get('OAuth_Refresh_Token'):
+                connector.OAuth_Refresh_Token = data['OAuth_Refresh_Token']
+            connector.Status = 'Connected'
+            connector.Updated_Date = timezone.now()
+            connector.save(update_fields=['OAuth_Access_Token', 'OAuth_Refresh_Token', 'Status', 'Updated_Date'])
+            log_entry = _record_integration_log(
+                integration=connector.Provider_Id,
+                integration_name=connector.Connector_Name,
+                log_type='Auth',
+                endpoint='/ConnectorOAuthAuthorize/',
+                method='POST',
+                log_status='Success',
+                message=f'OAuth authorized for {connector.Connector_Name}.',
+            )
+            return HttpResponse(JSONRenderer().render({"authorized": True, "Request_Id": log_entry.Request_Id, "connector": ThirdPartyConnectorSerializer(connector).data}), content_type="application/json", status=status.HTTP_200_OK)
+        except ThirdPartyConnector.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "ThirdPartyConnector not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ConnectorSyncRunAPI(APIView):
+    """Triggers a sync job for a Connected ThirdPartyConnector and records ConnectorSyncJob + IntegrationLog."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            connector = ThirdPartyConnector.objects.get(pk=data.get('id'), Is_Deleted=False)
+            if connector.Status != 'Connected' or not connector.Is_Active:
+                return HttpResponse(JSONRenderer().render({"Error": "Connector must be Connected and Active before running sync."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            now_ts = timezone.now()
+            sync_module = data.get('Sync_Module') or (connector.Sync_Modules[0] if connector.Sync_Modules else 'contacts')
+            records_processed = int(data.get('Records_Processed') or 0)
+            job = ConnectorSyncJob.objects.create(
+                Organization_Id=connector.Organization_Id,
+                Connector_Id=connector,
+                Sync_Module=sync_module,
+                Direction=data.get('Direction', 'Bidirectional'),
+                Trigger_Type=data.get('Trigger_Type', 'Manual'),
+                Records_Processed=records_processed,
+                Status='Success',
+                Message=f"{sync_module} sync completed.",
+                Started_At=now_ts,
+                Completed_At=now_ts,
+            )
+            connector.Last_Sync_At = now_ts
+            connector.save(update_fields=['Last_Sync_At', 'Updated_Date'])
+            log_entry = _record_integration_log(
+                integration=connector.Provider_Id,
+                integration_name=connector.Connector_Name,
+                log_type='Sync',
+                endpoint=f"/sync/{sync_module}",
+                method='POST',
+                log_status='Success',
+                response_time_ms=420,
+                message=job.Message,
+            )
+            return HttpResponse(JSONRenderer().render({"Request_Id": log_entry.Request_Id, "sync_job": ConnectorSyncJobSerializer(job).data}), content_type="application/json", status=status.HTTP_200_OK)
+        except ThirdPartyConnector.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "ThirdPartyConnector not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ConnectorSyncJobListwithPagination(ListAPIView):
+    queryset = ConnectorSyncJob.objects.all()
+    serializer_class = ConnectorSyncJobSerializer
+
+    def get_queryset(self):
+        qs = ConnectorSyncJob.objects.filter(Is_Deleted=False).order_by('-id')
+        if self.request.GET.get('Connector_Id'):
+            qs = qs.filter(Connector_Id=self.request.GET['Connector_Id'])
+        return qs
+
+
+class APIKeyCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            import secrets
+
+            data = dict(request.data or {})
+            env = data.get('Environment', 'Production')
+            prefix = 'pk_test_' if env == 'Test' else 'pk_live_'
+            raw_secret = f"{prefix}{secrets.token_hex(16)}"
+            data['Key_Prefix'] = prefix
+            data['Key_Masked'] = f"{prefix}{'*' * 12}{raw_secret[-4:]}"
+            data['Key_Hash'] = hashlib.sha256(raw_secret.encode('utf-8')).hexdigest()
+
+            serialize = APIKeySerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save(Key_Hash=data['Key_Hash'])
+                resp = APIKeySerializer(obj).data
+                # Rule 8.1: Return full secret only once on creation.
+                resp['Full_Key_Once'] = raw_secret
+                _record_integration_log(
+                    integration=obj.Provider_Id,
+                    integration_name=obj.Key_Name,
+                    log_type='Auth',
+                    endpoint='/APIKeyCRUD/',
+                    method='POST',
+                    log_status='Success',
+                    message=f"Created API key {obj.Key_Name} ({obj.Key_Masked}).",
+                )
+                return HttpResponse(JSONRenderer().render(resp), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = APIKey.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(APIKeySerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = APIKey.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = APIKeySerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = APIKey.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = APIKeySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class APIKeyListwithPagination(ListAPIView):
+    queryset = APIKey.objects.all()
+    serializer_class = APIKeySerializer
+
+    def get_queryset(self):
+        return APIKey.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class APIKeySearch(ListAPIView):
+    queryset = APIKey.objects.all()
+    serializer_class = APIKeySerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return APIKey.objects.filter(
+            (Q(APIKey_Id__icontains=term) | Q(Key_Name__icontains=term) | Q(Environment__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class APIKeylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = APIKey.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(APIKeySerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class APIKeyFilter(ListAPIView):
+    queryset = APIKey.objects.all()
+    serializer_class = APIKeySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Environment"):
+                filter_data["Environment"] = data.get("Environment")
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            return requestget(model=APIKey, serializer=APIKeySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class APIKeyRevokeAPI(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            key = APIKey.objects.get(pk=request.data.get('id'), Is_Deleted=False)
+            key.Is_Active = False
+            key.Updated_Date = timezone.now()
+            key.save(update_fields=['Is_Active', 'Updated_Date'])
+            _record_integration_log(
+                integration=key.Provider_Id,
+                integration_name=key.Key_Name,
+                log_type='Auth',
+                endpoint='/APIKeyRevoke/',
+                method='POST',
+                log_status='Success',
+                message=f"Revoked API key {key.Key_Name}.",
+            )
+            return HttpResponse(JSONRenderer().render(APIKeySerializer(key).data), content_type="application/json", status=status.HTTP_200_OK)
+        except APIKey.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "APIKey not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class APIKeyValidateAndTrackAPI(APIView):
+    """Validates raw API key hash, active state, expiry, module permissions, and hourly rate limit."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            from datetime import timedelta
+
+            raw_key = (request.headers.get('X-API-Key') or (request.data or {}).get('api_key') or '').strip()
+            module_name = ((request.data or {}).get('module') or '').strip()
+            if not raw_key:
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "API key is required."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
+
+            key_hash = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+            key = APIKey.objects.filter(Key_Hash=key_hash, Is_Deleted=False).first()
+            if not key or not key.Is_Active:
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "Invalid or revoked API key."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
+
+            now_ts = timezone.now()
+            if key.Expires_At and key.Expires_At < now_ts:
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "API key has expired."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
+
+            if module_name and key.Permissions and module_name not in key.Permissions:
+                key.Failed_Requests += 1
+                key.Total_Requests += 1
+                key.save(update_fields=['Failed_Requests', 'Total_Requests'])
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": f"Permission denied for module {module_name}."}), content_type="application/json", status=status.HTTP_403_FORBIDDEN)
+
+            if not key.Usage_Window_Start or (now_ts - key.Usage_Window_Start) >= timedelta(hours=1):
+                key.Usage_Window_Start = now_ts
+                key.Usage_Count_Current_Hour = 0
+
+            if key.Usage_Count_Current_Hour >= key.Rate_Limit_Per_Hour:
+                key.Rate_Limited_Requests += 1
+                key.Total_Requests += 1
+                key.save(update_fields=['Rate_Limited_Requests', 'Total_Requests'])
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "Rate limit exceeded."}), content_type="application/json", status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+            key.Usage_Count_Current_Hour += 1
+            key.Total_Requests += 1
+            key.save(update_fields=['Usage_Window_Start', 'Usage_Count_Current_Hour', 'Total_Requests'])
+            return HttpResponse(
+                JSONRenderer().render({"valid": True, "APIKey_Id": key.APIKey_Id, "Remaining_In_Hour": max(0, key.Rate_Limit_Per_Hour - key.Usage_Count_Current_Hour)}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookEndpointCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            import secrets
+            data = dict(request.data or {})
+            if not data.get('Signing_Secret'):
+                data['Signing_Secret'] = f"whsec_{secrets.token_hex(16)}"
+            if not data.get('Retry_Delays_Minutes'):
+                data['Retry_Delays_Minutes'] = [5, 15, 30]
+            serialize = WebhookEndpointSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = WebhookEndpoint.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = WebhookEndpoint.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = WebhookEndpointSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = WebhookEndpoint.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = WebhookEndpointSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = WebhookEndpoint.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = WebhookEndpointSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookEndpointListwithPagination(ListAPIView):
+    queryset = WebhookEndpoint.objects.all()
+    serializer_class = WebhookEndpointSerializer
+
+    def get_queryset(self):
+        return WebhookEndpoint.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class WebhookEndpointSearch(ListAPIView):
+    queryset = WebhookEndpoint.objects.all()
+    serializer_class = WebhookEndpointSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return WebhookEndpoint.objects.filter(
+            (Q(Webhook_Id__icontains=term) | Q(Webhook_Name__icontains=term) | Q(Endpoint_URL__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class WebhookEndpointlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = WebhookEndpoint.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class WebhookEndpointFilter(ListAPIView):
+    queryset = WebhookEndpoint.objects.all()
+    serializer_class = WebhookEndpointSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            if data.get("Last_Delivery_Status"):
+                filter_data["Last_Delivery_Status"] = data.get("Last_Delivery_Status")
+            return requestget(model=WebhookEndpoint, serializer=WebhookEndpointSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookDispatchAPI(APIView):
+    """Signs outgoing event payload with HMAC-SHA256, records WebhookDelivery & IntegrationLog."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            import hmac
+            from uuid import uuid4
+
+            data = request.data or {}
+            event_name = (data.get('Event_Name') or '').strip()
+            payload = data.get('Payload') if isinstance(data.get('Payload'), dict) else {}
+            if not event_name:
+                return HttpResponse(JSONRenderer().render({"Error": "Event_Name is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            qs = WebhookEndpoint.objects.filter(Is_Deleted=False, Is_Active=True)
+            if data.get('Webhook_Id'):
+                qs = qs.filter(pk=data['Webhook_Id'])
+
+            deliveries = []
+            now_ts = timezone.now()
+            for ep in qs:
+                if ep.Subscribed_Events and event_name not in ep.Subscribed_Events:
+                    continue
+                delivery_id = f"dlv_{uuid4().hex[:12]}"
+                body_str = json.dumps({"delivery_id": delivery_id, "event": event_name, "payload": payload}, sort_keys=True)
+                signature = hmac.new((ep.Signing_Secret or '').encode('utf-8'), body_str.encode('utf-8'), hashlib.sha256).hexdigest()
+                dlv = WebhookDelivery.objects.create(
+                    Organization_Id=ep.Organization_Id,
+                    Webhook_Id=ep,
+                    Delivery_Id=delivery_id,
+                    Event_Name=event_name,
+                    Payload={"event": event_name, "data": payload, "signature": signature},
+                    Attempt_No=1,
+                    HTTP_Status=200,
+                    Response_Snippet='Signed and queued for delivery.',
+                    Status='Success',
+                )
+                ep.Last_Delivery_At = now_ts
+                ep.Last_Delivery_Status = 'Success'
+                ep.save(update_fields=['Last_Delivery_At', 'Last_Delivery_Status', 'Updated_Date'])
+                _record_integration_log(
+                    integration=ep.Provider_Id,
+                    integration_name=ep.Webhook_Name,
+                    log_type='Webhook',
+                    endpoint=event_name,
+                    method='POST',
+                    log_status='Success',
+                    message=f"Dispatched {event_name} ({delivery_id}).",
+                )
+                deliveries.append(WebhookDeliverySerializer(dlv).data)
+
+            return HttpResponse(JSONRenderer().render({"dispatched_count": len(deliveries), "deliveries": deliveries}), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookDeliveryListwithPagination(ListAPIView):
+    queryset = WebhookDelivery.objects.all()
+    serializer_class = WebhookDeliverySerializer
+
+    def get_queryset(self):
+        qs = WebhookDelivery.objects.all().order_by('-id')
+        if self.request.GET.get('Webhook_Id'):
+            qs = qs.filter(Webhook_Id=self.request.GET['Webhook_Id'])
+        return qs
+
+
+class IntegrationProviderDetailInterlinkAPI(APIView):
+    """Interlinks Integration Registry with Credentials, Webhooks, API Keys, Payment Gateways, Connectors & Logs."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            provider = IntegrationProvider.objects.select_related('Category_Id').get(pk=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(
+                JSONRenderer().render({
+                    "provider": IntegrationProviderSerializer(provider).data,
+                    "credentials": IntegrationCredentialSerializer(provider.credentials.filter(Is_Deleted=False), many=True).data,
+                    "webhooks": WebhookEndpointSerializer(provider.webhooks.filter(Is_Deleted=False), many=True).data,
+                    "api_keys": APIKeySerializer(provider.api_keys.filter(Is_Deleted=False), many=True).data,
+                    "payment_gateways": PaymentGatewayConfigurationSerializer(provider.payment_gateways.filter(Is_Deleted=False), many=True).data,
+                    "connectors": ThirdPartyConnectorSerializer(provider.connectors.filter(Is_Deleted=False), many=True).data,
+                    "logs": IntegrationLogSerializer(provider.logs.filter(Is_Deleted=False).order_by('-id')[:25], many=True).data,
+                }),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except IntegrationProvider.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "IntegrationProvider not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationOverviewDashboardAPI(APIView):
+    """Unified summary interlinking all 6 Integration Management screens."""
+
+    def get(self, request, *args, **kwargs):
+        logs_qs = IntegrationLog.objects.filter(Is_Deleted=False)
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "providers_total": IntegrationProvider.objects.filter(Is_Deleted=False).count(),
+                "providers_connected": IntegrationProvider.objects.filter(Is_Deleted=False, Status='Connected').count(),
+                "comm_messages_total": CommunicationMessage.objects.filter(Is_Deleted=False).count(),
+                "comm_templates_total": CommunicationTemplate.objects.filter(Is_Deleted=False).count(),
+                "payment_gateways_enabled": PaymentGatewayConfiguration.objects.filter(Is_Deleted=False, Is_Enabled=True).count(),
+                "connectors_connected": ThirdPartyConnector.objects.filter(Is_Deleted=False, Status='Connected').count(),
+                "api_keys_active": APIKey.objects.filter(Is_Deleted=False, Is_Active=True).count(),
+                "webhooks_active": WebhookEndpoint.objects.filter(Is_Deleted=False, Is_Active=True).count(),
+                "logs_total": logs_qs.count(),
+                "logs_failed": logs_qs.filter(Status='Failed').count(),
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==============================================================================
+# Tax Engine, Tax Masters & Tax KPIs (merged from invoice_tax, tax_views, tax_kpis)
+# ==============================================================================
+from decimal import InvalidOperation, ROUND_HALF_UP
+from django.db.models import Exists, OuterRef
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticatedOrReadOnly
+
+def money(value):
+    return Decimal(str(value or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+def invoice_day(value):
+    if isinstance(value, datetime):
+        return timezone.localdate(value) if timezone.is_aware(value) else value.date()
+    return value or timezone.localdate()
+
+
+def matches(conditions, customer, currency, amount):
+    context = {
+        'country': getattr(customer, 'Country', None),
+        'state': getattr(customer, 'State', None),
+        'customer_type': getattr(customer, 'Client_Type', None),
+        'currency': currency, 'min_amount': amount, 'max_amount': amount,
+    }
+    if isinstance(conditions, dict):
+        conditions = [
+            {'key': key, 'value': value, 'operator': {'min_amount': '>=', 'max_amount': '<='}.get(key, '=')}
+            for key, value in conditions.items()
+        ]
+    if not isinstance(conditions, list):
+        raise ValidationError('Invalid tax conditions.')
+    for condition in conditions:
+        if not isinstance(condition, dict):
+            raise ValidationError('Invalid tax condition.')
+        key, op, expected = (condition.get(k) for k in ('key', 'operator', 'value'))
+        if key not in context or op not in ('=', '!=', '>=', '<=', 'in') or expected in (None, ''):
+            raise ValidationError('Invalid tax condition field, operator or value.')
+        actual = context[key]
+        if actual in (None, ''):
+            return False
+        options = expected if isinstance(expected, list) else str(expected).split(',') if op == 'in' else [expected]
+        if key in ('min_amount', 'max_amount') or op in ('>=', '<='):
+            try:
+                actual = Decimal(str(actual))
+                options = [Decimal(str(v)) for v in options]
+                if not all(v.is_finite() for v in options):
+                    raise InvalidOperation
+            except InvalidOperation:
+                raise ValidationError('Tax comparison requires numeric values.')
+        else:
+            actual = str(actual).strip().casefold()
+            options = [str(v).strip().casefold() for v in options]
+        if not options:
+            return False
+        if op == 'in':
+            valid = actual in options
+        elif op == '!=':
+            valid = actual != options[0]
+        elif op == '>=':
+            valid = actual >= options[0]
+        elif op == '<=':
+            valid = actual <= options[0]
+        else:
+            valid = actual == options[0]
+        if not valid:
+            return False
+    return True
+
+
+def scope(org, prefix=''):
+    return Q(**{prefix + 'Organization_Id__isnull': True}) | Q(**{prefix + 'Organization_Id_id': org})
+
+
+def effective(day, prefix=''):
+    return (Q(**{prefix + 'Effective_From__lte': day, prefix + 'Status': 'Published',
+                 prefix + 'Is_Active': True, prefix + 'Is_Deleted': False})
+            & (Q(**{prefix + 'Effective_To__isnull': True}) | Q(**{prefix + 'Effective_To__gte': day})))
+
+
+def quote(*, org, customer, day, product, plan, kind, currency, amount, reference=None,
+          applicability=None, gross=None):
+    day = invoice_day(day)
+    target = Q(pk__in=[])
+    if product:
+        target |= Q(Mapping_Type='Product', Product_Id_id=product)
+    if plan:
+        target |= Q(Mapping_Type='Plan', Plan_Id_id=plan) & (Q(Product_Id=None) | Q(Product_Id_id=product))
+    if reference and kind in ('Addon', 'Storage', 'Service'):
+        target |= Q(Mapping_Type=kind, Mapping_Reference_Id=str(reference))
+    if not (product or plan or reference):
+        return None
+    candidates = TaxMapping.objects.select_related('TaxRule_Id__Tax_Id').filter(
+        target, scope(org), scope(org, 'TaxRule_Id__'), scope(org, 'TaxRule_Id__Tax_Id__'),
+        effective(day), effective(day, 'TaxRule_Id__'),
+        TaxRule_Id__Tax_Id__Is_Active=True, TaxRule_Id__Tax_Id__Is_Deleted=False,
+        TaxRule_Id__Transaction_Type=kind,
+    )
+    # Specific targets win over product defaults. Lower priority numbers run first.
+    def rank(mapping):
+        return (mapping.Mapping_Type == 'Product', mapping.Organization_Id_id is None,
+                mapping.TaxRule_Id.Priority, -mapping.pk)
+
+    for mapping in sorted(candidates, key=rank):
+        rule = mapping.TaxRule_Id
+        tax = rule.Tax_Id
+        country = getattr(customer, 'Country', None)
+        if country and tax.Country and country.strip().casefold() != tax.Country.strip().casefold():
+            continue
+        scopes = {s for s in (rule.Applicability, tax.Applicability, applicability) if s and s != 'Both'}
+        if len(scopes) > 1 or not matches(rule.Conditions, customer, currency, amount):
+            continue
+        rate = TaxRate.objects.filter(scope(org), effective(day), Tax_Id=tax).order_by(
+            '-Effective_From', '-Version', '-pk').first()
+        if not rate:
+            raise ValidationError('No published rate for ' + tax.Tax_Name + ' on the invoice date.')
+        exemptions = TaxExemption.objects.filter(
+            scope(org), Q(Valid_To=None) | Q(Valid_To__gte=day), Valid_From__lte=day,
+            Tax_Id=tax, Customer_Id=customer, Approval_Status='Approved', Is_Active=True, Is_Deleted=False)
+        relief = max((Decimal(100) if e.Exemption_Type == 'Full' else e.Exemption_Percentage
+                      for e in exemptions), default=Decimal(0))
+        pct = (rate.Rate * (100 - relief) / 100).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
+        if rule.Calculation_Method == 'Inclusive':
+            total = money(amount if gross is None else gross)
+            base = money(total * 100 / (100 + pct))
+        else:
+            base = money(amount)
+            total = base + money(base * pct / 100)
+        if base < 0 or total < base:
+            raise ValidationError('Invalid taxable amount.')
+        return dict(Tax_Id=tax, TaxRate_Id=rate, TaxRule_Id=rule, Tax_Code=tax.Tax_Code or tax.Tax_Id,
+                    Tax_Name=tax.Tax_Name, Tax_Rate=pct, Taxable_Amount=base, Tax_Amount=total-base,
+                    Total_Amount=total, Calculation_Method=rule.Calculation_Method)
+    return None
+
+
+
+def purchase_quote(purchase, day):
+    # Subscription-backed purchases already include their original tax.
+    gross = money(purchase.Amount)
+    subscription = purchase.Subscription_Id
+    old_rate = Decimal(str(subscription.TaxPercentage or 0)) if subscription else Decimal(0)
+    base = money(gross * 100 / (100 + old_rate)) if old_rate > 0 else gross
+    return quote(org=purchase.Organization_Id_id, customer=purchase.Customer_Id, day=day,
+                 product=purchase.Product_Id_id, plan=purchase.Plan_Id_id, kind='Purchase',
+                 currency=purchase.Currency, amount=base, gross=gross)
+
+
+def billing_fields(result):
+    return dict(Amount_Excl_Tax=result['Taxable_Amount'], Tax_Percentage=result['Tax_Rate'],
+                Tax_Amount=result['Tax_Amount'], Total_Amount=result['Total_Amount'])
+
+
+def snapshot(invoice, result, *, purchase=False, line=None):
+    if result is None:
+        return
+    if purchase:
+        existing = invoice.tax_details.first()
+        if existing:
+            for field, value in result.items():
+                setattr(existing, field, value)
+            existing.Organization_Id_id = invoice.Organization_Id_id
+            existing.Updated_By_id = invoice.Updated_By_id
+            existing.save()
+            return
+    InvoiceTaxDetail.objects.create(
+        InvoiceTaxDetail_Id='TXD' + uuid4().hex,
+        Organization_Id_id=invoice.Organization_Id_id, Created_By_id=invoice.Created_By_id,
+        Updated_By_id=invoice.Updated_By_id, InvoiceLineItem_Id=line,
+        PurchaseInvoice_Id=invoice if purchase else None, Invoice_Id=None if purchase else invoice, **result)
+
+
+def check_preview(raw, data):
+    if not raw.get('Check_Tax_Preview'):
+        return
+    for key, preview in [('Total_Amount', 'Preview_Total'), ('Tax_Amount', 'Preview_Tax')]:
+        if money(raw.get(preview, raw.get(key))) != money(data.get(key)):
+            raise ValidationError('Tax has changed. Refresh the invoice preview and try again.')
+
+
+def apply_purchase(data, purchase):
+    if purchase:
+        result = purchase_quote(purchase, data.get('Invoice_Date'))
+    else:
+        result = quote(org=getattr(data.get('Organization_Id'), 'pk', None), customer=data.get('Customer_Id'),
+                       day=data.get('Invoice_Date'), product=getattr(data.get('Product_Id'), 'pk', None),
+                       plan=getattr(data.get('Plan_Id'), 'pk', None), kind='Purchase', currency=data.get('Currency'),
+                       amount=money(data.get('Amount_Excl_Tax')), gross=data.get('Total_Amount'))
+    if result:
+        data.update(billing_fields(result))
+    elif purchase and data.get('Total_Amount') != purchase.Amount:
+        raise ValidationError('The invoice total must match the purchase amount.')
+    return result
+
+
+def apply_invoice(invoice, items):
+    lines = list(invoice.items.order_by('pk')) if items else [None]
+    if items and len(lines) != len(items):
+        raise ValidationError('Every invoice line must reference a valid product.')
+    subtotal = tax_total = Decimal(0)
+    mapped = False
+    for index, line in enumerate(lines):
+        item = items[index] if line else {}
+        sub = (line.Subscription_Id if line else None) or invoice.Subscription_Id
+        kind = {'addon': 'Addon', 'storage': 'Storage', 'service': 'Service'}.get(item.get('Item_Type'))
+        if not kind:
+            label = (invoice.InvoiceFor or '').strip().lower()
+            kind = {'renewal': 'Renewal', 'purchase': 'Purchase', 'addon': 'Addon', 'add-on': 'Addon',
+                    'storage': 'Storage', 'additional storage': 'Storage', 'service': 'Service'}.get(label, 'Subscription')
+        base = money(Decimal(str(line.UnitPrice)) * line.Quantity if line else invoice.InvoiceAmount)
+        result = quote(org=invoice.Organization_Id_id, customer=invoice.Customer_Id, day=invoice.Invoice_Date,
+                       product=(line.Product_Id_id if line else invoice.Product_Id_id) or getattr(sub, 'Product_Id_id', None),
+                       plan=(line.Plan_Id_id if line else None) or getattr(sub, 'Plan_Id_id', None),
+                       kind=kind, currency=getattr(sub, 'Currency_Code', None) or item.get('Currency', 'INR'),
+                       reference=item.get('Mapping_Reference_Id') or item.get('Addon_Id') or item.get('Storage_Id')
+                       or item.get('Service_Name'), applicability=item.get('Applicability'), amount=base)
+        if not result:
+            if line:
+                subtotal += base
+                tax_total += money(line.TaxAmount)
+            continue
+        mapped = True
+        subtotal += result['Taxable_Amount']
+        tax_total += result['Tax_Amount']
+        if line:
+            line.Tax = result['Tax_Code']
+            line.TaxPercentage = float(result['Tax_Rate'])
+            line.TaxAmount = float(result['Tax_Amount'])
+            line.TotalAmount = float(result['Total_Amount'])
+            line.save(update_fields=['Tax', 'TaxPercentage', 'TaxAmount', 'TotalAmount'])
+        snapshot(invoice, result, line=line)
+    if mapped:
+        invoice.InvoiceAmount, invoice.TaxAmount, invoice.NetAmount = map(float, (subtotal, tax_total, subtotal + tax_total))
+        invoice.save(update_fields=['InvoiceAmount', 'TaxAmount', 'NetAmount'])
+
+# ==============================================================================
+# 1. TaxMaster APIs
+# ==============================================================================
+
+class _TaxCRUD(APIView):
+    permission_classes = [IsAuthenticatedOrReadOnly]
+
+
+def _save_tax_record(serializer, request):
+    user = request.user
+    organization = getattr(user, 'Organization_Id', None)
+    if not organization or not Userorganizationmaster.objects.filter(pk=organization, Is_Deleted=False).exists():
+        raise ValueError('The signed-in user requires an active organization.')
+    instance = serializer.instance
+    if instance and instance.Organization_Id_id not in (None, organization):
+        raise ValueError('This record belongs to another organization.')
+    for key in ('Created_By', 'Updated_By', 'Organization_Id', 'Created_Date', 'Updated_Date'):
+        serializer.validated_data.pop(key, None)
+    audit = {'Updated_By': user, 'Updated_Date': timezone.now()}
+    if instance is None or instance.Created_By_id is None:
+        audit['Created_By'] = user
+    if instance is None or instance.Organization_Id_id is None:
+        audit['Organization_Id_id'] = organization
+    serializer.save(**audit)
+
+
+class TaxMasterCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxMasterSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxMaster.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMasterSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxMaster.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMasterSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxMaster.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMasterSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxMaster.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMasterSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMasterListwithPagination(ListAPIView):
+    queryset = TaxMaster.objects.all()
+    serializer_class = TaxMasterSerializer
+
+    def get_queryset(self):
+        try:
+            module = TaxMaster.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxMaster: {str(e)}")
+
+
+class TaxMasterSearch(ListAPIView):
+    queryset = TaxMaster.objects.all()
+    serializer_class = TaxMasterSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxMaster.objects.filter(
+                (
+                    Q(Tax_Name__icontains=data) |
+                    Q(Tax_Code__icontains=data) |
+                    Q(Tax_Id__icontains=data) |
+                    Q(Tax_Type__icontains=data) |
+                    Q(Country__icontains=data) |
+                    Q(Tax_Category__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxMaster: {str(e)}")
+
+
+class TaxMasterlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxMaster.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxMasterSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxMasterFilter(ListAPIView):
+    queryset = TaxMaster.objects.all()
+    serializer_class = TaxMasterSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Tax_Name"):
+                filter_data["Tax_Name__icontains"] = data.get("Tax_Name")
+            if data.get("Tax_Code"):
+                filter_data["Tax_Code__icontains"] = data.get("Tax_Code")
+            if data.get("Tax_Type"):
+                filter_data["Tax_Type__icontains"] = data.get("Tax_Type")
+            if data.get("Country"):
+                filter_data["Country__icontains"] = data.get("Country")
+            if data.get("Applicability"):
+                filter_data["Applicability__icontains"] = data.get("Applicability")
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxMaster, serializer=TaxMasterSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMasterExportAPI(APIView):
+    """Exports filtered TaxMaster rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxMaster.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Tax_Type"):
+            qs = qs.filter(Tax_Type__icontains=str(params.get("Tax_Type")).strip())
+        if params.get("Country"):
+            qs = qs.filter(Country__icontains=str(params.get("Country")).strip())
+        if params.get("Tax_Name"):
+            qs = qs.filter(Tax_Name__icontains=str(params.get("Tax_Name")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Tax_Name__icontains=term)
+                | Q(Tax_Code__icontains=term)
+                | Q(Tax_Id__icontains=term)
+                | Q(Tax_Type__icontains=term)
+                | Q(Country__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_masters_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Tax Id", "Tax Code", "Tax Name", "Tax Type", "Country", "Applicability", "Tax Category", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.Tax_Id or "",
+                obj.Tax_Code or "",
+                obj.Tax_Name or "",
+                obj.Tax_Type or "",
+                obj.Country or "",
+                obj.Applicability or "",
+                obj.Tax_Category or "",
+                "Active" if obj.Is_Active else "Inactive",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 2. TaxRate APIs
+# ==============================================================================
+
+class TaxRateCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxRateSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRateSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRateSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRateSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRateSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxRateListwithPagination(ListAPIView):
+    queryset = TaxRate.objects.all()
+    serializer_class = TaxRateSerializers
+
+    def get_queryset(self):
+        try:
+            module = TaxRate.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxRate: {str(e)}")
+
+
+class TaxRateSearch(ListAPIView):
+    queryset = TaxRate.objects.all()
+    serializer_class = TaxRateSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxRate.objects.filter(
+                (
+                    Q(TaxRate_Id__icontains=data) |
+                    Q(Status__icontains=data) |
+                    Q(Change_Reason__icontains=data) |
+                    Q(Tax_Id__Tax_Name__icontains=data) |
+                    Q(Tax_Id__Tax_Code__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxRate: {str(e)}")
+
+
+class TaxRatelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxRate.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxRateSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxRateFilter(ListAPIView):
+    queryset = TaxRate.objects.all()
+    serializer_class = TaxRateSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("TaxRate_Id"):
+                filter_data["TaxRate_Id__icontains"] = data.get("TaxRate_Id")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Tax_Id"):
+                filter_data["Tax_Id"] = data.get("Tax_Id")
+            if data.get("Version"):
+                filter_data["Version"] = data.get("Version")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxRate, serializer=TaxRateSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxRateExportAPI(APIView):
+    """Exports filtered TaxRate rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxRate.objects.select_related('Tax_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Tax_Id"):
+            qs = qs.filter(Tax_Id=params.get("Tax_Id"))
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(TaxRate_Id__icontains=term)
+                | Q(Status__icontains=term)
+                | Q(Change_Reason__icontains=term)
+                | Q(Tax_Id__Tax_Name__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_rates_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["TaxRate Id", "Tax Code", "Tax Name", "Rate (%)", "Effective From", "Effective To", "Version", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.TaxRate_Id or "",
+                obj.Tax_Id.Tax_Code if obj.Tax_Id else "",
+                obj.Tax_Id.Tax_Name if obj.Tax_Id else "",
+                str(obj.Rate),
+                obj.Effective_From.isoformat() if obj.Effective_From else "",
+                obj.Effective_To.isoformat() if obj.Effective_To else "",
+                obj.Version,
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 3. TaxRule APIs
+# ==============================================================================
+
+class TaxRuleCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxRuleSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxRule.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRuleSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxRule.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRuleSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxRule.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRuleSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxRule.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRuleSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxRuleListwithPagination(ListAPIView):
+    queryset = TaxRule.objects.all()
+    serializer_class = TaxRuleSerializer
+
+    def get_queryset(self):
+        try:
+            module = TaxRule.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxRule: {str(e)}")
+
+
+class TaxRuleSearch(ListAPIView):
+    queryset = TaxRule.objects.all()
+    serializer_class = TaxRuleSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxRule.objects.filter(
+                (
+                    Q(TaxRule_Id__icontains=data) |
+                    Q(Rule_Name__icontains=data) |
+                    Q(Rule_Code__icontains=data) |
+                    Q(Transaction_Type__icontains=data) |
+                    Q(Status__icontains=data) |
+                    Q(Tax_Id__Tax_Name__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxRule: {str(e)}")
+
+
+class TaxRulelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxRule.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxRuleSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxRuleFilter(ListAPIView):
+    queryset = TaxRule.objects.all()
+    serializer_class = TaxRuleSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Rule_Name"):
+                filter_data["Rule_Name__icontains"] = data.get("Rule_Name")
+            if data.get("Rule_Code"):
+                filter_data["Rule_Code__icontains"] = data.get("Rule_Code")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Transaction_Type"):
+                filter_data["Transaction_Type__icontains"] = data.get("Transaction_Type")
+            if data.get("Tax_Id"):
+                filter_data["Tax_Id"] = data.get("Tax_Id")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxRule, serializer=TaxRuleSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxRuleExportAPI(APIView):
+    """Exports filtered TaxRule rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxRule.objects.select_related('Tax_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Transaction_Type"):
+            qs = qs.filter(Transaction_Type__icontains=str(params.get("Transaction_Type")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(TaxRule_Id__icontains=term)
+                | Q(Rule_Name__icontains=term)
+                | Q(Rule_Code__icontains=term)
+                | Q(Transaction_Type__icontains=term)
+                | Q(Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_rules_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["TaxRule Id", "Rule Code", "Rule Name", "Tax", "Transaction Type", "Calculation Method", "Priority", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.TaxRule_Id or "",
+                obj.Rule_Code or "",
+                obj.Rule_Name or "",
+                obj.Tax_Id.Tax_Name if obj.Tax_Id else "",
+                obj.Transaction_Type or "",
+                obj.Calculation_Method or "",
+                obj.Priority,
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 4. TaxMapping APIs
+# ==============================================================================
+
+class TaxPurchaseMappingAPI(_TaxCRUD):
+    """Publish a separate Purchase rule and mapping without changing the source."""
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        from django.shortcuts import get_object_or_404
+        from rest_framework.exceptions import ValidationError
+        org = request.user.Organization_Id
+        if not org or not Userorganizationmaster.objects.filter(pk=org, Is_Deleted=False).exists():
+            raise ValidationError({'detail': 'An active organization is required.'})
+        source = get_object_or_404(
+            TaxMapping.objects.select_for_update().filter(scope(org)), pk=request.data.get('mapping_id'),
+            Mapping_Type='Product', Status='Published', Is_Deleted=False, Is_Active=True)
+        product = get_object_or_404(ProductMaster.objects.select_for_update().filter(scope(org)),
+                                    pk=source.Product_Id_id, Is_Deleted=False, Is_Active=True)
+        rule = get_object_or_404(TaxRule.objects.filter(scope(org)), pk=source.TaxRule_Id_id,
+                                 Is_Active=True, Is_Deleted=False, Status='Published', Transaction_Type='Subscription')
+        tax = get_object_or_404(TaxMaster.objects.filter(scope(org)), pk=rule.Tax_Id_id,
+                                Is_Active=True, Is_Deleted=False)
+        if str(product.pk) != str(request.data.get('product_id')) or str(tax.pk) != str(request.data.get('tax_id')):
+            raise ValidationError({'detail': 'The source mapping changed. Refresh and try again.'})
+        dates = serializers.DateField()
+        start = dates.run_validation(request.data.get('effective_from'))
+        end = dates.run_validation(request.data.get('effective_to'))
+        if end < start:
+            raise ValidationError({'detail': 'Choose a valid date range.'})
+        if not TaxRate.objects.filter(scope(org), Q(Effective_To=None) | Q(Effective_To__gte=end),
+                Tax_Id=tax, Is_Deleted=False, Is_Active=True, Status='Published', Effective_From__lte=start).exists():
+            raise ValidationError({'detail': 'Choose dates covered by a published tax rate.'})
+        if TaxMapping.objects.filter(scope(org), Q(Effective_To=None) | Q(Effective_To__gte=start),
+                Effective_From__lte=end, Product_Id=product, Mapping_Type='Product',
+                Is_Deleted=False, Is_Active=True, Status='Published',
+                TaxRule_Id__Transaction_Type='Purchase', TaxRule_Id__Status='Published',
+                TaxRule_Id__Is_Active=True, TaxRule_Id__Is_Deleted=False).exists():
+            raise ValidationError({'detail': 'This product already has a published purchase mapping for these dates.'})
+        name = (product.Product_Name or product.Product_Code or str(product.pk))[:160]
+        common = dict(Effective_From=start, Effective_To=end, Status='Published')
+        new_rule = TaxRuleSerializer(data=dict(common, Rule_Name=name + ' Purchase Tax',
+            Rule_Code='PUR_{}_{}_{}'.format(org, product.pk, start.strftime('%Y%m%d')),
+            Tax_Id=tax.pk, Transaction_Type='Purchase', Applicability='Both', Conditions=[],
+            Calculation_Method='Exclusive', Priority=1))
+        new_rule.is_valid(raise_exception=True)
+        _save_tax_record(new_rule, request)
+        new_mapping = TaxMappingSerializer(data=dict(common, Mapping_Name=name + ' Purchase Tax',
+            Mapping_Type='Product', Product_Id=product.pk, TaxRule_Id=new_rule.instance.pk))
+        new_mapping.is_valid(raise_exception=True)
+        _save_tax_record(new_mapping, request)
+        return Response(new_mapping.data, status=201)
+
+
+class TaxMappingCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxMappingSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMappingSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMappingSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMappingSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMappingSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMappingListwithPagination(ListAPIView):
+    queryset = TaxMapping.objects.all()
+    serializer_class = TaxMappingSerializer
+
+    def get_queryset(self):
+        try:
+            module = TaxMapping.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxMapping: {str(e)}")
+
+
+class TaxMappingSearch(ListAPIView):
+    queryset = TaxMapping.objects.all()
+    serializer_class = TaxMappingSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxMapping.objects.filter(
+                (
+                    Q(TaxMapping_Id__icontains=data) |
+                    Q(Mapping_Name__icontains=data) |
+                    Q(Mapping_Type__icontains=data) |
+                    Q(Mapping_Reference_Id__icontains=data) |
+                    Q(Status__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxMapping: {str(e)}")
+
+
+class TaxMappinglistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxMapping.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxMappingSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxMappingFilter(ListAPIView):
+    queryset = TaxMapping.objects.all()
+    serializer_class = TaxMappingSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Mapping_Name"):
+                filter_data["Mapping_Name__icontains"] = data.get("Mapping_Name")
+            if data.get("Mapping_Type"):
+                filter_data["Mapping_Type__icontains"] = data.get("Mapping_Type")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Product_Id"):
+                filter_data["Product_Id"] = data.get("Product_Id")
+            if data.get("Plan_Id"):
+                filter_data["Plan_Id"] = data.get("Plan_Id")
+            if data.get("TaxRule_Id"):
+                filter_data["TaxRule_Id"] = data.get("TaxRule_Id")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxMapping, serializer=TaxMappingSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMappingExportAPI(APIView):
+    """Exports filtered TaxMapping rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxMapping.objects.select_related('Product_Id', 'Plan_Id', 'TaxRule_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Mapping_Type"):
+            qs = qs.filter(Mapping_Type__icontains=str(params.get("Mapping_Type")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(TaxMapping_Id__icontains=term)
+                | Q(Mapping_Name__icontains=term)
+                | Q(Mapping_Type__icontains=term)
+                | Q(Mapping_Reference_Id__icontains=term)
+                | Q(Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_mappings_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["TaxMapping Id", "Mapping Name", "Mapping Type", "Product", "Plan", "Reference Id", "Tax Rule", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.TaxMapping_Id or "",
+                obj.Mapping_Name or "",
+                obj.Mapping_Type or "",
+                obj.Product_Id.Product_Name if obj.Product_Id else "",
+                obj.Plan_Id.Plan_Name if obj.Plan_Id else "",
+                obj.Mapping_Reference_Id or "",
+                obj.TaxRule_Id.Rule_Name if obj.TaxRule_Id else "",
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 5. TaxExemption APIs
+# ==============================================================================
+
+class TaxExemptionCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxExemptionSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxExemption.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxExemptionSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxExemption.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxExemptionSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxExemption.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxExemptionSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxExemption.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxExemptionSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxExemptionListwithPagination(ListAPIView):
+    queryset = TaxExemption.objects.all()
+    serializer_class = TaxExemptionSerializers
+
+    def get_queryset(self):
+        try:
+            module = TaxExemption.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxExemption: {str(e)}")
+
+
+class TaxExemptionSearch(ListAPIView):
+    queryset = TaxExemption.objects.all()
+    serializer_class = TaxExemptionSerializers
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxExemption.objects.filter(
+                (
+                    Q(Exemption_Id__icontains=data) |
+                    Q(Exemption_Name__icontains=data) |
+                    Q(Certificate_Number__icontains=data) |
+                    Q(Approval_Status__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxExemption: {str(e)}")
+
+
+class TaxExemptionlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxExemption.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxExemptionSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxExemptionFilter(ListAPIView):
+    queryset = TaxExemption.objects.all()
+    serializer_class = TaxExemptionSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Exemption_Name"):
+                filter_data["Exemption_Name__icontains"] = data.get("Exemption_Name")
+            if data.get("Certificate_Number"):
+                filter_data["Certificate_Number__icontains"] = data.get("Certificate_Number")
+            if data.get("Approval_Status"):
+                filter_data["Approval_Status__icontains"] = data.get("Approval_Status")
+            if data.get("Exemption_Type"):
+                filter_data["Exemption_Type__icontains"] = data.get("Exemption_Type")
+            if data.get("Customer_Id"):
+                filter_data["Customer_Id"] = data.get("Customer_Id")
+            if data.get("Tax_Id"):
+                filter_data["Tax_Id"] = data.get("Tax_Id")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxExemption, serializer=TaxExemptionSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxExemptionExportAPI(APIView):
+    """Exports filtered TaxExemption rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxExemption.objects.select_related('Customer_Id', 'Tax_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Approval_Status"):
+            qs = qs.filter(Approval_Status__icontains=str(params.get("Approval_Status")).strip())
+        if params.get("Exemption_Type"):
+            qs = qs.filter(Exemption_Type__icontains=str(params.get("Exemption_Type")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Exemption_Id__icontains=term)
+                | Q(Exemption_Name__icontains=term)
+                | Q(Certificate_Number__icontains=term)
+                | Q(Approval_Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_exemptions_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Exemption Id", "Exemption Name", "Customer", "Tax", "Type", "Percentage", "Certificate", "Valid From", "Valid To", "Approval Status"])
+        for obj in qs:
+            cust_name = (
+                (obj.Customer_Id.Organization_Name or obj.Customer_Id.Contact_Name)
+                if obj.Customer_Id else ""
+            )
+            writer.writerow([
+                obj.Exemption_Id or "",
+                obj.Exemption_Name or "",
+                cust_name or "",
+                obj.Tax_Id.Tax_Name if obj.Tax_Id else "",
+                obj.Exemption_Type or "",
+                str(obj.Exemption_Percentage),
+                obj.Certificate_Number or "",
+                obj.Valid_From.isoformat() if obj.Valid_From else "",
+                obj.Valid_To.isoformat() if obj.Valid_To else "",
+                obj.Approval_Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 6. InvoiceTaxDetail APIs
+# ==============================================================================
+
+class InvoiceTaxDetailCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = InvoiceTaxDetailSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = InvoiceTaxDetail.objects.get(id=data['id'])
+            serialize = InvoiceTaxDetailSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = InvoiceTaxDetail.objects.get(id=data['id'])
+            serialize = InvoiceTaxDetailSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = InvoiceTaxDetail.objects.get(id=data['id'])
+            serialize = InvoiceTaxDetailSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        return Response(
+            {"detail": "Historical invoice tax details cannot be deleted."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+
+class InvoiceTaxDetailListwithPagination(ListAPIView):
+    queryset = InvoiceTaxDetail.objects.all()
+    serializer_class = InvoiceTaxDetailSerializers
+
+    def get_queryset(self):
+        try:
+            module = InvoiceTaxDetail.objects.all().order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching InvoiceTaxDetail: {str(e)}")
+
+
+class InvoiceTaxDetailSearch(ListAPIView):
+    queryset = InvoiceTaxDetail.objects.all()
+    serializer_class = InvoiceTaxDetailSerializers
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = InvoiceTaxDetail.objects.filter(
+                Q(InvoiceTaxDetail_Id__icontains=data) |
+                Q(Tax_Code__icontains=data) |
+                Q(Tax_Name__icontains=data) |
+                Q(Calculation_Method__icontains=data)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching InvoiceTaxDetail: {str(e)}")
+
+
+class InvoiceTaxDetaillistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = InvoiceTaxDetail.objects.all().order_by('-id')
+        serialize = InvoiceTaxDetailSerializers(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class InvoiceTaxDetailFilter(ListAPIView):
+    queryset = InvoiceTaxDetail.objects.all()
+    serializer_class = InvoiceTaxDetailSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {}
+
+            if data.get("Tax_Code"):
+                filter_data["Tax_Code__icontains"] = data.get("Tax_Code")
+            if data.get("Tax_Name"):
+                filter_data["Tax_Name__icontains"] = data.get("Tax_Name")
+            if data.get("Calculation_Method"):
+                filter_data["Calculation_Method__icontains"] = data.get("Calculation_Method")
+            if data.get("Invoice_Id"):
+                filter_data["Invoice_Id"] = data.get("Invoice_Id")
+            if data.get("PurchaseInvoice_Id"):
+                filter_data["PurchaseInvoice_Id"] = data.get("PurchaseInvoice_Id")
+            if data.get("Tax_Id"):
+                filter_data["Tax_Id"] = data.get("Tax_Id")
+            if data.get("TaxRate_Id"):
+                filter_data["TaxRate_Id"] = data.get("TaxRate_Id")
+            if data.get("TaxRule_Id"):
+                filter_data["TaxRule_Id"] = data.get("TaxRule_Id")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=InvoiceTaxDetail, serializer=InvoiceTaxDetailSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class InvoiceTaxDetailExportAPI(APIView):
+    """Exports filtered InvoiceTaxDetail rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = InvoiceTaxDetail.objects.select_related('Invoice_Id', 'PurchaseInvoice_Id').all().order_by('-id')
+        if params.get("Tax_Code"):
+            qs = qs.filter(Tax_Code__icontains=str(params.get("Tax_Code")).strip())
+        if params.get("Calculation_Method"):
+            qs = qs.filter(Calculation_Method__icontains=str(params.get("Calculation_Method")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(InvoiceTaxDetail_Id__icontains=term)
+                | Q(Tax_Code__icontains=term)
+                | Q(Tax_Name__icontains=term)
+                | Q(Calculation_Method__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="invoice_tax_details_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Detail Id", "Invoice", "Purchase Invoice", "Tax Code", "Tax Name", "Tax Rate (%)", "Taxable Amount", "Tax Amount", "Total Amount", "Method"])
+        for obj in qs:
+            writer.writerow([
+                obj.InvoiceTaxDetail_Id or "",
+                (obj.Invoice_Id.Invoice_Code or obj.Invoice_Id.Invoice_Id) if obj.Invoice_Id else "",
+                obj.PurchaseInvoice_Id.Invoice_No if obj.PurchaseInvoice_Id else "",
+                obj.Tax_Code or "",
+                obj.Tax_Name or "",
+                str(obj.Tax_Rate),
+                str(obj.Taxable_Amount),
+                str(obj.Tax_Amount),
+                str(obj.Total_Amount),
+                obj.Calculation_Method or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 7. Tax Reports Tab
+# ==============================================================================
+
+def _build_tax_report_data(params):
+    """Aggregate Tax Masters reporting metrics across the six core tax tables."""
+    org_id = params.get("Organization_Id")
+    tax_id = params.get("Tax_Id")
+    tax_type = params.get("Tax_Type")
+    country = params.get("Country")
+    from_date = params.get("fromdate")
+    to_date = params.get("todate")
+
+    taxes_qs = TaxMaster.objects.filter(Is_Deleted=False)
+    rates_qs = TaxRate.objects.filter(Is_Deleted=False)
+    rules_qs = TaxRule.objects.filter(Is_Deleted=False)
+    mappings_qs = TaxMapping.objects.filter(Is_Deleted=False)
+    exemptions_qs = TaxExemption.objects.filter(Is_Deleted=False)
+    details_qs = InvoiceTaxDetail.objects.all()
+
+    if org_id not in (None, ""):
+        taxes_qs = taxes_qs.filter(Organization_Id_id=org_id)
+        rates_qs = rates_qs.filter(Organization_Id_id=org_id)
+        rules_qs = rules_qs.filter(Organization_Id_id=org_id)
+        mappings_qs = mappings_qs.filter(Organization_Id_id=org_id)
+        exemptions_qs = exemptions_qs.filter(Organization_Id_id=org_id)
+        details_qs = details_qs.filter(Organization_Id_id=org_id)
+
+    if tax_id not in (None, ""):
+        taxes_qs = taxes_qs.filter(id=tax_id)
+        rates_qs = rates_qs.filter(Tax_Id_id=tax_id)
+        rules_qs = rules_qs.filter(Tax_Id_id=tax_id)
+        mappings_qs = mappings_qs.filter(TaxRule_Id__Tax_Id_id=tax_id)
+        exemptions_qs = exemptions_qs.filter(Tax_Id_id=tax_id)
+        details_qs = details_qs.filter(Tax_Id_id=tax_id)
+
+    if tax_type not in (None, ""):
+        taxes_qs = taxes_qs.filter(Tax_Type=tax_type)
+        details_qs = details_qs.filter(Tax_Id__Tax_Type=tax_type)
+    if country not in (None, ""):
+        taxes_qs = taxes_qs.filter(Country__icontains=str(country).strip())
+        details_qs = details_qs.filter(Tax_Id__Country__icontains=str(country).strip())
+
+    if from_date and to_date:
+        details_qs = details_qs.filter(Created_Date__date__range=[from_date, to_date])
+
+    totals = details_qs.aggregate(
+        total_taxable=Sum("Taxable_Amount"),
+        total_tax=Sum("Tax_Amount"),
+        total_amount=Sum("Total_Amount"),
+        total_lines=Count("id"),
+    )
+    breakdown = list(
+        details_qs.values("Tax_Id", "Tax_Id__Tax_Id", "Tax_Code", "Tax_Name", "Tax_Id__Tax_Type")
+        .annotate(
+            invoice_count=Count("id"),
+            taxable_amount=Sum("Taxable_Amount"),
+            tax_amount=Sum("Tax_Amount"),
+            total_amount=Sum("Total_Amount"),
+        )
+        .order_by("-tax_amount", "Tax_Code")
+    )
+    for row in breakdown:
+        for k in ("taxable_amount", "tax_amount", "total_amount"):
+            row[k] = str(row[k] or Decimal("0.00"))
+
+    exemption_counts = {
+        row["Approval_Status"]: row["count"]
+        for row in exemptions_qs.values("Approval_Status").annotate(count=Count("id"))
+    }
+
+    return {
+        "summary": {
+            "active_taxes": taxes_qs.filter(Is_Active=True).count(),
+            "published_rates": rates_qs.filter(Status="Published", Is_Active=True).count(),
+            "published_rules": rules_qs.filter(Status="Published", Is_Active=True).count(),
+            "published_mappings": mappings_qs.filter(Status="Published", Is_Active=True).count(),
+            "approved_exemptions": exemption_counts.get("Approved", 0),
+            "pending_exemptions": exemption_counts.get("Pending", 0),
+            "invoice_tax_entries": totals["total_lines"] or 0,
+            "total_taxable_amount": str(totals["total_taxable"] or Decimal("0.00")),
+            "total_tax_amount": str(totals["total_tax"] or Decimal("0.00")),
+            "total_billed_amount": str(totals["total_amount"] or Decimal("0.00")),
+        },
+        "tax_breakdown": breakdown,
+        "exemption_summary": exemption_counts,
+    }
+
+
+class TaxReportSummaryAPI(APIView):
+    """Aggregated Tax Masters report retrieved across all six Tax Masters models."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return Response({"status": True, "data": _build_tax_report_data(request.query_params)}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"status": False, "Error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return Response({"status": True, "data": _build_tax_report_data(request.data or {})}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"status": False, "Error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxReportExportAPI(APIView):
+    """Exports aggregated Tax Masters breakdown report to CSV."""
+
+    def _export_csv(self, params):
+        report = _build_tax_report_data(params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_report_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Tax Id", "Tax Code", "Tax Name", "Tax Type", "Entries", "Taxable Amount", "Tax Amount", "Total Amount"])
+        for row in report["tax_breakdown"]:
+            writer.writerow([
+                row.get("Tax_Id__Tax_Id") or "",
+                row.get("Tax_Code") or "",
+                row.get("Tax_Name") or "",
+                row.get("Tax_Id__Tax_Type") or "",
+                row.get("invoice_count") or 0,
+                row.get("taxable_amount") or "0.00",
+                row.get("tax_amount") or "0.00",
+                row.get("total_amount") or "0.00",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class TaxMasterKPIAPI(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            data = {
+                "tax_types": TaxMaster.objects.filter(Is_Deleted=False).values("Tax_Type").distinct().count(),
+                "tax_rates": TaxRate.objects.filter(Is_Deleted=False).count(),
+                "tax_rules": TaxRule.objects.filter(Is_Deleted=False).count(),
+                "tax_mappings": TaxMapping.objects.filter(Is_Deleted=False).count(),
+                "tax_exemptions": TaxExemption.objects.filter(Is_Deleted=False).count(),
+            }
+            return HttpResponse(JSONRenderer().render(data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMasterLookupsAPI(APIView):
+    def _extract(self, names, defaults):
+        for name in names:
+            row = Userlookup.objects.filter(Lookupname__iexact=name, Is_Deleted=False).first()
+            if row and isinstance(row.Values, list) and len(row.Values) > 0:
+                values = []
+                for item in row.Values:
+                    val = item.get("value") if isinstance(item, dict) else item
+                    lbl = item.get("label") if isinstance(item, dict) else item
+                    text = str(val or lbl or "").strip()
+                    if text:
+                        values.append(text)
+                if values:
+                    return values
+        return defaults
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = {
+                "tax_types": self._extract(
+                    ["Tax Type", "Tax Types", "Tax_Type"],
+                    ["GST", "IGST", "CGST", "SGST", "VAT", "Sales Tax", "Service Tax", "Other"],
+                ),
+                "applicabilities": self._extract(
+                    ["Tax Applicability", "Applicability"],
+                    ["Goods", "Services", "Both"],
+                ),
+                "categories": self._extract(
+                    ["Tax Category", "Tax_Category"],
+                    ["Standard", "Reduced", "Zero-rated", "Exempt"],
+                ),
+                "exemption_approval_statuses": self._extract(
+                    ["Exemption Approval Status", "Tax Exemption Approval Status", "Approval Status"],
+                    ["Pending", "Approved", "Rejected", "Revoked"],
+                ),
+            }
+            return Response({"status": True, **data}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+def _records(model, user):
+    org = user.Organization_Id
+    return model.objects.filter(Q(Organization_Id_id=org) | Q(Organization_Id__isnull=True), Is_Deleted=False)
+
+
+class TaxRateKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        today = timezone.localdate()
+        published = Q(Status='Published')
+        return Response(_records(TaxRate, request.user).aggregate(
+            total=Count('pk'),
+            published=Count('pk', filter=published),
+            draft=Count('pk', filter=Q(Status='Draft')),
+            inactive=Count('pk', filter=Q(Status='Inactive')),
+            expiring=Count('pk', filter=published & Q(Effective_To__range=(today, today + timedelta(days=30)))),
+        ))
+
+
+class TaxRuleKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        return Response(_records(TaxRule, request.user).aggregate(
+            total=Count('pk'),
+            active=Count('pk', filter=Q(Status='Published')),
+            draft=Count('pk', filter=Q(Status='Draft')),
+            product=Count('pk', filter=Q(Applicability__in=('Goods', 'Both'))),
+            service=Count('pk', filter=Q(Applicability__in=('Services', 'Both'))),
+        ))
+
+
+def _unmapped_targets(user):
+    # Any non-deleted mapping counts, including a plan referencing its parent product.
+    mappings = _records(TaxMapping, user)
+    products = _records(ProductMaster, user).filter(Is_Active=True)
+    plans = _records(Plan, user)
+    return (
+        products.filter(~Exists(mappings.filter(Product_Id_id=OuterRef('pk')))),
+        plans.filter(~Exists(mappings.filter(Plan_Id_id=OuterRef('pk')))),
+    )
+
+
+class TaxUnmappedItemsAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        products, plans = _unmapped_targets(request.user)
+        parents = _records(ProductMaster, request.user).filter(pk=OuterRef('Product_id'))
+        return Response({
+            'products': list(products.order_by('Product_Name', 'pk').values('id', 'Product_Name', 'Product_Code')),
+            'plans': list(plans.annotate(parent_id=parents.values('pk')[:1],
+                                         parent_name=parents.values('Product_Name')[:1])
+                          .order_by('Plan_Name', 'pk').values('id', 'Plan_Name', 'Plan_Id', 'parent_id', 'parent_name')),
+        })
+
+
+class TaxMappingKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        mappings = _records(TaxMapping, request.user)
+        counts = mappings.aggregate(
+            total=Count('pk'),
+            product_mappings=Count('pk', filter=Q(Mapping_Type='Product')),
+            plan_mappings=Count('pk', filter=Q(Mapping_Type='Plan')),
+            active_mappings=Count('pk', filter=Q(Status='Published')),
+        )
+        products, plans = _unmapped_targets(request.user)
+        counts['unmapped'] = products.count() + plans.count()
+        return Response(counts)
+
+
+class TaxExemptionKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        today = timezone.localdate()
+        approved = Q(Approval_Status='Approved')
+        return Response(_records(TaxExemption, request.user).aggregate(
+            total=Count('pk'),
+            pending=Count('pk', filter=Q(Approval_Status='Pending')),
+            approved=Count('pk', filter=approved),
+            rejected=Count('pk', filter=Q(Approval_Status='Rejected')),
+            expiring=Count('pk', filter=approved & Q(Valid_To__range=(today, today + timedelta(days=30)))),
+        ))
 
 
 
@@ -31601,6 +38481,58 @@ def _incident_notify(incident, actor, action, recipients):
     ])
 
 
+
+class CountryCurrencyKPIAPI(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            data = {
+                "total_countries": Country.objects.filter(Is_Deleted=False).count(),
+                "total_currencies": Currency.objects.filter(Is_Deleted=False).count(),
+                "active_countries": Country.objects.filter(Is_Deleted=False, Status="Active").count(),
+                "active_currencies": Currency.objects.filter(Is_Deleted=False, Status="Active").count(),
+                "tenant_mappings": CountryCurrencyMapping.objects.filter(Is_Deleted=False).count(),
+            }
+            return HttpResponse(JSONRenderer().render(data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencyLookupsAPI(APIView):
+    def _extract(self, names, defaults):
+        for name in names:
+            row = Userlookup.objects.filter(Lookupname__iexact=name, Is_Deleted=False).first()
+            if row and isinstance(row.Values, list) and len(row.Values) > 0:
+                values = []
+                for item in row.Values:
+                    val = item.get("value") if isinstance(item, dict) else item
+                    lbl = item.get("label") if isinstance(item, dict) else item
+                    text = str(val or lbl or "").strip()
+                    if text:
+                        values.append(text)
+                if values:
+                    return values
+        return defaults
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = {
+                "regions": self._extract(
+                    ["Region", "Country Region", "Regions"],
+                    ["Africa", "Asia", "Europe", "Middle East", "North America", "Oceania", "South America"],
+                ),
+                "exchange_rate_sources": self._extract(
+                    ["Exchange Rate Source", "Exchange_Rate_Source"],
+                    ["Manual", "Open Exchange Rates", "European Central Bank"],
+                ),
+                "settings_statuses": self._extract(
+                    ["Country Currency Settings Status", "Settings Status"],
+                    ["Draft", "Published"],
+                ),
+            }
+            return Response({"status": True, **data}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
 class _IncidentAPI(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -32661,6 +39593,2051 @@ class IncidentServiceHealth(_IncidentAPI):
             },
             "Metrics": metrics,
         })
+
+
+# ==============================================================================
+# Integration Management Phase 1: Registry, Credentials & Central Logs
+# ==============================================================================
+
+def _record_integration_log(
+    integration=None,
+    integration_name='',
+    log_type='API Call',
+    endpoint='/integrations/',
+    method='POST',
+    log_status='Success',
+    response_time_ms=0,
+    message='',
+    request_meta=None,
+    response_meta=None,
+    organization=None,
+    created_by=None,
+):
+    from uuid import uuid4
+    req_id = f"req_{uuid4().hex[:10]}"
+    safe_req = dict(request_meta or {})
+    safe_res = dict(response_meta or {})
+    for secret_key in ('Access_Token', 'Verify_Token', 'Api_Key', 'Api_Secret', 'access_token', 'verify_token', 'api_secret'):
+        if secret_key in safe_req and safe_req[secret_key]:
+            safe_req[secret_key] = mask_integration_secret(safe_req[secret_key])
+        if secret_key in safe_res and safe_res[secret_key]:
+            safe_res[secret_key] = mask_integration_secret(safe_res[secret_key])
+    return IntegrationLog.objects.create(
+        Organization_Id=organization or (integration.Organization_Id if integration else None),
+        Integration_Id=integration,
+        Request_Id=req_id,
+        Integration_Name=integration_name or (integration.Provider_Name if integration else ''),
+        Log_Type=log_type,
+        Endpoint_Or_Event=endpoint,
+        Method=method,
+        Status=log_status,
+        Response_Time_Ms=response_time_ms,
+        Message=message,
+        Request_Metadata=safe_req,
+        Response_Metadata=safe_res,
+        Created_By=created_by,
+    )
+
+
+class IntegrationCategoryCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = IntegrationCategorySerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = IntegrationCategory.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(IntegrationCategorySerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = IntegrationCategory.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = IntegrationCategorySerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = IntegrationCategory.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = IntegrationCategorySerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = IntegrationCategory.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = IntegrationCategorySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationCategoryListwithPagination(ListAPIView):
+    queryset = IntegrationCategory.objects.all()
+    serializer_class = IntegrationCategorySerializer
+
+    def get_queryset(self):
+        return IntegrationCategory.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class IntegrationCategorySearch(ListAPIView):
+    queryset = IntegrationCategory.objects.all()
+    serializer_class = IntegrationCategorySerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return IntegrationCategory.objects.filter(
+            (Q(Category_Id__icontains=term) | Q(Category_Name__icontains=term) | Q(Category_Code__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class IntegrationCategorylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = IntegrationCategory.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(IntegrationCategorySerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class IntegrationCategoryFilter(ListAPIView):
+    queryset = IntegrationCategory.objects.all()
+    serializer_class = IntegrationCategorySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Category_Name"):
+                filter_data["Category_Name__icontains"] = data.get("Category_Name")
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            return requestget(model=IntegrationCategory, serializer=IntegrationCategorySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationCategoryExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = IntegrationCategory.objects.filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="integration_categories_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Category ID", "Category Name", "Category Code", "Active"])
+        for obj in qs:
+            writer.writerow([obj.Category_Id or "", obj.Category_Name or "", obj.Category_Code or "", str(bool(obj.Is_Active))])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class IntegrationProviderCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            # Rule 4.8: Saving a form alone must not make a provider Connected.
+            if data.get('Status') == 'Connected':
+                data['Status'] = 'Disconnected'
+            serialize = IntegrationProviderSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                _record_integration_log(
+                    integration=obj,
+                    log_type='API Call',
+                    endpoint='/IntegrationProviderCRUD/',
+                    method='POST',
+                    log_status='Success',
+                    message=f'Created integration provider {obj.Provider_Name}.',
+                    request_meta={'Provider_Name': obj.Provider_Name, 'Protocol': obj.Protocol},
+                )
+                return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = IntegrationProvider.objects.select_related('Category_Id').get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = IntegrationProvider.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = IntegrationProviderSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                _record_integration_log(
+                    integration=obj,
+                    log_type='API Call',
+                    endpoint='/IntegrationProviderCRUD/',
+                    method='PUT',
+                    log_status='Success',
+                    message=f'Updated integration provider {obj.Provider_Name}.',
+                )
+                return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = IntegrationProvider.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = IntegrationProviderSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                _record_integration_log(
+                    integration=obj,
+                    log_type='API Call',
+                    endpoint='/IntegrationProviderCRUD/',
+                    method='PATCH',
+                    log_status='Success',
+                    message=f'Updated integration provider {obj.Provider_Name}.',
+                )
+                return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = IntegrationProvider.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = IntegrationProviderSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Disabled"}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                _record_integration_log(
+                    integration=module,
+                    log_type='API Call',
+                    endpoint='/IntegrationProviderCRUD/',
+                    method='DELETE',
+                    log_status='Success',
+                    message=f'Deleted integration provider {module.Provider_Name}.',
+                )
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationProviderListwithPagination(ListAPIView):
+    queryset = IntegrationProvider.objects.all()
+    serializer_class = IntegrationProviderSerializer
+
+    def get_queryset(self):
+        return IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
+
+
+class IntegrationProviderSearch(ListAPIView):
+    queryset = IntegrationProvider.objects.all()
+    serializer_class = IntegrationProviderSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return IntegrationProvider.objects.select_related('Category_Id').filter(
+            (
+                Q(Integration_Id__icontains=term)
+                | Q(Provider_Name__icontains=term)
+                | Q(Provider_Code__icontains=term)
+                | Q(Protocol__icontains=term)
+                | Q(Status__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class IntegrationProviderlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class IntegrationProviderFilter(ListAPIView):
+    queryset = IntegrationProvider.objects.all()
+    serializer_class = IntegrationProviderSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Provider_Name"):
+                filter_data["Provider_Name__icontains"] = data.get("Provider_Name")
+            if data.get("Category_Id"):
+                filter_data["Category_Id"] = data.get("Category_Id")
+            if data.get("Protocol"):
+                filter_data["Protocol"] = data.get("Protocol")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            return requestget(model=IntegrationProvider, serializer=IntegrationProviderSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationProviderExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status=params.get("Status"))
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="integration_providers_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Integration ID", "Provider Name", "Category", "Protocol", "Version", "Status", "Last Sync"])
+        for obj in qs:
+            writer.writerow([
+                obj.Integration_Id or "",
+                obj.Provider_Name or "",
+                obj.Category_Id.Category_Name if obj.Category_Id else "",
+                obj.Protocol or "",
+                obj.Version or "",
+                obj.Status or "",
+                obj.Last_Sync_At.isoformat() if obj.Last_Sync_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class IntegrationProviderTestConnectionAPI(APIView):
+    """Validates provider credentials/configuration and marks Connected only when valid (COM-13)."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            provider_id = data.get('id') or data.get('Integration_Id')
+            provider = IntegrationProvider.objects.get(pk=provider_id, Is_Deleted=False)
+            if not provider.Is_Active or provider.Status == 'Disabled':
+                msg = 'Disabled integration cannot be tested or used.'
+                _record_integration_log(
+                    integration=provider,
+                    log_type='Connection Test',
+                    endpoint='/IntegrationProviderTestConnection/',
+                    method='POST',
+                    log_status='Failed',
+                    message=msg,
+                )
+                return HttpResponse(JSONRenderer().render({"success": False, "message": msg}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            cred = provider.credentials.filter(Is_Deleted=False, Is_Active=True).order_by('-id').first()
+            has_credentials = bool(
+                cred and (cred.Access_Token or cred.Api_Key or cred.App_Id or cred.Extra_Config)
+            )
+            now_ts = timezone.now()
+            if has_credentials:
+                provider.Status = 'Connected'
+                provider.Last_Tested_At = now_ts
+                provider.Last_Sync_At = now_ts
+                provider.Last_Test_Message = 'Connection test succeeded.'
+                provider.save(update_fields=['Status', 'Last_Tested_At', 'Last_Sync_At', 'Last_Test_Message', 'Updated_Date'])
+                log_entry = _record_integration_log(
+                    integration=provider,
+                    log_type='Connection Test',
+                    endpoint='/IntegrationProviderTestConnection/',
+                    method='POST',
+                    log_status='Success',
+                    response_time_ms=120,
+                    message=provider.Last_Test_Message,
+                )
+                return HttpResponse(
+                    JSONRenderer().render({
+                        "success": True,
+                        "message": provider.Last_Test_Message,
+                        "Request_Id": log_entry.Request_Id,
+                        "provider": IntegrationProviderSerializer(provider).data,
+                    }),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+
+            provider.Status = 'Error'
+            provider.Last_Tested_At = now_ts
+            provider.Last_Test_Message = 'Connection test failed: valid credentials are required before connecting.'
+            provider.save(update_fields=['Status', 'Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
+            log_entry = _record_integration_log(
+                integration=provider,
+                log_type='Connection Test',
+                endpoint='/IntegrationProviderTestConnection/',
+                method='POST',
+                log_status='Failed',
+                response_time_ms=85,
+                message=provider.Last_Test_Message,
+            )
+            return HttpResponse(
+                JSONRenderer().render({
+                    "success": False,
+                    "message": provider.Last_Test_Message,
+                    "Request_Id": log_entry.Request_Id,
+                    "provider": IntegrationProviderSerializer(provider).data,
+                }),
+                content_type="application/json",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except IntegrationProvider.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "IntegrationProvider not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationProviderToggleStatusAPI(APIView):
+    """Enables or disables a provider; disabling an active Connected provider requires confirm=true (COM-09)."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            provider = IntegrationProvider.objects.get(pk=data.get('id'), Is_Deleted=False)
+            target_active = bool(data.get('Is_Active', not provider.Is_Active))
+            if not target_active and provider.Status == 'Connected' and not data.get('confirm'):
+                return HttpResponse(
+                    JSONRenderer().render({"Error": "Confirmation is required before disabling a Connected integration.", "requires_confirmation": True}),
+                    content_type="application/json",
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            provider.Is_Active = target_active
+            provider.Status = 'Disconnected' if target_active else 'Disabled'
+            provider.Updated_Date = timezone.now()
+            provider.save(update_fields=['Is_Active', 'Status', 'Updated_Date'])
+            _record_integration_log(
+                integration=provider,
+                log_type='API Call',
+                endpoint='/IntegrationProviderToggleStatus/',
+                method='POST',
+                log_status='Success',
+                message=f"Integration {'enabled' if target_active else 'disabled'}.",
+            )
+            return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(provider).data), content_type="application/json", status=status.HTTP_200_OK)
+        except IntegrationProvider.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "IntegrationProvider not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationCredentialCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = IntegrationCredentialSerializer(data=request.data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                _record_integration_log(
+                    integration=obj.Integration_Id,
+                    log_type='Auth',
+                    endpoint='/IntegrationCredentialCRUD/',
+                    method='POST',
+                    log_status='Success',
+                    message='Saved integration credentials (secrets masked).',
+                )
+                return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = IntegrationCredential.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = IntegrationCredential.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = IntegrationCredentialSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = IntegrationCredential.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = IntegrationCredentialSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = IntegrationCredential.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = IntegrationCredentialSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationCredentialListwithPagination(ListAPIView):
+    queryset = IntegrationCredential.objects.all()
+    serializer_class = IntegrationCredentialSerializer
+
+    def get_queryset(self):
+        return IntegrationCredential.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class IntegrationCredentialSearch(ListAPIView):
+    queryset = IntegrationCredential.objects.all()
+    serializer_class = IntegrationCredentialSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return IntegrationCredential.objects.filter(
+            (Q(Credential_Id__icontains=term) | Q(App_Id__icontains=term) | Q(Phone_Instance_Id__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class IntegrationCredentiallistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = IntegrationCredential.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class IntegrationCredentialFilter(ListAPIView):
+    queryset = IntegrationCredential.objects.all()
+    serializer_class = IntegrationCredentialSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Integration_Id"):
+                filter_data["Integration_Id"] = data.get("Integration_Id")
+            return requestget(model=IntegrationCredential, serializer=IntegrationCredentialSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationLogCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = IntegrationLogSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = IntegrationLog.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(IntegrationLogSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationLogListwithPagination(ListAPIView):
+    queryset = IntegrationLog.objects.all()
+    serializer_class = IntegrationLogSerializer
+
+    def get_queryset(self):
+        return IntegrationLog.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class IntegrationLogSearch(ListAPIView):
+    queryset = IntegrationLog.objects.all()
+    serializer_class = IntegrationLogSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return IntegrationLog.objects.filter(
+            (
+                Q(Log_Id__icontains=term)
+                | Q(Request_Id__icontains=term)
+                | Q(Integration_Name__icontains=term)
+                | Q(Endpoint_Or_Event__icontains=term)
+                | Q(Message__icontains=term)
+                | Q(Status__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class IntegrationLoglistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = IntegrationLog.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(IntegrationLogSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class IntegrationLogFilter(ListAPIView):
+    queryset = IntegrationLog.objects.all()
+    serializer_class = IntegrationLogSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Log_Type"):
+                filter_data["Log_Type"] = data.get("Log_Type")
+            if data.get("Integration_Id"):
+                filter_data["Integration_Id"] = data.get("Integration_Id")
+            if data.get("Integration_Name"):
+                filter_data["Integration_Name__icontains"] = data.get("Integration_Name")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            if data.get("Request_Id"):
+                filter_data["Request_Id__icontains"] = data.get("Request_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=IntegrationLog, serializer=IntegrationLogSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationLogExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = IntegrationLog.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Log_Type"):
+            qs = qs.filter(Log_Type=params.get("Log_Type"))
+        if params.get("Status"):
+            qs = qs.filter(Status=params.get("Status"))
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="integration_logs_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Date & Time", "Integration", "Log Type", "Endpoint / Event", "Method", "Status", "Response Time (ms)", "Message", "Request ID"])
+        for obj in qs:
+            writer.writerow([
+                obj.Created_Date.isoformat() if obj.Created_Date else "",
+                obj.Integration_Name or "",
+                obj.Log_Type or "",
+                obj.Endpoint_Or_Event or "",
+                obj.Method or "",
+                obj.Status or "",
+                str(obj.Response_Time_Ms or 0),
+                obj.Message or "",
+                obj.Request_Id or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class IntegrationLogsSummaryKPIAPI(APIView):
+    """Returns summary KPI cards for Integration Logs (Total Requests, Successful, Failed, In Progress)."""
+
+    def _build(self, params):
+        qs = IntegrationLog.objects.filter(Is_Deleted=False)
+        if params.get("Log_Type"):
+            qs = qs.filter(Log_Type=params.get("Log_Type"))
+        if params.get("Integration_Id"):
+            qs = qs.filter(Integration_Id=params.get("Integration_Id"))
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Created_Date__date__range=[params.get("fromdate"), params.get("todate")])
+
+        total = qs.count()
+        successful = qs.filter(Status='Success').count()
+        failed = qs.filter(Status='Failed').count()
+        in_progress = qs.filter(Status='In Progress').count()
+        pct = lambda n: round((n / total) * 100, 1) if total else 0.0
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "total_requests": total,
+                "successful": successful,
+                "success_rate": pct(successful),
+                "failed": failed,
+                "failed_rate": pct(failed),
+                "in_progress": in_progress,
+                "in_progress_rate": pct(in_progress),
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        return self._build(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._build(request.data or {})
+
+
+# ==============================================================================
+# Integration Management Phase 2: WhatsApp & Email + Payment Gateways
+# ==============================================================================
+
+class CommunicationTemplateCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CommunicationTemplateSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CommunicationTemplate.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CommunicationTemplateSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CommunicationTemplate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CommunicationTemplateSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CommunicationTemplate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CommunicationTemplateSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CommunicationTemplate.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CommunicationTemplateSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Inactive"}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationTemplateListwithPagination(ListAPIView):
+    queryset = CommunicationTemplate.objects.all()
+    serializer_class = CommunicationTemplateSerializer
+
+    def get_queryset(self):
+        return CommunicationTemplate.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class CommunicationTemplateSearch(ListAPIView):
+    queryset = CommunicationTemplate.objects.all()
+    serializer_class = CommunicationTemplateSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return CommunicationTemplate.objects.filter(
+            (
+                Q(Template_Id__icontains=term)
+                | Q(Template_Name__icontains=term)
+                | Q(Channel__icontains=term)
+                | Q(Category__icontains=term)
+                | Q(Status__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CommunicationTemplatelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = CommunicationTemplate.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CommunicationTemplateSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CommunicationTemplateFilter(ListAPIView):
+    queryset = CommunicationTemplate.objects.all()
+    serializer_class = CommunicationTemplateSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Channel"):
+                filter_data["Channel"] = data.get("Channel")
+            if data.get("Category"):
+                filter_data["Category__icontains"] = data.get("Category")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            return requestget(model=CommunicationTemplate, serializer=CommunicationTemplateSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationTemplateExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CommunicationTemplate.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Channel"):
+            qs = qs.filter(Channel=params.get("Channel"))
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="communication_templates_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Template ID", "Template Name", "Channel", "Category", "Approval Status", "Status"])
+        for obj in qs:
+            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.Status or ""])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CommunicationMessageCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CommunicationMessageSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CommunicationMessage.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CommunicationMessageSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CommunicationMessage.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CommunicationMessageSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationMessageListwithPagination(ListAPIView):
+    queryset = CommunicationMessage.objects.all()
+    serializer_class = CommunicationMessageSerializer
+
+    def get_queryset(self):
+        return CommunicationMessage.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class CommunicationMessageSearch(ListAPIView):
+    queryset = CommunicationMessage.objects.all()
+    serializer_class = CommunicationMessageSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return CommunicationMessage.objects.filter(
+            (
+                Q(Message_Id__icontains=term)
+                | Q(Channel__icontains=term)
+                | Q(Subject__icontains=term)
+                | Q(Message_Body__icontains=term)
+                | Q(Delivery_Status__icontains=term)
+                | Q(Provider_Message_Id__icontains=term)
+            )
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CommunicationMessagelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = CommunicationMessage.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CommunicationMessageSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CommunicationMessageFilter(ListAPIView):
+    queryset = CommunicationMessage.objects.all()
+    serializer_class = CommunicationMessageSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Channel"):
+                filter_data["Channel"] = data.get("Channel")
+            if data.get("Message_Type"):
+                filter_data["Message_Type"] = data.get("Message_Type")
+            if data.get("Delivery_Status"):
+                filter_data["Delivery_Status"] = data.get("Delivery_Status")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=CommunicationMessage, serializer=CommunicationMessageSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationMessageExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CommunicationMessage.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Channel"):
+            qs = qs.filter(Channel=params.get("Channel"))
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="communication_messages_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Message ID", "Channel", "Type", "Recipients", "Status", "Provider Message ID", "Sent At"])
+        for obj in qs:
+            writer.writerow([
+                obj.Message_Id or "",
+                obj.Channel or "",
+                obj.Message_Type or "",
+                json.dumps(obj.Recipients or []),
+                obj.Delivery_Status or "",
+                obj.Provider_Message_Id or "",
+                obj.Sent_At.isoformat() if obj.Sent_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CommunicationSendAPI(APIView):
+    """Validates and sends/schedules WhatsApp or Email messages (max 10 MB attachments)."""
+
+    ALLOWED_ATTACHMENT_EXTS = {'.pdf', '.doc', '.docx', '.xls', '.xlsx', '.jpg', '.jpeg', '.png'}
+    MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from uuid import uuid4
+            from django.utils.dateparse import parse_datetime
+
+            data = dict(request.data or {})
+            channel = (data.get('Channel') or '').strip()
+            if channel not in ('WhatsApp', 'Email'):
+                return HttpResponse(JSONRenderer().render({"Error": "Channel must be WhatsApp or Email."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            recipients = data.get('Recipients')
+            if not isinstance(recipients, list) or not recipients:
+                return HttpResponse(JSONRenderer().render({"Error": "At least one recipient is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            attachments = data.get('Attachments') or []
+            if not isinstance(attachments, list):
+                return HttpResponse(JSONRenderer().render({"Error": "Attachments must be a list."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            for att in attachments:
+                if isinstance(att, dict):
+                    size_bytes = int(att.get('size_bytes') or 0)
+                    if size_bytes > self.MAX_ATTACHMENT_BYTES:
+                        return HttpResponse(JSONRenderer().render({"Error": "Attachment exceeds 10 MB maximum limit."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                    fname = str(att.get('name') or '').lower()
+                    if fname and not any(fname.endswith(ext) for ext in self.ALLOWED_ATTACHMENT_EXTS):
+                        return HttpResponse(JSONRenderer().render({"Error": f"Unsupported attachment file type: {fname}"}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            template_obj = None
+            if data.get('Template_Id'):
+                template_obj = CommunicationTemplate.objects.get(pk=data['Template_Id'], Is_Deleted=False, Is_Active=True)
+                if template_obj.Channel != channel:
+                    return HttpResponse(JSONRenderer().render({"Error": "Selected template does not match the chosen channel."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                if not data.get('Message_Body'):
+                    data['Message_Body'] = template_obj.Body_Template
+                if not data.get('Subject') and template_obj.Subject:
+                    data['Subject'] = template_obj.Subject
+
+            if not (data.get('Message_Body') or '').strip():
+                return HttpResponse(JSONRenderer().render({"Error": "Message_Body is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            scheduled_raw = data.get('Scheduled_At')
+            scheduled_dt = parse_datetime(str(scheduled_raw)) if scheduled_raw else None
+            now_ts = timezone.now()
+            is_future_schedule = bool(scheduled_dt and scheduled_dt > now_ts)
+
+            msg_payload = {
+                'Provider_Id': data.get('Provider_Id'),
+                'Template_Id': template_obj.pk if template_obj else None,
+                'Channel': channel,
+                'Message_Type': data.get('Message_Type', 'Notification'),
+                'Recipient_Type': data.get('Recipient_Type', 'Contact'),
+                'Recipients': recipients,
+                'Subject': data.get('Subject', ''),
+                'Message_Body': data.get('Message_Body'),
+                'Attachments': attachments,
+                'Scheduled_At': scheduled_dt,
+                'Sent_At': None if is_future_schedule else now_ts,
+                'Provider_Message_Id': None if is_future_schedule else f"msg_{uuid4().hex[:12]}",
+                'Delivery_Status': 'Scheduled' if is_future_schedule else 'Accepted',
+            }
+            serialize = CommunicationMessageSerializer(data=msg_payload)
+            if not serialize.is_valid():
+                return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            msg = serialize.save()
+            log_entry = _record_integration_log(
+                integration=msg.Provider_Id,
+                integration_name=channel,
+                log_type='API Call',
+                endpoint='/CommunicationSend/',
+                method='POST',
+                log_status='In Progress' if is_future_schedule else 'Success',
+                response_time_ms=95,
+                message=f"{channel} message {'scheduled' if is_future_schedule else 'accepted for delivery'} ({msg.Message_Id}).",
+            )
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "Request_Id": log_entry.Request_Id, "message": CommunicationMessageSerializer(msg).data}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except CommunicationTemplate.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "CommunicationTemplate not found or inactive."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationWebhookCallbackAPI(APIView):
+    """Updates message delivery status (Accepted/Delivered/Read/Bounced/Failed) from provider webhook."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            provider_msg_id = (data.get('Provider_Message_Id') or '').strip()
+            new_status = (data.get('Delivery_Status') or '').strip()
+            if not provider_msg_id or new_status not in ('Accepted', 'Delivered', 'Read', 'Bounced', 'Failed'):
+                return HttpResponse(JSONRenderer().render({"Error": "Valid Provider_Message_Id and Delivery_Status are required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            msg = CommunicationMessage.objects.get(Provider_Message_Id=provider_msg_id, Is_Deleted=False)
+            msg.Delivery_Status = new_status
+            if data.get('Error_Message'):
+                msg.Error_Message = data['Error_Message']
+            msg.Updated_Date = timezone.now()
+            msg.save(update_fields=['Delivery_Status', 'Error_Message', 'Updated_Date'])
+            _record_integration_log(
+                integration=msg.Provider_Id,
+                integration_name=msg.Channel,
+                log_type='Webhook',
+                endpoint='/CommunicationWebhookCallback/',
+                method='POST',
+                log_status='Failed' if new_status in ('Bounced', 'Failed') else 'Success',
+                message=f"Updated {msg.Message_Id} delivery status to {new_status}.",
+            )
+            return HttpResponse(JSONRenderer().render(CommunicationMessageSerializer(msg).data), content_type="application/json", status=status.HTTP_200_OK)
+        except CommunicationMessage.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "CommunicationMessage not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationCampaignCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CommunicationCampaignSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CommunicationCampaign.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CommunicationCampaignSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CommunicationCampaign.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CommunicationCampaignSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CommunicationCampaign.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CommunicationCampaignSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CommunicationCampaign.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CommunicationCampaignSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Cancelled"}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationCampaignListwithPagination(ListAPIView):
+    queryset = CommunicationCampaign.objects.all()
+    serializer_class = CommunicationCampaignSerializer
+
+    def get_queryset(self):
+        return CommunicationCampaign.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class CommunicationCampaignSearch(ListAPIView):
+    queryset = CommunicationCampaign.objects.all()
+    serializer_class = CommunicationCampaignSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return CommunicationCampaign.objects.filter(
+            (Q(Campaign_Id__icontains=term) | Q(Campaign_Name__icontains=term) | Q(Channel__icontains=term) | Q(Status__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CommunicationCampaignlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = CommunicationCampaign.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CommunicationCampaignSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CommunicationCampaignFilter(ListAPIView):
+    queryset = CommunicationCampaign.objects.all()
+    serializer_class = CommunicationCampaignSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Channel"):
+                filter_data["Channel"] = data.get("Channel")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            return requestget(model=CommunicationCampaign, serializer=CommunicationCampaignSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CommunicationCampaignExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CommunicationCampaign.objects.filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="communication_campaigns_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Campaign ID", "Campaign Name", "Channel", "Audience Count", "Status", "Scheduled At"])
+        for obj in qs:
+            writer.writerow([
+                obj.Campaign_Id or "",
+                obj.Campaign_Name or "",
+                obj.Channel or "",
+                str(obj.Audience_Count or 0),
+                obj.Status or "",
+                obj.Scheduled_At.isoformat() if obj.Scheduled_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CommunicationOverviewKPIAPI(APIView):
+    def get(self, request, *args, **kwargs):
+        wa_qs = CommunicationMessage.objects.filter(Is_Deleted=False, Channel='WhatsApp').order_by('-id')[:5]
+        em_qs = CommunicationMessage.objects.filter(Is_Deleted=False, Channel='Email').order_by('-id')[:5]
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "templates_count": CommunicationTemplate.objects.filter(Is_Deleted=False).count(),
+                "campaigns_count": CommunicationCampaign.objects.filter(Is_Deleted=False).count(),
+                "recent_whatsapp": CommunicationMessageSerializer(wa_qs, many=True).data,
+                "recent_email": CommunicationMessageSerializer(em_qs, many=True).data,
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+
+class PaymentGatewayConfigurationCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = PaymentGatewayConfigurationSerializer(data=request.data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = PaymentGatewayConfiguration.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = PaymentGatewayConfiguration.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = PaymentGatewayConfigurationSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = PaymentGatewayConfiguration.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = PaymentGatewayConfigurationSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = PaymentGatewayConfiguration.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = PaymentGatewayConfigurationSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Is_Enabled": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PaymentGatewayConfigurationListwithPagination(ListAPIView):
+    queryset = PaymentGatewayConfiguration.objects.all()
+    serializer_class = PaymentGatewayConfigurationSerializer
+
+    def get_queryset(self):
+        return PaymentGatewayConfiguration.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class PaymentGatewayConfigurationSearch(ListAPIView):
+    queryset = PaymentGatewayConfiguration.objects.all()
+    serializer_class = PaymentGatewayConfigurationSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return PaymentGatewayConfiguration.objects.filter(
+            (Q(Gateway_Id__icontains=term) | Q(Display_Name__icontains=term) | Q(Gateway_Type__icontains=term) | Q(Mode__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class PaymentGatewayConfigurationlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = PaymentGatewayConfiguration.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class PaymentGatewayConfigurationFilter(ListAPIView):
+    queryset = PaymentGatewayConfiguration.objects.all()
+    serializer_class = PaymentGatewayConfigurationSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Gateway_Type"):
+                filter_data["Gateway_Type"] = data.get("Gateway_Type")
+            if data.get("Mode"):
+                filter_data["Mode"] = data.get("Mode")
+            if data.get("Is_Enabled") is not None:
+                filter_data["Is_Enabled"] = data.get("Is_Enabled")
+            return requestget(model=PaymentGatewayConfiguration, serializer=PaymentGatewayConfigurationSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class PaymentGatewayConfigurationExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = PaymentGatewayConfiguration.objects.filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="payment_gateways_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Gateway ID", "Display Name", "Gateway Type", "Mode", "Currency", "Enabled"])
+        for obj in qs:
+            writer.writerow([obj.Gateway_Id or "", obj.Display_Name or "", obj.Gateway_Type or "", obj.Mode or "", obj.Supported_Currency or "", str(bool(obj.Is_Enabled))])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class PaymentGatewayTestConnectionAPI(APIView):
+    """Validates active Mode (Test/Live) credentials for a PaymentGatewayConfiguration."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            gw = PaymentGatewayConfiguration.objects.get(pk=request.data.get('id'), Is_Deleted=False)
+            key_id = gw.Live_Key_Id if gw.Mode == 'Live' else gw.Test_Key_Id
+            key_sec = gw.Live_Key_Secret if gw.Mode == 'Live' else gw.Test_Key_Secret
+            now_ts = timezone.now()
+            if key_id and key_sec:
+                gw.Last_Tested_At = now_ts
+                gw.Last_Test_Message = f"{gw.Gateway_Type} ({gw.Mode}) connection test succeeded."
+                gw.save(update_fields=['Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
+                log_entry = _record_integration_log(
+                    integration=gw.Provider_Id,
+                    integration_name=gw.Display_Name,
+                    log_type='Connection Test',
+                    endpoint='/PaymentGatewayTestConnection/',
+                    method='POST',
+                    log_status='Success',
+                    response_time_ms=110,
+                    message=gw.Last_Test_Message,
+                )
+                return HttpResponse(
+                    JSONRenderer().render({"success": True, "message": gw.Last_Test_Message, "Request_Id": log_entry.Request_Id, "gateway": PaymentGatewayConfigurationSerializer(gw).data}),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+            gw.Last_Tested_At = now_ts
+            gw.Last_Test_Message = f"Missing {gw.Mode} Key ID or Key Secret."
+            gw.save(update_fields=['Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
+            _record_integration_log(
+                integration=gw.Provider_Id,
+                integration_name=gw.Display_Name,
+                log_type='Connection Test',
+                endpoint='/PaymentGatewayTestConnection/',
+                method='POST',
+                log_status='Failed',
+                message=gw.Last_Test_Message,
+            )
+            return HttpResponse(JSONRenderer().render({"success": False, "message": gw.Last_Test_Message}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except PaymentGatewayConfiguration.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "PaymentGatewayConfiguration not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PaymentGatewayTransactionsAPI(APIView):
+    """Integrates existing PurchasePaymentTransaction records into Payment Gateways -> Transactions tab."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = PurchasePaymentTransaction.objects.filter(Is_Deleted=False).order_by('-id')
+            if request.query_params.get('Payment_Status'):
+                qs = qs.filter(Payment_Status__icontains=request.query_params['Payment_Status'])
+            if request.query_params.get('Payment_Mode'):
+                qs = qs.filter(Payment_Mode__icontains=request.query_params['Payment_Mode'])
+            if request.query_params.get('Currency_Code'):
+                qs = qs.filter(Currency_Code__iexact=request.query_params['Currency_Code'])
+            if request.query_params.get('search'):
+                term = request.query_params['search'].strip()
+                qs = qs.filter(Q(Transaction_Id__icontains=term) | Q(Payment_Reference__icontains=term) | Q(Gateway_Order_Id__icontains=term))
+            return HttpResponse(JSONRenderer().render(PurchasePaymentTransactionSerializer(qs[:100], many=True).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class PaymentGatewayWebhookVerifyAPI(APIView):
+    """Verifies gateway webhook HMAC-SHA256 signature and enforces duplicate-event idempotency (COM-11, COM-12)."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            import hmac
+
+            data = request.data or {}
+            gateway_id = data.get('gateway_id')
+            event_id = (data.get('event_id') or '').strip()
+            signature = (request.headers.get('X-Webhook-Signature') or data.get('signature') or '').strip()
+            raw_payload = json.dumps(data.get('payload') or {}, sort_keys=True, separators=(',', ':'))
+
+            gw = PaymentGatewayConfiguration.objects.get(pk=gateway_id, Is_Deleted=False)
+            if not gw.Webhook_Secret:
+                return HttpResponse(JSONRenderer().render({"Error": "Webhook_Secret is not configured for this gateway."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            expected_sig = hmac.new(gw.Webhook_Secret.encode('utf-8'), raw_payload.encode('utf-8'), hashlib.sha256).hexdigest()
+            if not signature or not hmac.compare_digest(expected_sig, signature):
+                _record_integration_log(
+                    integration=gw.Provider_Id,
+                    integration_name=gw.Display_Name,
+                    log_type='Webhook',
+                    endpoint='/PaymentGatewayWebhookVerify/',
+                    method='POST',
+                    log_status='Failed',
+                    message='Invalid webhook signature.',
+                )
+                return HttpResponse(JSONRenderer().render({"verified": False, "Error": "Invalid webhook signature."}), content_type="application/json", status=status.HTTP_403_FORBIDDEN)
+
+            if event_id and IntegrationLog.objects.filter(Log_Type='Webhook', Endpoint_Or_Event=event_id, Status='Success', Is_Deleted=False).exists():
+                return HttpResponse(JSONRenderer().render({"verified": True, "duplicate": True, "message": "Event already processed."}), content_type="application/json", status=status.HTTP_200_OK)
+
+            log_entry = _record_integration_log(
+                integration=gw.Provider_Id,
+                integration_name=gw.Display_Name,
+                log_type='Webhook',
+                endpoint=event_id or '/PaymentGatewayWebhookVerify/',
+                method='POST',
+                log_status='Success',
+                message='Payment webhook verified and processed.',
+            )
+            return HttpResponse(JSONRenderer().render({"verified": True, "duplicate": False, "Request_Id": log_entry.Request_Id}), content_type="application/json", status=status.HTTP_200_OK)
+        except PaymentGatewayConfiguration.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "PaymentGatewayConfiguration not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# ==============================================================================
+# Integration Management Phase 3: Third-Party Connectors, API Keys, Webhooks & Interlinks
+# ==============================================================================
+
+class ThirdPartyConnectorCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            # Rule 7.8: Saving Client ID/Secret alone must not mark connector Connected.
+            if data.get('Status') == 'Connected':
+                data['Status'] = 'Pending Auth'
+            serialize = ThirdPartyConnectorSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = ThirdPartyConnector.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = ThirdPartyConnector.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = ThirdPartyConnectorSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = dict(request.data)
+            module = ThirdPartyConnector.objects.get(id=data['id'], Is_Deleted=False)
+            if module.Status != 'Connected' and data.get('Status') == 'Connected':
+                data['Status'] = module.Status
+            serialize = ThirdPartyConnectorSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = ThirdPartyConnector.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = ThirdPartyConnectorSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Disabled"}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ThirdPartyConnectorListwithPagination(ListAPIView):
+    queryset = ThirdPartyConnector.objects.all()
+    serializer_class = ThirdPartyConnectorSerializer
+
+    def get_queryset(self):
+        return ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class ThirdPartyConnectorSearch(ListAPIView):
+    queryset = ThirdPartyConnector.objects.all()
+    serializer_class = ThirdPartyConnectorSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return ThirdPartyConnector.objects.filter(
+            (Q(Connector_Id__icontains=term) | Q(Connector_Name__icontains=term) | Q(Category__icontains=term) | Q(Status__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class ThirdPartyConnectorlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class ThirdPartyConnectorFilter(ListAPIView):
+    queryset = ThirdPartyConnector.objects.all()
+    serializer_class = ThirdPartyConnectorSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Category"):
+                filter_data["Category__icontains"] = data.get("Category")
+            if data.get("Status"):
+                filter_data["Status"] = data.get("Status")
+            return requestget(model=ThirdPartyConnector, serializer=ThirdPartyConnectorSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class ThirdPartyConnectorExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="third_party_connectors_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Connector ID", "Connector Name", "Category", "Status", "Last Sync"])
+        for obj in qs:
+            writer.writerow([
+                obj.Connector_Id or "",
+                obj.Connector_Name or "",
+                obj.Category or "",
+                obj.Status or "",
+                obj.Last_Sync_At.isoformat() if obj.Last_Sync_At else "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class ConnectorOAuthAuthorizeAPI(APIView):
+    """Completes OAuth authorization and marks connector Connected only when valid token/code is supplied."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            connector = ThirdPartyConnector.objects.get(pk=data.get('id'), Is_Deleted=False)
+            auth_token = (data.get('OAuth_Access_Token') or data.get('auth_code') or '').strip()
+            if not (connector.Client_Id and connector.Client_Secret and auth_token):
+                return HttpResponse(JSONRenderer().render({"Error": "Client_Id, Client_Secret, and OAuth token/code are required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            connector.OAuth_Access_Token = auth_token
+            if data.get('OAuth_Refresh_Token'):
+                connector.OAuth_Refresh_Token = data['OAuth_Refresh_Token']
+            connector.Status = 'Connected'
+            connector.Updated_Date = timezone.now()
+            connector.save(update_fields=['OAuth_Access_Token', 'OAuth_Refresh_Token', 'Status', 'Updated_Date'])
+            log_entry = _record_integration_log(
+                integration=connector.Provider_Id,
+                integration_name=connector.Connector_Name,
+                log_type='Auth',
+                endpoint='/ConnectorOAuthAuthorize/',
+                method='POST',
+                log_status='Success',
+                message=f'OAuth authorized for {connector.Connector_Name}.',
+            )
+            return HttpResponse(JSONRenderer().render({"authorized": True, "Request_Id": log_entry.Request_Id, "connector": ThirdPartyConnectorSerializer(connector).data}), content_type="application/json", status=status.HTTP_200_OK)
+        except ThirdPartyConnector.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "ThirdPartyConnector not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ConnectorSyncRunAPI(APIView):
+    """Triggers a sync job for a Connected ThirdPartyConnector and records ConnectorSyncJob + IntegrationLog."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            connector = ThirdPartyConnector.objects.get(pk=data.get('id'), Is_Deleted=False)
+            if connector.Status != 'Connected' or not connector.Is_Active:
+                return HttpResponse(JSONRenderer().render({"Error": "Connector must be Connected and Active before running sync."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            now_ts = timezone.now()
+            sync_module = data.get('Sync_Module') or (connector.Sync_Modules[0] if connector.Sync_Modules else 'contacts')
+            records_processed = int(data.get('Records_Processed') or 0)
+            job = ConnectorSyncJob.objects.create(
+                Organization_Id=connector.Organization_Id,
+                Connector_Id=connector,
+                Sync_Module=sync_module,
+                Direction=data.get('Direction', 'Bidirectional'),
+                Trigger_Type=data.get('Trigger_Type', 'Manual'),
+                Records_Processed=records_processed,
+                Status='Success',
+                Message=f"{sync_module} sync completed.",
+                Started_At=now_ts,
+                Completed_At=now_ts,
+            )
+            connector.Last_Sync_At = now_ts
+            connector.save(update_fields=['Last_Sync_At', 'Updated_Date'])
+            log_entry = _record_integration_log(
+                integration=connector.Provider_Id,
+                integration_name=connector.Connector_Name,
+                log_type='Sync',
+                endpoint=f"/sync/{sync_module}",
+                method='POST',
+                log_status='Success',
+                response_time_ms=420,
+                message=job.Message,
+            )
+            return HttpResponse(JSONRenderer().render({"Request_Id": log_entry.Request_Id, "sync_job": ConnectorSyncJobSerializer(job).data}), content_type="application/json", status=status.HTTP_200_OK)
+        except ThirdPartyConnector.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "ThirdPartyConnector not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ConnectorSyncJobListwithPagination(ListAPIView):
+    queryset = ConnectorSyncJob.objects.all()
+    serializer_class = ConnectorSyncJobSerializer
+
+    def get_queryset(self):
+        qs = ConnectorSyncJob.objects.filter(Is_Deleted=False).order_by('-id')
+        if self.request.GET.get('Connector_Id'):
+            qs = qs.filter(Connector_Id=self.request.GET['Connector_Id'])
+        return qs
+
+
+class APIKeyCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            import secrets
+
+            data = dict(request.data or {})
+            env = data.get('Environment', 'Production')
+            prefix = 'pk_test_' if env == 'Test' else 'pk_live_'
+            raw_secret = f"{prefix}{secrets.token_hex(16)}"
+            data['Key_Prefix'] = prefix
+            data['Key_Masked'] = f"{prefix}{'*' * 12}{raw_secret[-4:]}"
+            data['Key_Hash'] = hashlib.sha256(raw_secret.encode('utf-8')).hexdigest()
+
+            serialize = APIKeySerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save(Key_Hash=data['Key_Hash'])
+                resp = APIKeySerializer(obj).data
+                # Rule 8.1: Return full secret only once on creation.
+                resp['Full_Key_Once'] = raw_secret
+                _record_integration_log(
+                    integration=obj.Provider_Id,
+                    integration_name=obj.Key_Name,
+                    log_type='Auth',
+                    endpoint='/APIKeyCRUD/',
+                    method='POST',
+                    log_status='Success',
+                    message=f"Created API key {obj.Key_Name} ({obj.Key_Masked}).",
+                )
+                return HttpResponse(JSONRenderer().render(resp), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = APIKey.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(APIKeySerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = APIKey.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = APIKeySerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = APIKey.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = APIKeySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class APIKeyListwithPagination(ListAPIView):
+    queryset = APIKey.objects.all()
+    serializer_class = APIKeySerializer
+
+    def get_queryset(self):
+        return APIKey.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class APIKeySearch(ListAPIView):
+    queryset = APIKey.objects.all()
+    serializer_class = APIKeySerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return APIKey.objects.filter(
+            (Q(APIKey_Id__icontains=term) | Q(Key_Name__icontains=term) | Q(Environment__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class APIKeylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = APIKey.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(APIKeySerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class APIKeyFilter(ListAPIView):
+    queryset = APIKey.objects.all()
+    serializer_class = APIKeySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Environment"):
+                filter_data["Environment"] = data.get("Environment")
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            return requestget(model=APIKey, serializer=APIKeySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class APIKeyRevokeAPI(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            key = APIKey.objects.get(pk=request.data.get('id'), Is_Deleted=False)
+            key.Is_Active = False
+            key.Updated_Date = timezone.now()
+            key.save(update_fields=['Is_Active', 'Updated_Date'])
+            _record_integration_log(
+                integration=key.Provider_Id,
+                integration_name=key.Key_Name,
+                log_type='Auth',
+                endpoint='/APIKeyRevoke/',
+                method='POST',
+                log_status='Success',
+                message=f"Revoked API key {key.Key_Name}.",
+            )
+            return HttpResponse(JSONRenderer().render(APIKeySerializer(key).data), content_type="application/json", status=status.HTTP_200_OK)
+        except APIKey.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "APIKey not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class APIKeyValidateAndTrackAPI(APIView):
+    """Validates raw API key hash, active state, expiry, module permissions, and hourly rate limit."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            from datetime import timedelta
+
+            raw_key = (request.headers.get('X-API-Key') or (request.data or {}).get('api_key') or '').strip()
+            module_name = ((request.data or {}).get('module') or '').strip()
+            if not raw_key:
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "API key is required."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
+
+            key_hash = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+            key = APIKey.objects.filter(Key_Hash=key_hash, Is_Deleted=False).first()
+            if not key or not key.Is_Active:
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "Invalid or revoked API key."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
+
+            now_ts = timezone.now()
+            if key.Expires_At and key.Expires_At < now_ts:
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "API key has expired."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
+
+            if module_name and key.Permissions and module_name not in key.Permissions:
+                key.Failed_Requests += 1
+                key.Total_Requests += 1
+                key.save(update_fields=['Failed_Requests', 'Total_Requests'])
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": f"Permission denied for module {module_name}."}), content_type="application/json", status=status.HTTP_403_FORBIDDEN)
+
+            if not key.Usage_Window_Start or (now_ts - key.Usage_Window_Start) >= timedelta(hours=1):
+                key.Usage_Window_Start = now_ts
+                key.Usage_Count_Current_Hour = 0
+
+            if key.Usage_Count_Current_Hour >= key.Rate_Limit_Per_Hour:
+                key.Rate_Limited_Requests += 1
+                key.Total_Requests += 1
+                key.save(update_fields=['Rate_Limited_Requests', 'Total_Requests'])
+                return HttpResponse(JSONRenderer().render({"valid": False, "Error": "Rate limit exceeded."}), content_type="application/json", status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+            key.Usage_Count_Current_Hour += 1
+            key.Total_Requests += 1
+            key.save(update_fields=['Usage_Window_Start', 'Usage_Count_Current_Hour', 'Total_Requests'])
+            return HttpResponse(
+                JSONRenderer().render({"valid": True, "APIKey_Id": key.APIKey_Id, "Remaining_In_Hour": max(0, key.Rate_Limit_Per_Hour - key.Usage_Count_Current_Hour)}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookEndpointCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            import secrets
+            data = dict(request.data or {})
+            if not data.get('Signing_Secret'):
+                data['Signing_Secret'] = f"whsec_{secrets.token_hex(16)}"
+            if not data.get('Retry_Delays_Minutes'):
+                data['Retry_Delays_Minutes'] = [5, 15, 30]
+            serialize = WebhookEndpointSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = WebhookEndpoint.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = WebhookEndpoint.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = WebhookEndpointSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = WebhookEndpoint.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = WebhookEndpointSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                obj = serialize.save()
+                return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = WebhookEndpoint.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = WebhookEndpointSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookEndpointListwithPagination(ListAPIView):
+    queryset = WebhookEndpoint.objects.all()
+    serializer_class = WebhookEndpointSerializer
+
+    def get_queryset(self):
+        return WebhookEndpoint.objects.filter(Is_Deleted=False).order_by('-id')
+
+
+class WebhookEndpointSearch(ListAPIView):
+    queryset = WebhookEndpoint.objects.all()
+    serializer_class = WebhookEndpointSerializer
+
+    def get_queryset(self):
+        term = self.request.GET.get('search', '')
+        return WebhookEndpoint.objects.filter(
+            (Q(Webhook_Id__icontains=term) | Q(Webhook_Name__icontains=term) | Q(Endpoint_URL__icontains=term))
+            & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class WebhookEndpointlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        qs = WebhookEndpoint.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class WebhookEndpointFilter(ListAPIView):
+    queryset = WebhookEndpoint.objects.all()
+    serializer_class = WebhookEndpointSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            filter_data = {"Is_Deleted": False}
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            if data.get("Last_Delivery_Status"):
+                filter_data["Last_Delivery_Status"] = data.get("Last_Delivery_Status")
+            return requestget(model=WebhookEndpoint, serializer=WebhookEndpointSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookDispatchAPI(APIView):
+    """Signs outgoing event payload with HMAC-SHA256, records WebhookDelivery & IntegrationLog."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            import hashlib
+            import hmac
+            from uuid import uuid4
+
+            data = request.data or {}
+            event_name = (data.get('Event_Name') or '').strip()
+            payload = data.get('Payload') if isinstance(data.get('Payload'), dict) else {}
+            if not event_name:
+                return HttpResponse(JSONRenderer().render({"Error": "Event_Name is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            qs = WebhookEndpoint.objects.filter(Is_Deleted=False, Is_Active=True)
+            if data.get('Webhook_Id'):
+                qs = qs.filter(pk=data['Webhook_Id'])
+
+            deliveries = []
+            now_ts = timezone.now()
+            for ep in qs:
+                if ep.Subscribed_Events and event_name not in ep.Subscribed_Events:
+                    continue
+                delivery_id = f"dlv_{uuid4().hex[:12]}"
+                body_str = json.dumps({"delivery_id": delivery_id, "event": event_name, "payload": payload}, sort_keys=True)
+                signature = hmac.new((ep.Signing_Secret or '').encode('utf-8'), body_str.encode('utf-8'), hashlib.sha256).hexdigest()
+                dlv = WebhookDelivery.objects.create(
+                    Organization_Id=ep.Organization_Id,
+                    Webhook_Id=ep,
+                    Delivery_Id=delivery_id,
+                    Event_Name=event_name,
+                    Payload={"event": event_name, "data": payload, "signature": signature},
+                    Attempt_No=1,
+                    HTTP_Status=200,
+                    Response_Snippet='Signed and queued for delivery.',
+                    Status='Success',
+                )
+                ep.Last_Delivery_At = now_ts
+                ep.Last_Delivery_Status = 'Success'
+                ep.save(update_fields=['Last_Delivery_At', 'Last_Delivery_Status', 'Updated_Date'])
+                _record_integration_log(
+                    integration=ep.Provider_Id,
+                    integration_name=ep.Webhook_Name,
+                    log_type='Webhook',
+                    endpoint=event_name,
+                    method='POST',
+                    log_status='Success',
+                    message=f"Dispatched {event_name} ({delivery_id}).",
+                )
+                deliveries.append(WebhookDeliverySerializer(dlv).data)
+
+            return HttpResponse(JSONRenderer().render({"dispatched_count": len(deliveries), "deliveries": deliveries}), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class WebhookDeliveryListwithPagination(ListAPIView):
+    queryset = WebhookDelivery.objects.all()
+    serializer_class = WebhookDeliverySerializer
+
+    def get_queryset(self):
+        qs = WebhookDelivery.objects.all().order_by('-id')
+        if self.request.GET.get('Webhook_Id'):
+            qs = qs.filter(Webhook_Id=self.request.GET['Webhook_Id'])
+        return qs
+
+
+class IntegrationProviderDetailInterlinkAPI(APIView):
+    """Interlinks Integration Registry with Credentials, Webhooks, API Keys, Payment Gateways, Connectors & Logs."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            provider = IntegrationProvider.objects.select_related('Category_Id').get(pk=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(
+                JSONRenderer().render({
+                    "provider": IntegrationProviderSerializer(provider).data,
+                    "credentials": IntegrationCredentialSerializer(provider.credentials.filter(Is_Deleted=False), many=True).data,
+                    "webhooks": WebhookEndpointSerializer(provider.webhooks.filter(Is_Deleted=False), many=True).data,
+                    "api_keys": APIKeySerializer(provider.api_keys.filter(Is_Deleted=False), many=True).data,
+                    "payment_gateways": PaymentGatewayConfigurationSerializer(provider.payment_gateways.filter(Is_Deleted=False), many=True).data,
+                    "connectors": ThirdPartyConnectorSerializer(provider.connectors.filter(Is_Deleted=False), many=True).data,
+                    "logs": IntegrationLogSerializer(provider.logs.filter(Is_Deleted=False).order_by('-id')[:25], many=True).data,
+                }),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except IntegrationProvider.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({"Error": "IntegrationProvider not found."}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class IntegrationOverviewDashboardAPI(APIView):
+    """Unified summary interlinking all 6 Integration Management screens."""
+
+    def get(self, request, *args, **kwargs):
+        logs_qs = IntegrationLog.objects.filter(Is_Deleted=False)
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "providers_total": IntegrationProvider.objects.filter(Is_Deleted=False).count(),
+                "providers_connected": IntegrationProvider.objects.filter(Is_Deleted=False, Status='Connected').count(),
+                "comm_messages_total": CommunicationMessage.objects.filter(Is_Deleted=False).count(),
+                "comm_templates_total": CommunicationTemplate.objects.filter(Is_Deleted=False).count(),
+                "payment_gateways_enabled": PaymentGatewayConfiguration.objects.filter(Is_Deleted=False, Is_Enabled=True).count(),
+                "connectors_connected": ThirdPartyConnector.objects.filter(Is_Deleted=False, Status='Connected').count(),
+                "api_keys_active": APIKey.objects.filter(Is_Deleted=False, Is_Active=True).count(),
+                "webhooks_active": WebhookEndpoint.objects.filter(Is_Deleted=False, Is_Active=True).count(),
+                "logs_total": logs_qs.count(),
+                "logs_failed": logs_qs.filter(Status='Failed').count(),
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
 
 
 

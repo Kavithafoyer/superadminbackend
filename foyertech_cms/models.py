@@ -9,6 +9,10 @@ from foyertech_cms.constants import (
 )
 
 
+def _default_recipient_emails():
+    return ["info@foyertech.com", "karthik@foyertech.com"]
+
+
 class _TimestampUpdatedByMixin(models.Model):
     """Abstract base providing primary key, audit timestamps, and updated_by."""
 
@@ -154,3 +158,37 @@ class FoyertechEmailConfig(_TimestampUpdatedByMixin):
                 FoyertechEmailConfig.objects.filter(is_default=True).exclude(
                     pk=self.pk
                 ).update(is_default=False)
+
+
+class FoyertechEmailSettings(_TimestampUpdatedByMixin):
+    """Singleton notification routing and channel toggles (pk=1)."""
+
+    enabled = models.BooleanField(default=True)
+    recipient_emails = models.JSONField(default=_default_recipient_emails)
+    notify_contact = models.BooleanField(default=True)
+    send_visitor_confirmation = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "foyertech_cms_email_settings"
+        verbose_name = "Foyertech Email Settings"
+        verbose_name_plural = "Foyertech Email Settings"
+
+    @classmethod
+    def get_solo(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        if self.created_at is None:
+            existing_created_at = (
+                FoyertechEmailSettings.objects.filter(pk=1)
+                .values_list("created_at", flat=True)
+                .first()
+            )
+            if existing_created_at is not None:
+                self.created_at = existing_created_at
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"Foyertech Email Settings (enabled={self.enabled})"

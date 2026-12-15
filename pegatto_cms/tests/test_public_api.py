@@ -1693,3 +1693,154 @@ class PegattoPublicApiTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(resp.data, {"success": True, "message": "Demo request received"})
         mock_email.assert_called_once()
+
+    def test_public_contact_visitor_confirmation_sent_only_when_crm_succeeds(self):
+        # 1. Contact success -> visitor confirmation sent with leadId
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": True, "crm_lead_id": "CRM-101", "error": None, "status_code": 201},
+        ), patch("pegatto_cms.public_views.send_notification_email") as mock_admin_email, patch(
+            "pegatto_cms.public_views.send_visitor_confirmation_email"
+        ) as mock_visitor_email:
+            contact_resp = self.client.post(
+                f"{self.BASE}/contact/",
+                {
+                    "name": "Asha Rao",
+                    "email": "asha@school.edu",
+                    "company": "Sunrise Academy",
+                    "topic": "Admissions",
+                    "message": "Need details",
+                },
+                format="json",
+            )
+        self.assertEqual(contact_resp.status_code, status.HTTP_200_OK)
+        mock_admin_email.assert_called_once()
+        mock_visitor_email.assert_called_once()
+        self.assertEqual(mock_visitor_email.call_args.args[0], "contact")
+        self.assertEqual(mock_visitor_email.call_args.args[1]["leadId"], "CRM-101")
+        self.assertEqual(mock_visitor_email.call_args.args[1]["email"], "asha@school.edu")
+        self.assertEqual(mock_admin_email.call_args.args[1]["leadId"], "CRM-101")
+
+        # 2. Product enquiry success -> visitor confirmation sent with "product_enquiry"
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": True, "crm_lead_id": "CRM-102", "error": None, "status_code": 201},
+        ), patch("pegatto_cms.public_views.send_notification_email") as mock_admin_email, patch(
+            "pegatto_cms.public_views.send_visitor_confirmation_email"
+        ) as mock_visitor_email:
+            enquiry_resp = self.client.post(
+                f"{self.BASE}/contact/",
+                {
+                    "name": "Rajesh",
+                    "email": "rajesh@retail.in",
+                    "company": "Metro Retail",
+                    "source": "product_enquiry",
+                    "product": "retail",
+                    "teamSize": "50-200",
+                    "message": "POS demo",
+                },
+                format="json",
+            )
+        self.assertEqual(enquiry_resp.status_code, status.HTTP_200_OK)
+        mock_admin_email.assert_called_once()
+        mock_visitor_email.assert_called_once()
+        self.assertEqual(mock_visitor_email.call_args.args[0], "product_enquiry")
+        self.assertEqual(mock_visitor_email.call_args.args[1]["leadId"], "CRM-102")
+        self.assertEqual(mock_visitor_email.call_args.args[1]["product"], "retail")
+
+        # 3. CRM 400 -> 400 response, NO visitor confirmation
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": False, "crm_lead_id": None, "error": "Invalid field", "status_code": 400},
+        ), patch("pegatto_cms.public_views.send_notification_email") as mock_admin_email, patch(
+            "pegatto_cms.public_views.send_visitor_confirmation_email"
+        ) as mock_visitor_email:
+            err_400 = self.client.post(
+                f"{self.BASE}/contact/",
+                {"name": "Bob", "email": "bob@acme.com", "company": "Acme"},
+                format="json",
+            )
+        self.assertEqual(err_400.status_code, status.HTTP_400_BAD_REQUEST)
+        mock_admin_email.assert_not_called()
+        mock_visitor_email.assert_not_called()
+
+        # 4. CRM 503 -> 502 response, admin alert sent, NO visitor confirmation
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": False, "crm_lead_id": None, "error": "CRM down", "status_code": 503},
+        ), patch("pegatto_cms.public_views.send_notification_email") as mock_admin_email, patch(
+            "pegatto_cms.public_views.send_visitor_confirmation_email"
+        ) as mock_visitor_email:
+            err_502 = self.client.post(
+                f"{self.BASE}/contact/",
+                {"name": "Bob", "email": "bob@acme.com", "company": "Acme"},
+                format="json",
+            )
+        self.assertEqual(err_502.status_code, status.HTTP_502_BAD_GATEWAY)
+        mock_admin_email.assert_called_once()
+        mock_visitor_email.assert_not_called()
+
+        # 5. Visitor confirmation failure does not break 200 OK response
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": True, "crm_lead_id": "CRM-103", "error": None, "status_code": 200},
+        ), patch("pegatto_cms.public_views.send_notification_email"), patch(
+            "pegatto_cms.public_views.send_visitor_confirmation_email",
+            side_effect=RuntimeError("Visitor SMTP error"),
+        ):
+            safe_resp = self.client.post(
+                f"{self.BASE}/contact/",
+                {"name": "Safe", "email": "safe@acme.com", "company": "Acme"},
+                format="json",
+            )
+        self.assertEqual(safe_resp.status_code, status.HTTP_200_OK)
+
+    def test_public_assessment_book_demo_sends_visitor_confirmation_alongside_admin_alert(self):
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": True, "crm_lead_id": "CRM-DEMO-1", "error": None, "status_code": 200},
+        ), patch("pegatto_cms.public_views.send_notification_email") as mock_admin_email, patch(
+            "pegatto_cms.public_views.send_visitor_confirmation_email"
+        ) as mock_visitor_email:
+            resp = self.client.post(
+                f"{self.BASE}/assessment/book-demo/",
+                {
+                    "name": "Principal Davis",
+                    "email": "davis@school.edu",
+                    "companyName": "Greenwood High",
+                    "productKey": "education",
+                    "score": 6,
+                    "maxScore": 10,
+                    "band": "PARTLY CONNECTED",
+                },
+                format="json",
+            )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data, {"success": True, "message": "Demo request received"})
+        mock_admin_email.assert_called_once()
+        mock_visitor_email.assert_called_once()
+        self.assertEqual(mock_admin_email.call_args.args[0], "assessment_demo")
+        self.assertEqual(mock_visitor_email.call_args.args[0], "assessment_demo")
+        self.assertEqual(mock_visitor_email.call_args.args[1]["email"], "davis@school.edu")
+        self.assertEqual(mock_visitor_email.call_args.args[1]["companyName"], "Greenwood High")
+        self.assertEqual(mock_visitor_email.call_args.args[1]["score"], 6)
+        self.assertEqual(mock_visitor_email.call_args.args[1]["band"], "PARTLY CONNECTED")
+
+        # Visitor confirmation failure does not break 200 OK response
+        with patch(
+            "pegatto_cms.public_views.send_lead_to_crm",
+            return_value={"success": True, "crm_lead_id": None, "error": None, "status_code": 200},
+        ), patch("pegatto_cms.public_views.send_notification_email"), patch(
+            "pegatto_cms.public_views.send_visitor_confirmation_email",
+            side_effect=RuntimeError("Visitor SMTP error"),
+        ):
+            safe_resp = self.client.post(
+                f"{self.BASE}/assessment/book-demo/",
+                {
+                    "email": "davis@school.edu",
+                    "companyName": "Greenwood High",
+                    "productKey": "education",
+                },
+                format="json",
+            )
+        self.assertEqual(safe_resp.status_code, status.HTTP_200_OK)

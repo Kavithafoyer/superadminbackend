@@ -1898,6 +1898,7 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
 
         return super().to_internal_value(data)
 
+    @transaction.atomic
     def create(self, validated_data):
         items_data = self.initial_data.get('items', [])
 
@@ -1982,7 +1983,17 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
                 if sub_obj:
                     invoice.Subscriptions.add(sub_obj)
 
+        from .views import apply_invoice
+        apply_invoice(invoice, items_data)
         return invoice
+
+    def update(self, instance, validated_data):
+        locked = ('InvoiceAmount', 'TaxAmount', 'NetAmount', 'Invoice_Date', 'Customer_Id',
+                  'Subscription_Id', 'Product_Id', 'InvoiceFor', 'Organization_Id')
+        if instance.tax_details.exists() and any(
+                key in validated_data and validated_data[key] != getattr(instance, key) for key in locked):
+            raise serializers.ValidationError('Issued invoice tax details are locked.')
+        return super().update(instance, validated_data)
 
 
 class Invoiceserializerdepth(ProductMasterSerializerMixin, serializers.ModelSerializer):
@@ -4667,8 +4678,12 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
     @transaction.atomic
     def create(self, validated_data):
         purchase = validated_data.get('Purchase_Id')
+        from .views import apply_purchase, snapshot
         if not purchase:
-            return super().create(validated_data)
+            result = apply_purchase(validated_data, None)
+            invoice = super().create(validated_data)
+            snapshot(invoice, result, purchase=True)
+            return invoice
         purchase = PurchaseActivation.objects.select_for_update().get(pk=purchase.pk)
         if purchase.Is_Deleted or (purchase.Activation_Status or '').lower() == 'cancelled':
             raise serializers.ValidationError('This purchase cannot be invoiced.')
@@ -4679,12 +4694,14 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
             raise serializers.ValidationError('The purchase belongs to a different customer.')
         if (validated_data.get('Status') or 'Pending') not in ('Draft', 'Pending'):
             raise serializers.ValidationError('Record a payment to mark an invoice as paid.')
-        if validated_data.get('Total_Amount') != purchase.Amount:
-            raise serializers.ValidationError('The invoice total must match the purchase amount.')
+        result = apply_purchase(validated_data, purchase)
+        from .views import check_preview
+        check_preview(self.initial_data, validated_data)
         for field in ('Organization_Id', 'Customer_Id', 'Customer_Name', 'Product_Id', 'Product_Name',
                       'Plan_Id', 'Edition_Id', 'Plan_Edition_Name', 'Currency', 'Currency_Symbol'):
             validated_data[field] = getattr(purchase, field)
         invoice = super().create(validated_data)
+        snapshot(invoice, result, purchase=True)
         from .purchase_billing import settle_zero_invoice
         settle_zero_invoice(invoice, purchase)
         return invoice
@@ -4715,8 +4732,9 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
                 raise serializers.ValidationError('The selected purchase already has an invoice.')
             if validated_data.get('Customer_Id') != target_purchase.Customer_Id:
                 raise serializers.ValidationError('The selected purchase belongs to another customer.')
-            if validated_data.get('Total_Amount') != target_purchase.Amount:
-                raise serializers.ValidationError('The invoice total must match the selected purchase.')
+            validated_data.setdefault('Invoice_Date', instance.Invoice_Date)
+            from .views import apply_purchase
+            result = apply_purchase(validated_data, target_purchase)
             for field in ('Organization_Id', 'Customer_Id', 'Customer_Name', 'Product_Id', 'Product_Name',
                           'Plan_Id', 'Edition_Id', 'Plan_Edition_Name', 'Currency', 'Currency_Symbol'):
                 validated_data[field] = getattr(target_purchase, field)
@@ -4737,7 +4755,31 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
                 for key in ('Invoice_Date', 'Due_Date', 'Payment_Method', 'Payment_Ref_No')
             ):
                 raise serializers.ValidationError('Invoice dates and payment details are locked after settlement or cancellation.')
+        reprice = changing_purchase or (purchase and instance.Status == 'Draft' and not has_payments and (
+            validated_data.get('Status') == 'Pending' or 'Invoice_Date' in validated_data))
+        if reprice and not changing_purchase:
+            from .views import apply_purchase
+            validated_data.setdefault('Invoice_Date', instance.Invoice_Date)
+            validated_data.setdefault('Total_Amount', instance.Total_Amount)
+            result = apply_purchase(validated_data, purchase)
+            if not result and instance.tax_details.exists():
+                raise serializers.ValidationError('The draft tax mapping is no longer applicable. Review billing.')
+        if reprice:
+            from .views import check_preview
+            validated_data.setdefault('Tax_Amount', instance.Tax_Amount)
+            check_preview(self.initial_data, validated_data)
+        if not reprice and instance.tax_details.exists():
+            locked_fields = ('Tax_Amount', 'Tax_Percentage', 'Amount_Excl_Tax', 'Total_Amount', 'Invoice_Date',
+                             'Customer_Id', 'Plan_Id', 'Product_Id', 'Currency')
+            if any(k in validated_data and validated_data[k] != getattr(instance, k) for k in locked_fields):
+                raise serializers.ValidationError('Issued invoice tax details are locked.')
         invoice = super().update(instance, validated_data)
+        if reprice:
+            from .views import snapshot
+            if changing_purchase and not result:
+                # Only an unsent, unpaid draft can change purchase.
+                invoice.tax_details.all().delete()
+            snapshot(invoice, result, purchase=True)
         from .purchase_billing import settle_zero_invoice
         if not invoice.Is_Deleted:
             settle_zero_invoice(invoice, purchase)
@@ -4844,101 +4886,109 @@ class SubscriptionHistorySerializers(serializers.ModelSerializer):
         depth = 1
 
 
-# ==========================================
-# Tax Masters Serializers
-# ==========================================
-
-class TaxMasterSerializer(serializers.ModelSerializer):
+class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
+    Product_Name = serializers.SerializerMethodField()
+    Pricing_Summary = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxMaster
+        model = ProjectExtensionComponent
         fields = '__all__'
+        validators = []
+
+    def get_Product_Name(self, obj):
+        return obj.Product_Id.Product_Name if obj.Product_Id else None
+
+    def get_Pricing_Summary(self, obj):
+        return obj.get_pricing_summary()
 
 
-class TaxMasterSerializers(serializers.ModelSerializer):
+class ExtensionPurchaseRequestItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExtensionPurchaseRequestItem
+        fields = '__all__'
+        validators = []
+
+
+class ExtensionInvoiceSerializer(serializers.ModelSerializer):
+    Items = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxMaster
+        model = ExtensionInvoice
         fields = '__all__'
-        depth = 1
+        validators = []
+
+    def get_Items(self, obj):
+        if not obj.Purchase_Request_Id:
+            return []
+        qs = obj.Purchase_Request_Id.items.filter(Is_Deleted=False)
+        return ExtensionPurchaseRequestItemSerializer(qs, many=True).data
 
 
-class TaxRateSerializer(serializers.ModelSerializer):
+class ExtensionPaymentTransactionSerializer(serializers.ModelSerializer):
+    Invoice_No = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxRate
+        model = ExtensionPaymentTransaction
         fields = '__all__'
+        validators = []
+
+    def get_Invoice_No(self, obj):
+        return obj.Invoice_Id.Invoice_No if obj.Invoice_Id else None
 
 
-class TaxRateSerializers(serializers.ModelSerializer):
+class ExtensionActivationSerializer(serializers.ModelSerializer):
+    Invoice_No = serializers.SerializerMethodField()
+    Transaction_Id = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxRate
+        model = ExtensionActivation
         fields = '__all__'
-        depth = 1
+        validators = []
+
+    def get_Invoice_No(self, obj):
+        return obj.Invoice_Id.Invoice_No if obj.Invoice_Id else None
+
+    def get_Transaction_Id(self, obj):
+        return obj.Payment_Id.Transaction_Id if obj.Payment_Id else None
 
 
-class TaxRuleSerializer(serializers.ModelSerializer):
+class ExtensionPurchaseRequestSerializer(serializers.ModelSerializer):
+    Extension_Id = serializers.SerializerMethodField()
+    Items = serializers.SerializerMethodField()
+    Invoice_Details = serializers.SerializerMethodField()
+    Payment_Details = serializers.SerializerMethodField()
+    Activation_Details = serializers.SerializerMethodField()
+    Activations_List = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxRule
+        model = ExtensionPurchaseRequest
         fields = '__all__'
+        validators = []
+
+    def get_Extension_Id(self, obj):
+        return obj.Component_Id.Extension_Id if obj.Component_Id else None
+
+    def get_Items(self, obj):
+        qs = obj.items.filter(Is_Deleted=False)
+        return ExtensionPurchaseRequestItemSerializer(qs, many=True).data
+
+    def get_Invoice_Details(self, obj):
+        inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionInvoiceSerializer(inv).data if inv else None
+
+    def get_Payment_Details(self, obj):
+        pay = obj.extension_payments.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionPaymentTransactionSerializer(pay).data if pay else None
+
+    def get_Activation_Details(self, obj):
+        act = obj.extension_activations.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionActivationSerializer(act).data if act else None
+
+    def get_Activations_List(self, obj):
+        acts = obj.extension_activations.filter(Is_Deleted=False).order_by('-id')
+        return ExtensionActivationSerializer(acts, many=True).data
 
 
-class TaxRuleSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxRule
-        fields = '__all__'
-        depth = 1
-
-
-class TaxMappingSerializer(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxMapping
-        fields = '__all__'
-
-
-class TaxMappingSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxMapping
-        fields = '__all__'
-        depth = 1
-
-
-class TaxExemptionSerializer(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxExemption
-        fields = '__all__'
-
-
-class TaxExemptionSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxExemption
-        fields = '__all__'
-        depth = 1
-
-
-class InvoiceTaxDetailSerializer(serializers.ModelSerializer):
-
-    class Meta:
-        model = InvoiceTaxDetail
-        fields = '__all__'
-
-
-class InvoiceTaxDetailSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = InvoiceTaxDetail
-        fields = '__all__'
-        depth = 1
-
-
-# Knowledge base :-
 
 
 class KnowledgeBaseSettingsSerializer(serializers.ModelSerializer):
@@ -5263,6 +5313,377 @@ class IncidentReviewSerializers(serializers.ModelSerializer):
         model = IncidentReview
         fields = '__all__'
         depth = 1
+
+
+
+
+class IntegrationCategorySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationCategory
+        fields = '__all__'
+
+
+class IntegrationCategorySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationCategory
+        fields = '__all__'
+        depth = 1
+
+
+class IntegrationProviderSerializer(serializers.ModelSerializer):
+    Category_Name = serializers.CharField(source='Category_Id.Category_Name', read_only=True)
+
+    class Meta:
+        model = IntegrationProvider
+        fields = '__all__'
+
+
+class IntegrationProviderSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationProvider
+        fields = '__all__'
+        depth = 1
+
+
+class IntegrationCredentialSerializer(serializers.ModelSerializer):
+    SECRET_FIELDS = ('Access_Token', 'Verify_Token', 'Api_Key', 'Api_Secret')
+
+    class Meta:
+        model = IntegrationCredential
+        fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field in self.SECRET_FIELDS:
+            if data.get(field):
+                data[field] = mask_integration_secret(data[field])
+        return data
+
+    def update(self, instance, validated_data):
+        for field in self.SECRET_FIELDS:
+            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+                validated_data.pop(field)
+        return super().update(instance, validated_data)
+
+
+class IntegrationCredentialSerializers(IntegrationCredentialSerializer):
+
+    class Meta:
+        model = IntegrationCredential
+        fields = '__all__'
+        depth = 1
+
+
+class IntegrationLogSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationLog
+        fields = '__all__'
+
+
+class IntegrationLogSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = IntegrationLog
+        fields = '__all__'
+        depth = 1
+
+
+class CommunicationTemplateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationTemplate
+        fields = '__all__'
+
+
+class CommunicationTemplateSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationTemplate
+        fields = '__all__'
+        depth = 1
+
+
+class CommunicationMessageSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationMessage
+        fields = '__all__'
+
+
+class CommunicationMessageSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationMessage
+        fields = '__all__'
+        depth = 1
+
+
+class CommunicationCampaignSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationCampaign
+        fields = '__all__'
+
+
+class CommunicationCampaignSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = CommunicationCampaign
+        fields = '__all__'
+        depth = 1
+
+
+class PaymentGatewayConfigurationSerializer(serializers.ModelSerializer):
+    SECRET_FIELDS = ('Test_Key_Secret', 'Live_Key_Secret', 'Webhook_Secret')
+
+    class Meta:
+        model = PaymentGatewayConfiguration
+        fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field in self.SECRET_FIELDS:
+            if data.get(field):
+                data[field] = mask_integration_secret(data[field])
+        return data
+
+    def validate(self, attrs):
+        instance = getattr(self, 'instance', None)
+        mode = attrs.get('Mode', instance.Mode if instance else 'Test')
+        wants_enable = any(
+            bool(attrs.get(k, getattr(instance, k, False) if instance else False))
+            for k in ('Is_Enabled', 'Enable_Subscriptions', 'Enable_Addons', 'Enable_Invoices')
+        )
+        if wants_enable:
+            if mode == 'Live':
+                key_id = attrs.get('Live_Key_Id', instance.Live_Key_Id if instance else '')
+                key_sec = attrs.get('Live_Key_Secret', instance.Live_Key_Secret if instance else '')
+            else:
+                key_id = attrs.get('Test_Key_Id', instance.Test_Key_Id if instance else '')
+                key_sec = attrs.get('Test_Key_Secret', instance.Test_Key_Secret if instance else '')
+            if not (key_id and key_sec):
+                raise serializers.ValidationError(
+                    f'Valid {mode} Key ID and Key Secret are required before enabling gateway or transaction types.'
+                )
+        return attrs
+
+    def update(self, instance, validated_data):
+        for field in self.SECRET_FIELDS:
+            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+                validated_data.pop(field)
+        return super().update(instance, validated_data)
+
+
+class PaymentGatewayConfigurationSerializers(PaymentGatewayConfigurationSerializer):
+
+    class Meta:
+        model = PaymentGatewayConfiguration
+        fields = '__all__'
+        depth = 1
+
+
+class ThirdPartyConnectorSerializer(serializers.ModelSerializer):
+    SECRET_FIELDS = ('Client_Secret', 'OAuth_Access_Token', 'OAuth_Refresh_Token')
+
+    class Meta:
+        model = ThirdPartyConnector
+        fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field in self.SECRET_FIELDS:
+            if data.get(field):
+                data[field] = mask_integration_secret(data[field])
+        return data
+
+    def update(self, instance, validated_data):
+        for field in self.SECRET_FIELDS:
+            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+                validated_data.pop(field)
+        return super().update(instance, validated_data)
+
+
+class ThirdPartyConnectorSerializers(ThirdPartyConnectorSerializer):
+
+    class Meta:
+        model = ThirdPartyConnector
+        fields = '__all__'
+        depth = 1
+
+
+class ConnectorSyncJobSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ConnectorSyncJob
+        fields = '__all__'
+
+
+class ConnectorSyncJobSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = ConnectorSyncJob
+        fields = '__all__'
+        depth = 1
+
+
+class APIKeySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = APIKey
+        exclude = ('Key_Hash',)
+
+
+class APIKeySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = APIKey
+        exclude = ('Key_Hash',)
+        depth = 1
+
+
+class WebhookEndpointSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WebhookEndpoint
+        fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get('Signing_Secret'):
+            data['Signing_Secret'] = mask_integration_secret(data['Signing_Secret'])
+        return data
+
+    def validate_Endpoint_URL(self, value):
+        if value and not str(value).lower().startswith('https://'):
+            raise serializers.ValidationError('Endpoint_URL must use HTTPS.')
+        return value
+
+    def update(self, instance, validated_data):
+        if 'Signing_Secret' in validated_data and str(validated_data['Signing_Secret'] or '').startswith('***'):
+            validated_data.pop('Signing_Secret')
+        return super().update(instance, validated_data)
+
+
+class WebhookEndpointSerializers(WebhookEndpointSerializer):
+
+    class Meta:
+        model = WebhookEndpoint
+        fields = '__all__'
+        depth = 1
+
+
+class WebhookDeliverySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = WebhookDelivery
+        fields = '__all__'
+
+
+class WebhookDeliverySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = WebhookDelivery
+        fields = '__all__'
+        depth = 1
+
+
+class TaxMasterSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMaster
+        fields = '__all__'
+
+
+class TaxMasterSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMaster
+        fields = '__all__'
+        depth = 1
+
+
+class TaxRateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRate
+        fields = '__all__'
+
+
+class TaxRateSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRate
+        fields = '__all__'
+        depth = 1
+
+
+class TaxRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRule
+        fields = '__all__'
+
+
+class TaxRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRule
+        fields = '__all__'
+        depth = 1
+
+
+class TaxMappingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMapping
+        fields = '__all__'
+
+
+class TaxMappingSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMapping
+        fields = '__all__'
+        depth = 1
+
+
+class TaxExemptionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxExemption
+        fields = '__all__'
+
+
+class TaxExemptionSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxExemption
+        fields = '__all__'
+        depth = 1
+
+
+class InvoiceTaxDetailSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = InvoiceTaxDetail
+        fields = '__all__'
+
+
+class InvoiceTaxDetailSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = InvoiceTaxDetail
+        fields = '__all__'
+        depth = 1
+
+
+# Knowledge base :-
+
+
 
 
 

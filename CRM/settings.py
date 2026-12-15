@@ -216,6 +216,23 @@ TEMPLATES = [
 WSGI_APPLICATION = 'CRM.wsgi.application'
 ASGI_APPLICATION = 'CRM.asgi.application'
 
+
+# Local DB
+# DATABASES = {
+
+#         'default': {
+#         'NAME': 'superadmin',
+#         'ENGINE': 'django.db.backends.postgresql_psycopg2',
+#         'USER': 'postgres',
+#         'PASSWORD': 'Pravin@12',
+#         'HOST': '127.0.0.1',
+#         'PORT': '5432'
+#     }
+# }
+
+
+
+
 # ==========================================
 DATABASES = {
     'default': {

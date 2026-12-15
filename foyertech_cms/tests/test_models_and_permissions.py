@@ -18,6 +18,7 @@ from foyertech_cms.constants import (
 )
 from foyertech_cms.models import (
     FoyertechEmailConfig,
+    FoyertechEmailSettings,
     FoyertechIndustry,
     FoyertechMedia,
     FoyertechPage,
@@ -181,3 +182,40 @@ class FoyertechPermissionsTest(SimpleTestCase):
             with self.assertLogs("foyertech_cms.permissions", level="WARNING") as logs:
                 self.assertTrue(self.public_permission.has_permission(request, None))
             self.assertTrue(any("FOYERTECH_CMS_API_KEY" in msg for msg in logs.output))
+
+
+class FoyertechEmailSettingsModelTest(TestCase):
+    def test_table_name_and_get_solo_defaults(self):
+        self.assertEqual(
+            FoyertechEmailSettings._meta.db_table,
+            "foyertech_cms_email_settings",
+        )
+        solo = FoyertechEmailSettings.get_solo()
+        self.assertEqual(solo.pk, 1)
+        self.assertTrue(solo.enabled)
+        self.assertTrue(solo.notify_contact)
+        self.assertTrue(solo.send_visitor_confirmation)
+        self.assertEqual(
+            solo.recipient_emails,
+            ["info@foyertech.com", "karthik@foyertech.com"],
+        )
+
+    def test_saving_second_instance_overwrites_pk_1(self):
+        first = FoyertechEmailSettings.get_solo()
+        self.assertEqual(first.pk, 1)
+
+        second = FoyertechEmailSettings(
+            enabled=False,
+            notify_contact=False,
+            send_visitor_confirmation=False,
+            recipient_emails=["ops@foyertech.com"],
+        )
+        second.save()
+
+        self.assertEqual(second.pk, 1)
+        self.assertEqual(FoyertechEmailSettings.objects.count(), 1)
+        refreshed = FoyertechEmailSettings.get_solo()
+        self.assertFalse(refreshed.enabled)
+        self.assertFalse(refreshed.notify_contact)
+        self.assertFalse(refreshed.send_visitor_confirmation)
+        self.assertEqual(refreshed.recipient_emails, ["ops@foyertech.com"])

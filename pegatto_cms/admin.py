@@ -11,8 +11,10 @@ from pegatto_cms.models import (
     PegattoLandingPage,
     PegattoMedia,
     PegattoNewsletterSubscriber,
+    PegattoPage,
     PegattoPost,
     PegattoProductDemo,
+    PegattoProductPage,
     PegattoTag,
 )
 
@@ -28,6 +30,21 @@ class PegattoCategoryAdmin(admin.ModelAdmin):
 class PegattoTagAdmin(admin.ModelAdmin):
     list_display = ("id", "name", "slug", "updated_at")
     search_fields = ("name", "slug")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(PegattoPage)
+class PegattoPageAdmin(admin.ModelAdmin):
+    list_display = ("id", "slug", "title", "updated_at")
+    search_fields = ("slug", "title")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(PegattoProductPage)
+class PegattoProductPageAdmin(admin.ModelAdmin):
+    list_display = ("id", "slug", "title", "display_order", "updated_at")
+    ordering = ("display_order", "id")
+    search_fields = ("slug", "title")
     readonly_fields = ("created_at", "updated_at")
 
 
