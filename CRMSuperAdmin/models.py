@@ -30,7 +30,6 @@ from django.dispatch import receiver
 # =========================
 from tenant_management.Tenant_DB_Creation import create_tenant_database
 from CRMUserAdmin.models import *
-from partner.models import *
 
 
 # Super Admin Models
@@ -2708,7 +2707,7 @@ class TicketManagement(models.Model):
     Backup_Assigned_To = models.ForeignKey(User,on_delete=models.CASCADE,null=True,blank=True, related_name="backup_ticket_assignments")
    
     # New Fields :-
-    Tenant_Id = models.ForeignKey(TenantLifecycleProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='tenant_e        ts')
+    Tenant_Id = models.ForeignKey(TenantLifecycleProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='tenant_tickets')
     Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, null=True, blank=True, related_name='product_tickets')
 
     class Meta:
@@ -5101,7 +5100,7 @@ class ProductAdminAccess(models.Model):
     # Access Configuration
     Access_Scope = models.CharField(max_length=20,blank=True,null=True)
     Status = models.CharField(max_length=20,blank=True,null=True)
-    Assigned_Tenants = models.ManyToManyField('TenantLifecycleProfile', blank=True)
+    Assigned_Tenants = models.ManyToManyField('tenant_management.TenantLifecycleProfile', blank=True)
     Modules = models.ManyToManyField('ModuleMaster', blank=True)
     Permissions = models.ManyToManyField(Permission, blank=True)
 
@@ -5123,7 +5122,7 @@ class ProductAdminAccess(models.Model):
 class PartnerAdminAccess(models.Model):
     # Organization and Partner Details
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
-    Partner_Id = models.ForeignKey(Partner, on_delete=models.PROTECT)
+    Partner_Id = models.ForeignKey('partner.Partner', on_delete=models.PROTECT)
     User_Id = models.ForeignKey(User, on_delete=models.PROTECT)
     Role_Id = models.ForeignKey(Group, on_delete=models.PROTECT)
 
@@ -5144,7 +5143,7 @@ class PartnerAdminAccess(models.Model):
     Updated_Date = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = 'ProductAdminAccess'
+        db_table = 'PartnerAdminAccess'
 
 
 class AccessGroup(models.Model):
@@ -5173,4 +5172,7 @@ class AccessGroup(models.Model):
 
     class Meta:
         db_table = 'AccessGroup'
+
+
+from partner.models import *
 
