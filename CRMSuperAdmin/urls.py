@@ -1137,4 +1137,33 @@ path('WebhookDeliveryListwithPagination/', WebhookDeliveryListwithPagination.as_
 path('IntegrationProviderInterlink/', IntegrationProviderDetailInterlinkAPI.as_view(), name='integration-provider-interlink'),
 path('IntegrationOverviewDashboard/', IntegrationOverviewDashboardAPI.as_view(), name='integration-overview-dashboard'),
 
+path('ProductAdminAccessCRUD/',ProductAdminAccessCRUD.as_view()),
+path('ProductAdminAccessListwithPagination/',ProductAdminAccessListwithPagination.as_view()),
+path('ProductAdminAccessSearch/',ProductAdminAccessSearch.as_view()),
+path('ProductAdminAccesslistwithoutpaginaton/',ProductAdminAccesslistwithoutpaginaton.as_view()),
+path('ProductAdminAccessFilter/',ProductAdminAccessFilter.as_view()),
+path('ProductAdminDashboard/',ProductAdminDashboard.as_view()),
+path('ProductWithAdminCount/',ProductWithAdminCount.as_view()),
+
+path('PartnerAdminAccessCRUD/',PartnerAdminAccessCRUD.as_view()),
+path('PartnerAdminAccessListwithPagination/',PartnerAdminAccessListwithPagination.as_view()),
+path('PartnerAdminAccessSearch/',PartnerAdminAccessSearch.as_view()),
+path('PartnerAdminAccesslistwithoutpaginaton/',PartnerAdminAccesslistwithoutpaginaton.as_view()),
+path('PartnerAdminAccessFilter/',PartnerAdminAccessFilter.as_view()),
+path('PartnerAdminDashboard/',PartnerAdminDashboard.as_view()),
+path('PartnerWithAdminCount/',PartnerWithAdminCount.as_view()),
+
+path('AccessGroupCRUD/',AccessGroupCRUD.as_view()),
+path('AccessGroupListwithPagination/',AccessGroupListwithPagination.as_view()),
+path('AccessGroupSearch/',AccessGroupSearch.as_view()),
+path('AccessGrouplistwithoutpaginaton/',AccessGrouplistwithoutpaginaton.as_view()),
+path('AccessGroupFilter/',AccessGroupFilter.as_view()),
+path('AccessGroupDashboard/',AccessGroupDashboard.as_view()),
+path('AccessGroupWithUserCount/',AccessGroupWithUserCount.as_view()),
+
+path('TicketManagementDashboard/',TicketManagementDashboard.as_view()),
+path('TicketManagementExport/',TicketManagementExport.as_view()),
+
+
+
 ]

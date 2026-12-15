@@ -2679,6 +2679,7 @@ class TicketManagement(models.Model):
     Instance=models.CharField(max_length=1000,blank=True,null=True)
     # Type = models.ForeignKey(TicketTypeSupportConfiguration,on_delete=models.CASCADE, null=True, blank=True) # payment ,account,lead
     Type_Name = models.CharField(max_length=100, blank=True, null=True)  # To identify it (customer,Partner ,Internal)
+    Type_Name = models.CharField(max_length=100, blank=True, null=True)  # To identify it (customer,Partner ,Internal)
     Category = models.CharField(max_length=250, blank=True, null=True)   #ITCRM
     Ticket_Level = models.CharField(max_length=100, blank=True, null=True)
     Allocated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
@@ -2706,6 +2707,9 @@ class TicketManagement(models.Model):
     SLA = models.CharField(max_length=1000, blank=True, null=True)
     Backup_Assigned_To = models.ForeignKey(User,on_delete=models.CASCADE,null=True,blank=True, related_name="backup_ticket_assignments")
    
+    # New Fields :-
+    Tenant_Id = models.ForeignKey(TenantLifecycleProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='tenant_tickets')
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, null=True, blank=True, related_name='product_tickets')
     # New Fields :-
     Tenant_Id = models.ForeignKey(TenantLifecycleProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='tenant_tickets')
     Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, null=True, blank=True, related_name='product_tickets')
@@ -5735,4 +5739,5 @@ class AccessGroup(models.Model):
 
 
 from partner.models import *
+
 
