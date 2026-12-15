@@ -29,7 +29,7 @@ import requests
 from dateutil.relativedelta import relativedelta
 from openpyxl import Workbook
 from tablib import Dataset
-from validate_email import validate_email
+from validate_email import validate_email as validate_email_pkg
 
 # =========================
 # 3. Django Imports
@@ -2741,7 +2741,7 @@ def build_minimal_payload(subscription, changed_fields):
         if field in changed_fields:
             payload[crm_field] = getattr(subscription, field)
 
-    # 🔹 Handle M2M only if changed
+    # ðŸ”¹ Handle M2M only if changed
     if "AllocatedAddons" in changed_fields:
         payload["addons"] = list(
             subscription.AllocatedAddons.values("id", "Addon_Name")
@@ -2761,17 +2761,17 @@ def sync_minimal(subscription, payload):
     try:
         url = "https://backend.crmfarm.app/education/user/tenant-subscription/"
 
-        # ❗ Don’t call API if only IDs present (no changes)
+        # â— Donâ€™t call API if only IDs present (no changes)
         if len(payload.keys()) <= 2:
             return
 
         response = requests.patch(url, json=payload, timeout=10)
 
         if response.status_code != 200:
-            print("❌ Sync failed:", response.text)
+            print("âŒ Sync failed:", response.text)
 
     except Exception as e:
-        print("❌ Sync error:", str(e))
+        print("âŒ Sync error:", str(e))
 
 
 class subscriptionCRUD(APIView):
@@ -5092,7 +5092,7 @@ class AccountFilter(ListAPIView):
 #     * Account_Status: Filter by status ('Active', 'Expiring', 'Overdue')
 #     * ids: Comma-separated IDs (e.g. '1,4,9') for exporting checked rows only
 # - Prepends UTF-8 Byte Order Mark (\ufeff) so Microsoft Excel opens currency
-#   symbols (₹) and Indian regional text cleanly without corrupt encoding.
+#   symbols (â‚¹) and Indian regional text cleanly without corrupt encoding.
 # ==============================================================================
 # Custom DRF renderer to satisfy text/csv, */*, and browser HTML Accept headers
 class CSVStreamRenderer(BaseRenderer):
@@ -5435,7 +5435,7 @@ class AccountExportAPI(APIView):
 #      - expiring_customers: Accounts expiring within next 30 days or marked expiring
 #      - overdue_customers: Accounts with past renewal dates or overdue status
 #      - total_arr: Exact numeric total Annual Recurring Revenue in INR
-#      - formatted_arr: Human-readable currency string (e.g. ₹1.16 Cr or ₹45.5 L)
+#      - formatted_arr: Human-readable currency string (e.g. â‚¹1.16 Cr or â‚¹45.5 L)
 #      - active_pct / expiring_pct / overdue_pct: Proportion percentages
 #   2. Customer Overview Donut Chart Distribution (counts & percentages)
 #   3. Product Adoption Breakdown (Active Customers per product with counts & %)
@@ -5512,11 +5512,11 @@ class CustomerKpiAnalyticsAPI(APIView):
                     active_count += 1
 
             if total_arr >= 10000000:
-                formatted_arr = f"₹{total_arr / 10000000:.2f} Cr"
+                formatted_arr = f"â‚¹{total_arr / 10000000:.2f} Cr"
             elif total_arr >= 100000:
-                formatted_arr = f"₹{total_arr / 100000:.1f} L"
+                formatted_arr = f"â‚¹{total_arr / 100000:.1f} L"
             else:
-                formatted_arr = f"₹{int(total_arr):,}"
+                formatted_arr = f"â‚¹{int(total_arr):,}"
 
             active_pct = round((active_count / total_customers * 100), 1) if total_customers > 0 else 0.0
             expiring_pct = round((expiring_count / total_customers * 100), 1) if total_customers > 0 else 0.0
@@ -5595,7 +5595,7 @@ def SendMailCcccc(subject, From, To, Body, Host, Port, Password, Attachments=Non
             else:
                 file_path = attachment
                 if not os.path.exists(file_path):
-                    print(f"❌ File not found: {file_path}")
+                    print(f"âŒ File not found: {file_path}")
                     continue
                 filename = os.path.basename(file_path)
                 with open(file_path, 'rb') as f:
@@ -5616,12 +5616,12 @@ def SendMailCcccc(subject, From, To, Body, Host, Port, Password, Attachments=Non
         server.sendmail(From, recipients, mail.as_string())
         server.quit()
         if has_attachments:
-            print("✅ Mail sent WITH attachment.")
+            print("âœ… Mail sent WITH attachment.")
         else:
-            print("📨 Mail sent WITHOUT attachment.")
+            print("ðŸ“¨ Mail sent WITHOUT attachment.")
         return True
     except Exception as e:
-        print("❌ SMTP error:", e)
+        print("âŒ SMTP error:", e)
         raise
 
 
@@ -5653,7 +5653,7 @@ class AccountMailMasterCRUD(ListAPIView): ##backend side completed--not needed
             # Validate receiver email
             To = [data["RecevierMailId"]]
             Cc = data.get("Cc", [])
-            if not validate_email(data['RecevierMailId'], verify=False):
+            if not validate_email_pkg(data['RecevierMailId'], verify=False):
                 return Response({"Error": "Receiver Mail id is not valid"}, status=status.HTTP_400_BAD_REQUEST)
 
             # Prepare attachments for sending (includes filename for email, but we won't store it)
@@ -6482,7 +6482,7 @@ def SendMailMeeting(subject, From, To, Body, Host, Port, Password):
         mail['Subject'] = subject
         mail['From'] = From
 
-        # ✅ Handle multiple recipients
+        # âœ… Handle multiple recipients
         if isinstance(To, list):
             mail['To'] = ", ".join(To)
             recipients = To
@@ -6493,11 +6493,11 @@ def SendMailMeeting(subject, From, To, Body, Host, Port, Password):
         mail['Disposition-Notification-To'] = From
         mail['Return-Receipt-To'] = From
 
-        # ✅ Attach body
+        # âœ… Attach body
         body_part = MIMEText(Body, 'html')
         mail.attach(body_part)
 
-        # ✅ Secure SSL context (FIXED)
+        # âœ… Secure SSL context (FIXED)
         context = ssl.create_default_context()
 
         with smtplib.SMTP_SSL(Host, Port, context=context) as server:
@@ -7889,7 +7889,7 @@ class QuotationMailSending(APIView):
         try:
             data = request.data
 
-            # ✅ Validate required fields
+            # âœ… Validate required fields
             required_fields = ['filename', 'Created_By', 'mailsubject', 'To', 'Body']
             missing_fields = [field for field in required_fields if field not in data]
 
@@ -7905,13 +7905,13 @@ class QuotationMailSending(APIView):
             to_emails = data['To']
             body = data['Body']
 
-            # # ✅ Build file URL safely
+            # # âœ… Build file URL safely
             # file_url = f"{settings.MEDIA_URL}{filename}"
             # full_url = request.build_absolute_uri(file_url)
 
             # # logger.info(f"File URL: {full_url}")
 
-            # ✅ Fetch mail config
+            # âœ… Fetch mail config
             try:
                 mail_config = UserMailConfiguration.objects.get(User_Id=created_by)
             except UserMailConfiguration.DoesNotExist:
@@ -7928,20 +7928,20 @@ class QuotationMailSending(APIView):
             port = config.get('SMTPPort')
             password = config.get('MailPassword')
             print(from_email, host, port, password)
-            # ✅ Validate email fields
+            # âœ… Validate email fields
             if not all([from_email, host, port, password]):
                 return Response(
                     {"error": "Incomplete mail configuration"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            # ✅ Normalize "To" (string or list)
+            # âœ… Normalize "To" (string or list)
             if isinstance(to_emails, str):
                 to_emails = [email.strip() for email in to_emails.split(",")]
 
             # logger.info(f"Sending mail to: {to_emails}")
 
-            # ✅ Send mail
+            # âœ… Send mail
             response = SendMailMeeting(
                 subject=subject,
                 From=from_email,
@@ -8735,7 +8735,7 @@ class CRMRazorpayFeeMail(APIView):
                     <tr><td><b>Subscription</b></td><td>{subscription_name}</td></tr>
                     <tr><td><b>Invoice Date</b></td><td>{invoice.Invoice_Date.strftime('%d %B %Y')}</td></tr>
                     <tr><td><b>Due Date</b></td><td>{due_date}</td></tr>
-                    <tr><td><b>Total</b></td><td>₹ {total}</td></tr>
+                    <tr><td><b>Total</b></td><td>â‚¹ {total}</td></tr>
                     </table>
 
                     {payment_link_html}
@@ -9295,7 +9295,7 @@ class GeneratePaymentBill(APIView):
 #                     </tr>
 #                     <tr>
 #                         <td><b>Total Amount</b></td>
-#                         <td>₹ {total}</td>
+#                         <td>â‚¹ {total}</td>
 #                     </tr>
 #                 </table>
 
@@ -9458,7 +9458,7 @@ def RazorpayMailServiceFunction(Bill_id):
 
                 <tr>
                     <td><b>Total Amount</b></td>
-                    <td>₹ {total}</td>
+                    <td>â‚¹ {total}</td>
                 </tr>
 
             </table>
@@ -11139,7 +11139,7 @@ class Nonproject_TaskManagement_FilterAssignedTo(ListAPIView):
         if data.get('Status'):
             data1["Status__icontains"] = data.get('Status')
         if data.get('Assigned_To'):
-            data1["Assigned_To_id"] = data.get('Assigned_To')  # ✅ safer
+            data1["Assigned_To_id"] = data.get('Assigned_To')  # âœ… safer
 
         return requestget(
             model=Nonproject_TaskManagement,
@@ -11171,7 +11171,7 @@ class Nonproject_TaskManagement_FilterCreatedBy(ListAPIView):
         if data.get('Status'):
             data1["Status__icontains"] = data.get('Status')
         if data.get('Created_By'):
-            data1["Created_By_id"] = data.get('Created_By')  # ✅ safer
+            data1["Created_By_id"] = data.get('Created_By')  # âœ… safer
 
         return requestget(
             model=Nonproject_TaskManagement,
@@ -11210,7 +11210,7 @@ class TicketManagementCRUD(ListAPIView):
     # permission_classes=[DjangoModelPermissions]
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy()   # ✅ Never mutate request.data
+            data = request.data.copy()   # âœ… Never mutate request.data
             # Generate Ticket ID
             data['TicketManagement_Id'] = TicketManagement_I()
             file_data = data.get('File')
@@ -11259,7 +11259,7 @@ class TicketManagementCRUD(ListAPIView):
 
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data.copy()   # ✅ safe copy
+            data = request.data.copy()   # âœ… safe copy
 
             ticket_id = data.get('id')
             if not ticket_id:
@@ -11270,7 +11270,7 @@ class TicketManagementCRUD(ListAPIView):
 
             module = TicketManagement.objects.get(id=ticket_id)
 
-            # 🔹 Handle base64 file update
+            # ðŸ”¹ Handle base64 file update
             file_data = data.get('File')
             file_name = data.get('File_Name')
 
@@ -11294,7 +11294,7 @@ class TicketManagementCRUD(ListAPIView):
             serializer = TicketManagementSerializer(
                 instance=module,
                 data=data,
-                partial=True   # ✅ important for PUT/PATCH
+                partial=True   # âœ… important for PUT/PATCH
             )
 
             if serializer.is_valid():
@@ -11545,12 +11545,12 @@ class CEO_BugTrend_TKM(APIView):
 
             qs = qs.filter(Created_Date__range=[start_date, end_date])
 
-            # 🔷 Created Tickets
+            # ðŸ”· Created Tickets
             created_qs = qs.annotate(period=TruncMonth("Created_Date")) \
                 .values("period") \
                 .annotate(Count=Count("id"))
 
-            # 🔷 Resolved Tickets
+            # ðŸ”· Resolved Tickets
             resolved_qs = qs.filter(Ticket_Status="Fixed", Completion_Date__isnull=False).annotate(period=TruncMonth("Completion_Date")) \
              .values("period") \
              .annotate(Count=Count("id"))
@@ -11680,7 +11680,7 @@ class CEO_SLATrend_TKM(APIView):
 
             qs = qs.filter(Created_Date__range=[start_date, end_date])
 
-            # 🔷 Aggregate SLA per month
+            # ðŸ”· Aggregate SLA per month
             trend_qs = qs.annotate(period=TruncMonth("Completion_Date")) \
                 .values("period") \
                 .annotate(
@@ -11688,7 +11688,7 @@ class CEO_SLATrend_TKM(APIView):
                     sla_met=Count("id", filter=Q(Completion_Date__lte=F("Closed_Date")))
                 )
 
-            # 🔷 Map conversion
+            # ðŸ”· Map conversion
             trend_map = {
                 (i["period"].date() if hasattr(i["period"], "date") else i["period"]): (
                     (i["sla_met"] / i["total"] * 100) if i["total"] else 0
@@ -11696,7 +11696,7 @@ class CEO_SLATrend_TKM(APIView):
                 for i in trend_qs
             }
 
-            # 🔷 Build full timeline
+            # ðŸ”· Build full timeline
             start = date.fromisoformat(start_date)
             end = date.fromisoformat(end_date)
 
@@ -11918,7 +11918,7 @@ class Developer_ResolutionTrend_TKM(APIView):
                 Completion_Date__isnull=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("assigned_to_id"):
                 qs = qs.filter(Assigned_To_id=data["assigned_to_id"])
 
@@ -11930,18 +11930,18 @@ class Developer_ResolutionTrend_TKM(APIView):
 
             qs = qs.filter(Completion_Date__range=[start_date, end_date])
 
-            # 🔷 Aggregate month-wise
+            # ðŸ”· Aggregate month-wise
             trend_qs = qs.annotate(period=TruncMonth("Completion_Date")) \
                 .values("period") \
                 .annotate(Count=Count("id"))
 
-            # 🔷 Convert to map
+            # ðŸ”· Convert to map
             trend_map = {
                 i["period"].date(): i["Count"]
                 for i in trend_qs
             }
 
-            # 🔷 Build full month range
+            # ðŸ”· Build full month range
             start = date.fromisoformat(start_date)
             end = date.fromisoformat(end_date)
 
@@ -11978,7 +11978,7 @@ class Developer_CriticalVsHighTrend_TKM(APIView):
                 Completion_Date__isnull=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("assigned_to_id"):
                 qs = qs.filter(Assigned_To_id=data["assigned_to_id"])
 
@@ -11990,21 +11990,21 @@ class Developer_CriticalVsHighTrend_TKM(APIView):
 
             qs = qs.filter(Completion_Date__range=[start_date, end_date])
 
-            # 🔷 Critical (P0)
+            # ðŸ”· Critical (P0)
             critical_qs = qs.filter(Priority="P0-Critical") \
                 .annotate(period=TruncMonth("Completion_Date")) \
                 .values("period").annotate(Count=Count("id"))
 
-            # 🔷 High (P1)
+            # ðŸ”· High (P1)
             high_qs = qs.filter(Priority="P1-High") \
                 .annotate(period=TruncMonth("Completion_Date")) \
                 .values("period").annotate(Count=Count("id"))
 
-            # 🔷 Convert to map
+            # ðŸ”· Convert to map
             critical_map = {i["period"].date(): i["Count"] for i in critical_qs}
             high_map = {i["period"].date(): i["Count"] for i in high_qs}
 
-            # 🔷 Build full month range
+            # ðŸ”· Build full month range
             start = date.fromisoformat(start_date)
             end = date.fromisoformat(end_date)
 
@@ -12043,7 +12043,7 @@ class Developer_PriorityAvgResolutionTrend_TKM(APIView):
                 Start_Date__isnull=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("assigned_to_id"):
                 qs = qs.filter(Assigned_To_id=data["assigned_to_id"])
 
@@ -12055,7 +12055,7 @@ class Developer_PriorityAvgResolutionTrend_TKM(APIView):
 
             qs = qs.filter(Completion_Date__range=[start_date, end_date])
 
-            # 🔷 Aggregate per priority + month
+            # ðŸ”· Aggregate per priority + month
             trend_qs = qs.annotate(
                 period=TruncMonth("Completion_Date"),
                 duration=F("Completion_Date") - F("Start_Date")
@@ -12064,7 +12064,7 @@ class Developer_PriorityAvgResolutionTrend_TKM(APIView):
             ).values("period", "Priority") \
              .annotate(avg_seconds=Avg("seconds"))
 
-            # 🔷 Convert to structured map
+            # ðŸ”· Convert to structured map
             data_map = {}
 
             for i in trend_qs:
@@ -12077,7 +12077,7 @@ class Developer_PriorityAvgResolutionTrend_TKM(APIView):
 
                 data_map[period][priority] = round(avg_days, 2)
 
-            # 🔷 Full month range
+            # ðŸ”· Full month range
             start = date.fromisoformat(start_date)
             end = date.fromisoformat(end_date)
 
@@ -12121,7 +12121,7 @@ class Developer_TodaysTickets_TKM(APIView):
                 Created_Date__date=today
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("created_by"):
                 qs = qs.filter(Created_By_id=data["created_by"])
 
@@ -12188,11 +12188,11 @@ class Developer_EstimationVsActualByTickets_TKM(APIView):
                 Estimation_Hours__isnull=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("assigned_to_id"):
                 qs = qs.filter(Assigned_To_id=data["assigned_to_id"])
 
-            # 🔹 Date filter
+            # ðŸ”¹ Date filter
             if data.get("start_date") and data.get("end_date"):
                 qs = qs.filter(
                     Created_Date__range=[
@@ -12222,7 +12222,7 @@ class Creator_MonthlyTicketInsights_TKM(APIView):
                 Is_Deleted=False
             )
 
-            # 🔹 Optional filter
+            # ðŸ”¹ Optional filter
             if data.get("created_by"):
                 qs = qs.filter(
                     Created_By_id=data["created_by"]
@@ -12244,20 +12244,20 @@ class Creator_MonthlyTicketInsights_TKM(APIView):
                 ]
             )
 
-            # 🔷 Aggregate month-wise
+            # ðŸ”· Aggregate month-wise
             db = qs.annotate(
                 period=TruncMonth("Created_Date")
             ).values("period").annotate(
                 Tickets_Count=Count("id")
             )
 
-            # 🔷 Convert to map
+            # ðŸ”· Convert to map
             db_map = {
                 i["period"].date(): i["Tickets_Count"]
                 for i in db
             }
 
-            # 🔷 Build full month range
+            # ðŸ”· Build full month range
             start = date.fromisoformat(start_date).replace(day=1)
             end = date.fromisoformat(end_date).replace(day=1)
 
@@ -12272,7 +12272,7 @@ class Creator_MonthlyTicketInsights_TKM(APIView):
                     "Tickets_Count": db_map.get(current, 0)
                 })
 
-                # 🔹 Next month
+                # ðŸ”¹ Next month
                 if current.month == 12:
                     current = current.replace(
                         year=current.year + 1,
@@ -12376,42 +12376,23 @@ class GeneratePerformanceInvoice(APIView):
 
             with transaction.atomic():
 
-                performance_invoice_id = (
-                    "PIN" +
-                    str(
-                        ID(
-                            PerformanceInvoice,
-                            PerformanceInvoiceSerializer,
-                            "PerformanceInvoice_Id"
-                        )
-                    )
-
-
-
-                    
-                )
-
-                invoice = PerformanceInvoice.objects.create(
-
-                    PerformanceInvoice_Id=performance_invoice_id,
+                invoice = ProformaInvoice.objects.create(
 
                     Organization_Id=renewal.Organization_Id,
 
                     Subscription_Id=renewal.Subscription_Id,
 
-                    Renewal_Id=renewal,
-
                     Customer_Id=customer,
 
-                    Invoice_Date=timezone.now(),
+                    ProformaInvoice_Date=timezone.now(),
 
-                    InvoiceAmount=renewal.ProductUnitPrice or 0,
+                    ProformaInvoiceAmount=renewal.ProductUnitPrice or 0,
 
                     TaxAmount=renewal.TaxAmount or 0,
 
                     NetAmount=renewal.RenewalAmount or 0,
 
-                    Invoice_Status="generated",
+                    ProformaInvoice_Status="generated",
 
                     Payment_Status="pending",
 
@@ -12421,6 +12402,8 @@ class GeneratePerformanceInvoice(APIView):
 
                     Updated_By=user
                 )
+
+                performance_invoice_id = f"PIN{invoice.id}"
 
                 # Update Renewal Flag
 
@@ -12556,17 +12539,17 @@ class GeneratePerformanceInvoice(APIView):
 
                             <tr>
                                 <th>Invoice Amount</th>
-                                <td class="amount">₹ {invoice.InvoiceAmount}</td>
+                                <td class="amount">â‚¹ {invoice.InvoiceAmount}</td>
                             </tr>
 
                             <tr>
                                 <th>Tax Amount</th>
-                                <td>₹ {invoice.TaxAmount}</td>
+                                <td>â‚¹ {invoice.TaxAmount}</td>
                             </tr>
 
                             <tr>
                                 <th>Net Amount</th>
-                                <td class="amount">₹ {invoice.NetAmount}</td>
+                                <td class="amount">â‚¹ {invoice.NetAmount}</td>
                             </tr>
 
                             <tr>
@@ -12587,7 +12570,7 @@ class GeneratePerformanceInvoice(APIView):
                     </div>
 
                     <div class="footer">
-                        © 2026 CRM Farm. All Rights Reserved.
+                        Â© 2026 CRM Farm. All Rights Reserved.
                     </div>
 
                 </div>
@@ -12628,9 +12611,10 @@ class GeneratePerformanceInvoice(APIView):
                     "status": True,
                     "message": "Performance Invoice generated successfully and email sent",
                     "data": {
-                        "PerformanceInvoice_Id": invoice.PerformanceInvoice_Id,
+                        "PerformanceInvoice_Id": performance_invoice_id,
+                        "ProformaInvoice_Id": invoice.id,
                         "Renewal_Id": renewal.Renewal_Id,
-                        "InvoiceAmount": invoice.InvoiceAmount,
+                        "InvoiceAmount": invoice.ProformaInvoiceAmount,
                         "TaxAmount": invoice.TaxAmount,
                         "NetAmount": invoice.NetAmount,
                         "Email_Sent_Flag": invoice.Email_Sent_Flag
@@ -12691,12 +12675,21 @@ class PerformanceInvoiceDetails(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            invoice = PerformanceInvoice.objects.get(
-                Renewal_Id_id=renewal_id,
-                Is_Deleted=False
+            renewal = Renewal.objects.filter(id=renewal_id, Is_Deleted=False).first()
+            invoice = (
+                ProformaInvoice.objects.filter(
+                    Subscription_Id=renewal.Subscription_Id,
+                    Is_Deleted=False,
+                )
+                .order_by("-id")
+                .first()
+                if renewal
+                else None
             )
+            if not invoice:
+                raise ProformaInvoice.DoesNotExist()
 
-            serializer = PerformanceInvoiceSerializer(invoice)
+            serializer = ProformaInvoiceSerializer(invoice)
 
             return Response(
                 {
@@ -12707,7 +12700,7 @@ class PerformanceInvoiceDetails(APIView):
                 status=status.HTTP_200_OK
             )
 
-        except PerformanceInvoice.DoesNotExist:
+        except ProformaInvoice.DoesNotExist:
 
             return Response(
                 {
@@ -14307,11 +14300,11 @@ class CustomerOverviewAnalyticsAPI(APIView):
             arr_val = subs_arr if subs_arr > 0 else (renewals_arr if renewals_arr > 0 else (purchases_arr if purchases_arr > 0 else fallback_acc_arr))
 
             if arr_val >= 10000000:
-                arr_display = f"₹{arr_val / 10000000:.2f} Cr"
+                arr_display = f"â‚¹{arr_val / 10000000:.2f} Cr"
             elif arr_val >= 100000:
-                arr_display = f"₹{arr_val / 100000:.1f} L"
+                arr_display = f"â‚¹{arr_val / 100000:.1f} L"
             else:
-                arr_display = f"₹{int(round(arr_val)):,}"
+                arr_display = f"â‚¹{int(round(arr_val)):,}"
 
             # Licensed seats from Subscriptions / PurchaseActivation / Company_Json / Employees
             sub_seats = 0
@@ -14449,7 +14442,7 @@ class CustomerOverviewAnalyticsAPI(APIView):
                 "industry": industry_name,
                 "kpis": {
                     "arr": arr_val,
-                    "arr_formatted": f"₹{int(arr_val):,}",
+                    "arr_formatted": f"â‚¹{int(arr_val):,}",
                     "arr_display": arr_display,
                     "licensed_seats": licensed_seats,
                     "active_users": active_users,
@@ -14495,7 +14488,7 @@ class CustomerOverviewAnalyticsAPI(APIView):
                 "subscription_summary": {
                     "plan": acc_subscribed_plan or (subscribed_products[0]["edition"] if subscribed_products else "Professional"),
                     "arr": arr_val,
-                    "arr_formatted": f"₹{int(arr_val):,}",
+                    "arr_formatted": f"â‚¹{int(arr_val):,}",
                     "next_renewal": str(renewal_date) if renewal_date else "Confirmed",
                     "days_left": days_left,
                     "renewal_likelihood": f"Renewal Likely ({health_score}%)" if renewal_likely else f"At Risk ({health_score}%)",
@@ -14535,7 +14528,7 @@ class CustomerUsageHealthAnalyticsAPI(APIView):
     Returns Customer Overview analytics for:
     - Usage & Adoption (Last 30 Days)
     - Customer Health (Score, Status & 4-item Checklist)
-    - Usage Trend – Active Users (Monthly curve & growth vs previous period)
+    - Usage Trend â€“ Active Users (Monthly curve & growth vs previous period)
 
     Strictly resolves customer_id (and optional product_id) by integer primary key (pk).
     """
@@ -16257,7 +16250,7 @@ class AddonDiscountCouponExportAPI(APIView):
 
             for item in module:
                 val_num = float(item.Discount_Value) if item.Discount_Value else 0
-                val_disp = f"{int(val_num) if val_num.is_integer() else val_num}%" if item.Discount_Type == 'Percentage' else f"₹{val_num:,.2f}"
+                val_disp = f"{int(val_num) if val_num.is_integer() else val_num}%" if item.Discount_Type == 'Percentage' else f"â‚¹{val_num:,.2f}"
                 vf = item.Valid_From.strftime("%Y-%m-%d") if item.Valid_From else ""
                 vt = item.Valid_To.strftime("%Y-%m-%d") if item.Valid_To else ""
                 cd = item.Created_Date.strftime("%Y-%m-%d") if item.Created_Date else ""
@@ -20032,7 +20025,7 @@ class ProductPriceMatrixAPI(APIView):
                         "status": r.Status or "Active",
                     }
                 cur = (r.Currency or "INR").upper()
-                sym = r.Currency_Symbol or {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£"}.get(cur, "")
+                sym = r.Currency_Symbol or {"INR": "â‚¹", "USD": "$", "EUR": "â‚¬", "GBP": "Â£"}.get(cur, "")
                 val_str = f"{sym}{int(r.Price) if float(r.Price) == int(r.Price) else float(r.Price):,}"
                 if cur == "INR":
                     grouped[key]["inr"] = val_str
@@ -21558,7 +21551,7 @@ class AddonDiscountCouponFilter(ListAPIView):
 
 # ========================================== Purchase & Activation =========================================== #
 
-def _format_inr_total(value, symbol="₹"):
+def _format_inr_total(value, symbol="â‚¹"):
     try:
         num = Decimal(str(value or 0))
     except Exception:
@@ -22051,7 +22044,7 @@ class PurchaseActivationTabAPI(APIView):
                         "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
                         "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
                         "Amount": float(p.Amount or 0),
-                        "Amount_Formatted": _format_inr_total(p.Amount, p.Currency_Symbol or "₹"),
+                        "Amount_Formatted": _format_inr_total(p.Amount, p.Currency_Symbol or "â‚¹"),
                         "Payment_Date": txn.Transaction_Date.isoformat() if (txn and txn.Transaction_Date) else (p.Purchase_Date.isoformat() if p.Purchase_Date else None),
                         "Payment_Status": p.Payment_Status,
                     }
@@ -22080,7 +22073,7 @@ class PurchaseActivationTabAPI(APIView):
                         "Customer_Name": p.Customer_Name or (p.Customer_Id.Organization_Name if p.Customer_Id else ""),
                         "Product_Name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ""),
                         "NetAmount": float(inv.Total_Amount) if inv else float(p.Amount or 0),
-                        "Amount_Formatted": _format_inr_total(inv.Total_Amount if inv else p.Amount, p.Currency_Symbol or "₹"),
+                        "Amount_Formatted": _format_inr_total(inv.Total_Amount if inv else p.Amount, p.Currency_Symbol or "â‚¹"),
                         "Payment_Status": p.Payment_Status,
                     }
                 )
@@ -32472,3 +32465,5408 @@ class IntegrationOverviewDashboardAPI(APIView):
             content_type="application/json",
             status=status.HTTP_200_OK,
         )
+
+
+# ==============================================================================
+# Tax Engine, Tax Masters & Tax KPIs (merged from invoice_tax, tax_views, tax_kpis)
+# ==============================================================================
+from decimal import InvalidOperation, ROUND_HALF_UP
+from django.db.models import Exists, OuterRef
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticatedOrReadOnly
+
+def money(value):
+    return Decimal(str(value or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+def invoice_day(value):
+    if isinstance(value, datetime):
+        return timezone.localdate(value) if timezone.is_aware(value) else value.date()
+    return value or timezone.localdate()
+
+
+def matches(conditions, customer, currency, amount):
+    context = {
+        'country': getattr(customer, 'Country', None),
+        'state': getattr(customer, 'State', None),
+        'customer_type': getattr(customer, 'Client_Type', None),
+        'currency': currency, 'min_amount': amount, 'max_amount': amount,
+    }
+    if isinstance(conditions, dict):
+        conditions = [
+            {'key': key, 'value': value, 'operator': {'min_amount': '>=', 'max_amount': '<='}.get(key, '=')}
+            for key, value in conditions.items()
+        ]
+    if not isinstance(conditions, list):
+        raise ValidationError('Invalid tax conditions.')
+    for condition in conditions:
+        if not isinstance(condition, dict):
+            raise ValidationError('Invalid tax condition.')
+        key, op, expected = (condition.get(k) for k in ('key', 'operator', 'value'))
+        if key not in context or op not in ('=', '!=', '>=', '<=', 'in') or expected in (None, ''):
+            raise ValidationError('Invalid tax condition field, operator or value.')
+        actual = context[key]
+        if actual in (None, ''):
+            return False
+        options = expected if isinstance(expected, list) else str(expected).split(',') if op == 'in' else [expected]
+        if key in ('min_amount', 'max_amount') or op in ('>=', '<='):
+            try:
+                actual = Decimal(str(actual))
+                options = [Decimal(str(v)) for v in options]
+                if not all(v.is_finite() for v in options):
+                    raise InvalidOperation
+            except InvalidOperation:
+                raise ValidationError('Tax comparison requires numeric values.')
+        else:
+            actual = str(actual).strip().casefold()
+            options = [str(v).strip().casefold() for v in options]
+        if not options:
+            return False
+        if op == 'in':
+            valid = actual in options
+        elif op == '!=':
+            valid = actual != options[0]
+        elif op == '>=':
+            valid = actual >= options[0]
+        elif op == '<=':
+            valid = actual <= options[0]
+        else:
+            valid = actual == options[0]
+        if not valid:
+            return False
+    return True
+
+
+def scope(org, prefix=''):
+    return Q(**{prefix + 'Organization_Id__isnull': True}) | Q(**{prefix + 'Organization_Id_id': org})
+
+
+def effective(day, prefix=''):
+    return (Q(**{prefix + 'Effective_From__lte': day, prefix + 'Status': 'Published',
+                 prefix + 'Is_Active': True, prefix + 'Is_Deleted': False})
+            & (Q(**{prefix + 'Effective_To__isnull': True}) | Q(**{prefix + 'Effective_To__gte': day})))
+
+
+def quote(*, org, customer, day, product, plan, kind, currency, amount, reference=None,
+          applicability=None, gross=None):
+    day = invoice_day(day)
+    target = Q(pk__in=[])
+    if product:
+        target |= Q(Mapping_Type='Product', Product_Id_id=product)
+    if plan:
+        target |= Q(Mapping_Type='Plan', Plan_Id_id=plan) & (Q(Product_Id=None) | Q(Product_Id_id=product))
+    if reference and kind in ('Addon', 'Storage', 'Service'):
+        target |= Q(Mapping_Type=kind, Mapping_Reference_Id=str(reference))
+    if not (product or plan or reference):
+        return None
+    candidates = TaxMapping.objects.select_related('TaxRule_Id__Tax_Id').filter(
+        target, scope(org), scope(org, 'TaxRule_Id__'), scope(org, 'TaxRule_Id__Tax_Id__'),
+        effective(day), effective(day, 'TaxRule_Id__'),
+        TaxRule_Id__Tax_Id__Is_Active=True, TaxRule_Id__Tax_Id__Is_Deleted=False,
+        TaxRule_Id__Transaction_Type=kind,
+    )
+    # Specific targets win over product defaults. Lower priority numbers run first.
+    def rank(mapping):
+        return (mapping.Mapping_Type == 'Product', mapping.Organization_Id_id is None,
+                mapping.TaxRule_Id.Priority, -mapping.pk)
+
+    for mapping in sorted(candidates, key=rank):
+        rule = mapping.TaxRule_Id
+        tax = rule.Tax_Id
+        country = getattr(customer, 'Country', None)
+        if country and tax.Country and country.strip().casefold() != tax.Country.strip().casefold():
+            continue
+        scopes = {s for s in (rule.Applicability, tax.Applicability, applicability) if s and s != 'Both'}
+        if len(scopes) > 1 or not matches(rule.Conditions, customer, currency, amount):
+            continue
+        rate = TaxRate.objects.filter(scope(org), effective(day), Tax_Id=tax).order_by(
+            '-Effective_From', '-Version', '-pk').first()
+        if not rate:
+            raise ValidationError('No published rate for ' + tax.Tax_Name + ' on the invoice date.')
+        exemptions = TaxExemption.objects.filter(
+            scope(org), Q(Valid_To=None) | Q(Valid_To__gte=day), Valid_From__lte=day,
+            Tax_Id=tax, Customer_Id=customer, Approval_Status='Approved', Is_Active=True, Is_Deleted=False)
+        relief = max((Decimal(100) if e.Exemption_Type == 'Full' else e.Exemption_Percentage
+                      for e in exemptions), default=Decimal(0))
+        pct = (rate.Rate * (100 - relief) / 100).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
+        if rule.Calculation_Method == 'Inclusive':
+            total = money(amount if gross is None else gross)
+            base = money(total * 100 / (100 + pct))
+        else:
+            base = money(amount)
+            total = base + money(base * pct / 100)
+        if base < 0 or total < base:
+            raise ValidationError('Invalid taxable amount.')
+        return dict(Tax_Id=tax, TaxRate_Id=rate, TaxRule_Id=rule, Tax_Code=tax.Tax_Code or tax.Tax_Id,
+                    Tax_Name=tax.Tax_Name, Tax_Rate=pct, Taxable_Amount=base, Tax_Amount=total-base,
+                    Total_Amount=total, Calculation_Method=rule.Calculation_Method)
+    return None
+
+
+
+def purchase_quote(purchase, day):
+    # Subscription-backed purchases already include their original tax.
+    gross = money(purchase.Amount)
+    subscription = purchase.Subscription_Id
+    old_rate = Decimal(str(subscription.TaxPercentage or 0)) if subscription else Decimal(0)
+    base = money(gross * 100 / (100 + old_rate)) if old_rate > 0 else gross
+    return quote(org=purchase.Organization_Id_id, customer=purchase.Customer_Id, day=day,
+                 product=purchase.Product_Id_id, plan=purchase.Plan_Id_id, kind='Purchase',
+                 currency=purchase.Currency, amount=base, gross=gross)
+
+
+def billing_fields(result):
+    return dict(Amount_Excl_Tax=result['Taxable_Amount'], Tax_Percentage=result['Tax_Rate'],
+                Tax_Amount=result['Tax_Amount'], Total_Amount=result['Total_Amount'])
+
+
+def snapshot(invoice, result, *, purchase=False, line=None):
+    if result is None:
+        return
+    if purchase:
+        existing = invoice.tax_details.first()
+        if existing:
+            for field, value in result.items():
+                setattr(existing, field, value)
+            existing.Organization_Id_id = invoice.Organization_Id_id
+            existing.Updated_By_id = invoice.Updated_By_id
+            existing.save()
+            return
+    InvoiceTaxDetail.objects.create(
+        InvoiceTaxDetail_Id='TXD' + uuid4().hex,
+        Organization_Id_id=invoice.Organization_Id_id, Created_By_id=invoice.Created_By_id,
+        Updated_By_id=invoice.Updated_By_id, InvoiceLineItem_Id=line,
+        PurchaseInvoice_Id=invoice if purchase else None, Invoice_Id=None if purchase else invoice, **result)
+
+
+def check_preview(raw, data):
+    if not raw.get('Check_Tax_Preview'):
+        return
+    for key, preview in [('Total_Amount', 'Preview_Total'), ('Tax_Amount', 'Preview_Tax')]:
+        if money(raw.get(preview, raw.get(key))) != money(data.get(key)):
+            raise ValidationError('Tax has changed. Refresh the invoice preview and try again.')
+
+
+def apply_purchase(data, purchase):
+    if purchase:
+        result = purchase_quote(purchase, data.get('Invoice_Date'))
+    else:
+        result = quote(org=getattr(data.get('Organization_Id'), 'pk', None), customer=data.get('Customer_Id'),
+                       day=data.get('Invoice_Date'), product=getattr(data.get('Product_Id'), 'pk', None),
+                       plan=getattr(data.get('Plan_Id'), 'pk', None), kind='Purchase', currency=data.get('Currency'),
+                       amount=money(data.get('Amount_Excl_Tax')), gross=data.get('Total_Amount'))
+    if result:
+        data.update(billing_fields(result))
+    elif purchase and data.get('Total_Amount') != purchase.Amount:
+        raise ValidationError('The invoice total must match the purchase amount.')
+    return result
+
+
+def apply_invoice(invoice, items):
+    lines = list(invoice.items.order_by('pk')) if items else [None]
+    if items and len(lines) != len(items):
+        raise ValidationError('Every invoice line must reference a valid product.')
+    subtotal = tax_total = Decimal(0)
+    mapped = False
+    for index, line in enumerate(lines):
+        item = items[index] if line else {}
+        sub = (line.Subscription_Id if line else None) or invoice.Subscription_Id
+        kind = {'addon': 'Addon', 'storage': 'Storage', 'service': 'Service'}.get(item.get('Item_Type'))
+        if not kind:
+            label = (invoice.InvoiceFor or '').strip().lower()
+            kind = {'renewal': 'Renewal', 'purchase': 'Purchase', 'addon': 'Addon', 'add-on': 'Addon',
+                    'storage': 'Storage', 'additional storage': 'Storage', 'service': 'Service'}.get(label, 'Subscription')
+        base = money(Decimal(str(line.UnitPrice)) * line.Quantity if line else invoice.InvoiceAmount)
+        result = quote(org=invoice.Organization_Id_id, customer=invoice.Customer_Id, day=invoice.Invoice_Date,
+                       product=(line.Product_Id_id if line else invoice.Product_Id_id) or getattr(sub, 'Product_Id_id', None),
+                       plan=(line.Plan_Id_id if line else None) or getattr(sub, 'Plan_Id_id', None),
+                       kind=kind, currency=getattr(sub, 'Currency_Code', None) or item.get('Currency', 'INR'),
+                       reference=item.get('Mapping_Reference_Id') or item.get('Addon_Id') or item.get('Storage_Id')
+                       or item.get('Service_Name'), applicability=item.get('Applicability'), amount=base)
+        if not result:
+            if line:
+                subtotal += base
+                tax_total += money(line.TaxAmount)
+            continue
+        mapped = True
+        subtotal += result['Taxable_Amount']
+        tax_total += result['Tax_Amount']
+        if line:
+            line.Tax = result['Tax_Code']
+            line.TaxPercentage = float(result['Tax_Rate'])
+            line.TaxAmount = float(result['Tax_Amount'])
+            line.TotalAmount = float(result['Total_Amount'])
+            line.save(update_fields=['Tax', 'TaxPercentage', 'TaxAmount', 'TotalAmount'])
+        snapshot(invoice, result, line=line)
+    if mapped:
+        invoice.InvoiceAmount, invoice.TaxAmount, invoice.NetAmount = map(float, (subtotal, tax_total, subtotal + tax_total))
+        invoice.save(update_fields=['InvoiceAmount', 'TaxAmount', 'NetAmount'])
+
+# ==============================================================================
+# 1. TaxMaster APIs
+# ==============================================================================
+
+class _TaxCRUD(APIView):
+    permission_classes = [IsAuthenticatedOrReadOnly]
+
+
+def _save_tax_record(serializer, request):
+    user = request.user
+    organization = getattr(user, 'Organization_Id', None)
+    if not organization or not Userorganizationmaster.objects.filter(pk=organization, Is_Deleted=False).exists():
+        raise ValueError('The signed-in user requires an active organization.')
+    instance = serializer.instance
+    if instance and instance.Organization_Id_id not in (None, organization):
+        raise ValueError('This record belongs to another organization.')
+    for key in ('Created_By', 'Updated_By', 'Organization_Id', 'Created_Date', 'Updated_Date'):
+        serializer.validated_data.pop(key, None)
+    audit = {'Updated_By': user, 'Updated_Date': timezone.now()}
+    if instance is None:
+        audit.update(Created_By=user, Organization_Id_id=organization)
+    serializer.save(**audit)
+
+
+class TaxMasterCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxMasterSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxMaster.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMasterSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxMaster.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMasterSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxMaster.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMasterSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxMaster.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMasterSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMasterListwithPagination(ListAPIView):
+    queryset = TaxMaster.objects.all()
+    serializer_class = TaxMasterSerializer
+
+    def get_queryset(self):
+        try:
+            module = TaxMaster.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxMaster: {str(e)}")
+
+
+class TaxMasterSearch(ListAPIView):
+    queryset = TaxMaster.objects.all()
+    serializer_class = TaxMasterSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxMaster.objects.filter(
+                (
+                    Q(Tax_Name__icontains=data) |
+                    Q(Tax_Code__icontains=data) |
+                    Q(Tax_Id__icontains=data) |
+                    Q(Tax_Type__icontains=data) |
+                    Q(Country__icontains=data) |
+                    Q(Tax_Category__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxMaster: {str(e)}")
+
+
+class TaxMasterlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxMaster.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxMasterSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxMasterFilter(ListAPIView):
+    queryset = TaxMaster.objects.all()
+    serializer_class = TaxMasterSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Tax_Name"):
+                filter_data["Tax_Name__icontains"] = data.get("Tax_Name")
+            if data.get("Tax_Code"):
+                filter_data["Tax_Code__icontains"] = data.get("Tax_Code")
+            if data.get("Tax_Type"):
+                filter_data["Tax_Type__icontains"] = data.get("Tax_Type")
+            if data.get("Country"):
+                filter_data["Country__icontains"] = data.get("Country")
+            if data.get("Applicability"):
+                filter_data["Applicability__icontains"] = data.get("Applicability")
+            if data.get("Is_Active") is not None:
+                filter_data["Is_Active"] = data.get("Is_Active")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxMaster, serializer=TaxMasterSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMasterExportAPI(APIView):
+    """Exports filtered TaxMaster rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxMaster.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Tax_Type"):
+            qs = qs.filter(Tax_Type__icontains=str(params.get("Tax_Type")).strip())
+        if params.get("Country"):
+            qs = qs.filter(Country__icontains=str(params.get("Country")).strip())
+        if params.get("Tax_Name"):
+            qs = qs.filter(Tax_Name__icontains=str(params.get("Tax_Name")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Tax_Name__icontains=term)
+                | Q(Tax_Code__icontains=term)
+                | Q(Tax_Id__icontains=term)
+                | Q(Tax_Type__icontains=term)
+                | Q(Country__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_masters_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Tax Id", "Tax Code", "Tax Name", "Tax Type", "Country", "Applicability", "Tax Category", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.Tax_Id or "",
+                obj.Tax_Code or "",
+                obj.Tax_Name or "",
+                obj.Tax_Type or "",
+                obj.Country or "",
+                obj.Applicability or "",
+                obj.Tax_Category or "",
+                "Active" if obj.Is_Active else "Inactive",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 2. TaxRate APIs
+# ==============================================================================
+
+class TaxRateCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxRateSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRateSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRateSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRateSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRateSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxRateListwithPagination(ListAPIView):
+    queryset = TaxRate.objects.all()
+    serializer_class = TaxRateSerializers
+
+    def get_queryset(self):
+        try:
+            module = TaxRate.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxRate: {str(e)}")
+
+
+class TaxRateSearch(ListAPIView):
+    queryset = TaxRate.objects.all()
+    serializer_class = TaxRateSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxRate.objects.filter(
+                (
+                    Q(TaxRate_Id__icontains=data) |
+                    Q(Status__icontains=data) |
+                    Q(Change_Reason__icontains=data) |
+                    Q(Tax_Id__Tax_Name__icontains=data) |
+                    Q(Tax_Id__Tax_Code__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxRate: {str(e)}")
+
+
+class TaxRatelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxRate.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxRateSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxRateFilter(ListAPIView):
+    queryset = TaxRate.objects.all()
+    serializer_class = TaxRateSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("TaxRate_Id"):
+                filter_data["TaxRate_Id__icontains"] = data.get("TaxRate_Id")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Tax_Id"):
+                filter_data["Tax_Id"] = data.get("Tax_Id")
+            if data.get("Version"):
+                filter_data["Version"] = data.get("Version")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxRate, serializer=TaxRateSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxRateExportAPI(APIView):
+    """Exports filtered TaxRate rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxRate.objects.select_related('Tax_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Tax_Id"):
+            qs = qs.filter(Tax_Id=params.get("Tax_Id"))
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(TaxRate_Id__icontains=term)
+                | Q(Status__icontains=term)
+                | Q(Change_Reason__icontains=term)
+                | Q(Tax_Id__Tax_Name__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_rates_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["TaxRate Id", "Tax Code", "Tax Name", "Rate (%)", "Effective From", "Effective To", "Version", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.TaxRate_Id or "",
+                obj.Tax_Id.Tax_Code if obj.Tax_Id else "",
+                obj.Tax_Id.Tax_Name if obj.Tax_Id else "",
+                str(obj.Rate),
+                obj.Effective_From.isoformat() if obj.Effective_From else "",
+                obj.Effective_To.isoformat() if obj.Effective_To else "",
+                obj.Version,
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 3. TaxRule APIs
+# ==============================================================================
+
+class TaxRuleCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxRuleSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxRule.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRuleSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxRule.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRuleSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxRule.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRuleSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxRule.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxRuleSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxRuleListwithPagination(ListAPIView):
+    queryset = TaxRule.objects.all()
+    serializer_class = TaxRuleSerializer
+
+    def get_queryset(self):
+        try:
+            module = TaxRule.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxRule: {str(e)}")
+
+
+class TaxRuleSearch(ListAPIView):
+    queryset = TaxRule.objects.all()
+    serializer_class = TaxRuleSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxRule.objects.filter(
+                (
+                    Q(TaxRule_Id__icontains=data) |
+                    Q(Rule_Name__icontains=data) |
+                    Q(Rule_Code__icontains=data) |
+                    Q(Transaction_Type__icontains=data) |
+                    Q(Status__icontains=data) |
+                    Q(Tax_Id__Tax_Name__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxRule: {str(e)}")
+
+
+class TaxRulelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxRule.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxRuleSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxRuleFilter(ListAPIView):
+    queryset = TaxRule.objects.all()
+    serializer_class = TaxRuleSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Rule_Name"):
+                filter_data["Rule_Name__icontains"] = data.get("Rule_Name")
+            if data.get("Rule_Code"):
+                filter_data["Rule_Code__icontains"] = data.get("Rule_Code")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Transaction_Type"):
+                filter_data["Transaction_Type__icontains"] = data.get("Transaction_Type")
+            if data.get("Tax_Id"):
+                filter_data["Tax_Id"] = data.get("Tax_Id")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxRule, serializer=TaxRuleSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxRuleExportAPI(APIView):
+    """Exports filtered TaxRule rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxRule.objects.select_related('Tax_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Transaction_Type"):
+            qs = qs.filter(Transaction_Type__icontains=str(params.get("Transaction_Type")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(TaxRule_Id__icontains=term)
+                | Q(Rule_Name__icontains=term)
+                | Q(Rule_Code__icontains=term)
+                | Q(Transaction_Type__icontains=term)
+                | Q(Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_rules_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["TaxRule Id", "Rule Code", "Rule Name", "Tax", "Transaction Type", "Calculation Method", "Priority", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.TaxRule_Id or "",
+                obj.Rule_Code or "",
+                obj.Rule_Name or "",
+                obj.Tax_Id.Tax_Name if obj.Tax_Id else "",
+                obj.Transaction_Type or "",
+                obj.Calculation_Method or "",
+                obj.Priority,
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 4. TaxMapping APIs
+# ==============================================================================
+
+class TaxPurchaseMappingAPI(_TaxCRUD):
+    """Publish a separate Purchase rule and mapping without changing the source."""
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        from django.shortcuts import get_object_or_404
+        from rest_framework.exceptions import ValidationError
+        org = request.user.Organization_Id
+        if not org or not Userorganizationmaster.objects.filter(pk=org, Is_Deleted=False).exists():
+            raise ValidationError({'detail': 'An active organization is required.'})
+        source = get_object_or_404(
+            TaxMapping.objects.select_for_update().filter(scope(org)), pk=request.data.get('mapping_id'),
+            Mapping_Type='Product', Status='Published', Is_Deleted=False, Is_Active=True)
+        product = get_object_or_404(ProductMaster.objects.select_for_update().filter(scope(org)),
+                                    pk=source.Product_Id_id, Is_Deleted=False, Is_Active=True)
+        rule = get_object_or_404(TaxRule.objects.filter(scope(org)), pk=source.TaxRule_Id_id,
+                                 Is_Active=True, Is_Deleted=False, Status='Published', Transaction_Type='Subscription')
+        tax = get_object_or_404(TaxMaster.objects.filter(scope(org)), pk=rule.Tax_Id_id,
+                                Is_Active=True, Is_Deleted=False)
+        if str(product.pk) != str(request.data.get('product_id')) or str(tax.pk) != str(request.data.get('tax_id')):
+            raise ValidationError({'detail': 'The source mapping changed. Refresh and try again.'})
+        dates = serializers.DateField()
+        start = dates.run_validation(request.data.get('effective_from'))
+        end = dates.run_validation(request.data.get('effective_to'))
+        if end < start:
+            raise ValidationError({'detail': 'Choose a valid date range.'})
+        if not TaxRate.objects.filter(scope(org), Q(Effective_To=None) | Q(Effective_To__gte=end),
+                Tax_Id=tax, Is_Deleted=False, Is_Active=True, Status='Published', Effective_From__lte=start).exists():
+            raise ValidationError({'detail': 'Choose dates covered by a published tax rate.'})
+        if TaxMapping.objects.filter(scope(org), Q(Effective_To=None) | Q(Effective_To__gte=start),
+                Effective_From__lte=end, Product_Id=product, Mapping_Type='Product',
+                Is_Deleted=False, Is_Active=True, Status='Published',
+                TaxRule_Id__Transaction_Type='Purchase', TaxRule_Id__Status='Published',
+                TaxRule_Id__Is_Active=True, TaxRule_Id__Is_Deleted=False).exists():
+            raise ValidationError({'detail': 'This product already has a published purchase mapping for these dates.'})
+        name = (product.Product_Name or product.Product_Code or str(product.pk))[:160]
+        common = dict(Effective_From=start, Effective_To=end, Status='Published')
+        new_rule = TaxRuleSerializer(data=dict(common, Rule_Name=name + ' Purchase Tax',
+            Rule_Code='PUR_{}_{}_{}'.format(org, product.pk, start.strftime('%Y%m%d')),
+            Tax_Id=tax.pk, Transaction_Type='Purchase', Applicability='Both', Conditions=[],
+            Calculation_Method='Exclusive', Priority=1))
+        new_rule.is_valid(raise_exception=True)
+        _save_tax_record(new_rule, request)
+        new_mapping = TaxMappingSerializer(data=dict(common, Mapping_Name=name + ' Purchase Tax',
+            Mapping_Type='Product', Product_Id=product.pk, TaxRule_Id=new_rule.instance.pk))
+        new_mapping.is_valid(raise_exception=True)
+        _save_tax_record(new_mapping, request)
+        return Response(new_mapping.data, status=201)
+
+
+class TaxMappingCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxMappingSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMappingSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMappingSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMappingSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxMappingSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMappingListwithPagination(ListAPIView):
+    queryset = TaxMapping.objects.all()
+    serializer_class = TaxMappingSerializer
+
+    def get_queryset(self):
+        try:
+            module = TaxMapping.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxMapping: {str(e)}")
+
+
+class TaxMappingSearch(ListAPIView):
+    queryset = TaxMapping.objects.all()
+    serializer_class = TaxMappingSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxMapping.objects.filter(
+                (
+                    Q(TaxMapping_Id__icontains=data) |
+                    Q(Mapping_Name__icontains=data) |
+                    Q(Mapping_Type__icontains=data) |
+                    Q(Mapping_Reference_Id__icontains=data) |
+                    Q(Status__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxMapping: {str(e)}")
+
+
+class TaxMappinglistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxMapping.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxMappingSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxMappingFilter(ListAPIView):
+    queryset = TaxMapping.objects.all()
+    serializer_class = TaxMappingSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Mapping_Name"):
+                filter_data["Mapping_Name__icontains"] = data.get("Mapping_Name")
+            if data.get("Mapping_Type"):
+                filter_data["Mapping_Type__icontains"] = data.get("Mapping_Type")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Product_Id"):
+                filter_data["Product_Id"] = data.get("Product_Id")
+            if data.get("Plan_Id"):
+                filter_data["Plan_Id"] = data.get("Plan_Id")
+            if data.get("TaxRule_Id"):
+                filter_data["TaxRule_Id"] = data.get("TaxRule_Id")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxMapping, serializer=TaxMappingSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMappingExportAPI(APIView):
+    """Exports filtered TaxMapping rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxMapping.objects.select_related('Product_Id', 'Plan_Id', 'TaxRule_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Mapping_Type"):
+            qs = qs.filter(Mapping_Type__icontains=str(params.get("Mapping_Type")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(TaxMapping_Id__icontains=term)
+                | Q(Mapping_Name__icontains=term)
+                | Q(Mapping_Type__icontains=term)
+                | Q(Mapping_Reference_Id__icontains=term)
+                | Q(Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_mappings_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["TaxMapping Id", "Mapping Name", "Mapping Type", "Product", "Plan", "Reference Id", "Tax Rule", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.TaxMapping_Id or "",
+                obj.Mapping_Name or "",
+                obj.Mapping_Type or "",
+                obj.Product_Id.Product_Name if obj.Product_Id else "",
+                obj.Plan_Id.Plan_Name if obj.Plan_Id else "",
+                obj.Mapping_Reference_Id or "",
+                obj.TaxRule_Id.Rule_Name if obj.TaxRule_Id else "",
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 5. TaxExemption APIs
+# ==============================================================================
+
+class TaxExemptionCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = TaxExemptionSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxExemption.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxExemptionSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxExemption.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxExemptionSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = TaxExemption.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxExemptionSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = TaxExemption.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = TaxExemptionSerializer(module, {"Is_Deleted": True}, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxExemptionListwithPagination(ListAPIView):
+    queryset = TaxExemption.objects.all()
+    serializer_class = TaxExemptionSerializers
+
+    def get_queryset(self):
+        try:
+            module = TaxExemption.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching TaxExemption: {str(e)}")
+
+
+class TaxExemptionSearch(ListAPIView):
+    queryset = TaxExemption.objects.all()
+    serializer_class = TaxExemptionSerializers
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = TaxExemption.objects.filter(
+                (
+                    Q(Exemption_Id__icontains=data) |
+                    Q(Exemption_Name__icontains=data) |
+                    Q(Certificate_Number__icontains=data) |
+                    Q(Approval_Status__icontains=data)
+                ) & Q(Is_Deleted=False)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching TaxExemption: {str(e)}")
+
+
+class TaxExemptionlistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = TaxExemption.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = TaxExemptionSerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TaxExemptionFilter(ListAPIView):
+    queryset = TaxExemption.objects.all()
+    serializer_class = TaxExemptionSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Exemption_Name"):
+                filter_data["Exemption_Name__icontains"] = data.get("Exemption_Name")
+            if data.get("Certificate_Number"):
+                filter_data["Certificate_Number__icontains"] = data.get("Certificate_Number")
+            if data.get("Approval_Status"):
+                filter_data["Approval_Status__icontains"] = data.get("Approval_Status")
+            if data.get("Exemption_Type"):
+                filter_data["Exemption_Type__icontains"] = data.get("Exemption_Type")
+            if data.get("Customer_Id"):
+                filter_data["Customer_Id"] = data.get("Customer_Id")
+            if data.get("Tax_Id"):
+                filter_data["Tax_Id"] = data.get("Tax_Id")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=TaxExemption, serializer=TaxExemptionSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxExemptionExportAPI(APIView):
+    """Exports filtered TaxExemption rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = TaxExemption.objects.select_related('Customer_Id', 'Tax_Id').filter(Is_Deleted=False).order_by('-id')
+        if params.get("Approval_Status"):
+            qs = qs.filter(Approval_Status__icontains=str(params.get("Approval_Status")).strip())
+        if params.get("Exemption_Type"):
+            qs = qs.filter(Exemption_Type__icontains=str(params.get("Exemption_Type")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(Exemption_Id__icontains=term)
+                | Q(Exemption_Name__icontains=term)
+                | Q(Certificate_Number__icontains=term)
+                | Q(Approval_Status__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_exemptions_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Exemption Id", "Exemption Name", "Customer", "Tax", "Type", "Percentage", "Certificate", "Valid From", "Valid To", "Approval Status"])
+        for obj in qs:
+            cust_name = (
+                (obj.Customer_Id.Organization_Name or obj.Customer_Id.Contact_Name)
+                if obj.Customer_Id else ""
+            )
+            writer.writerow([
+                obj.Exemption_Id or "",
+                obj.Exemption_Name or "",
+                cust_name or "",
+                obj.Tax_Id.Tax_Name if obj.Tax_Id else "",
+                obj.Exemption_Type or "",
+                str(obj.Exemption_Percentage),
+                obj.Certificate_Number or "",
+                obj.Valid_From.isoformat() if obj.Valid_From else "",
+                obj.Valid_To.isoformat() if obj.Valid_To else "",
+                obj.Approval_Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 6. InvoiceTaxDetail APIs
+# ==============================================================================
+
+class InvoiceTaxDetailCRUD(_TaxCRUD):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = InvoiceTaxDetailSerializer(data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = InvoiceTaxDetail.objects.get(id=data['id'])
+            serialize = InvoiceTaxDetailSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = InvoiceTaxDetail.objects.get(id=data['id'])
+            serialize = InvoiceTaxDetailSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = InvoiceTaxDetail.objects.get(id=data['id'])
+            serialize = InvoiceTaxDetailSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                _save_tax_record(serialize, request)
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        return Response(
+            {"detail": "Historical invoice tax details cannot be deleted."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
+
+
+class InvoiceTaxDetailListwithPagination(ListAPIView):
+    queryset = InvoiceTaxDetail.objects.all()
+    serializer_class = InvoiceTaxDetailSerializers
+
+    def get_queryset(self):
+        try:
+            module = InvoiceTaxDetail.objects.all().order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching InvoiceTaxDetail: {str(e)}")
+
+
+class InvoiceTaxDetailSearch(ListAPIView):
+    queryset = InvoiceTaxDetail.objects.all()
+    serializer_class = InvoiceTaxDetailSerializers
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search', '')
+            module = InvoiceTaxDetail.objects.filter(
+                Q(InvoiceTaxDetail_Id__icontains=data) |
+                Q(Tax_Code__icontains=data) |
+                Q(Tax_Name__icontains=data) |
+                Q(Calculation_Method__icontains=data)
+            ).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while searching InvoiceTaxDetail: {str(e)}")
+
+
+class InvoiceTaxDetaillistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = InvoiceTaxDetail.objects.all().order_by('-id')
+        serialize = InvoiceTaxDetailSerializers(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class InvoiceTaxDetailFilter(ListAPIView):
+    queryset = InvoiceTaxDetail.objects.all()
+    serializer_class = InvoiceTaxDetailSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.views import requestget
+
+            data = request.data
+            filter_data = {}
+
+            if data.get("Tax_Code"):
+                filter_data["Tax_Code__icontains"] = data.get("Tax_Code")
+            if data.get("Tax_Name"):
+                filter_data["Tax_Name__icontains"] = data.get("Tax_Name")
+            if data.get("Calculation_Method"):
+                filter_data["Calculation_Method__icontains"] = data.get("Calculation_Method")
+            if data.get("Invoice_Id"):
+                filter_data["Invoice_Id"] = data.get("Invoice_Id")
+            if data.get("PurchaseInvoice_Id"):
+                filter_data["PurchaseInvoice_Id"] = data.get("PurchaseInvoice_Id")
+            if data.get("Tax_Id"):
+                filter_data["Tax_Id"] = data.get("Tax_Id")
+            if data.get("TaxRate_Id"):
+                filter_data["TaxRate_Id"] = data.get("TaxRate_Id")
+            if data.get("TaxRule_Id"):
+                filter_data["TaxRule_Id"] = data.get("TaxRule_Id")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("Created_By"):
+                filter_data["Created_By"] = data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            return requestget(model=InvoiceTaxDetail, serializer=InvoiceTaxDetailSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class InvoiceTaxDetailExportAPI(APIView):
+    """Exports filtered InvoiceTaxDetail rows to CSV."""
+
+    def _export_csv(self, params):
+        qs = InvoiceTaxDetail.objects.select_related('Invoice_Id', 'PurchaseInvoice_Id').all().order_by('-id')
+        if params.get("Tax_Code"):
+            qs = qs.filter(Tax_Code__icontains=str(params.get("Tax_Code")).strip())
+        if params.get("Calculation_Method"):
+            qs = qs.filter(Calculation_Method__icontains=str(params.get("Calculation_Method")).strip())
+        if params.get("search"):
+            term = str(params.get("search")).strip()
+            qs = qs.filter(
+                Q(InvoiceTaxDetail_Id__icontains=term)
+                | Q(Tax_Code__icontains=term)
+                | Q(Tax_Name__icontains=term)
+                | Q(Calculation_Method__icontains=term)
+            )
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="invoice_tax_details_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Detail Id", "Invoice", "Purchase Invoice", "Tax Code", "Tax Name", "Tax Rate (%)", "Taxable Amount", "Tax Amount", "Total Amount", "Method"])
+        for obj in qs:
+            writer.writerow([
+                obj.InvoiceTaxDetail_Id or "",
+                (obj.Invoice_Id.Invoice_Code or obj.Invoice_Id.Invoice_Id) if obj.Invoice_Id else "",
+                obj.PurchaseInvoice_Id.Invoice_No if obj.PurchaseInvoice_Id else "",
+                obj.Tax_Code or "",
+                obj.Tax_Name or "",
+                str(obj.Tax_Rate),
+                str(obj.Taxable_Amount),
+                str(obj.Tax_Amount),
+                str(obj.Total_Amount),
+                obj.Calculation_Method or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+# ==============================================================================
+# 7. Tax Reports Tab
+# ==============================================================================
+
+def _build_tax_report_data(params):
+    """Aggregate Tax Masters reporting metrics across the six core tax tables."""
+    org_id = params.get("Organization_Id")
+    tax_id = params.get("Tax_Id")
+    tax_type = params.get("Tax_Type")
+    country = params.get("Country")
+    from_date = params.get("fromdate")
+    to_date = params.get("todate")
+
+    taxes_qs = TaxMaster.objects.filter(Is_Deleted=False)
+    rates_qs = TaxRate.objects.filter(Is_Deleted=False)
+    rules_qs = TaxRule.objects.filter(Is_Deleted=False)
+    mappings_qs = TaxMapping.objects.filter(Is_Deleted=False)
+    exemptions_qs = TaxExemption.objects.filter(Is_Deleted=False)
+    details_qs = InvoiceTaxDetail.objects.all()
+
+    if org_id not in (None, ""):
+        taxes_qs = taxes_qs.filter(Organization_Id_id=org_id)
+        rates_qs = rates_qs.filter(Organization_Id_id=org_id)
+        rules_qs = rules_qs.filter(Organization_Id_id=org_id)
+        mappings_qs = mappings_qs.filter(Organization_Id_id=org_id)
+        exemptions_qs = exemptions_qs.filter(Organization_Id_id=org_id)
+        details_qs = details_qs.filter(Organization_Id_id=org_id)
+
+    if tax_id not in (None, ""):
+        taxes_qs = taxes_qs.filter(id=tax_id)
+        rates_qs = rates_qs.filter(Tax_Id_id=tax_id)
+        rules_qs = rules_qs.filter(Tax_Id_id=tax_id)
+        mappings_qs = mappings_qs.filter(TaxRule_Id__Tax_Id_id=tax_id)
+        exemptions_qs = exemptions_qs.filter(Tax_Id_id=tax_id)
+        details_qs = details_qs.filter(Tax_Id_id=tax_id)
+
+    if tax_type not in (None, ""):
+        taxes_qs = taxes_qs.filter(Tax_Type=tax_type)
+        details_qs = details_qs.filter(Tax_Id__Tax_Type=tax_type)
+    if country not in (None, ""):
+        taxes_qs = taxes_qs.filter(Country__icontains=str(country).strip())
+        details_qs = details_qs.filter(Tax_Id__Country__icontains=str(country).strip())
+
+    if from_date and to_date:
+        details_qs = details_qs.filter(Created_Date__date__range=[from_date, to_date])
+
+    totals = details_qs.aggregate(
+        total_taxable=Sum("Taxable_Amount"),
+        total_tax=Sum("Tax_Amount"),
+        total_amount=Sum("Total_Amount"),
+        total_lines=Count("id"),
+    )
+    breakdown = list(
+        details_qs.values("Tax_Id", "Tax_Id__Tax_Id", "Tax_Code", "Tax_Name", "Tax_Id__Tax_Type")
+        .annotate(
+            invoice_count=Count("id"),
+            taxable_amount=Sum("Taxable_Amount"),
+            tax_amount=Sum("Tax_Amount"),
+            total_amount=Sum("Total_Amount"),
+        )
+        .order_by("-tax_amount", "Tax_Code")
+    )
+    for row in breakdown:
+        for k in ("taxable_amount", "tax_amount", "total_amount"):
+            row[k] = str(row[k] or Decimal("0.00"))
+
+    exemption_counts = {
+        row["Approval_Status"]: row["count"]
+        for row in exemptions_qs.values("Approval_Status").annotate(count=Count("id"))
+    }
+
+    return {
+        "summary": {
+            "active_taxes": taxes_qs.filter(Is_Active=True).count(),
+            "published_rates": rates_qs.filter(Status="Published", Is_Active=True).count(),
+            "published_rules": rules_qs.filter(Status="Published", Is_Active=True).count(),
+            "published_mappings": mappings_qs.filter(Status="Published", Is_Active=True).count(),
+            "approved_exemptions": exemption_counts.get("Approved", 0),
+            "pending_exemptions": exemption_counts.get("Pending", 0),
+            "invoice_tax_entries": totals["total_lines"] or 0,
+            "total_taxable_amount": str(totals["total_taxable"] or Decimal("0.00")),
+            "total_tax_amount": str(totals["total_tax"] or Decimal("0.00")),
+            "total_billed_amount": str(totals["total_amount"] or Decimal("0.00")),
+        },
+        "tax_breakdown": breakdown,
+        "exemption_summary": exemption_counts,
+    }
+
+
+class TaxReportSummaryAPI(APIView):
+    """Aggregated Tax Masters report retrieved across all six Tax Masters models."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return Response({"status": True, "data": _build_tax_report_data(request.query_params)}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"status": False, "Error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return Response({"status": True, "data": _build_tax_report_data(request.data or {})}, status=status.HTTP_200_OK)
+        except Exception as exc:
+            return Response({"status": False, "Error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxReportExportAPI(APIView):
+    """Exports aggregated Tax Masters breakdown report to CSV."""
+
+    def _export_csv(self, params):
+        report = _build_tax_report_data(params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="tax_report_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Tax Id", "Tax Code", "Tax Name", "Tax Type", "Entries", "Taxable Amount", "Tax Amount", "Total Amount"])
+        for row in report["tax_breakdown"]:
+            writer.writerow([
+                row.get("Tax_Id__Tax_Id") or "",
+                row.get("Tax_Code") or "",
+                row.get("Tax_Name") or "",
+                row.get("Tax_Id__Tax_Type") or "",
+                row.get("invoice_count") or 0,
+                row.get("taxable_amount") or "0.00",
+                row.get("tax_amount") or "0.00",
+                row.get("total_amount") or "0.00",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class TaxMasterKPIAPI(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            data = {
+                "tax_types": TaxMaster.objects.filter(Is_Deleted=False).values("Tax_Type").distinct().count(),
+                "tax_rates": TaxRate.objects.filter(Is_Deleted=False).count(),
+                "tax_rules": TaxRule.objects.filter(Is_Deleted=False).count(),
+                "tax_mappings": TaxMapping.objects.filter(Is_Deleted=False).count(),
+                "tax_exemptions": TaxExemption.objects.filter(Is_Deleted=False).count(),
+            }
+            return HttpResponse(JSONRenderer().render(data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class TaxMasterLookupsAPI(APIView):
+    def _extract(self, names, defaults):
+        for name in names:
+            row = Userlookup.objects.filter(Lookupname__iexact=name, Is_Deleted=False).first()
+            if row and isinstance(row.Values, list) and len(row.Values) > 0:
+                values = []
+                for item in row.Values:
+                    val = item.get("value") if isinstance(item, dict) else item
+                    lbl = item.get("label") if isinstance(item, dict) else item
+                    text = str(val or lbl or "").strip()
+                    if text:
+                        values.append(text)
+                if values:
+                    return values
+        return defaults
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = {
+                "tax_types": self._extract(
+                    ["Tax Type", "Tax Types", "Tax_Type"],
+                    ["GST", "IGST", "CGST", "SGST", "VAT", "Sales Tax", "Service Tax", "Other"],
+                ),
+                "applicabilities": self._extract(
+                    ["Tax Applicability", "Applicability"],
+                    ["Goods", "Services", "Both"],
+                ),
+                "categories": self._extract(
+                    ["Tax Category", "Tax_Category"],
+                    ["Standard", "Reduced", "Zero-rated", "Exempt"],
+                ),
+            }
+            return Response({"status": True, **data}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+def _records(model, user):
+    org = user.Organization_Id
+    return model.objects.filter(Q(Organization_Id_id=org) | Q(Organization_Id__isnull=True), Is_Deleted=False)
+
+
+class TaxRateKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        today = timezone.localdate()
+        published = Q(Status='Published')
+        return Response(_records(TaxRate, request.user).aggregate(
+            total=Count('pk'),
+            published=Count('pk', filter=published),
+            draft=Count('pk', filter=Q(Status='Draft')),
+            inactive=Count('pk', filter=Q(Status='Inactive')),
+            expiring=Count('pk', filter=published & Q(Effective_To__range=(today, today + timedelta(days=30)))),
+        ))
+
+
+class TaxRuleKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        return Response(_records(TaxRule, request.user).aggregate(
+            total=Count('pk'),
+            active=Count('pk', filter=Q(Status='Published')),
+            draft=Count('pk', filter=Q(Status='Draft')),
+            product=Count('pk', filter=Q(Applicability__in=('Goods', 'Both'))),
+            service=Count('pk', filter=Q(Applicability__in=('Services', 'Both'))),
+        ))
+
+
+def _unmapped_targets(user):
+    # Any non-deleted mapping counts, including a plan referencing its parent product.
+    mappings = _records(TaxMapping, user)
+    products = _records(ProductMaster, user).filter(Is_Active=True)
+    plans = _records(Plan, user)
+    return (
+        products.filter(~Exists(mappings.filter(Product_Id_id=OuterRef('pk')))),
+        plans.filter(~Exists(mappings.filter(Plan_Id_id=OuterRef('pk')))),
+    )
+
+
+class TaxUnmappedItemsAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        products, plans = _unmapped_targets(request.user)
+        parents = _records(ProductMaster, request.user).filter(pk=OuterRef('Product_id'))
+        return Response({
+            'products': list(products.order_by('Product_Name', 'pk').values('id', 'Product_Name', 'Product_Code')),
+            'plans': list(plans.annotate(parent_id=parents.values('pk')[:1],
+                                         parent_name=parents.values('Product_Name')[:1])
+                          .order_by('Plan_Name', 'pk').values('id', 'Plan_Name', 'Plan_Id', 'parent_id', 'parent_name')),
+        })
+
+
+class TaxMappingKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        mappings = _records(TaxMapping, request.user)
+        counts = mappings.aggregate(
+            total=Count('pk'),
+            product_mappings=Count('pk', filter=Q(Mapping_Type='Product')),
+            plan_mappings=Count('pk', filter=Q(Mapping_Type='Plan')),
+            active_mappings=Count('pk', filter=Q(Status='Published')),
+        )
+        products, plans = _unmapped_targets(request.user)
+        counts['unmapped'] = products.count() + plans.count()
+        return Response(counts)
+
+
+class TaxExemptionKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        today = timezone.localdate()
+        approved = Q(Approval_Status='Approved')
+        return Response(_records(TaxExemption, request.user).aggregate(
+            total=Count('pk'),
+            pending=Count('pk', filter=Q(Approval_Status='Pending')),
+            approved=Count('pk', filter=approved),
+            rejected=Count('pk', filter=Q(Approval_Status='Rejected')),
+            expiring=Count('pk', filter=approved & Q(Valid_To__range=(today, today + timedelta(days=30)))),
+        ))
+
+
+
+# Knowledge Base :--
+
+
+
+class KnowledgeBaseSettingsCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        return Response(KnowledgeBaseSettingsSerializer(kb_settings()).data)
+
+    @transaction.atomic
+    def patch(self, request, *args, **kwargs):
+        settings = KnowledgeBaseSettings.objects.select_for_update().order_by("pk").first()
+        if settings is None:
+            settings, _ = KnowledgeBaseSettings.objects.select_for_update().get_or_create(
+                Settings_Id="KBS000000001", defaults={"Default_Visibility": "Internal", "Created_By": request.user},
+            )
+        if not hasattr(request.data, "items"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        protected = {"id", "Settings_Id", "Is_Deleted", "Created_By", "Created_Date", "Updated_By", "Updated_Date"}
+        serializer = KnowledgeBaseSettingsSerializer(settings, data={
+            field: value for field, value in request.data.items() if field not in protected
+        }, partial=True)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        if values.get("Default_Visibility", "Internal") not in KB_VISIBILITIES:
+            raise ValidationError({"Default_Visibility": "Select a supported visibility."})
+        if values.get("Max_Attachment_Size_MB", 1) < 1:
+            raise ValidationError({"Max_Attachment_Size_MB": "Set a positive size limit."})
+        serializer.save(Updated_By=request.user)
+        return Response(serializer.data)
+
+    post = put = patch
+
+
+class KnowledgeBaseSettingsListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseSettings.objects.all()
+    serializer_class = KnowledgeBaseSettingsSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseSettings.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+        return module
+
+
+class KnowledgeBaseSettingsSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseSettings.objects.all()
+    serializer_class = KnowledgeBaseSettingsSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Default_Visibility__icontains=data)).order_by('-pk')
+        return module
+
+
+class KnowledgeBaseSettingslistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseSettings.objects.all()
+        serialize = KnowledgeBaseSettingsSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseSettingsFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseSettings.objects.all()
+    serializer_class=KnowledgeBaseSettingsSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data = {}
+
+        if data.get("Default_Visibility"):
+            filter_data["Default_Visibility__icontains"]=data.get("Default_Visibility")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ())
+
+
+
+
+# Knowledge base Category :-
+
+
+
+class KnowledgeBaseMasterCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+    serializer_class = None
+    model = None
+
+    def get(self, request, *args, **kwargs):
+        record = get_object_or_404(self.model, pk=kb_record_id(request.query_params), Is_Deleted=False)
+        return Response(self.serializer_class(record).data)
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        return self.save_record(request)
+
+    @transaction.atomic
+    def patch(self, request, *args, **kwargs):
+        return self.save_record(request, kb_record_id(request.data))
+
+    put = patch
+
+    def save_record(self, request, record_id=None):
+        # Lock each master table before checking hierarchy or generating its sequential ID.
+        kb_lock_ids(1 if self.model is KnowledgeBaseCategory else 2)
+        record = None
+        if record_id is not None:
+            record = get_object_or_404(self.model.objects.select_for_update(), pk=record_id, Is_Deleted=False)
+        if not hasattr(request.data, "items"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        protected = {
+            "id", "Category_Id", "ContentType_Id", "Is_Deleted",
+            "Created_By", "Updated_By", "Created_Date", "Updated_Date",
+        }
+        data = {field: value for field, value in request.data.items() if field not in protected}
+        serializer = self.serializer_class(record, data=data, partial=record is not None)
+        serializer.is_valid(raise_exception=True)
+        values = serializer.validated_data
+        status = values.get("Status", getattr(record, "Status", None)) or "Active"
+        if status.lower() not in ("active", "inactive"):
+            raise ValidationError({"Status": "Use Active or Inactive."})
+        if self.model is KnowledgeBaseCategory:
+            parent = values.get("Parent_Category", getattr(record, "Parent_Category", None))
+            kb_category_products(parent, record_id)
+            if status.lower() == "inactive" and record and record.sub_categories.filter(
+                Is_Deleted=False, Status__iexact="active",
+            ).exists():
+                raise ValidationError({"Status": "Deactivate or reassign active children first."})
+            products = values.get("Products", [])
+            if any(not product.Is_Active or product.Is_Deleted for product in products):
+                raise ValidationError({"Products": "Select active products."})
+        else:
+            kind = values.get("Content_Kind", getattr(record, "Content_Kind", None))
+            name = values.get("ContentType_Name", getattr(record, "ContentType_Name", None))
+            if not name:
+                raise ValidationError({"ContentType_Name": "Enter a content type name."})
+            if kind not in ("article", "faq"):
+                raise ValidationError({"Content_Kind": "Use article or faq."})
+            if record and kind != record.Content_Kind and record.articles.filter(Is_Deleted=False).exists():
+                raise ValidationError({"Content_Kind": "This content type is assigned to existing records."})
+        audit = {"Updated_By": request.user}
+        if record is None:
+            audit["Created_By"] = request.user
+        try:
+            with transaction.atomic():
+                saved = serializer.save(Status=status.capitalize(), **audit)
+                if self.model is KnowledgeBaseCategory and kb_active(saved):
+                    kb_validate_category_branch(saved)
+        except IntegrityError as exc:
+            raise ValidationError({"detail": "The code or identifier already exists."}) from exc
+        return Response(serializer.data)
+
+    @transaction.atomic
+    def delete(self, request, *args, **kwargs):
+        record = get_object_or_404(
+            self.model.objects.select_for_update(), pk=kb_record_id(request.query_params), Is_Deleted=False,
+        )
+        if record.articles.filter(Is_Deleted=False).exists() or (
+            isinstance(record, KnowledgeBaseCategory) and record.sub_categories.filter(Is_Deleted=False).exists()
+        ):
+            raise ValidationError({"id": "Reassign dependent records before deleting this record."})
+        record.Is_Deleted = True
+        record.Updated_By = request.user
+        record.save(update_fields=["Is_Deleted", "Updated_By", "Updated_Date"])
+        return Response(self.serializer_class(record).data)
+
+
+class KnowledgeBaseCategoryCRUD(KnowledgeBaseMasterCRUD):
+    serializer_class = KnowledgeBaseCategorySerializer
+    model = KnowledgeBaseCategory
+
+
+class KnowledgeBaseCategoryListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseCategorySerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseCategory.objects.filter(Is_Deleted=False).order_by('-id')
+        return kb_filter_query(module, self.request.query_params, ('Status', 'Parent_Category', 'Products'))
+
+
+class KnowledgeBaseCategorySearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseCategorySerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Category_Name__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Status', 'Parent_Category', 'Products'))
+
+
+class KnowledgeBaseCategorylistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
+        module = kb_filter_query(module, data, ('Status', 'Parent_Category', 'Products'))
+        serialize = KnowledgeBaseCategorySerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseCategoryFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseCategory.objects.filter(Is_Deleted=False)
+    serializer_class=KnowledgeBaseCategorySerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("Category_Name"):
+            filter_data["Category_Name__icontains"]=data.get("Category_Name")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Status', 'Parent_Category', 'Products'))
+
+
+
+# Knowledge Base Content Type :-
+
+
+
+class KnowledgeBaseContentTypeCRUD(KnowledgeBaseMasterCRUD):
+    serializer_class = KnowledgeBaseContentTypeSerializer
+    model = KnowledgeBaseContentType
+
+
+class KnowledgeBaseContentTypeListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseContentTypeSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseContentType.objects.filter(Is_Deleted=False).order_by('-id')
+        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status'))
+
+
+class KnowledgeBaseContentTypeSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseContentTypeSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(ContentType_Name__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status'))
+
+
+class KnowledgeBaseContentTypelistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
+        module = kb_filter_query(module, data, ('Content_Kind', 'Status')).order_by('Display_Order', 'pk')
+        serialize = KnowledgeBaseContentTypeSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseContentTypeFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseContentType.objects.filter(Is_Deleted=False)
+    serializer_class=KnowledgeBaseContentTypeSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("ContentType_Name"):
+            filter_data["ContentType_Name__icontains"]=data.get("ContentType_Name")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Content_Kind', 'Status'))
+
+
+
+
+# Knowledge base Article :-
+
+
+class KnowledgeBaseArticleCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        article = get_object_or_404(KnowledgeBaseArticle, pk=kb_record_id(request.query_params), Is_Deleted=False)
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        serializer = kb_article_serializer(request.data)
+        kb_lock_ids(3)
+        identifier = KnowledgeBaseArticle._meta.get_field("Article_Id").get_default()
+        title = slugify(serializer.validated_data["Article_Title"])[:200] or "article"
+        article = serializer.save(
+            Article_Id=identifier, Article_Code=identifier, Slug=f"{title}-{identifier.lower()}",
+            Created_By=request.user, Updated_By=request.user,
+        )
+        kb_save_draft(article, request.user)
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+    @transaction.atomic
+    def patch(self, request, *args, **kwargs):
+        article = get_object_or_404(
+            KnowledgeBaseArticle.objects.select_for_update(), pk=kb_record_id(request.data), Is_Deleted=False,
+        )
+        if article.versions.filter(pk=article.Current_Version_id, Status="Pending Approval", Is_Deleted=False).exists():
+            raise ValidationError({"id": "Resolve the pending review before editing this article."})
+        serializer = kb_article_serializer(request.data, article, partial=True)
+        serializer.save(Updated_By=request.user)
+        kb_save_draft(article, request.user)
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+    put = patch
+
+    @transaction.atomic
+    def delete(self, request, *args, **kwargs):
+        article = get_object_or_404(
+            KnowledgeBaseArticle.objects.select_for_update(), pk=kb_record_id(request.query_params), Is_Deleted=False,
+        )
+        if article.Published_Date or article.versions.filter(approvals__isnull=False).exists():
+            raise ValidationError({"id": "Archive articles with publication or approval history."})
+        article.Is_Deleted = True
+        article.Updated_By = request.user
+        article.save(update_fields=["Is_Deleted", "Updated_By", "Updated_Date"])
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+
+class KnowledgeBaseArticleListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseArticle.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseArticleSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseArticle.objects.filter(Is_Deleted=False).order_by('Display_Order', '-id')
+        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
+
+
+class KnowledgeBaseArticleSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseArticle.objects.filter(Is_Deleted=False)
+    serializer_class = KnowledgeBaseArticleSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Article_Title__icontains=data) | Q(Summary__icontains=data) | Q(Article_Content__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
+
+
+class KnowledgeBaseArticlelistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseArticle.objects.filter(Is_Deleted=False).order_by('Display_Order', '-pk')
+        module = kb_filter_query(module, data, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
+        serialize = KnowledgeBaseArticleSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseArticleFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseArticle.objects.filter(Is_Deleted=False)
+    serializer_class=KnowledgeBaseArticleSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("Article_Title"):
+            filter_data["Article_Title__icontains"]=data.get("Article_Title")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Content_Kind', 'Status', 'Category', 'Content_Type', 'Products'))
+
+
+
+# Knowledge base Version :-
+
+
+class KnowledgeBaseVersionCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        record = get_object_or_404(
+            KnowledgeBaseVersion, pk=kb_record_id(request.query_params), Is_Deleted=False, Article__Is_Deleted=False,
+        )
+        return Response(KnowledgeBaseVersionSerializer(record).data)
+
+
+class KnowledgeBaseVersionListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
+    serializer_class = KnowledgeBaseVersionSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False).order_by('-id')
+        return kb_filter_query(module, self.request.query_params, ('Article', 'Status'))
+
+
+class KnowledgeBaseVersionSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
+    serializer_class = KnowledgeBaseVersionSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Version_Number__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Article', 'Status'))
+
+
+class KnowledgeBaseVersionlistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
+        module = kb_filter_query(module, data, ('Article', 'Status'))
+        serialize = KnowledgeBaseVersionSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseVersionFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False)
+    serializer_class=KnowledgeBaseVersionSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("Version_Number"):
+            filter_data["Version_Number__icontains"]=data.get("Version_Number")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Article', 'Status'))
+
+
+
+# Knowledge Base
+
+
+class KnowledgeBaseApprovalCRUD(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        record = get_object_or_404(
+            KnowledgeBaseApproval, pk=kb_record_id(request.query_params), Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False,
+        )
+        return Response(KnowledgeBaseApprovalSerializer(record).data)
+
+
+class KnowledgeBaseApprovalListwithPagination(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset = KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
+    serializer_class = KnowledgeBaseApprovalSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        module=KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False).order_by('-id')
+        return kb_filter_query(module, self.request.query_params, ('Version', 'Reviewer', 'Version__Article'))
+
+
+class KnowledgeBaseApprovalSearch(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
+    serializer_class = KnowledgeBaseApprovalSerializer
+
+    def get_queryset(self):
+        data = self.request.query_params.get('search', '').strip()
+        module = self.queryset.filter(Q(Status__icontains=data)).order_by('-pk')
+        return kb_filter_query(module, self.request.query_params, ('Version', 'Reviewer', 'Version__Article'))
+
+
+class KnowledgeBaseApprovallistwithoutpaginaton(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
+        module = kb_filter_query(module, data, ('Version', 'Reviewer', 'Version__Article'))
+        serialize = KnowledgeBaseApprovalSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class KnowledgeBaseApprovalFilter(ListAPIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    queryset=KnowledgeBaseApproval.objects.filter(Is_Deleted=False, Version__Is_Deleted=False, Version__Article__Is_Deleted=False)
+    serializer_class=KnowledgeBaseApprovalSerializer
+
+    def post(self,request,*args,**kwargs):
+        data=request.data
+        if not hasattr(data, "get"):
+            raise ValidationError({"detail": "Provide a JSON object."})
+        filter_data={"Is_Deleted":False}
+
+        if data.get("Status"):
+            filter_data["Status__icontains"]=data.get("Status")
+
+        if data.get("Created_By"):
+            filter_data["Created_By"]=data.get("Created_By")
+        if data.get("fromdate") and data.get("todate"):
+            filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+        return kb_filter_response(self, data, filter_data, ('Version', 'Reviewer', 'Version__Article'))
+
+
+
+
+
+
+
+
+# Knowledge Base workflow
+KB_SNAPSHOT_FIELDS = (
+    "Article_Title", "Summary", "Article_Content", "Category", "Content_Type",
+    "Content_Kind", "Products", "Tenants", "Visibility", "Tags", "Attachments",
+    "Related_Articles",
+)
+KB_VISIBILITIES = ("Internal", "Public", "All Customers", "Product Customers", "Selected Tenants")
+
+
+class KnowledgeBaseIdInput(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+
+
+def kb_lock_ids(table_key):
+    # The existing model defaults generate their IDs from the last database row.
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [57100, table_key])
+
+
+def kb_record_id(data):
+    serializer = KnowledgeBaseIdInput(data=data)
+    serializer.is_valid(raise_exception=True)
+    return serializer.validated_data["id"]
+
+
+def kb_settings():
+    return KnowledgeBaseSettings.objects.all().order_by("pk").first() or KnowledgeBaseSettings(
+        Settings_Id="KBS000000001", Default_Visibility="Internal",
+    )
+
+
+def kb_active(record):
+    return bool(record and not record.Is_Deleted and (record.Status or "").lower() == "active")
+
+
+def kb_category_products(category, excluded_id=None):
+    seen = {excluded_id}
+    effective = set()
+    while category:
+        if category.pk in seen or not kb_active(category):
+            raise ValidationError({"Category": "Select an active category with a valid parent hierarchy."})
+        seen.add(category.pk)
+        products = set(category.Products.values_list("pk", flat=True))
+        if products:
+            if effective and not effective <= products:
+                raise ValidationError({"Products": "Category products conflict with the parent category."})
+            effective = effective or products
+        category = category.Parent_Category
+    return effective
+
+
+def kb_validate_category_branch(category):
+    pending = [category]
+    visited = set()
+    while pending:
+        entry = pending.pop()
+        if entry.pk in visited:
+            raise ValidationError({"Parent_Category": "Category hierarchy cannot contain a cycle."})
+        visited.add(entry.pk)
+        effective = kb_category_products(entry)
+        if effective:
+            for article in entry.articles.filter(Is_Deleted=False).prefetch_related("Products"):
+                products = {product.pk for product in article.Products.all()}
+                if not products or not products <= effective:
+                    raise ValidationError({"Products": "The mapping conflicts with existing content in this category."})
+        pending.extend(entry.sub_categories.filter(Is_Deleted=False, Status__iexact="active"))
+
+
+
+def kb_article_serializer(data, article=None, partial=False):
+    if not hasattr(data, "get"):
+        raise ValidationError({"detail": "Provide a JSON object."})
+    fields = (*KB_SNAPSHOT_FIELDS, "Display_Order")
+    serializer = KnowledgeBaseArticleSerializer(
+        article, data={field: data[field] for field in fields if field in data},
+        partial=partial or article is None,
+    )
+    serializer.is_valid(raise_exception=True)
+    values = serializer.validated_data
+    config = kb_settings()
+
+    def value(field, default=None):
+        return values.get(field, getattr(article, field, default))
+
+    for field in ("Article_Title", "Article_Content", "Summary"):
+        text = value(field)
+        if text:
+            values[field] = strip_tags(text).strip()
+        if field != "Summary" and not values.get(field):
+            raise ValidationError({field: "This field is required."})
+    kind = value("Content_Kind")
+    if kind not in ("article", "faq") or (article and article.Content_Kind in ("article", "faq") and article.Content_Kind != kind):
+        raise ValidationError({"Content_Kind": "Use article or faq. An existing content kind is fixed."})
+    category = value("Category")
+    content_type = value("Content_Type")
+    if not kb_active(category):
+        raise ValidationError({"Category": "Select an active category."})
+    if not kb_active(content_type) or content_type.Content_Kind != kind:
+        raise ValidationError({"Content_Type": "Select an active type matching the content kind."})
+    products = values.get("Products", list(article.Products.all()) if article else [])
+    tenants = values.get("Tenants", list(article.Tenants.all()) if article else [])
+    effective_products = kb_category_products(category)
+    if any(not product.Is_Active or product.Is_Deleted for product in products):
+        raise ValidationError({"Products": "Select active products."})
+    if effective_products and (not products or not {product.pk for product in products} <= effective_products):
+        raise ValidationError({"Products": "Select products mapped to the category."})
+    if any(tenant.Is_Deleted for tenant in tenants):
+        raise ValidationError({"Tenants": "Select active tenants."})
+    visibility = value("Visibility") or config.Default_Visibility or "Internal"
+    if visibility not in KB_VISIBILITIES:
+        raise ValidationError({"Visibility": "Select a supported visibility."})
+    if visibility == "Product Customers" and not products:
+        raise ValidationError({"Products": "Select at least one product."})
+    if visibility == "Selected Tenants" and not tenants:
+        raise ValidationError({"Tenants": "Select at least one tenant."})
+    values["Visibility"] = visibility
+    tags = value("Tags")
+    if tags is None:
+        tags = []
+    if not isinstance(tags, list) or any(not isinstance(tag, str) or not tag.strip() or len(tag) > 100 for tag in tags):
+        raise ValidationError({"Tags": "Provide a list of non-empty text tags up to 100 characters each."})
+    if value("Attachments"):
+        message = ("Attachments require a configured private upload and download flow."
+                   if config.Allow_Attachments else "Attachments are disabled.")
+        raise ValidationError({"Attachments": message})
+    links = values.get("Related_Articles", [])
+    if links and not config.Enable_Related_Articles:
+        raise ValidationError({"Related_Articles": "Related articles are disabled."})
+    if any(link.Is_Deleted or link.Content_Kind != "article" or (article and link.pk == article.pk) for link in links):
+        raise ValidationError({"Related_Articles": "Select other existing article records."})
+    return serializer
+
+
+def kb_save_draft(article, user, restored_from=None, remarks=""):
+    data = KnowledgeBaseArticleSerializer(article).data
+    snapshot = {field: data[field] for field in KB_SNAPSHOT_FIELDS}
+    version = article.versions.filter(pk=article.Current_Version_id, Is_Deleted=False, Status="Draft").first()
+    if version is None or restored_from:
+        latest = article.versions.order_by("-Version_Sequence").first()
+        sequence = latest.Version_Sequence + 1 if latest else 1
+        kb_lock_ids(4)
+        version = KnowledgeBaseVersion(
+            Article=article,
+            Version_Sequence=sequence, Version_Number=f"1.{sequence - 1}",
+            Created_By=user, Status="Draft", Restored_From=restored_from,
+            Change_Description=remarks,
+        )
+    version.Content_Snapshot = snapshot
+    version.Article_Title = article.Article_Title
+    version.Summary = article.Summary
+    version.Article_Content = article.Article_Content
+    version.Updated_By = user
+    version.save()
+    article.Current_Version = version
+    article.Status = "Draft"
+    article.save(update_fields=["Current_Version", "Status", "Updated_Date"])
+
+
+def kb_publish(article, version, user):
+    now = timezone.now()
+    article.versions.filter(pk=article.Published_Version_id).exclude(pk=version.pk).update(
+        Status="Retired", Updated_By=user, Updated_Date=now,
+    )
+    version.Status = "Published"
+    version.Published_By = version.Updated_By = user
+    version.Published_Date = now
+    version.save(update_fields=["Status", "Published_By", "Published_Date", "Updated_By", "Updated_Date"])
+    article.Published_Version = version
+    article.Published_By = user
+    article.Published_Date = now
+    article.Status = "Published"
+
+
+class KnowledgeBaseWorkflowInput(KnowledgeBaseIdInput):
+    Action = serializers.ChoiceField(choices=("submit", "approve", "reject", "publish", "archive", "restore"))
+    Version = serializers.IntegerField(min_value=1, required=False)
+    Remarks = serializers.CharField(max_length=4000, required=False, allow_blank=True)
+
+
+class KnowledgeBaseArticleWorkflow(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        serializer = KnowledgeBaseWorkflowInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        article = get_object_or_404(
+            KnowledgeBaseArticle.objects.select_for_update(), pk=data["id"], Is_Deleted=False,
+        )
+        current = article.versions.filter(pk=article.Current_Version_id, Is_Deleted=False).first()
+        action = data["Action"]
+        user = request.user
+        config = kb_settings()
+        if action in ("restore", "archive"):
+            if current and current.Status == "Pending Approval":
+                raise ValidationError({"Action": "Resolve the pending review first."})
+            if action == "archive":
+                if article.Published_Version_id:
+                    article.versions.filter(pk=article.Published_Version_id).update(
+                        Status="Retired", Updated_By=user, Updated_Date=timezone.now(),
+                    )
+                article.Published_Version = None
+                article.Status = "Archived"
+            else:
+                source = get_object_or_404(article.versions, pk=data.get("Version"), Is_Deleted=False)
+                if not isinstance(source.Content_Snapshot, dict) or not all(
+                    field in source.Content_Snapshot for field in KB_SNAPSHOT_FIELDS
+                ):
+                    raise ValidationError({"Version": "This version has no complete snapshot."})
+                draft = kb_article_serializer(source.Content_Snapshot, article, partial=True)
+                draft.save(Updated_By=user)
+                kb_save_draft(article, user, source, data.get("Remarks", ""))
+        else:
+            if not current or current.pk != data.get("Version"):
+                raise ValidationError({"Version": "Supply the current version ID."})
+            if article.Status == "Archived":
+                raise ValidationError({"Action": "Save a draft to reopen an archived article."})
+            if action == "submit":
+                self.submit(request, current, data, config)
+                article.Status = "Pending Approval"
+            elif action in ("approve", "reject"):
+                self.review(article, current, user, action, data.get("Remarks", ""), config)
+            else:
+                kb_publish_current(article, current, user, config)
+        article.Updated_By = user
+        article.save()
+        return Response(KnowledgeBaseArticleSerializer(article).data)
+
+    def submit(self, request, version, data, config):
+        if version.Status != "Draft" or version.approvals.filter(Is_Deleted=False, Status="Pending Approval").exists():
+            raise ValidationError({"Action": "Only a draft without a pending review can be submitted."})
+        kb_lock_ids(5)
+        approval = version.approvals.create(
+            Submitted_By=request.user, Submission_Remarks=data.get("Remarks", ""),
+            Created_By=request.user, Status="Pending Approval",
+        )
+        metadata = {
+            "article_id": version.Article_id,
+            "version_id": version.pk,
+            "content_kind": version.Article.Content_Kind,
+            "reference_code": version.Article.Article_Id,
+            "article_title": version.Article_Title,
+            "notify_reviewers": config.Enable_Approval_Notifications,
+        }
+        content_type, _ = ContentType.objects.get_or_create(
+            app_label=approval._meta.app_label, model=approval._meta.model_name,
+        )
+        requests = NotificationService().process_event(
+            KNOWLEDGE_BASE_APPROVAL_EVENT,
+            context_data=EventPublisher.serialize_instance(approval),
+            user_id=request.user.pk,
+            content_type_id=content_type.pk,
+            object_id=approval.pk,
+            extra_data=metadata,
+            configured_approval=True,
+            notify=config.Enable_Approval_Notifications,
+        )
+        if not requests:
+            raise ValidationError({"Action": "Configure a matching Knowledge Base approval workflow with active Superadmin reviewers other than the submitter."})
+        approval.Reviewer_id = requests[0].extra_data["first_reviewer_id"]
+        approval.save(update_fields=["Reviewer"])
+        version.Status = "Pending Approval"
+        version.Updated_By = request.user
+        version.save(update_fields=["Status", "Updated_By", "Updated_Date"])
+
+    def review(self, article, version, user, action, remarks, config):
+        approval = version.approvals.filter(Is_Deleted=False, Status="Pending Approval").first()
+        if version.Status != "Pending Approval" or not approval:
+            raise ValidationError({"Action": "There is no pending approval for this version."})
+        if ApprovalRequest.objects.filter(
+            content_type__app_label=approval._meta.app_label, content_type__model=approval._meta.model_name,
+            object_id=str(approval.pk),
+        ).exists():
+            raise ValidationError({"Action": "Use the shared Approval Inbox action API for this request."})
+        if approval.Reviewer_id != user.pk:
+            raise PermissionDenied("Only the assigned reviewer can decide this request.")
+        if action == "reject" and not remarks:
+            raise ValidationError({"Remarks": "Provide a rejection reason."})
+        kb_finish_approval(article, version, approval, user, action, remarks, config)
+
+def kb_finish_approval(article, version, approval, user, action, remarks, config):
+    version.Status = approval.Status = "Approved" if action == "approve" else "Rejected"
+    version.Updated_By = user
+    version.save(update_fields=["Status", "Updated_By", "Updated_Date"])
+    approval.Reviewed_By = approval.Updated_By = user
+    approval.Reviewed_Date = timezone.now()
+    approval.Review_Remarks = remarks
+    approval.save()
+    article.Status = version.Status
+    if version.Status == "Approved" and config.Auto_Publish_After_Approval:
+        kb_publish_current(article, version, user, config)
+    if config.Enable_Approval_Notifications:
+        EventPublisher.publish("knowledge_base.approval_decided", approval, user=user)
+
+
+def kb_publish_current(article, version, user, config):
+    if version.Status == "Published" and article.Published_Version_id == version.pk:
+        return
+    required = config.FAQ_Approval_Required if article.Content_Kind == "faq" else config.Article_Approval_Required
+    if version.Status != "Approved" and (required or version.Status != "Draft"):
+        raise ValidationError({"Action": "Publishing requires an eligible draft or an approved version."})
+    if not isinstance(version.Content_Snapshot, dict) or not all(
+        field in version.Content_Snapshot for field in KB_SNAPSHOT_FIELDS
+    ):
+        raise ValidationError({"Version": "Save a complete draft before publishing."})
+    kb_article_serializer(version.Content_Snapshot, article, partial=True)
+    kb_publish(article, version, user)
+
+
+class KnowledgeBaseVersionCompare(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        version = get_object_or_404(
+            KnowledgeBaseVersion, pk=kb_record_id(request.query_params), Is_Deleted=False, Article__Is_Deleted=False,
+        )
+        other_id = kb_record_id({"id": request.query_params.get("compare_id")})
+        other = get_object_or_404(version.Article.versions, pk=other_id, Is_Deleted=False)
+        before, after = version.Content_Snapshot or {}, other.Content_Snapshot or {}
+        return Response({field: {"before": before.get(field), "after": after.get(field)}
+                         for field in KB_SNAPSHOT_FIELDS if before.get(field) != after.get(field)})
+
+
+class KnowledgeBaseCategoryTree(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    def get(self, request, *args, **kwargs):
+        categories = KnowledgeBaseCategory.objects.filter(Is_Deleted=False).prefetch_related("Products").annotate(
+            Article_Count=Count("articles", filter=Q(articles__Is_Deleted=False)),
+        ).order_by("Display_Order", "Category_Name", "pk")
+        nodes = {}
+        parents = {}
+        for category in categories:
+            node = dict(KnowledgeBaseCategorySerializer(category).data)
+            node.update(Article_Count=category.Article_Count, Children=[])
+            nodes[category.pk] = node
+            parents[category.pk] = category.Parent_Category_id
+        roots = []
+        for category_id, node in nodes.items():
+            parent = parents[category_id]
+            seen = {category_id}
+            ancestor = parent
+            while ancestor in nodes and ancestor not in seen:
+                seen.add(ancestor)
+                ancestor = parents[ancestor]
+            if parent in nodes and ancestor not in seen:
+                nodes[parent]["Children"].append(node)
+            else:
+                roots.append(node)
+        return Response(roots)
+
+
+class KnowledgeBaseFAQOrderInput(KnowledgeBaseIdInput):
+    Display_Order = serializers.IntegerField(min_value=0, max_value=2147483647)
+
+
+class KnowledgeBaseFAQReorder(APIView):
+    permission_classes = [IsSuperAdminPermission]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        serializer = KnowledgeBaseFAQOrderInput(data=request.data, many=True, allow_empty=False, max_length=200)
+        serializer.is_valid(raise_exception=True)
+        orders = {item["id"]: item["Display_Order"] for item in serializer.validated_data}
+        if len(orders) != len(serializer.validated_data):
+            raise ValidationError({"id": "Each FAQ may appear only once."})
+        faqs = list(KnowledgeBaseArticle.objects.select_for_update().filter(
+            pk__in=orders, Is_Deleted=False, Content_Kind="faq",
+        ).order_by("pk"))
+        if len(faqs) != len(orders):
+            raise ValidationError({"id": "Every ID must identify an existing FAQ."})
+        for faq in faqs:
+            faq.Display_Order = orders[faq.pk]
+            faq.Updated_By = request.user
+            faq.save(update_fields=["Display_Order", "Updated_By", "Updated_Date"])
+        return Response(KnowledgeBaseArticleSerializer(faqs, many=True).data)
+
+
+def kb_filter_query(queryset, data, fields):
+    for field in fields:
+        value = data.get(field)
+        if value in (None, ""):
+            continue
+        if field in ("Status", "Content_Kind"):
+            if not isinstance(value, str):
+                raise ValidationError({field: "Enter a text value."})
+            queryset = queryset.filter(**{f"{field}__iexact": value})
+        else:
+            queryset = queryset.filter(**{field: kb_record_id({"id": value})})
+    return queryset
+
+
+def kb_filter_response(view, data, filters, fields):
+    params = serializers.Serializer(data=data)
+    params.fields["page"] = serializers.IntegerField(min_value=1, default=1)
+    params.fields["fromdate"] = serializers.DateField(required=False)
+    params.fields["todate"] = serializers.DateField(required=False)
+    params.is_valid(raise_exception=True)
+    values = params.validated_data
+    if "Created_Date__date__range" in filters:
+        start, end = values["fromdate"], values["todate"]
+        if start > end:
+            raise ValidationError({"todate": "Use an end date on or after the start date."})
+        filters["Created_Date__date__range"] = (start, end)
+    if "Created_By" in filters:
+        filters["Created_By"] = kb_record_id({"id": filters["Created_By"]})
+    queryset = kb_filter_query(view.get_queryset().filter(**filters), data, fields)
+    term = data.get("search") or ""
+    if not isinstance(term, str):
+        raise ValidationError({"search": "Enter a text value."})
+    term = term.strip()
+    if term:
+        search_fields = {
+            KnowledgeBaseArticle: ("Article_Title", "Summary", "Article_Content"),
+            KnowledgeBaseCategory: ("Category_Name",),
+            KnowledgeBaseContentType: ("ContentType_Name",),
+            KnowledgeBaseVersion: ("Version_Number",),
+            KnowledgeBaseApproval: ("Status",),
+        }
+        search = Q()
+        for field in search_fields.get(queryset.model, ()):
+            search |= Q(**{f"{field}__icontains": term})
+        queryset = queryset.filter(search)
+    if queryset.model == KnowledgeBaseArticle:
+        queryset = queryset.order_by("Display_Order", "-pk")
+    else:
+        queryset = queryset.order_by("-pk")
+    page = values["page"]
+    size = REST_FRAMEWORK["PAGE_SIZE"]
+    start = (page - 1) * size
+    return Response({
+        "count": queryset.count(), "page": page,
+        "results": view.serializer_class(queryset[start:start + size], many=True).data,
+    })
+
+
+def kb_customer_versions(user):
+    visibility = "Content_Snapshot__Visibility"
+    permissions = Q(**{visibility: "Public"})
+    if IsSuperAdminPermission().has_permission(SimpleNamespace(user=user), None):
+        permissions |= Q(**{visibility: "Internal"})
+    elif (
+        user.is_authenticated and user.UserType in ("Admin", "User")
+        and user.is_Tenantactive and not user.Partner_Id_id
+        and Userorganizationmaster.objects.filter(pk=user.Organization_Id, Is_Deleted=False).exists()
+    ):
+        today = timezone.localdate()
+        products = Subscriptions.objects.filter(
+            Organization_Id_id=user.Organization_Id, Is_Deleted=False, Is_Archived=False,
+            status__in=("active", "trial"), Product_Id__Is_Active=True, Product_Id__Is_Deleted=False,
+            Suspended_Date__isnull=True, Cancelled_Date__isnull=True,
+        ).filter(
+            Q(start_date__isnull=True) | Q(start_date__lte=today),
+            Q(end_date__isnull=True) | Q(end_date__gte=today),
+            Q(status="active") | Q(Trial_End_Date__isnull=True) | Q(Trial_End_Date__gte=today),
+        ).order_by().values_list("Product_Id_id", flat=True).distinct()
+        entitled = Q(pk__in=[])
+        for product in products:
+            entitled |= Q(Content_Snapshot__Products__contains=[product])
+        permissions |= Q(**{visibility: "All Customers"})
+        permissions |= Q(**{visibility: "Product Customers"}) & entitled
+        permissions |= (
+            Q(**{visibility: "Selected Tenants"}, Content_Snapshot__Tenants__contains=[user.Organization_Id])
+            & (Q(Content_Snapshot__Products=[]) | entitled)
+        )
+    return KnowledgeBaseVersion.objects.filter(
+        permissions, Is_Deleted=False, Status="Published", Article__Is_Deleted=False,
+        Article__Published_Version_id=F("pk"),
+    ).exclude(Article__Status="Archived").select_related("Article")
+
+
+def kb_customer_content(version):
+    snapshot = version.Content_Snapshot
+    return {
+        "id": version.Article_id, "Slug": version.Article.Slug,
+        "Version_Number": version.Version_Number,
+        "Article_Title": strip_tags(version.Article_Title or ""),
+        "Article_Content": strip_tags(version.Article_Content or ""),
+        "Summary": strip_tags(version.Summary or ""), "Content_Kind": snapshot.get("Content_Kind"),
+        "Category": snapshot.get("Category"), "Tags": snapshot.get("Tags") or [],
+    }
+
+
+class KnowledgeBaseCustomerInput(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1, required=False)
+    Category = serializers.IntegerField(min_value=1, required=False)
+    search = serializers.CharField(max_length=250, required=False, allow_blank=True, trim_whitespace=True)
+    view = serializers.ChoiceField(choices=("content", "categories"), default="content")
+
+
+class KnowledgeBaseCustomer(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, *args, **kwargs):
+        config = kb_settings()
+        if not config.Is_Enabled:
+            return Response({"detail": "Knowledge Base is disabled."}, status=404)
+        serializer = KnowledgeBaseCustomerInput(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        eligible = kb_customer_versions(request.user)
+        if "id" in data:
+            version = get_object_or_404(eligible, Article_id=data["id"])
+            result = kb_customer_content(version)
+            linked_ids = version.Content_Snapshot.get("Related_Articles") or []
+            result["Related_Articles"] = [
+                kb_customer_content(link) for link in eligible.filter(
+                    Article_id__in=linked_ids, Content_Snapshot__Content_Kind="article",
+                ).order_by("Article__Display_Order", "Article_id")
+            ] if config.Enable_Related_Articles else []
+            return Response(result)
+        if data["view"] == "categories":
+            category_ids = eligible.order_by().values_list("Content_Snapshot__Category", flat=True).distinct()
+            categories = KnowledgeBaseCategory.objects.filter(
+                pk__in=[category for category in category_ids if isinstance(category, int)], Is_Deleted=False,
+            ).order_by("Display_Order", "Category_Name", "pk")
+            return Response(list(categories.values("id", "Category_Name", "Category_Code")))
+        results = eligible
+        if "Category" in data:
+            results = results.filter(Content_Snapshot__Category=data["Category"])
+        query = data.get("search", "")
+        if "search" in data and not config.Enable_Customer_Search:
+            return Response({"detail": "Knowledge Base search is disabled."}, status=403)
+        if query:
+            terms = re.findall(r"[^\W_]+", query.casefold())[:16]
+            if not terms:
+                raise ValidationError({"search": "Enter a search term."})
+            normalized = " ".join(terms)
+            matches = Q(pk__in=[])
+            score = models.Value(0, output_field=models.IntegerField())
+            for term in dict.fromkeys(terms):
+                title = Q(Article_Title__icontains=term)
+                body = Q(Summary__icontains=term) | Q(Article_Content__icontains=term) | Q(Content_Snapshot__Tags__icontains=term)
+                matches |= title | body
+                score += Case(When(title, then=3), When(body, then=1), default=0, output_field=IntegerField())
+            results = results.annotate(
+                normalized_title=models.Func(
+                    models.functions.Lower("Article_Title"), models.Value(r"[^[:alnum:]]+"),
+                    models.Value(" "), models.Value("g"), function="REGEXP_REPLACE", output_field=models.CharField(),
+                ),
+            ).annotate(
+                search_rank=Case(When(normalized_title__regex=rf"^ *{re.escape(normalized)} *$", then=1000),
+                                 default=0, output_field=IntegerField()) + score,
+            ).filter(matches).order_by("-search_rank", "Article__Display_Order", "Article_id")
+        else:
+            results = results.order_by("Article__Display_Order", "Article_id")
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(results, request)
+        response = paginator.get_paginated_response([kb_customer_content(version) for version in page])
+        if query:
+            faq = results.filter(Content_Snapshot__Content_Kind="faq").first()
+            response.data["Quick_Answer"] = kb_customer_content(faq) if faq else None
+            link_ids = (faq.Content_Snapshot.get("Related_Articles") or []) if faq else []
+            response.data["Detailed_Guides"] = [
+                kb_customer_content(link) for link in eligible.filter(
+                    Article_id__in=link_ids, Content_Snapshot__Content_Kind="article",
+                ).order_by("Article__Display_Order", "Article_id")
+            ] if config.Enable_Related_Articles else []
+            response.data["Contact_Support"] = not response.data["count"]
+        return response
+# ========================================== DemoRequest & Campaign Helpers =========================================== #
+
+def _prepare_product_payload(raw_data, name_field='Product'):
+    """Copy request data and auto-fill product name from Product_Id when omitted."""
+    payload = raw_data.copy() if hasattr(raw_data, 'copy') else dict(raw_data)
+    product_id = payload.get('Product_Id')
+    if product_id and not (payload.get(name_field) or '').strip():
+        prod = ProductMaster.objects.filter(id=product_id, Is_Deleted=False).first()
+        if prod and prod.Product_Name:
+            payload[name_field] = prod.Product_Name
+    return payload
+
+
+def _get_active_object(model_cls, data, code_field):
+    """Fetch a non-deleted record by primary id or human-readable reference code."""
+    obj_id = data.get('id')
+    if obj_id:
+        return model_cls.objects.get(id=obj_id, Is_Deleted=False)
+    code_val = data.get(code_field)
+    if code_val:
+        return model_cls.objects.get(**{code_field: code_val, 'Is_Deleted': False})
+    raise Exception(f"id or {code_field} is required")
+
+
+class LeadScheduleDemoAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, lead_id, *args, **kwargs):
+        from django.db import router
+
+        database = router.db_for_write(Leads)
+        with transaction.atomic(using=database):
+            lead = Leads.objects.using(database).select_for_update().filter(pk=lead_id, Is_Deleted=False).first()
+            if lead is None:
+                return json_response({"Error": "Lead not found."}, status.HTTP_404_NOT_FOUND)
+
+            name = " ".join(part for part in (lead.LeadFirstName, lead.LeadLastName) if part)
+            serializer = DemoRequestSerializer(data={
+                "Company_Name": lead.CompanyName or name,
+                "City": lead.City,
+                "Contact_Name": name or lead.CompanyName,
+                "Contact_Email": request.data.get("Contact_Email") or lead.EmailId,
+                "Phone_Number": request.data.get("Phone_Number") or lead.Mobile_No or lead.PhoneNo,
+                "Product_Id": lead.Product_Id_id,
+                "Product": lead.Product_Name,
+                "Organization_Id": lead.Organization_Id_id,
+                "Request_Source": lead.LeadSource or "Unspecified",
+                "Demo_Mode": request.data.get("Demo_Mode"),
+                "Preferred_Demo_Date": request.data.get("Preferred_Demo_Date"),
+                "Preferred_Time_Slot": request.data.get("Preferred_Time_Slot"),
+                "Status": "Scheduled",
+                "Demo_Notes": request.data.get("Demo_Notes"),
+                "Created_By": request.user.pk,
+            })
+            if not serializer.is_valid():
+                return json_response(serializer.errors, status.HTTP_400_BAD_REQUEST)
+
+            # A retry of the same schedule can reuse the record created on the first attempt.
+            matching = dict(serializer.validated_data)
+            matching.pop("Demo_Notes", None)
+            matching.pop("Created_By", None)
+            demo = DemoRequest.objects.using(database).filter(Is_Deleted=False, **matching).order_by("-id").first()
+            created = demo is None
+            if created:
+                demo = serializer.save()
+            if not lead.Deal_Created and (lead.Lead_Stage or "").casefold() != "converted":
+                lead.Lead_Stage = lead.Lead_Status = "Demo Scheduled"
+                lead.save(update_fields=["Lead_Stage", "Lead_Status"])
+            return json_response(
+                DemoRequestSerializer(demo).data,
+                status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            )
+
+
+class LeadConvertDealAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, lead_id, *args, **kwargs):
+        from django.db import router
+        from CRMUserAdmin.growth_lookups import pipeline_stage_values
+
+        database = router.db_for_write(Leads)
+        with transaction.atomic(using=database):
+            lead = Leads.objects.using(database).select_for_update().filter(pk=lead_id, Is_Deleted=False).first()
+            if lead is None:
+                return json_response({"Error": "Lead not found."}, status.HTTP_404_NOT_FOUND)
+            if lead.Deal_Created:
+                return json_response({"Error": "This lead already has a deal."}, status.HTTP_409_CONFLICT)
+
+            deal_name = str(request.data.get("Deal_Name") or "").strip()
+            if not deal_name:
+                return json_response({"Deal_Name": ["This field is required."]}, status.HTTP_400_BAD_REQUEST)
+            stage = request.data.get("Deal_Stage") or "Qualified"
+            stages = {value.casefold(): value for value in pipeline_stage_values(database)
+                      if value.casefold() not in ("won", "lost")}
+            if not isinstance(stage, str) or stage.strip().casefold() not in stages:
+                return json_response({"Deal_Stage": ["Choose an open pipeline stage."]}, status.HTTP_400_BAD_REQUEST)
+            stage = stages[stage.strip().casefold()]
+
+            name = " ".join(part for part in (lead.LeadFirstName, lead.LeadLastName) if part)
+            serializer = DealSerializer(data={
+                "Deal_Name": deal_name,
+                "Account_Name": lead.CompanyName or name,
+                "Lead_Name": name or lead.CompanyName,
+                "Contact_Person": name or None,
+                "Contact_Email": lead.EmailId or None,
+                "Phoene": lead.Mobile_No or lead.PhoneNo,
+                "Organization_Id": lead.Organization_Id_id,
+                "Product_Id": lead.Product_Id_id,
+                "Product_Name": lead.Product_Name,
+                "Partner_Id": lead.Partner_Id_id,
+                "Lead_Source": lead.LeadSource,
+                "Deal_Owner": lead.Lead_Owner,
+                "Deal_Owner_Id": lead.Lead_Owner_Id_id if lead.Lead_Owner_Id and lead.Lead_Owner_Id.is_active else None,
+                "Deal_Stage": stage,
+                "Amount": request.data.get("Amount", 0),
+                "Current_Status": "Open",
+                "Won_Deal_Date": None,
+                "Created_By": request.user.pk,
+            })
+            if not serializer.is_valid():
+                return json_response(serializer.errors, status.HTTP_400_BAD_REQUEST)
+
+            deal = serializer.save()
+            lead.Deal_Created = True
+            lead.Lead_Stage = lead.Lead_Status = "Converted"
+            lead.save(update_fields=["Deal_Created", "Lead_Stage", "Lead_Status"])
+            transaction.on_commit(
+                lambda: send_deal_created_mail(deal, get_logged_in_email(request.user)),
+                using=database,
+                robust=True,
+            )
+            return json_response(serializer.data, status.HTTP_201_CREATED)
+
+
+# ========================================== DemoRequest =========================================== #
+
+# CRUD API for DemoRequest (Create, Retrieve, Update, Partial Update, Soft Delete)
+class DemoRequestCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            serialize = DemoRequestSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_201_CREATED)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = _get_active_object(DemoRequest, request.query_params, 'Demo_Request_ID')
+            serialize = DemoRequestSerializers(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            module = _get_active_object(DemoRequest, data, 'Demo_Request_ID')
+            serialize = DemoRequestSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            module = _get_active_object(DemoRequest, data, 'Demo_Request_ID')
+            serialize = DemoRequestSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params if (request.query_params.get('id') or request.query_params.get('Demo_Request_ID')) else request.data
+            module = _get_active_object(DemoRequest, data, 'Demo_Request_ID')
+            module.Is_Deleted = True
+            module.save(update_fields=['Is_Deleted'])
+            serialize = DemoRequestSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Paginated list of active DemoRequest records
+class DemoRequestListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = DemoRequest.objects.all()
+    serializer_class = DemoRequestSerializers
+    authentication_classes = [JWTAuthentication]
+
+    def get_queryset(self):
+        try:
+            return DemoRequest.objects.filter(Is_Deleted=False).order_by('-id')
+        except Exception:
+            return DemoRequest.objects.none()
+
+
+# Unpaginated list of active DemoRequest records
+class DemoRequestListWithoutPagination(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request, *args, **kwargs):
+        try:
+            module = DemoRequest.objects.filter(Is_Deleted=False).order_by('-id')
+            serialize = DemoRequestSerializers(module, many=True)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+# Search DemoRequest records across key text fields
+def _demorequest_search_query(term):
+    return (
+        Q(Demo_Request_ID__icontains=term)
+        | Q(Company_Name__icontains=term)
+        | Q(City__icontains=term)
+        | Q(Contact_Name__icontains=term)
+        | Q(Contact_Email__icontains=term)
+        | Q(Phone_Number__icontains=term)
+        | Q(Product__icontains=term)
+        | Q(Request_Source__icontains=term)
+        | Q(Demo_Mode__icontains=term)
+        | Q(Status__icontains=term)
+    )
+
+
+class DemoRequestSearch(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = DemoRequest.objects.all()
+    serializer_class = DemoRequestSerializers
+
+    def get_queryset(self):
+        term = self.request.query_params.get("search", "").strip()
+        return self.queryset.filter(_demorequest_search_query(term), Is_Deleted=False).order_by("-id")
+
+
+def _demorequest_filtered_queryset(params):
+    qs = DemoRequest.objects.filter(Is_Deleted=False)
+    if params.get("Status"):
+        qs = qs.filter(Status__icontains=str(params["Status"]).strip())
+    if params.get("Demo_Mode"):
+        qs = qs.filter(Demo_Mode__icontains=str(params["Demo_Mode"]).strip())
+    if params.get("Request_Source"):
+        qs = qs.filter(Request_Source__icontains=str(params["Request_Source"]).strip())
+    if params.get("Product"):
+        qs = qs.filter(Product__icontains=str(params["Product"]).strip())
+    for field in ("Product_Id", "Organization_Id", "Created_By", "Assigned_Specialist"):
+        if params.get(field):
+            qs = qs.filter(**{field + "_id": params[field]})
+    if params.get("fromdate") and params.get("todate"):
+        qs = qs.filter(Preferred_Demo_Date__range=[params["fromdate"], params["todate"]])
+    term = str(params.get("search") or "").strip()
+    if term:
+        qs = qs.filter(_demorequest_search_query(term))
+    return qs
+
+
+class DemoRequestFilter(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = DemoRequest.objects.all()
+    serializer_class = DemoRequestSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            return _growth_paginated_response(_demorequest_filtered_queryset(data), self.serializer_class, data.get("page", 1))
+        except (ValueError, TypeError) as error:
+            return json_response({"Error": str(error)}, status.HTTP_400_BAD_REQUEST)
+
+
+class DemoRequestKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _build_kpi_response(self, params):
+        scope = {key: value for key, value in params.items() if key != "Status"}
+        qs = _demorequest_filtered_queryset(scope)
+
+        total_requests = qs.count()
+        new_requests = qs.filter(Status__iexact="New").count()
+        scheduled_requests = qs.filter(Status__iexact="Scheduled").count()
+        completed_requests = qs.filter(Status__iexact="Completed").count()
+        converted_requests = qs.filter(Status__iexact="Converted").count()
+
+        cancelled_requests = qs.filter(Status__iexact="Cancelled / No-show").count()
+
+        payload = {
+            "status": True,
+            "total_requests": total_requests,
+            "new_requests": new_requests,
+            "scheduled_requests": scheduled_requests,
+            "completed_requests": completed_requests,
+            "converted_requests": converted_requests,
+            "cancelled_requests": cancelled_requests,
+            "cards": [
+                {"key": "total_requests", "label": "Total Requests", "value": total_requests},
+                {"key": "new_requests", "label": "New", "value": new_requests},
+                {"key": "scheduled_requests", "label": "Scheduled", "value": scheduled_requests},
+                {"key": "completed_requests", "label": "Completed", "value": completed_requests},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV export for filtered DemoRequest records
+class DemoRequestExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _export_csv(self, params):
+        qs = _demorequest_filtered_queryset(params).select_related("Product_Id").order_by("-id")
+        return _export_queryset_all_fields_csv(qs, "demo_requests_export.csv")
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+
+
+# ========================================== Campaign =========================================== #
+
+# Validate Campaign date range and channel list rules from SRS
+def _validate_campaign_rules(data, instance=None):
+    start_date = data.get('Start_Date') if 'Start_Date' in data else (instance.Start_Date if instance else None)
+    end_date = data.get('End_Date') if 'End_Date' in data else (instance.End_Date if instance else None)
+    if start_date and end_date and str(end_date) < str(start_date):
+        return {"End_Date": ["End_Date must be on or after Start_Date."]}
+    if 'Channels' in data or instance is None:
+        channels = data.get('Channels')
+        if not isinstance(channels, list) or not channels or any(not isinstance(channel, str) or not channel.strip() for channel in channels):
+            return {"Channels": ["Channels must be a non-empty list of non-blank names."]}
+    return None
+
+
+# CRUD API for Campaign (Create, Retrieve, Update, Partial Update, Soft Delete)
+class CampaignCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            rule_err = _validate_campaign_rules(data)
+            if rule_err:
+                return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            serialize = CampaignSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_201_CREATED)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = _get_active_object(Campaign, request.query_params, 'Campaign_ID')
+            serialize = CampaignSerializers(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            module = _get_active_object(Campaign, data, 'Campaign_ID')
+            rule_err = _validate_campaign_rules(data)
+            if rule_err:
+                return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            serialize = CampaignSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = _prepare_product_payload(request.data, 'Product')
+            module = _get_active_object(Campaign, data, 'Campaign_ID')
+            rule_err = _validate_campaign_rules(data, instance=module)
+            if rule_err:
+                return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            serialize = CampaignSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params if (request.query_params.get('id') or request.query_params.get('Campaign_ID')) else request.data
+            module = _get_active_object(Campaign, data, 'Campaign_ID')
+            module.Is_Deleted = True
+            module.save(update_fields=['Is_Deleted'])
+            serialize = CampaignSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Paginated list of active Campaign records
+class CampaignListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = Campaign.objects.all()
+    serializer_class = CampaignSerializers
+    authentication_classes = [JWTAuthentication]
+
+    def get_queryset(self):
+        try:
+            return Campaign.objects.filter(Is_Deleted=False).order_by('-id')
+        except Exception:
+            return Campaign.objects.none()
+
+
+# Unpaginated list of active Campaign records
+class CampaignListWithoutPagination(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request, *args, **kwargs):
+        try:
+            module = Campaign.objects.filter(Is_Deleted=False).order_by('-id')
+            serialize = CampaignSerializers(module, many=True)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+# Search Campaign records across key text fields
+def _campaign_search_query(term):
+    return (
+        Q(Campaign_ID__icontains=term)
+        | Q(Campaign_Name__icontains=term)
+        | Q(Product__icontains=term)
+        | Q(Objective__icontains=term)
+        | Q(Target_Audience__icontains=term)
+        | Q(Status__icontains=term)
+    )
+
+
+class CampaignSearch(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = Campaign.objects.all()
+    serializer_class = CampaignSerializers
+
+    def get_queryset(self):
+        term = self.request.query_params.get("search", "").strip()
+        return self.queryset.filter(_campaign_search_query(term), Is_Deleted=False).order_by("-id")
+
+
+def _campaign_filtered_queryset(params):
+    qs = Campaign.objects.filter(Is_Deleted=False)
+    if params.get("Status"):
+        qs = qs.filter(Status__icontains=str(params["Status"]).strip())
+    if params.get("Objective"):
+        qs = qs.filter(Objective__icontains=str(params["Objective"]).strip())
+    if params.get("Product"):
+        qs = qs.filter(Product__icontains=str(params["Product"]).strip())
+    for field in ("Product_Id", "Organization_Id", "Created_By"):
+        if params.get(field):
+            qs = qs.filter(**{field + "_id": params[field]})
+    if params.get("fromdate") and params.get("todate"):
+        qs = qs.filter(Start_Date__range=[params["fromdate"], params["todate"]])
+    channel = str(params.get("Channel") or "").strip()
+    if channel:
+        # Channels are stored as JSON string arrays, including legacy mixed-case values.
+        from django.db.models import TextField
+        from django.db.models.functions import Cast
+
+        qs = qs.alias(channel_json=Cast("Channels", TextField())).filter(
+            channel_json__iregex=re.escape(json.dumps(channel, ensure_ascii=False))
+        )
+    term = str(params.get("search") or "").strip()
+    if term:
+        qs = qs.filter(_campaign_search_query(term))
+    return qs
+
+
+class CampaignFilter(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = Campaign.objects.all()
+    serializer_class = CampaignSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            return _growth_paginated_response(_campaign_filtered_queryset(data), self.serializer_class, data.get("page", 1))
+        except (ValueError, TypeError) as error:
+            return json_response({"Error": str(error)}, status.HTTP_400_BAD_REQUEST)
+
+
+class CampaignKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _build_kpi_response(self, params):
+        scope = {key: value for key, value in params.items() if key != "Status"}
+        qs = _campaign_filtered_queryset(scope)
+
+        total_campaigns = qs.count()
+        draft_campaigns = qs.filter(Status__iexact="Draft").count()
+        scheduled_campaigns = qs.filter(Status__iexact="Scheduled").count()
+        running_campaigns = qs.filter(Status__iexact="Running").count()
+        completed_campaigns = qs.filter(Status__iexact="Completed").count()
+        total_budget = float(qs.aggregate(total=Sum("Budget")).get("total") or 0)
+        total_target_leads = int(qs.aggregate(total=Sum("Target_Leads")).get("total") or 0)
+
+        payload = {
+            "status": True,
+            "total_campaigns": total_campaigns,
+            "draft_campaigns": draft_campaigns,
+            "scheduled_campaigns": scheduled_campaigns,
+            "running_campaigns": running_campaigns,
+            "completed_campaigns": completed_campaigns,
+            "total_budget": round(total_budget, 2),
+            "total_target_leads": total_target_leads,
+            "cards": [
+                {"key": "total_campaigns", "label": "Total Campaigns", "value": total_campaigns},
+                {"key": "running_campaigns", "label": "Running", "value": running_campaigns},
+                {"key": "scheduled_campaigns", "label": "Scheduled", "value": scheduled_campaigns},
+                {"key": "total_target_leads", "label": "Target Leads", "value": total_target_leads},
+            ],
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV export for filtered Campaign records
+class CampaignExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _export_csv(self, params):
+        qs = _campaign_filtered_queryset(params).select_related("Product_Id").order_by("-id")
+        return _export_queryset_all_fields_csv(qs, "campaigns_export.csv")
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+
+
+# ========================================== ReferralTracking =========================================== #
+
+def _prepare_referral_payload(raw_data):
+    """Normalize blank optional fields and auto-fill Product from Product_Id."""
+    payload = _prepare_product_payload(raw_data, 'Product')
+    for field_name in ('Product_Id', 'Organization_Id', 'Referred_Email', 'Referred_Phone'):
+        if field_name in payload and isinstance(payload[field_name], str) and not payload[field_name].strip():
+            payload[field_name] = None
+    return payload
+
+
+# CRUD API for ReferralTracking (Create, Retrieve, Update, Partial Update, Soft Delete)
+class ReferralTrackingCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = _prepare_referral_payload(request.data)
+            serialize = ReferralTrackingSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_201_CREATED)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = _get_active_object(ReferralTracking, request.query_params, 'Referral_ID')
+            serialize = ReferralTrackingSerializers(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = _prepare_referral_payload(request.data)
+            module = _get_active_object(ReferralTracking, data, 'Referral_ID')
+            serialize = ReferralTrackingSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = _prepare_referral_payload(request.data)
+            module = _get_active_object(ReferralTracking, data, 'Referral_ID')
+            serialize = ReferralTrackingSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serialize.errors)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params if (request.query_params.get('id') or request.query_params.get('Referral_ID')) else request.data
+            module = _get_active_object(ReferralTracking, data, 'Referral_ID')
+            module.Is_Deleted = True
+            module.save(update_fields=['Is_Deleted'])
+            serialize = ReferralTrackingSerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Paginated list of active ReferralTracking records
+class ReferralTrackingListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = ReferralTracking.objects.all()
+    serializer_class = ReferralTrackingSerializers
+    authentication_classes = [JWTAuthentication]
+
+    def get_queryset(self):
+        try:
+            return ReferralTracking.objects.filter(Is_Deleted=False).order_by('-id')
+        except Exception:
+            return ReferralTracking.objects.none()
+
+
+# Unpaginated list of active ReferralTracking records
+class ReferralTrackingListWithoutPagination(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request, *args, **kwargs):
+        try:
+            module = ReferralTracking.objects.filter(Is_Deleted=False).order_by('-id')
+            serialize = ReferralTrackingSerializers(module, many=True)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+def _referral_search_query(term):
+    return (
+        Q(Referral_ID__icontains=term)
+        | Q(Referrer_Name__icontains=term)
+        | Q(Referrer_Type__icontains=term)
+        | Q(Referred_Company__icontains=term)
+        | Q(Referred_Name__icontains=term)
+        | Q(Referred_Email__icontains=term)
+        | Q(Referred_Phone__icontains=term)
+        | Q(Product__icontains=term)
+        | Q(Status__icontains=term)
+    )
+
+
+# Search ReferralTracking records across referrer, referred prospect, and status fields
+class ReferralTrackingSearch(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = ReferralTracking.objects.all()
+    serializer_class = ReferralTrackingSerializers
+
+    def get_queryset(self):
+        term = self.request.query_params.get('search', '').strip()
+        return ReferralTracking.objects.filter(
+            _referral_search_query(term), Is_Deleted=False
+        ).order_by('-id')
+
+
+# Filter ReferralTracking records with pagination
+class ReferralTrackingFilter(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = ReferralTracking.objects.all()
+    serializer_class = ReferralTrackingSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Referrer_Type"):
+                filter_data["Referrer_Type__iexact"] = data.get("Referrer_Type")
+            if data.get("Product_Id"):
+                filter_data["Product_Id"] = data.get("Product_Id")
+            if data.get("Product"):
+                filter_data["Product__icontains"] = data.get("Product")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Referred_Date__range"] = [data.get("fromdate"), data.get("todate")]
+
+            paid = str(data.get("payout_status") or "").strip().lower()
+            if paid in ("paid", "unpaid"):
+                filter_data["Payout_Date__isnull"] = paid == "unpaid"
+
+            term = str(data.get("search") or "").strip()
+            return requestget(
+                model=ReferralTracking,
+                serializer=ReferralTrackingSerializers,
+                data=Q(**filter_data) & _referral_search_query(term) if term else filter_data,
+                page=data.get("page", 1),
+                Operator='or' if term else 'and'
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+# KPI summary counts, Referral Funnel, Referrals by Source, and Top Referrers for dashboard cards
+class ReferralTrackingKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _build_kpi_response(self, params):
+        qs = ReferralTracking.objects.filter(Is_Deleted=False)
+
+        if params.get("Organization_Id"):
+            qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
+        if params.get("Product_Id"):
+            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("Product"):
+            qs = qs.filter(Product__icontains=str(params["Product"]).strip())
+        if params.get("Referrer_Type"):
+            qs = qs.filter(Referrer_Type__iexact=str(params.get("Referrer_Type")).strip())
+        paid_qs = qs.filter(Payout_Date__isnull=False)
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Referred_Date__range=[params.get("fromdate"), params.get("todate")])
+
+        paid = str(params.get("payout_status") or "").strip().lower()
+        if paid in ("paid", "unpaid"):
+            qs = qs.filter(Payout_Date__isnull=paid == "unpaid")
+
+        total_referrals = qs.count()
+        submitted_referrals = qs.filter(Status__iexact="Submitted").count()
+        qualified_referrals = qs.filter(Status__iexact="Qualified").count()
+        demo_scheduled_referrals = qs.filter(Status__iexact="Demo Scheduled").count()
+        proposal_sent_referrals = qs.filter(Status__iexact="Proposal Sent").count()
+        converted_referrals = qs.filter(Status__iexact="Converted").count()
+
+        total_deal_value = float(qs.aggregate(total=Sum("Deal_Value")).get("total") or 0)
+        converted_revenue = float(qs.filter(Status__iexact="Converted").aggregate(total=Sum("Deal_Value")).get("total") or 0)
+        total_reward_amount = float(qs.aggregate(total=Sum("Reward_Amount")).get("total") or 0)
+        converted_reward_amount = float(qs.filter(Status__iexact="Converted").aggregate(total=Sum("Reward_Amount")).get("total") or 0)
+
+        if params.get("fromdate") and params.get("todate"):
+            paid_qs = paid_qs.filter(Payout_Date__range=[params["fromdate"], params["todate"]])
+        if paid == "unpaid":
+            paid_qs = paid_qs.none()
+        rewards_paid = float(paid_qs.aggregate(total=Sum("Reward_Amount")).get("total") or 0)
+
+        # Referral Funnel card
+        referral_funnel = [
+            {"key": "total_referrals", "label": "Total Referrals", "count": total_referrals},
+            {"key": "qualified", "label": "Qualified", "count": qualified_referrals},
+            {"key": "demo_scheduled", "label": "Demo Scheduled", "count": demo_scheduled_referrals},
+            {"key": "proposal_sent", "label": "Proposal Sent", "count": proposal_sent_referrals},
+            {"key": "converted", "label": "Converted", "count": converted_referrals},
+        ]
+
+        # Referrals by Source card
+        source_rows = (
+            qs.values("Referrer_Type")
+            .annotate(count=Count("id"))
+            .order_by("-count")
+        )
+        referrals_by_source_list = []
+        for row in source_rows:
+            cnt = row["count"]
+            pct = round((cnt / total_referrals) * 100, 1) if total_referrals else 0
+            referrals_by_source_list.append({
+                "source": row["Referrer_Type"] or "Other",
+                "count": cnt,
+                "percentage": pct,
+            })
+
+        # Top Referrers (This Quarter) card
+        today = timezone.localdate()
+        quarter_start_month = ((today.month - 1) // 3) * 3 + 1
+        quarter_start = today.replace(month=quarter_start_month, day=1)
+        quarter_qs = qs if (params.get("fromdate") and params.get("todate")) else qs.filter(Referred_Date__range=[quarter_start, today])
+
+        top_rows = (
+            quarter_qs.exclude(Referrer_Name__isnull=True)
+            .exclude(Referrer_Name__exact="")
+            .values("Referrer_Name", "Referrer_Type")
+            .annotate(
+                referrals=Count("id"),
+                conversions=Count("id", filter=Q(Status__iexact="Converted")),
+                rewards=Sum("Reward_Amount"),
+            )
+            .order_by("-referrals", "-conversions")[:5]
+        )
+        top_referrers = []
+        for idx, row in enumerate(top_rows, start=1):
+            top_referrers.append({
+                "rank": idx,
+                "referrer_name": row["Referrer_Name"],
+                "referrer_type": row["Referrer_Type"] or "",
+                "referrals": row["referrals"],
+                "conversions": row["conversions"],
+                "rewards": round(float(row["rewards"] or 0), 2),
+            })
+
+        payload = {
+            "status": True,
+            "total_referrals": total_referrals,
+            "submitted_referrals": submitted_referrals,
+            "qualified_referrals": qualified_referrals,
+            "demo_scheduled_referrals": demo_scheduled_referrals,
+            "proposal_sent_referrals": proposal_sent_referrals,
+            "converted_referrals": converted_referrals,
+            "total_deal_value": round(total_deal_value, 2),
+            "referral_revenue": round(converted_revenue, 2),
+            "total_reward_amount": round(total_reward_amount, 2),
+            "rewards_paid": round(rewards_paid, 2),
+            "converted_reward_amount": round(converted_reward_amount, 2),
+            "cards": [
+                {"key": "total_referrals", "label": "Total Referrals", "value": total_referrals},
+                {"key": "qualified_referrals", "label": "Qualified", "value": qualified_referrals},
+                {"key": "demo_scheduled_referrals", "label": "Demos Scheduled", "value": demo_scheduled_referrals},
+                {"key": "converted_referrals", "label": "Converted (Won)", "value": converted_referrals},
+                {"key": "referral_revenue", "label": "Referral Revenue", "value": round(converted_revenue, 2)},
+                {"key": "rewards_paid", "label": "Recorded Rewards Paid", "value": round(rewards_paid, 2)},
+            ],
+            "referral_funnel": referral_funnel,
+            "referrals_by_source": {
+                "total": total_referrals,
+                "breakdown": referrals_by_source_list,
+            },
+            "top_referrers": top_referrers,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV export for filtered ReferralTracking records
+class ReferralTrackingExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _export_csv(self, params):
+        qs = ReferralTracking.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
+
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        if params.get("Referrer_Type"):
+            qs = qs.filter(Referrer_Type__iexact=str(params.get("Referrer_Type")).strip())
+        if params.get("Product_Id"):
+            qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+        if params.get("Product"):
+            qs = qs.filter(Product__icontains=params.get("Product"))
+        if params.get("fromdate") and params.get("todate"):
+            qs = qs.filter(Referred_Date__range=[params.get("fromdate"), params.get("todate")])
+        paid = str(params.get("payout_status") or "").strip().lower()
+        if paid in ("paid", "unpaid"):
+            qs = qs.filter(Payout_Date__isnull=paid == "unpaid")
+        term = str(params.get("search") or "").strip()
+        if term:
+            qs = qs.filter(_referral_search_query(term))
+
+        return _export_queryset_all_fields_csv(qs, "referral_tracking_export.csv")
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+
+
+# ========================================== Sales Pipeline (Deal) =========================================== #
+
+def _parse_deal_probability(raw_val):
+    """Parse probability like '60', '60%', or 60.0 into a float between 0 and 100."""
+    if raw_val in (None, ""):
+        return 0.0
+    txt = str(raw_val).replace("%", "").strip()
+    try:
+        val = float(txt)
+        return max(0.0, min(100.0, val))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _filter_deal_queryset(params, request=None):
+    """Apply shared Sales Pipeline tab, search, product, stage, and date filters."""
+    qs = Deal.objects.filter(Is_Deleted=False).select_related("Product_Id").order_by("-id")
+
+    tab = str(params.get("tab") or "").strip().lower()
+    if tab == "my":
+        owner = params.get("Deal_Owner")
+        if owner:
+            qs = qs.filter(Deal_Owner__icontains=str(owner).strip())
+        elif request and getattr(request, "user", None) and request.user.is_authenticated:
+            user = request.user
+            from django.db.models import Value
+            from django.db.models.functions import Concat, Trim
+
+            user_q = Q(Created_By=user) | Q(Deal_Owner_Id=user)
+            owner_names = {user.email, user.get_username(), user.get_full_name()} - {"", None}
+            other_users = User.objects.using(qs.db).exclude(pk=user.pk).annotate(
+                display_name=Trim(Concat("first_name", Value(" "), "last_name"))
+            )
+            for owner_name in owner_names:
+                duplicate = other_users.filter(
+                    Q(email__iexact=owner_name) | Q(username__iexact=owner_name) | Q(display_name__iexact=owner_name)
+                ).exists()
+                if not duplicate:
+                    user_q |= Q(Deal_Owner_Id__isnull=True, Deal_Owner__iexact=owner_name)
+            qs = qs.filter(user_q)
+        else:
+            return qs.none()
+    elif tab == "open":
+        qs = qs.exclude(Deal_Stage__iexact="Won").exclude(Deal_Stage__iexact="Lost")
+    elif tab == "won":
+        qs = qs.filter(Deal_Stage__iexact="Won")
+    elif tab == "lost":
+        qs = qs.filter(Deal_Stage__iexact="Lost")
+
+    if params.get("Organization_Id"):
+        qs = qs.filter(Organization_Id_id=params.get("Organization_Id"))
+    if params.get("Product_Id"):
+        qs = qs.filter(Product_Id_id=params.get("Product_Id"))
+    if params.get("Product_Name"):
+        qs = qs.filter(Product_Name__icontains=str(params.get("Product_Name")).strip())
+    if params.get("Deal_Stage") and str(params.get("Deal_Stage")).strip().lower() != "all":
+        qs = qs.filter(Deal_Stage__icontains=str(params.get("Deal_Stage")).strip())
+    if params.get("Current_Status"):
+        qs = qs.filter(Current_Status__icontains=str(params.get("Current_Status")).strip())
+    if params.get("Deal_Owner"):
+        qs = qs.filter(Deal_Owner__icontains=str(params.get("Deal_Owner")).strip())
+    if params.get("Lead_Source"):
+        qs = qs.filter(Lead_Source__icontains=str(params.get("Lead_Source")).strip())
+    if params.get("Partner_Id"):
+        qs = qs.filter(Partner_Id_id=params.get("Partner_Id"))
+    if params.get("fromdate") and params.get("todate"):
+        qs = qs.filter(ExpClosing_Date__date__range=[params.get("fromdate"), params.get("todate")])
+    term = str(params.get("search") or "").strip()
+    if term:
+        qs = qs.filter(_deal_search_query(term))
+    return qs
+
+
+# Filter Deal records with pagination for List View
+class DealFilter(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = Deal.objects.all()
+    serializer_class = DealSerializers
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            qs = _filter_deal_queryset(data, request=request)
+            page = int(data.get("page", 1) or 1)
+            page_size = REST_FRAMEWORK.get("PAGE_SIZE", 10)
+            startval = (page - 1) * page_size
+            endval = page * page_size
+            count = qs.count()
+            results = json.loads(JSONRenderer().render(DealSerializers(qs[startval:endval], many=True).data))
+            return HttpResponse(
+                JSONRenderer().render({"count": count, "page": page, "results": results}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Top KPI cards, Sales Pipeline Funnel, Pipeline by Product, and Key Insights
+class DealKPIAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _build_kpi_response(self, params, request=None):
+        qs = _filter_deal_queryset(params, request=request)
+        today = timezone.localdate()
+
+        # Current & next quarter date windows
+        q_start_month = ((today.month - 1) // 3) * 3 + 1
+        q_start = today.replace(month=q_start_month, day=1)
+        if q_start_month == 10:
+            next_q_start = today.replace(year=today.year + 1, month=1, day=1)
+            next_q_end = today.replace(year=today.year + 1, month=3, day=31)
+        else:
+            next_q_start = today.replace(month=q_start_month + 3, day=1)
+            if q_start_month + 5 == 12:
+                next_q_end = today.replace(month=12, day=31)
+            else:
+                after_next = today.replace(month=q_start_month + 6, day=1)
+                next_q_end = after_next - timedelta(days=1)
+        q_end = next_q_start - timedelta(days=1)
+        year_start = today.replace(month=1, day=1)
+
+        all_deals = list(qs)
+        total_pipeline_value = 0.0
+        weighted_value = 0.0
+        active_deals = 0
+        expected_closure_this_qtr = 0.0
+        forecast_next_qtr = 0.0
+        won_deals = []
+        lost_count = 0
+
+        for d in all_deals:
+            amt = float(d.Amount or 0)
+            prob = _parse_deal_probability(d.Deal_Probablity)
+            stage_l = (d.Deal_Stage or "").strip().lower()
+            total_pipeline_value += amt
+            weighted_value += amt * (prob / 100.0)
+
+            if stage_l == "won":
+                won_deals.append(d)
+            elif stage_l == "lost":
+                lost_count += 1
+            else:
+                active_deals += 1
+
+            exp_date = d.ExpClosing_Date.date() if hasattr(d.ExpClosing_Date, "date") else d.ExpClosing_Date
+            if exp_date:
+                if q_start <= exp_date <= q_end and stage_l != "lost":
+                    expected_closure_this_qtr += amt
+                if next_q_start <= exp_date <= next_q_end and stage_l != "lost":
+                    forecast_next_qtr += amt * (prob / 100.0)
+
+        deals_won_ytd = sum(1 for d in won_deals if d.Won_Deal_Date and year_start <= d.Won_Deal_Date <= today)
+        won_count = len(won_deals)
+        closed_total = won_count + lost_count
+        win_rate = round((won_count / closed_total) * 100, 1) if closed_total else 0.0
+
+        cycle_days = [
+            max(0, (d.Won_Deal_Date - d.Created_Date).days)
+            for d in won_deals
+            if d.Won_Deal_Date and d.Created_Date
+        ]
+        avg_sales_cycle_days = round(sum(cycle_days) / len(cycle_days)) if cycle_days else 0
+        avg_deal_size = round(sum(float(d.Amount or 0) for d in won_deals) / won_count, 2) if won_count else 0.0
+
+        # Sales Pipeline Funnel card (Leads -> Qualified -> Proposal -> Negotiation -> Won)
+        leads_count = Leads.objects.filter(Is_Deleted=False).count()
+        qualified_count = qs.filter(Deal_Stage__iexact="Qualified").count()
+        proposal_count = qs.filter(Deal_Stage__iexact="Proposal").count()
+        negotiation_count = qs.filter(Deal_Stage__iexact="Negotiation").count()
+
+        def pct(val):
+            return round((val / leads_count) * 100, 1) if leads_count else 0.0
+
+        sales_pipeline_funnel = [
+            {"key": "leads", "label": "Leads / Enquiries", "count": leads_count, "percentage": 100.0 if leads_count else 0.0},
+            {"key": "qualified", "label": "Qualified", "count": qualified_count, "percentage": pct(qualified_count)},
+            {"key": "proposal", "label": "Proposal", "count": proposal_count, "percentage": pct(proposal_count)},
+            {"key": "negotiation", "label": "Negotiation", "count": negotiation_count, "percentage": pct(negotiation_count)},
+            {"key": "won", "label": "Won", "count": won_count, "percentage": pct(won_count)},
+        ]
+
+        # Pipeline by Product (Value) card
+        product_totals = {}
+        for d in all_deals:
+            p_name = d.Product_Name or (d.Product_Id.Product_Name if d.Product_Id else "Other")
+            if p_name not in product_totals:
+                product_totals[p_name] = {"product": p_name, "value": 0.0, "count": 0}
+            product_totals[p_name]["value"] += float(d.Amount or 0)
+            product_totals[p_name]["count"] += 1
+
+        pipeline_by_product_list = []
+        for item in sorted(product_totals.values(), key=lambda x: x["value"], reverse=True):
+            item["value"] = round(item["value"], 2)
+            item["percentage"] = round((item["value"] / total_pipeline_value) * 100, 1) if total_pipeline_value else 0.0
+            pipeline_by_product_list.append(item)
+
+        payload = {
+            "status": True,
+            "total_pipeline_value": round(total_pipeline_value, 2),
+            "active_deals": active_deals,
+            "weighted_value": round(weighted_value, 2),
+            "expected_closure_this_qtr": round(expected_closure_this_qtr, 2),
+            "deals_won_ytd": deals_won_ytd,
+            "cards": [
+                {"key": "total_pipeline_value", "label": "Total Pipeline Value", "value": round(total_pipeline_value, 2)},
+                {"key": "active_deals", "label": "Active Deals", "value": active_deals},
+                {"key": "weighted_value", "label": "Weighted Value", "value": round(weighted_value, 2)},
+                {"key": "expected_closure_this_qtr", "label": "Expected Closure (This Qtr)", "value": round(expected_closure_this_qtr, 2)},
+                {"key": "deals_won_ytd", "label": "Deals Won (YTD)", "value": deals_won_ytd},
+            ],
+            "sales_pipeline_funnel": {
+                "deal_value": round(total_pipeline_value, 2),
+                "stages": sales_pipeline_funnel,
+            },
+            "pipeline_by_product": {
+                "total": round(total_pipeline_value, 2),
+                "breakdown": pipeline_by_product_list,
+            },
+            "key_insights": {
+                "win_rate": win_rate,
+                "avg_sales_cycle_days": avg_sales_cycle_days,
+                "avg_deal_size": avg_deal_size,
+                "forecast_next_qtr": round(forecast_next_qtr, 2),
+            },
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.query_params, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_kpi_response(request.data or {}, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# Kanban Pipeline View (stage columns + tab counts)
+class DealPipelineAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _build_pipeline(self, params, request=None):
+        base_qs = Deal.objects.filter(Is_Deleted=False)
+        tab_counts = {
+            "all": base_qs.count(),
+            "open": base_qs.exclude(Deal_Stage__iexact="Won").exclude(Deal_Stage__iexact="Lost").count(),
+            "won": base_qs.filter(Deal_Stage__iexact="Won").count(),
+            "lost": base_qs.filter(Deal_Stage__iexact="Lost").count(),
+        }
+        if request and getattr(request, "user", None) and request.user.is_authenticated:
+            tab_counts["my"] = _filter_deal_queryset({"tab": "my"}, request=request).count()
+        else:
+            tab_counts["my"] = 0
+
+        qs = _filter_deal_queryset(params, request=request)
+        from CRMUserAdmin.growth_lookups import pipeline_stage_values
+
+        default_stages = pipeline_stage_values(qs.db)
+        grouped = {s: {"stage": s, "count": 0, "total_amount": 0.0, "deals": []} for s in default_stages}
+
+        for deal in qs:
+            raw_stage = (deal.Deal_Stage or "Qualified").strip()
+            matched_key = next((s for s in grouped if s.lower() == raw_stage.lower()), None)
+            if not matched_key:
+                matched_key = raw_stage
+                grouped[matched_key] = {"stage": matched_key, "count": 0, "total_amount": 0.0, "deals": []}
+
+            grouped[matched_key]["count"] += 1
+            grouped[matched_key]["total_amount"] = round(grouped[matched_key]["total_amount"] + float(deal.Amount or 0), 2)
+            grouped[matched_key]["deals"].append({
+                "id": deal.id,
+                "Deal_Id": deal.Deal_Id,
+                "Deal_Name": deal.Deal_Name,
+                "Account_Name": deal.Account_Name,
+                "Contact_Person": deal.Contact_Person,
+                "Contact_Email": deal.Contact_Email,
+                "Phoene": deal.Phoene,
+                "Product_Id": deal.Product_Id_id,
+                "Product_Name": deal.Product_Name or (deal.Product_Id.Product_Name if deal.Product_Id else None),
+                "Amount": deal.Amount,
+                "Deal_Probablity": deal.Deal_Probablity,
+                "Deal_Stage": deal.Deal_Stage,
+                "Deal_Owner": deal.Deal_Owner,
+                "Deal_Owner_Id": deal.Deal_Owner_Id_id,
+                "Lead_Source": deal.Lead_Source,
+                "ExpClosing_Date": deal.ExpClosing_Date.isoformat() if deal.ExpClosing_Date else None,
+            })
+
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "tab_counts": tab_counts,
+                "stages": list(grouped.values()),
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_pipeline(request.query_params, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_pipeline(request.data or {}, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV export for filtered Deal records
+class DealExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _export_csv(self, params, request=None):
+        qs = _filter_deal_queryset(params, request=request)
+
+        return _export_queryset_all_fields_csv(qs, "sales_pipeline_deals_export.csv")
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {}, request=request)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GrowthBulkAssignAPI(APIView):
+    """Assign visible growth records in one transaction."""
+    permission_classes = [IsAuthenticated]
+    resources = {"leads": Leads, "demo-requests": DemoRequest, "deals": Deal}
+
+    def post(self, request, resource, *args, **kwargs):
+        from django.db import router
+        from rest_framework import serializers
+
+        model = self.resources.get(resource)
+        if model is None:
+            return json_response({"Error": "This resource does not support bulk assignment."}, status.HTTP_404_NOT_FOUND)
+        permission = f"{model._meta.app_label}.change_{model._meta.model_name}"
+        if not request.user.has_perm(permission):
+            return json_response({"Error": "You do not have permission to assign these records."}, status.HTTP_403_FORBIDDEN)
+
+        class AssignmentSerializer(serializers.Serializer):
+            ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False)
+            assignee_id = serializers.IntegerField(min_value=1)
+
+        serializer = AssignmentSerializer(data=request.data)
+        if not serializer.is_valid():
+            return json_response(serializer.errors, status.HTTP_400_BAD_REQUEST)
+
+        ids = sorted(set(serializer.validated_data["ids"]))
+        database = router.db_for_write(model)
+        with transaction.atomic(using=database):
+            assignee = User.objects.using(database).filter(
+                pk=serializer.validated_data["assignee_id"], is_active=True
+            ).first()
+            if assignee is None:
+                return json_response({"Error": "Choose an active user."}, status.HTTP_400_BAD_REQUEST)
+
+            target = model.objects.using(database).filter(pk__in=ids, Is_Deleted=False)
+            found = list(target.order_by("pk").select_for_update().values_list("pk", flat=True))
+            if found != ids:
+                return json_response(
+                    {"Error": "Some selected records are no longer available. Refresh and try again."},
+                    status.HTTP_409_CONFLICT,
+                )
+            updates = {"Updated_By_id": request.user.pk, "Updated_Date": timezone.localdate()}
+            display_name = assignee.get_full_name().strip() or assignee.get_username()
+            if model is Leads:
+                updates.update(Lead_Owner_Id_id=assignee.pk, Lead_Owner=display_name)
+            elif model is DemoRequest:
+                now = timezone.now()
+                updates.update(Assigned_Specialist_id=assignee.pk, Updated_At=now, Updated_Date=now)
+            else:
+                updates.update(Deal_Owner_Id_id=assignee.pk, Deal_Owner=display_name)
+
+            owner_field = "Lead_Owner" if model is Leads else "Deal_Owner"
+            if model is not DemoRequest and len(display_name) > model._meta.get_field(owner_field).max_length:
+                return json_response({"Error": "This user's display name is too long for the owner field."}, status.HTTP_400_BAD_REQUEST)
+            updated = target.update(**updates)
+        return json_response({"updated_count": updated}, status.HTTP_200_OK)
+
+
+# ========================================== Conversion Analytics =========================================== #
+
+def _ca_parse_date_window(params):
+    """Resolve current and previous date windows from fromdate/todate or days (default 90)."""
+    today = timezone.localdate()
+    from_raw = params.get("fromdate")
+    to_raw = params.get("todate")
+    if bool(from_raw) != bool(to_raw):
+        raise ValueError("Provide both fromdate and todate.")
+    if from_raw and to_raw:
+        start_d = datetime.strptime(str(from_raw)[:10], "%Y-%m-%d").date()
+        end_d = datetime.strptime(str(to_raw)[:10], "%Y-%m-%d").date()
+    else:
+        try:
+            days = int(params.get("days") or 90)
+        except (TypeError, ValueError):
+            days = 90
+        days = max(1, days)
+        end_d = today
+        start_d = today - timedelta(days=days - 1)
+    if end_d < start_d:
+        raise ValueError("todate must be on or after fromdate.")
+    span_days = (end_d - start_d).days + 1
+    prev_end = start_d - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=span_days - 1)
+    return start_d, end_d, prev_start, prev_end
+
+
+def _ca_rate(numerator, denominator):
+    return round((numerator / denominator) * 100, 1) if denominator else 0.0
+
+
+def _ca_base_querysets(params, start_d, end_d):
+    """Use event dates and count each customer at their first linked win in scope."""
+    from django.db.models import OuterRef, Subquery
+
+    leads_qs = Leads.objects.filter(Is_Deleted=False, Created_Date__range=[start_d, end_d])
+    demos_qs = DemoRequest.objects.filter(Is_Deleted=False, Requested_On__date__range=[start_d, end_d])
+    deals_qs = Deal.objects.filter(Is_Deleted=False)
+    accounts_qs = Account.objects.filter(Is_Deleted=False)
+
+    org_id = params.get("Organization_Id")
+    if org_id:
+        leads_qs = leads_qs.filter(Organization_Id_id=org_id)
+        demos_qs = demos_qs.filter(Organization_Id_id=org_id)
+        deals_qs = deals_qs.filter(Organization_Id_id=org_id)
+        accounts_qs = accounts_qs.filter(Organization_Id_id=org_id)
+
+    product_id = params.get("Product_Id")
+    if product_id:
+        leads_qs = leads_qs.filter(Product_Id_id=product_id)
+        demos_qs = demos_qs.filter(Product_Id_id=product_id)
+        deals_qs = deals_qs.filter(Product_Id_id=product_id)
+
+    first_win = deals_qs.filter(
+        Deal_Stage__iexact="Won", Won_Deal_Date__isnull=False, account__pk=OuterRef("pk")
+    ).order_by("Won_Deal_Date", "pk").values("Won_Deal_Date")[:1]
+    accounts_qs = accounts_qs.annotate(conversion_date=Subquery(first_win)).filter(
+        conversion_date__range=[start_d, end_d]
+    )
+    deals_qs = deals_qs.filter(
+        Q(Deal_Stage__iexact="Proposal", Created_Date__range=[start_d, end_d])
+        | Q(Deal_Stage__iexact="Won", Won_Deal_Date__range=[start_d, end_d])
+    )
+    return leads_qs, demos_qs, deals_qs, accounts_qs
+
+
+def _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_end):
+    """Aggregate conversion metrics across Product, Channel, Campaign, Region, or Partner."""
+    leads_qs, demos_qs, deals_qs, accounts_qs = _ca_base_querysets(params, start_d, end_d)
+    prev_leads_qs, _, _, prev_accounts_qs = _ca_base_querysets(params, prev_start, prev_end)
+
+    dim = (dimension or "product").strip().lower()
+    buckets = {}
+    campaign_names = {}
+    if dim == "region":
+        city_accounts = Account.objects.filter(Is_Deleted=False).exclude(City__isnull=True).exclude(City="")
+        if params.get("Organization_Id"):
+            city_accounts = city_accounts.filter(Organization_Id_id=params["Organization_Id"])
+        deals_qs = deals_qs.select_related("Lead_Id").prefetch_related(
+            Prefetch("account_set", queryset=city_accounts.only("id", "City"), to_attr="conversion_city_accounts")
+        )
+
+    def city_label(value):
+        return " ".join((value or "").split()).title() or "Unattributed"
+
+    if dim == "campaign":
+        campaign_names = dict(
+            Campaign.objects.filter(Is_Deleted=False).values_list("Campaign_ID", "Campaign_Name")
+        )
+        campaign_deals = Prefetch(
+            "Deal_Id",
+            queryset=Deal.objects.filter(Is_Deleted=False, Deal_Stage__iexact="Won")
+            .exclude(Campaign_Name__isnull=True).exclude(Campaign_Name="")
+            .only("id", "Campaign_Name", "Won_Deal_Date").order_by("Won_Deal_Date", "id"),
+            to_attr="conversion_campaign_deals",
+        )
+        accounts_qs = accounts_qs.prefetch_related(campaign_deals)
+        prev_accounts_qs = prev_accounts_qs.prefetch_related(campaign_deals)
+
+    def campaign_label(value, fallback):
+        return campaign_names.get(value, value) or fallback or "Direct"
+
+    def ensure_bucket(label):
+        key = (label or "Other").strip() or "Other"
+        if key not in buckets:
+            buckets[key] = {
+                "name": key,
+                "leads": 0,
+                "qualified": 0,
+                "demos": 0,
+                "proposals": 0,
+                "customers": 0,
+                "deal_value": 0.0,
+                "prev_leads": 0,
+                "prev_customers": 0,
+            }
+        return buckets[key]
+
+    def lead_key(obj):
+        if dim == "product":
+            return obj.Product_Name or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
+        if dim == "channel":
+            return obj.LeadSource or "Other"
+        if dim == "campaign":
+            return campaign_label(obj.Campaign_Id, obj.LeadSource)
+        if dim == "region":
+            return city_label(obj.City)
+        if dim == "partner":
+            return (obj.Partner_Id.Trade_Name or obj.Partner_Id.Legal_Name) if obj.Partner_Id else "Direct"
+        return "Other"
+
+    def demo_key(obj):
+        if dim == "product":
+            return obj.Product or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
+        if dim == "channel":
+            return obj.Request_Source or "Other"
+        if dim == "region":
+            return city_label(obj.City)
+        return "Direct"
+
+    def deal_key(obj):
+        if dim == "region":
+            lead_city = obj.Lead_Id.city if obj.Lead_Id and not obj.Lead_Id.Is_Deleted else None
+            if lead_city and lead_city.strip():
+                return city_label(lead_city)
+            cities = {city_label(account.City) for account in obj.conversion_city_accounts if account.City.strip()}
+            return next(iter(cities)) if len(cities) == 1 else "Unattributed"
+        if dim == "product":
+            return obj.Product_Name or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
+        if dim == "channel":
+            return obj.Lead_Source or "Other"
+        if dim == "campaign":
+            return campaign_label(obj.Campaign_Name, obj.Lead_Source)
+        if dim == "partner":
+            return (obj.Partner_Id.Trade_Name or obj.Partner_Id.Legal_Name) if obj.Partner_Id else "Direct"
+        return "Direct"
+
+    def account_key(obj):
+        if dim == "campaign":
+            deal = next((deal for deal in obj.conversion_campaign_deals if deal.Won_Deal_Date == obj.conversion_date), None)
+            return campaign_label(deal.Campaign_Name, None) if deal else "Direct"
+        if dim == "product":
+            return obj.Primary_Product or (obj.Product_Id.Product_Name if obj.Product_Id else "Other")
+        if dim == "channel":
+            return obj.Lead_Source or "Other"
+        if dim == "region":
+            return city_label(obj.City)
+        if dim == "partner":
+            return (obj.Partner_Id.Trade_Name or obj.Partner_Id.Legal_Name) if obj.Partner_Id else "Direct"
+        return "Direct"
+
+    for l in leads_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(lead_key(l))
+        b["leads"] += 1
+        if l.LeadQualifyStatus or (l.Lead_Stage or "").strip().lower() == "qualified" or (l.Lead_Status or "").strip().lower() == "qualified":
+            b["qualified"] += 1
+
+    for d in demos_qs.select_related("Product_Id"):
+        b = ensure_bucket(demo_key(d))
+        b["demos"] += 1
+
+    for dl in deals_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(deal_key(dl))
+        stage_l = (dl.Deal_Stage or "").strip().lower()
+        if stage_l == "proposal":
+            b["proposals"] += 1
+        if stage_l == "won":
+            b["deal_value"] += float(dl.Amount or 0)
+
+    for acc in accounts_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(account_key(acc))
+        b["customers"] += 1
+
+    for l in prev_leads_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(lead_key(l))
+        b["prev_leads"] += 1
+
+    for acc in prev_accounts_qs.select_related("Product_Id", "Partner_Id"):
+        b = ensure_bucket(account_key(acc))
+        b["prev_customers"] += 1
+
+    rows = []
+    for item in buckets.values():
+        conv = _ca_rate(item["customers"], item["leads"])
+        prev_conv = _ca_rate(item["prev_customers"], item["prev_leads"])
+        rows.append({
+            "name": item["name"],
+            "leads": item["leads"],
+            "qualified": item["qualified"],
+            "demos": item["demos"],
+            "proposals": item["proposals"],
+            "customers": item["customers"],
+            "conversion_rate": conv,
+            "deal_value": round(item["deal_value"], 2),
+            "trend_pp": round(conv - prev_conv, 1),
+        })
+
+    rows.sort(key=lambda r: (r["leads"], r["customers"], r["deal_value"]), reverse=True)
+    for idx, r in enumerate(rows, start=1):
+        r["rank"] = idx
+    return rows
+
+
+def _ca_metrics(querysets):
+    leads, demos, deals, accounts = querysets
+    lead_counts = leads.aggregate(
+        total=Count("pk"),
+        qualified=Count("pk", filter=(
+            Q(LeadQualifyStatus=True) | Q(Lead_Stage__iexact="Qualified") | Q(Lead_Status__iexact="qualified")
+        )),
+    )
+    deal_counts = deals.aggregate(
+        proposals=Count("pk", filter=Q(Deal_Stage__iexact="Proposal")),
+        won_value=Sum("Amount", filter=Q(Deal_Stage__iexact="Won")),
+    )
+    customers = accounts.count()
+    return {
+        "leads": lead_counts["total"],
+        "qualified": lead_counts["qualified"],
+        "demos": demos.count(),
+        "proposals": deal_counts["proposals"],
+        "converted_customers": customers,
+        "overall_conversion_rate": _ca_rate(customers, lead_counts["total"]),
+        "converted_deal_value": round(float(deal_counts["won_value"] or 0), 2),
+    }
+
+
+def _ca_date_range(start, end):
+    return {"fromdate": start.isoformat(), "todate": end.isoformat()}
+
+
+def _ca_trend_series(params, start, end, granularity):
+    leads, _, _, accounts = _ca_base_querysets(params, start, end)
+
+    def counts(queryset, date_field):
+        if granularity != "day":
+            trunc = TruncMonth if granularity == "month" else TruncYear
+            queryset = queryset.annotate(bucket=trunc(date_field)).values("bucket")
+            field = "bucket"
+        else:
+            queryset = queryset.values(date_field)
+            field = date_field
+        return {row[field]: row["count"] for row in queryset.order_by().annotate(count=Count("pk"))}
+
+    lead_counts = counts(leads, "Created_Date")
+    customer_counts = counts(accounts, "conversion_date")
+    if granularity == "year":
+        bucket = start.replace(month=1, day=1)
+        last_bucket = end.replace(month=1, day=1)
+        step = relativedelta(years=1)
+    elif granularity == "month":
+        bucket = start.replace(day=1)
+        last_bucket = end.replace(day=1)
+        step = relativedelta(months=1)
+    else:
+        bucket = start
+        last_bucket = end
+        step = timedelta(days=1)
+
+    series = []
+    while bucket <= last_bucket:
+        lead_count = lead_counts.get(bucket, 0)
+        customer_count = customer_counts.get(bucket, 0)
+        series.append({
+            "date": max(bucket, start).isoformat(),
+            "month": bucket.strftime("%b"),
+            "year": bucket.year,
+            "leads": lead_count,
+            "customers": customer_count,
+            "conversion_rate": _ca_rate(customer_count, lead_count),
+        })
+        if bucket == last_bucket:
+            break
+        bucket += step
+    return series
+
+
+class _ConversionAnalyticsReadAPI(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request, *args, **kwargs):
+        try:
+            return json_response(self.build_payload(request.query_params), status.HTTP_200_OK)
+        except (ValueError, OverflowError) as error:
+            return json_response({"Error": str(error)}, status.HTTP_400_BAD_REQUEST)
+
+
+class ConversionAnalyticsTrendAPI(_ConversionAnalyticsReadAPI):
+    def build_payload(self, params):
+        start, end, _, _ = _ca_parse_date_window(params)
+        span = (end - start).days + 1
+        granularity = "day" if span <= 31 else "month" if span <= 730 else "year"
+        return {
+            "status": True,
+            "date_range": _ca_date_range(start, end),
+            "granularity": granularity,
+            "series": _ca_trend_series(params, start, end, granularity),
+        }
+
+
+class ConversionAnalyticsComparisonAPI(_ConversionAnalyticsReadAPI):
+    def build_payload(self, params):
+        start, end, previous_start, previous_end = _ca_parse_date_window(params)
+        current = _ca_metrics(_ca_base_querysets(params, start, end))
+        previous = _ca_metrics(_ca_base_querysets(params, previous_start, previous_end))
+        return {
+            "status": True,
+            "date_range": _ca_date_range(start, end),
+            "previous_date_range": _ca_date_range(previous_start, previous_end),
+            "metrics": {
+                key: {"current": value, "previous": previous[key], "delta": round(value - previous[key], 2)}
+                for key, value in current.items()
+            },
+        }
+
+
+# Overview KPIs, Funnel, 6-Month Trend, Channel/Product Breakdown & Insights
+class ConversionAnalyticsOverviewAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _build_overview(self, params):
+        start_d, end_d, prev_start, prev_end = _ca_parse_date_window(params)
+        metrics = _ca_metrics(_ca_base_querysets(params, start_d, end_d))
+        leads_count = metrics["leads"]
+        qualified_count = metrics["qualified"]
+        demos_count = metrics["demos"]
+        proposals_count = metrics["proposals"]
+        customers_count = metrics["converted_customers"]
+        converted_deal_value = metrics["converted_deal_value"]
+        overall_conv = metrics["overall_conversion_rate"]
+
+        # Retain the six-month overview series for existing clients.
+        trend_start = end_d.replace(day=1) - relativedelta(months=5)
+        trend = _ca_trend_series(params, trend_start, end_d, "month")
+
+        mom_pp = round(trend[-1]["conversion_rate"] - trend[-2]["conversion_rate"], 1) if len(trend) >= 2 else 0.0
+
+        by_product = _ca_compute_breakdown("product", params, start_d, end_d, prev_start, prev_end)
+        by_channel = _ca_compute_breakdown("channel", params, start_d, end_d, prev_start, prev_end)
+
+        top_product = max(by_product, key=lambda x: x["conversion_rate"], default=None)
+        referral_row = next((c for c in by_channel if "referral" in c["name"].lower()), None)
+        demo_to_proposal = _ca_rate(proposals_count, demos_count)
+
+        insights = [
+            f"Overall conversion rate: {overall_conv}% ({'+' if mom_pp >= 0 else ''}{mom_pp} pp MoM).",
+        ]
+        if top_product:
+            insights.append(f"{top_product['name']} has the highest conversion ({top_product['conversion_rate']}%).")
+        if referral_row and overall_conv > 0:
+            diff_pct = round(((referral_row["conversion_rate"] - overall_conv) / overall_conv) * 100, 1)
+            insights.append(f"Referral leads convert {diff_pct}% vs average ({referral_row['conversion_rate']}%).")
+        insights.append(f"Demo -> Proposal conversion can be improved (current: {demo_to_proposal}%).")
+
+        payload = {
+            "status": True,
+            "date_range": {"fromdate": start_d.isoformat(), "todate": end_d.isoformat()},
+            "cards": [
+                {"key": "leads", "label": "Leads / Enquiries", "value": leads_count},
+                {"key": "demos", "label": "Demos", "value": demos_count},
+                {"key": "proposals", "label": "Proposals", "value": proposals_count},
+                {"key": "converted_customers", "label": "Converted Customers", "value": customers_count},
+                {"key": "overall_conversion_rate", "label": "Overall Conversion Rate", "value": overall_conv},
+                {"key": "converted_deal_value", "label": "Converted Deal Value", "value": round(converted_deal_value, 2)},
+            ],
+            "funnel": [
+                {"key": "leads", "label": "Leads / Enquiries", "count": leads_count, "percentage": 100.0 if leads_count else 0.0},
+                {"key": "qualified", "label": "Qualified", "count": qualified_count, "percentage": _ca_rate(qualified_count, leads_count)},
+                {"key": "demos", "label": "Demos", "count": demos_count, "percentage": _ca_rate(demos_count, leads_count)},
+                {"key": "proposals", "label": "Proposals", "count": proposals_count, "percentage": _ca_rate(proposals_count, leads_count)},
+                {"key": "customers", "label": "Customers", "count": customers_count, "percentage": overall_conv},
+            ],
+            "conversion_rate_trend": {
+                "current_rate": overall_conv,
+                "series": trend,
+            },
+            "conversion_by_product": by_product,
+            "key_conversion_metrics": {
+                "lead_to_qualified": _ca_rate(qualified_count, leads_count),
+                "qualified_to_demo": _ca_rate(demos_count, qualified_count),
+                "demo_to_proposal": demo_to_proposal,
+                "proposal_to_customer": _ca_rate(customers_count, proposals_count),
+            },
+            "conversion_by_channel": {
+                "overall": overall_conv,
+                "breakdown": by_channel,
+            },
+            "insights": insights,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_overview(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_overview(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+def _ca_dimension(params):
+    dimension = str(params.get("by") or "product").strip().lower()
+    if dimension not in ("product", "channel", "campaign", "region", "partner"):
+        raise ValueError("Invalid 'by' parameter. Use product, channel, campaign, region, or partner.")
+    return dimension
+
+
+# Tabbed Breakdown Table (By Product, Channel, Campaign, Region, Partner)
+class ConversionAnalyticsBreakdownAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _build_breakdown(self, params):
+        dimension = _ca_dimension(params)
+        start_d, end_d, prev_start, prev_end = _ca_parse_date_window(params)
+        rows = _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_end)
+        payload = {
+            "status": True,
+            "by": dimension,
+            "date_range": {"fromdate": start_d.isoformat(), "todate": end_d.isoformat()},
+            "count": len(rows),
+            "results": rows,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build_breakdown(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build_breakdown(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# CSV Export for Conversion Analytics Breakdown
+class ConversionAnalyticsExportAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _export_csv(self, params):
+        dimension = _ca_dimension(params)
+        start_d, end_d, prev_start, prev_end = _ca_parse_date_window(params)
+        rows = _ca_compute_breakdown(dimension, params, start_d, end_d, prev_start, prev_end)
+
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = f'attachment; filename="conversion_analytics_{dimension}.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "#", dimension.title(), "Leads / Enquiries", "Qualified",
+            "Demos", "Proposals", "Customers", "Conversion Rate (%)",
+            "Deal Value", "Trend (pp)",
+        ])
+        for row in rows:
+            writer.writerow([
+                row["rank"],
+                row["name"],
+                row["leads"],
+                row["qualified"],
+                row["demos"],
+                row["proposals"],
+                row["customers"],
+                row["conversion_rate"],
+                row["deal_value"],
+                row["trend_pp"],
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export_csv(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+# ==============================================================================
+# Country & Currency APIs (5 Tabs)
+# ==============================================================================
+
+class CountryCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = CountrySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = Country.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountrySerializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = Country.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountrySerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = Country.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountrySerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = Country.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountrySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                output = JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryListwithPagination(ListAPIView):
+    queryset = Country.objects.all()
+    serializer_class = CountrySerializer
+
+    def get_queryset(self):
+        return Country.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class CountrySearch(ListAPIView):
+    queryset = Country.objects.all()
+    serializer_class = CountrySerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return Country.objects.filter(
+            (
+                Q(Country_Name__icontains=data) |
+                Q(ISO_Code__icontains=data) |
+                Q(Country_Id__icontains=data) |
+                Q(Region__icontains=data) |
+                Q(Default_Currency_Code__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class Countrylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = Country.objects.filter(Is_Deleted=False).order_by('-id')
+        serialize = CountrySerializer(module, many=True)
+        return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CountryFilter(ListAPIView):
+    queryset = Country.objects.all()
+    serializer_class = CountrySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("Country_Name"):
+                filter_data["Country_Name__icontains"] = data.get("Country_Name")
+            if data.get("ISO_Code"):
+                filter_data["ISO_Code__icontains"] = data.get("ISO_Code")
+            if data.get("Region"):
+                filter_data["Region__icontains"] = data.get("Region")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=Country, serializer=CountrySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = Country.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Region"):
+            qs = qs.filter(Region__icontains=str(params.get("Region")).strip())
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="countries_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Country Id", "Country Name", "ISO Code", "Region", "Default Currency", "Status"])
+        for obj in qs:
+            writer.writerow([obj.Country_Id or "", obj.Country_Name or "", obj.ISO_Code or "", obj.Region or "", obj.Default_Currency_Code or "", obj.Status or ""])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CurrencyCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            serialize = CurrencySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = Currency.objects.get(id=data['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CurrencySerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = Currency.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CurrencySerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = Currency.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CurrencySerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = Currency.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CurrencySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CurrencyListwithPagination(ListAPIView):
+    queryset = Currency.objects.all()
+    serializer_class = CurrencySerializer
+
+    def get_queryset(self):
+        return Currency.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class CurrencySearch(ListAPIView):
+    queryset = Currency.objects.all()
+    serializer_class = CurrencySerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return Currency.objects.filter(
+            (
+                Q(Currency_Name__icontains=data) |
+                Q(Currency_Code__icontains=data) |
+                Q(Symbol__icontains=data) |
+                Q(Currency_Id__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class Currencylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = Currency.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CurrencySerializer(module, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CurrencyFilter(ListAPIView):
+    queryset = Currency.objects.all()
+    serializer_class = CurrencySerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("Currency_Name"):
+                filter_data["Currency_Name__icontains"] = data.get("Currency_Name")
+            if data.get("Currency_Code"):
+                filter_data["Currency_Code__icontains"] = data.get("Currency_Code")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=Currency, serializer=CurrencySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CurrencyExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = Currency.objects.filter(Is_Deleted=False).order_by('-id')
+        if params.get("Status"):
+            qs = qs.filter(Status__icontains=str(params.get("Status")).strip())
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="currencies_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Currency Id", "Currency Name", "Code", "Symbol", "Decimal Places", "Status"])
+        for obj in qs:
+            writer.writerow([obj.Currency_Id or "", obj.Currency_Name or "", obj.Currency_Code or "", obj.Symbol or "", str(obj.Decimal_Places or 2), obj.Status or ""])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class ExchangeRateCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = ExchangeRateSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = ExchangeRate.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(ExchangeRateSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = ExchangeRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = ExchangeRateSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = ExchangeRate.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = ExchangeRateSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = ExchangeRate.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = ExchangeRateSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class ExchangeRateListwithPagination(ListAPIView):
+    queryset = ExchangeRate.objects.all()
+    serializer_class = ExchangeRateSerializer
+
+    def get_queryset(self):
+        return ExchangeRate.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class ExchangeRateSearch(ListAPIView):
+    queryset = ExchangeRate.objects.all()
+    serializer_class = ExchangeRateSerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return ExchangeRate.objects.filter(
+            (
+                Q(ExchangeRate_Id__icontains=data) |
+                Q(Source__icontains=data) |
+                Q(From_Currency_Id__Currency_Code__icontains=data) |
+                Q(To_Currency_Id__Currency_Code__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class ExchangeRatelistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = ExchangeRate.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(ExchangeRateSerializer(module, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class ExchangeRateFilter(ListAPIView):
+    queryset = ExchangeRate.objects.all()
+    serializer_class = ExchangeRateSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("From_Currency_Id"):
+                filter_data["From_Currency_Id"] = data.get("From_Currency_Id")
+            if data.get("To_Currency_Id"):
+                filter_data["To_Currency_Id"] = data.get("To_Currency_Id")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=ExchangeRate, serializer=ExchangeRateSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class ExchangeRateExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = ExchangeRate.objects.select_related('From_Currency_Id', 'To_Currency_Id').filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="exchange_rates_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["ExchangeRate Id", "From Currency", "To Currency", "Rate", "Effective Date", "Source", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.ExchangeRate_Id or "",
+                obj.From_Currency_Id.Currency_Code if obj.From_Currency_Id else "",
+                obj.To_Currency_Id.Currency_Code if obj.To_Currency_Id else "",
+                str(obj.Rate),
+                obj.Effective_Date.isoformat() if obj.Effective_Date else "",
+                obj.Source or "",
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CountryCurrencyMappingCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CountryCurrencyMappingSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CountryCurrencyMapping.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CountryCurrencyMappingSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CountryCurrencyMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountryCurrencyMappingSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CountryCurrencyMapping.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountryCurrencyMappingSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CountryCurrencyMapping.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CountryCurrencyMappingSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencyMappingListwithPagination(ListAPIView):
+    queryset = CountryCurrencyMapping.objects.all()
+    serializer_class = CountryCurrencyMappingSerializer
+
+    def get_queryset(self):
+        return CountryCurrencyMapping.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class CountryCurrencyMappingSearch(ListAPIView):
+    queryset = CountryCurrencyMapping.objects.all()
+    serializer_class = CountryCurrencyMappingSerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return CountryCurrencyMapping.objects.filter(
+            (
+                Q(Mapping_Id__icontains=data) |
+                Q(Country_Id__Country_Name__icontains=data) |
+                Q(Currency_Id__Currency_Code__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CountryCurrencyMappinglistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = CountryCurrencyMapping.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CountryCurrencyMappingSerializer(module, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CountryCurrencyMappingFilter(ListAPIView):
+    queryset = CountryCurrencyMapping.objects.all()
+    serializer_class = CountryCurrencyMappingSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("Country_Id"):
+                filter_data["Country_Id"] = data.get("Country_Id")
+            if data.get("Currency_Id"):
+                filter_data["Currency_Id"] = data.get("Currency_Id")
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=CountryCurrencyMapping, serializer=CountryCurrencyMappingSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencyMappingExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CountryCurrencyMapping.objects.select_related('Country_Id', 'Currency_Id').filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="country_currency_mappings_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Mapping Id", "Country", "Currency", "Is Default", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.Mapping_Id or "",
+                obj.Country_Id.Country_Name if obj.Country_Id else "",
+                obj.Currency_Id.Currency_Code if obj.Currency_Id else "",
+                str(bool(obj.Is_Default)),
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
+class CountryCurrencySettingsCRUD(APIView):
+    def post(self, request, *args, **kwargs):
+        try:
+            serialize = CountryCurrencySettingsSerializer(data=request.data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            module = CountryCurrencySettings.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            return HttpResponse(JSONRenderer().render(CountryCurrencySettingsSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CountryCurrencySettings.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountryCurrencySettingsSerializer(instance=module, data=data)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = CountryCurrencySettings.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = CountryCurrencySettingsSerializer(instance=module, data=data, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            module = CountryCurrencySettings.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            serialize = CountryCurrencySettingsSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
+            if serialize.is_valid():
+                serialize.save()
+                return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencySettingsListwithPagination(ListAPIView):
+    queryset = CountryCurrencySettings.objects.all()
+    serializer_class = CountryCurrencySettingsSerializer
+
+    def get_queryset(self):
+        return CountryCurrencySettings.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+
+
+class CountryCurrencySettingsSearch(ListAPIView):
+    queryset = CountryCurrencySettings.objects.all()
+    serializer_class = CountryCurrencySettingsSerializer
+
+    def get_queryset(self):
+        data = self.request.GET.get('search', '')
+        return CountryCurrencySettings.objects.filter(
+            (
+                Q(Settings_Id__icontains=data) |
+                Q(Exchange_Rate_Source__icontains=data) |
+                Q(Status__icontains=data)
+            ) & Q(Is_Deleted=False)
+        ).order_by('-id')
+
+
+class CountryCurrencySettingslistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        module = CountryCurrencySettings.objects.filter(Is_Deleted=False).order_by('-id')
+        return HttpResponse(JSONRenderer().render(CountryCurrencySettingsSerializer(module, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+class CountryCurrencySettingsFilter(ListAPIView):
+    queryset = CountryCurrencySettings.objects.all()
+    serializer_class = CountryCurrencySettingsSerializer
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            filter_data = {"Is_Deleted": False}
+            if data.get("Status"):
+                filter_data["Status__icontains"] = data.get("Status")
+            if data.get("Organization_Id"):
+                filter_data["Organization_Id"] = data.get("Organization_Id")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
+            return requestget(model=CountryCurrencySettings, serializer=CountryCurrencySettingsSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+class CountryCurrencySettingsExportAPI(APIView):
+    def _export_csv(self, params):
+        qs = CountryCurrencySettings.objects.select_related('Default_Country_Id', 'Default_Currency_Id').filter(Is_Deleted=False).order_by('-id')
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="country_currency_settings_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Settings Id", "Default Country", "Default Currency", "Exchange Rate Source", "Auto Update", "Status"])
+        for obj in qs:
+            writer.writerow([
+                obj.Settings_Id or "",
+                obj.Default_Country_Id.Country_Name if obj.Default_Country_Id else "",
+                obj.Default_Currency_Id.Currency_Code if obj.Default_Currency_Id else "",
+                obj.Exchange_Rate_Source or "",
+                str(bool(obj.Auto_Update_Rates)),
+                obj.Status or "",
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        return self._export_csv(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._export_csv(request.data or {})
+
+
