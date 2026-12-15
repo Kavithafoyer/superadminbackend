@@ -7,7 +7,17 @@ from django.urls import path
 from CRMSuperAdmin.views import *
 from partner.views import PartnerMailConfigurationCRUD
 
+from .revenue_reports import RevenueReportsDashboardAPI, RevenueReportsBreakdownAPI
+
+from .revenue_export import RevenueReportsExportAPI
+
+from .revenue_filters import RevenueReportsFiltersAPI
+
 urlpatterns=[
+    path('RevenueReportsFiltersAPI/', RevenueReportsFiltersAPI.as_view(), name='revenue-reports-filters'),
+    path('RevenueReportsExportAPI/', RevenueReportsExportAPI.as_view(), name='revenue-reports-export'),
+    path('RevenueReportsDashboardAPI/', RevenueReportsDashboardAPI.as_view(), name='revenue-reports-dashboard'),
+    path('RevenueReportsBreakdownAPI/', RevenueReportsBreakdownAPI.as_view(), name='revenue-reports-breakdown'),
 
 path('CancelPlanPost/',CancelPlanPost.as_view()),
 
