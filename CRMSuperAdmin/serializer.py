@@ -4886,101 +4886,109 @@ class SubscriptionHistorySerializers(serializers.ModelSerializer):
         depth = 1
 
 
-# ==========================================
-# Tax Masters Serializers
-# ==========================================
-
-class TaxMasterSerializer(serializers.ModelSerializer):
+class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
+    Product_Name = serializers.SerializerMethodField()
+    Pricing_Summary = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxMaster
+        model = ProjectExtensionComponent
         fields = '__all__'
+        validators = []
+
+    def get_Product_Name(self, obj):
+        return obj.Product_Id.Product_Name if obj.Product_Id else None
+
+    def get_Pricing_Summary(self, obj):
+        return obj.get_pricing_summary()
 
 
-class TaxMasterSerializers(serializers.ModelSerializer):
+class ExtensionPurchaseRequestItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExtensionPurchaseRequestItem
+        fields = '__all__'
+        validators = []
+
+
+class ExtensionInvoiceSerializer(serializers.ModelSerializer):
+    Items = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxMaster
+        model = ExtensionInvoice
         fields = '__all__'
-        depth = 1
+        validators = []
+
+    def get_Items(self, obj):
+        if not obj.Purchase_Request_Id:
+            return []
+        qs = obj.Purchase_Request_Id.items.filter(Is_Deleted=False)
+        return ExtensionPurchaseRequestItemSerializer(qs, many=True).data
 
 
-class TaxRateSerializer(serializers.ModelSerializer):
+class ExtensionPaymentTransactionSerializer(serializers.ModelSerializer):
+    Invoice_No = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxRate
+        model = ExtensionPaymentTransaction
         fields = '__all__'
+        validators = []
+
+    def get_Invoice_No(self, obj):
+        return obj.Invoice_Id.Invoice_No if obj.Invoice_Id else None
 
 
-class TaxRateSerializers(serializers.ModelSerializer):
+class ExtensionActivationSerializer(serializers.ModelSerializer):
+    Invoice_No = serializers.SerializerMethodField()
+    Transaction_Id = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxRate
+        model = ExtensionActivation
         fields = '__all__'
-        depth = 1
+        validators = []
+
+    def get_Invoice_No(self, obj):
+        return obj.Invoice_Id.Invoice_No if obj.Invoice_Id else None
+
+    def get_Transaction_Id(self, obj):
+        return obj.Payment_Id.Transaction_Id if obj.Payment_Id else None
 
 
-class TaxRuleSerializer(serializers.ModelSerializer):
+class ExtensionPurchaseRequestSerializer(serializers.ModelSerializer):
+    Extension_Id = serializers.SerializerMethodField()
+    Items = serializers.SerializerMethodField()
+    Invoice_Details = serializers.SerializerMethodField()
+    Payment_Details = serializers.SerializerMethodField()
+    Activation_Details = serializers.SerializerMethodField()
+    Activations_List = serializers.SerializerMethodField()
 
     class Meta:
-        model = TaxRule
+        model = ExtensionPurchaseRequest
         fields = '__all__'
+        validators = []
+
+    def get_Extension_Id(self, obj):
+        return obj.Component_Id.Extension_Id if obj.Component_Id else None
+
+    def get_Items(self, obj):
+        qs = obj.items.filter(Is_Deleted=False)
+        return ExtensionPurchaseRequestItemSerializer(qs, many=True).data
+
+    def get_Invoice_Details(self, obj):
+        inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionInvoiceSerializer(inv).data if inv else None
+
+    def get_Payment_Details(self, obj):
+        pay = obj.extension_payments.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionPaymentTransactionSerializer(pay).data if pay else None
+
+    def get_Activation_Details(self, obj):
+        act = obj.extension_activations.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionActivationSerializer(act).data if act else None
+
+    def get_Activations_List(self, obj):
+        acts = obj.extension_activations.filter(Is_Deleted=False).order_by('-id')
+        return ExtensionActivationSerializer(acts, many=True).data
 
 
-class TaxRuleSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxRule
-        fields = '__all__'
-        depth = 1
-
-
-class TaxMappingSerializer(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxMapping
-        fields = '__all__'
-
-
-class TaxMappingSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxMapping
-        fields = '__all__'
-        depth = 1
-
-
-class TaxExemptionSerializer(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxExemption
-        fields = '__all__'
-
-
-class TaxExemptionSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxExemption
-        fields = '__all__'
-        depth = 1
-
-
-class InvoiceTaxDetailSerializer(serializers.ModelSerializer):
-
-    class Meta:
-        model = InvoiceTaxDetail
-        fields = '__all__'
-
-
-class InvoiceTaxDetailSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = InvoiceTaxDetail
-        fields = '__all__'
-        depth = 1
-
-
-# Knowledge base :-
 
 
 class KnowledgeBaseSettingsSerializer(serializers.ModelSerializer):
@@ -5307,6 +5315,8 @@ class IncidentReviewSerializers(serializers.ModelSerializer):
         depth = 1
 
 
+
+
 class IntegrationCategorySerializer(serializers.ModelSerializer):
 
     class Meta:
@@ -5579,6 +5589,101 @@ class WebhookDeliverySerializers(serializers.ModelSerializer):
         model = WebhookDelivery
         fields = '__all__'
         depth = 1
+
+
+class TaxMasterSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMaster
+        fields = '__all__'
+
+
+class TaxMasterSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMaster
+        fields = '__all__'
+        depth = 1
+
+
+class TaxRateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRate
+        fields = '__all__'
+
+
+class TaxRateSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRate
+        fields = '__all__'
+        depth = 1
+
+
+class TaxRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRule
+        fields = '__all__'
+
+
+class TaxRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRule
+        fields = '__all__'
+        depth = 1
+
+
+class TaxMappingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMapping
+        fields = '__all__'
+
+
+class TaxMappingSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMapping
+        fields = '__all__'
+        depth = 1
+
+
+class TaxExemptionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxExemption
+        fields = '__all__'
+
+
+class TaxExemptionSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxExemption
+        fields = '__all__'
+        depth = 1
+
+
+class InvoiceTaxDetailSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = InvoiceTaxDetail
+        fields = '__all__'
+
+
+class InvoiceTaxDetailSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = InvoiceTaxDetail
+        fields = '__all__'
+        depth = 1
+
+
+# Knowledge base :-
+
+
 
 
 

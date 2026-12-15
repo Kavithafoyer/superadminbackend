@@ -95,6 +95,7 @@ urlpatterns = [
                 path("<str:tenant_name>/useradmin/",include('CRMUserAdmin.urls')),
                 path("<str:tenant_name>/chatsystem/",include('CRMchat.urls')),
                 path("<str:tenant_name>/superadmin/",include('CRMSuperAdmin.urls')),
+                path("superadmin/",include('CRMSuperAdmin.urls')),
                 path("<str:tenant_name>/tenant-management/",include('tenant_management.urls')),
                 path("tenant-management/",include('tenant_management.urls')),
                 path("api/sa/notifications/", include("sa_notifications.urls")),

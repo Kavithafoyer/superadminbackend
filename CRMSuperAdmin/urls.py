@@ -2,6 +2,10 @@ from CRMSuperAdmin.purchase_invoice_delivery import (
     confirm_local_invoice_test_payment, purchase_invoice_checkout,
     purchase_invoice_payment_webhook, start_purchase_invoice_checkout,
 )
+from CRMSuperAdmin.extension_invoice_delivery import (
+    confirm_local_extension_test_payment, extension_invoice_checkout,
+    extension_invoice_payment_webhook, start_extension_invoice_checkout,
+)
 
 from django.urls import path
 from CRMSuperAdmin.views import *
@@ -805,6 +809,19 @@ path('ProductUsageOverview/', ProductUsageOverview.as_view(), name='ProductUsage
 path('UserActivityOverview/', UserActivityOverview.as_view(), name='UserActivityOverview'),
 path('UsageOverview/', UsageOverview.as_view(), name='UsageOverview'),
 path('UsageTrend/', UsageTrend.as_view(), name='UsageTrend'),
+path('ProjectExtensionComponentCRUD/', ProjectExtensionComponentCRUD.as_view(), name='ProjectExtensionComponentCRUD'),
+path('ProjectExtensionComponentList/', ProjectExtensionComponentList.as_view(), name='ProjectExtensionComponentList'),
+path('ExtensionPurchaseRequestCRUD/', ExtensionPurchaseRequestCRUD.as_view(), name='ExtensionPurchaseRequestCRUD'),
+path('ExtensionPurchaseRequestAction/', ExtensionPurchaseRequestAction.as_view(), name='ExtensionPurchaseRequestAction'),
+path('ExtensionPurchaseKPI/', ExtensionPurchaseKPI.as_view(), name='ExtensionPurchaseKPI'),
+path('ExtensionEntitlementStatus/', ExtensionEntitlementStatus.as_view(), name='ExtensionEntitlementStatus'),
+path('ExtensionInvoiceList/', ExtensionInvoiceList.as_view(), name='ExtensionInvoiceList'),
+path('ExtensionInvoicePay/', extension_invoice_checkout, name='extension-invoice-pay'),
+path('ExtensionInvoicePay/test/', confirm_local_extension_test_payment, name='extension-invoice-pay-test'),
+path('ExtensionInvoicePay/start/', start_extension_invoice_checkout, name='extension-invoice-pay-start'),
+path('ExtensionInvoicePaymentWebhook/', extension_invoice_payment_webhook, name='extension-invoice-payment-webhook'),
+path('ExtensionPaymentList/', ExtensionPaymentList.as_view(), name='ExtensionPaymentList'),
+path('ExtensionActivationList/', ExtensionActivationList.as_view(), name='ExtensionActivationList'),
 
 # Demo Requests
 path('DemoRequestCRUD/', DemoRequestCRUD.as_view(), name='demo-request-crud'),
