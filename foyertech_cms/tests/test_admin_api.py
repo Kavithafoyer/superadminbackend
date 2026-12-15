@@ -17,6 +17,7 @@ from rest_framework_simplejwt.tokens import AccessToken
 from foyertech_cms.constants import MAX_UPLOAD_BYTES, PAGE_SLUGS
 from foyertech_cms.models import (
     FoyertechEmailConfig,
+    FoyertechEmailSettings,
     FoyertechIndustry,
     FoyertechMedia,
     FoyertechPage,
@@ -767,3 +768,105 @@ class FoyertechAdminContentApiTest(APITestCase):
         mock_ind_reval.assert_called_once_with(
             ["collection:industries", f"collection:industries:{ind_one.slug}"]
         )
+
+
+class EmailSettingsAdminApiTests(APITestCase):
+    URL = "/foyertech/foyertech-cms/admin/email-settings/"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.admin_user = User.objects.create_user(
+            username="email_settings_superadmin",
+            email="settings-admin@foyertech.com",
+            password="StrongPassword123!",
+            UserType="SuperAdmin",
+        )
+        self.partner = Partner.objects.create(
+            Partner_Code="PARTNER_SETTINGS_001",
+            Legal_Name="Settings Test Partner LLC",
+            Primary_Email="settings-partner@example.com",
+        )
+        self.partner_user = User.objects.create_user(
+            username="settings_partner_user",
+            email="settings-partneruser@example.com",
+            password="StrongPassword123!",
+            UserType="Admin",
+            Partner_Id=self.partner,
+        )
+        self.admin_token = str(AccessToken.for_user(self.admin_user))
+        self.partner_token = str(AccessToken.for_user(self.partner_user))
+
+    def _auth_admin(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.admin_token}")
+
+    def _auth_partner(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.partner_token}")
+
+    def test_requires_superadmin_auth(self):
+        self.client.credentials()
+        for method in ("get", "put", "patch"):
+            resp = getattr(self.client, method)(self.URL, {}, format="json")
+            self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self._auth_partner()
+        for method in ("get", "put", "patch"):
+            resp = getattr(self.client, method)(self.URL, {}, format="json")
+            self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_get_put_patch_and_recipient_validation(self):
+        self._auth_admin()
+
+        # GET creates solo with defaults
+        get_resp = self.client.get(self.URL)
+        self.assertEqual(get_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(get_resp.data["id"], 1)
+        self.assertTrue(get_resp.data["enabled"])
+        self.assertTrue(get_resp.data["notify_contact"])
+        self.assertTrue(get_resp.data["send_visitor_confirmation"])
+        self.assertEqual(
+            get_resp.data["recipient_emails"],
+            ["info@foyertech.com", "karthik@foyertech.com"],
+        )
+
+        # PATCH normalizes & deduplicates recipient_emails in order
+        patch_resp = self.client.patch(
+            self.URL,
+            {
+                "recipient_emails": ["Sales@Foyertech.com ", "sales@foyertech.com"],
+                "send_visitor_confirmation": False,
+            },
+            format="json",
+        )
+        self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_resp.data["recipient_emails"], ["sales@foyertech.com"])
+        self.assertFalse(patch_resp.data["send_visitor_confirmation"])
+        self.assertTrue(patch_resp.data["enabled"])
+        self.assertEqual(patch_resp.data["updated_by"], self.admin_user.id)
+
+        # PUT allows empty list [] and updates all flags
+        put_resp = self.client.put(
+            self.URL,
+            {
+                "enabled": False,
+                "recipient_emails": [],
+                "notify_contact": False,
+                "send_visitor_confirmation": True,
+            },
+            format="json",
+        )
+        self.assertEqual(put_resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(put_resp.data["enabled"])
+        self.assertEqual(put_resp.data["recipient_emails"], [])
+        self.assertFalse(put_resp.data["notify_contact"])
+        self.assertTrue(put_resp.data["send_visitor_confirmation"])
+        self.assertEqual(FoyertechEmailSettings.objects.count(), 1)
+
+        # Invalid recipient_emails -> 400
+        for bad_payload in (
+            {"recipient_emails": ["not-an-email"]},
+            {"recipient_emails": "sales@foyertech.com"},
+            {"recipient_emails": [123]},
+        ):
+            bad_resp = self.client.patch(self.URL, bad_payload, format="json")
+            self.assertEqual(bad_resp.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("recipient_emails", bad_resp.data)

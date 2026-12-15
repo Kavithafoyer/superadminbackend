@@ -2,6 +2,7 @@ from django.contrib import admin
 
 from foyertech_cms.models import (
     FoyertechEmailConfig,
+    FoyertechEmailSettings,
     FoyertechIndustry,
     FoyertechMedia,
     FoyertechPage,
@@ -54,4 +55,16 @@ class FoyertechEmailConfigAdmin(admin.ModelAdmin):
     list_filter = ("purpose", "is_active", "is_default")
     search_fields = ("name", "host", "from_email")
     exclude = ("password_encrypted",)
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(FoyertechEmailSettings)
+class FoyertechEmailSettingsAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "enabled",
+        "notify_contact",
+        "send_visitor_confirmation",
+        "updated_at",
+    )
     readonly_fields = ("created_at", "updated_at")

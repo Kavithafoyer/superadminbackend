@@ -1,4 +1,4 @@
-"""Database models for the isolated Pegatto CMS backend (13 tables)."""
+"""Database models for the isolated Pegatto CMS backend (15 tables)."""
 
 from django.conf import settings
 from django.db import models, transaction
@@ -14,7 +14,9 @@ from pegatto_cms.constants import (
     MEDIA_RESOURCE_TYPE_CHOICES,
     NEWSLETTER_SOURCE_CHOICES,
     NEWSLETTER_STATUS_CHOICES,
+    PAGE_SLUG_CHOICES,
     PRODUCT_DEMO_CHOICES,
+    PRODUCT_PAGE_SLUG_CHOICES,
     PUBLISH_STATUS_CHOICES,
     format_slug,
     normalize_tag_name,
@@ -615,3 +617,40 @@ class PegattoEmailSettings(_TimestampMixin):
 
     def __str__(self):
         return f"Pegatto Email Settings (enabled={self.enabled})"
+
+
+class PegattoPage(_AuditUsersMixin):
+    """Global CMS marketing/settings page document locked to canonical slugs."""
+
+    slug = models.CharField(max_length=64, unique=True, choices=PAGE_SLUG_CHOICES)
+    title = models.CharField(max_length=128)
+    content = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "pegatto_cms_page"
+        verbose_name = "Pegatto Page"
+        verbose_name_plural = "Pegatto Pages"
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.title} ({self.slug})"
+
+
+class PegattoProductPage(_AuditUsersMixin):
+    """Full marketing overview document locked to the 5 Pegatto product slugs."""
+
+    slug = models.CharField(
+        max_length=64, unique=True, choices=PRODUCT_PAGE_SLUG_CHOICES
+    )
+    title = models.CharField(max_length=128)
+    display_order = models.PositiveSmallIntegerField(default=1)
+    content = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "pegatto_cms_product_page"
+        verbose_name = "Pegatto Product Page"
+        verbose_name_plural = "Pegatto Product Pages"
+        ordering = ["display_order", "id"]
+
+    def __str__(self):
+        return f"{self.title} ({self.slug})"

@@ -26,10 +26,15 @@ from pegatto_cms.views import (
     MediaListCreateView,
     NewsletterSubscriberDetailView,
     NewsletterSubscriberListCreateView,
+    PageDetailView,
+    PageListView,
     PostDetailView,
     PostListCreateView,
     ProductDemoDetailView,
     ProductDemoListCreateView,
+    ProductPageDetailView,
+    ProductPageListView,
+    SchemaListView,
     TagDetailView,
     TagListCreateView,
 )
@@ -37,6 +42,19 @@ from pegatto_cms.views import (
 app_name = "pegatto_cms"
 
 urlpatterns = [
+    path("admin/schemas/", SchemaListView.as_view(), name="admin-schema-list"),
+    path("admin/pages/", PageListView.as_view(), name="admin-page-list"),
+    path("admin/pages/<slug:slug>/", PageDetailView.as_view(), name="admin-page-detail"),
+    path(
+        "admin/product-pages/",
+        ProductPageListView.as_view(),
+        name="admin-product-page-list",
+    ),
+    path(
+        "admin/product-pages/<slug:slug>/",
+        ProductPageDetailView.as_view(),
+        name="admin-product-page-detail",
+    ),
     path("admin/media/", MediaListCreateView.as_view(), name="admin-media-list"),
     path("admin/media/<int:pk>/", MediaDetailView.as_view(), name="admin-media-detail"),
     path("admin/authors/", AuthorListCreateView.as_view(), name="admin-author-list"),
