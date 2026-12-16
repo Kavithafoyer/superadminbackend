@@ -3853,6 +3853,22 @@ class ProjectExtensionComponent(models.Model):
     Route_Path = models.CharField(max_length=250, blank=True, null=True, help_text="e.g. /call-management/call-lists, /chats")
     Description = models.TextField(blank=True, null=True)
 
+    # Play Store Overview Content & Media
+    Publisher_Name = models.CharField(max_length=150, default='Foyer CRM Core', blank=True, null=True)
+    Icon_Url = models.TextField(blank=True, null=True)
+    Hero_Banner_Url = models.TextField(blank=True, null=True)
+    Tagline = models.CharField(max_length=300, blank=True, null=True)
+    Overview_Content = models.TextField(blank=True, null=True)
+    Whats_New = models.JSONField(default=list, blank=True)
+    Feature_Tags = models.JSONField(default=list, blank=True)
+    Screenshots = models.JSONField(default=list, blank=True)
+    Version = models.CharField(max_length=50, default='v1.0.0', blank=True, null=True)
+    Verified_Badge_Text = models.CharField(max_length=150, default='Verified for CRM', blank=True, null=True)
+    Support_Email = models.CharField(max_length=200, default='support@foyertech.com', blank=True, null=True)
+    Support_Url = models.CharField(max_length=300, blank=True, null=True)
+    Module_Requirements = models.JSONField(default=list, blank=True)
+    Data_Safety_Items = models.JSONField(default=list, blank=True)
+
     # Pricing & Annual Free Months
     Monthly_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     Annual_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
@@ -4340,6 +4356,57 @@ class ExtensionPurchaseRequestItem(models.Model):
 
     def __str__(self):
         return f"{self.Purchase_Request_Id_id} :: {self.Component_Key} ({self.Billing_Cycle})"
+
+
+def ExtensionReview_I():
+    last = ExtensionReview.objects.all().order_by('id').last()
+    if not last or not last.Review_Id:
+        return "EXTREV" + "000000001"
+    try:
+        num = int(str(last.Review_Id)[6:]) + 1
+        return "EXTREV" + str(num).zfill(9)
+    except Exception:
+        return "EXTREV" + str(last.id + 1).zfill(9)
+
+
+class ExtensionReview(models.Model):
+    DEVICE_CHOICES = [
+        ('desktop', 'Desktop'),
+        ('tablet', 'Tablet'),
+        ('phone', 'Phone'),
+    ]
+
+    Review_Id = models.CharField(max_length=50, unique=True, default=ExtensionReview_I)
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.CASCADE,
+        related_name='extension_reviews',
+        blank=True,
+        null=True,
+    )
+    Project_Code = models.CharField(max_length=100, default='EDUCATION_CRM')
+    Component_Key = models.CharField(max_length=120)
+    Tenant_Slug = models.CharField(max_length=120, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Reviewer_Name = models.CharField(max_length=200)
+    Reviewer_Email = models.CharField(max_length=200, blank=True, null=True)
+    Rating = models.PositiveSmallIntegerField(default=5, validators=[MinValueValidator(1), MaxValueValidator(5)])
+    Review_Text = models.TextField(blank=True, null=True)
+    Device_Type = models.CharField(max_length=20, choices=DEVICE_CHOICES, default='desktop')
+    Helpful_Yes = models.PositiveIntegerField(default=0)
+    Helpful_No = models.PositiveIntegerField(default=0)
+    Is_Verified_Purchase = models.BooleanField(default=True)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionReview'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Review_Id} :: {self.Component_Key} ({self.Rating}★)"
 
 
 

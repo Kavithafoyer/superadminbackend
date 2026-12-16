@@ -4889,6 +4889,8 @@ class SubscriptionHistorySerializers(serializers.ModelSerializer):
 class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
     Product_Name = serializers.SerializerMethodField()
     Pricing_Summary = serializers.SerializerMethodField()
+    Average_Rating = serializers.SerializerMethodField()
+    Total_Reviews = serializers.SerializerMethodField()
 
     class Meta:
         model = ProjectExtensionComponent
@@ -4900,6 +4902,29 @@ class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
 
     def get_Pricing_Summary(self, obj):
         return obj.get_pricing_summary()
+
+    def get_Average_Rating(self, obj):
+        qs = obj.extension_reviews.filter(Is_Deleted=False, Is_Active=True)
+        count = qs.count()
+        if not count:
+            return 0.0
+        total = sum(int(r.Rating or 0) for r in qs)
+        return round(total / count, 1)
+
+    def get_Total_Reviews(self, obj):
+        return obj.extension_reviews.filter(Is_Deleted=False, Is_Active=True).count()
+
+
+class ExtensionReviewSerializer(serializers.ModelSerializer):
+    Component_Name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionReview
+        fields = '__all__'
+        validators = []
+
+    def get_Component_Name(self, obj):
+        return obj.Component_Id.Component_Name if obj.Component_Id else obj.Component_Key
 
 
 class ExtensionPurchaseRequestItemSerializer(serializers.ModelSerializer):
