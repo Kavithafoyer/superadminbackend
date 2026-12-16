@@ -2173,25 +2173,91 @@ class CRMorganizationCRUD(ListAPIView):
             return HttpResponse(output, status=status.HTTP_400_BAD_REQUEST)
 
 
+    def _serialize_org(self, obj):
+        return {
+            "id": obj.id,
+            "Organization_Id": obj.Organization_Id,
+            "Organization_Name": obj.Organization_Name or "",
+            "Short_Name": obj.Short_Name or "",
+            "Organization_Type": obj.Organization_Type or "Private Limited Company",
+            "Industry": obj.Industry or "IT / Software Services",
+            "Website": obj.Website or "",
+            "Organization_Mail": obj.Organization_Mail or "",
+            "Phone": obj.Phone or "",
+            "Time_Zone": obj.Time_Zone or "Asia/Kolkata",
+            "Language": obj.Language or "English",
+            "Currencies": obj.Currencies or "INR",
+            "Registered_Address": obj.Registered_Address or "",
+            "Communication_Address_Text": obj.Communication_Address_Text or "",
+            "Same_As_Registered": True if obj.Same_As_Registered is None else bool(obj.Same_As_Registered),
+            "Logo_Data": obj.Logo_Data or "",
+            "Banner_Data": obj.Banner_Data or "",
+            "CIN": obj.CIN or "",
+            "Organization_GST": obj.Organization_GST or "",
+            "PAN": obj.PAN or "",
+            "TAN": obj.TAN or "",
+            "Preferences_JSON": obj.Preferences_JSON if isinstance(obj.Preferences_JSON, list) else [],
+            "Config_JSON": obj.Config_JSON if isinstance(obj.Config_JSON, dict) else {},
+            "Status": obj.Status or "published",
+            "Updated_Date": obj.Updated_Date.isoformat() if obj.Updated_Date else None,
+        }
+
     def get(self,request,*args,**kwargs):
         try:
             data = request.query_params
-            db=request.headers
-            # data = request
-            id = data['id']
-            print("id",id)
-            module = Userorganizationmaster.objects.get(id=id)
-            serializer = UserorganizationmasterSerializers(module)
-            output = JSONRenderer().render(serializer.data)
+            id = data.get('id')
+            if id:
+                module = Userorganizationmaster.objects.get(id=id)
+                serializer = UserorganizationmasterSerializers(module)
+                output = JSONRenderer().render(serializer.data)
+                return HttpResponse(output, content_type='application/json')
+            obj = Userorganizationmaster.objects.filter(Is_Deleted=False).order_by('id').first()
+            if not obj:
+                obj = Userorganizationmaster.objects.create(
+                    Organization_Name="Foyer Technology Pvt. Ltd.",
+                    Organization_Mail="sales@foyertech.com",
+                )
+            output = JSONRenderer().render(self._serialize_org(obj))
             return HttpResponse(output, content_type='application/json')
         except Exception as e:
             output = JSONRenderer().render({"Error": str(e)})
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            qs = Userorganizationmaster.objects.filter(Is_Deleted=False).order_by('id')
+            obj = qs.filter(id=data.get('id')).first() if data.get('id') else qs.first()
+            if not obj:
+                obj = Userorganizationmaster.objects.create(
+                    Organization_Name=data.get('Organization_Name', 'Foyer Technology Pvt. Ltd.'),
+                    Organization_Mail=data.get('Organization_Mail', 'sales@foyertech.com'),
+                )
+            scalar_fields = [
+                'Organization_Name', 'Short_Name', 'Organization_Type', 'Industry',
+                'Website', 'Organization_Mail', 'Phone', 'Time_Zone', 'Language',
+                'Currencies', 'Registered_Address', 'Communication_Address_Text',
+                'Same_As_Registered', 'Logo_Data', 'Banner_Data', 'CIN',
+                'Organization_GST', 'PAN', 'TAN', 'Preferences_JSON',
+                'Config_JSON', 'Status',
+            ]
+            for field in scalar_fields:
+                if field in data:
+                    setattr(obj, field, data[field])
+            if request.user and getattr(request.user, 'is_authenticated', False):
+                obj.Updated_By = request.user.id
+            obj.save()
+            output = JSONRenderer().render(self._serialize_org(obj))
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error": str(e)})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
     def put(self,request,*args,**kwargs):
         try:
             data = request.data
+            if 'Organization_Address' not in data or 'Business_Hour' not in data or 'Fiscal_Year' not in data:
+                return self.patch(request, *args, **kwargs)
             db=request.headers
             CompanyAddress = data['Organization_Address']
             Businesshours_Id = data['Business_Hour']

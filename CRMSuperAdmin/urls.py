@@ -837,7 +837,18 @@ path('AuditLogExport/', AuditLogExport.as_view()),
 path('SecurityEventAlertCRUD/', SecurityEventAlertCRUD.as_view()),
 path('SecurityEventAlertAction/', SecurityEventAlertAction.as_view()),
 
-
+path('GeneralSettingCRUD/', GeneralSettingCRUD.as_view()),
+path('GeneralSecuritySettingCRUD/', GeneralSecuritySettingCRUD.as_view()),
+path('SessionAccessSettingCRUD/', SessionAccessSettingCRUD.as_view()),
+path('DataProtectionSettingCRUD/', DataProtectionSettingCRUD.as_view()),
+path('ComplianceSettingCRUD/', ComplianceSettingCRUD.as_view()),
+path('SystemParameterCRUD/', SystemParameterCRUD.as_view()),
+path('ScheduledJobCRUD/', ScheduledJobCRUD.as_view()),
+path('ScheduledJobAction/', ScheduledJobAction.as_view()),
+path('JobHistoryCRUD/', JobHistoryCRUD.as_view()),
+path('JobHistoryAction/', JobHistoryAction.as_view()),
+path('JobAlertCRUD/', JobAlertCRUD.as_view()),
+path('JobAlertAction/', JobAlertAction.as_view()),
 path('TenantRuntimeConfig/', TenantRuntimeConfig.as_view()),
 
 # Demo Requests

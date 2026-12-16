@@ -33691,12 +33691,13 @@ class TenantRuntimeConfig(APIView):
         return None
 
     def _merged_config(self, model, serializer_cls, tenant_id):
-        global_obj = model.objects.filter(Is_Deleted=False, Tenant_Id__isnull=True).first()
-        tenant_obj = (
-            model.objects.filter(Is_Deleted=False, Tenant_Id=tenant_id).first()
-            if tenant_id is not None
-            else None
-        )
+        if tenant_id is not None:
+            rows = list(model.objects.filter(Is_Deleted=False).filter(Q(Tenant_Id=tenant_id) | Q(Tenant_Id__isnull=True)))
+            global_obj = next((r for r in rows if r.Tenant_Id is None), None)
+            tenant_obj = next((r for r in rows if r.Tenant_Id == tenant_id), None)
+        else:
+            global_obj = model.objects.filter(Is_Deleted=False, Tenant_Id__isnull=True).first()
+            tenant_obj = None
         base_data = serializer_cls(global_obj).data if global_obj else {}
         if not tenant_obj:
             return base_data

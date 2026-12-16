@@ -994,7 +994,7 @@ class PartnerCRUD(APIView):
                 )
 
                 if application:
-                    partner_data['Products'] = application.Target_Products or []
+                    partner_data['Products'] = application.target_products or []
 
                 # NEW: save lead id in Partner
                 if lead:
