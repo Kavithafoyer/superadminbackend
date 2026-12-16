@@ -90,3 +90,10 @@ prometheus/local/
 /.s*w*/
 /docs/s*w*/
 /.worktrees/
+
+# Incident profile migrations and dependencies
+!CRMSuperAdmin/migrations/0066_country_currency.py
+!CRMSuperAdmin/migrations/0067_invoice_tax_masters.py
+!CRMSuperAdmin/migrations/0069_incident_affected_profiles.py
+!CRMSuperAdmin/migrations/0070_merge_incident_profiles_and_invoice_tax.py
+!tenant_management/migrations/0004_sync_existing_schema_state.py
