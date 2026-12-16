@@ -793,3 +793,167 @@ class OptimizeFoyertechMediaBatch2CommandTests(TestCase):
         home.refresh_from_db()
         self.assertIsInstance(home.content["hero"]["video"], int)
         self.assertIn("502", stderr.getvalue())
+
+    def test_preflight_missing_video_fails_before_mutating_images_or_r2(self):
+        from unittest.mock import MagicMock
+
+        call_command("seed_foyertech_cms")
+        founder = FoyertechMedia.objects.create(
+            filename="founder.png",
+            alt="Founder portrait",
+            r2_key="media/founder.png",
+            url="https://cdn.example.test/media/founder.png",
+            mime_type="image/jpeg",
+            filesize=14_805_744,
+            width=4000,
+            height=6000,
+        )
+        home = FoyertechPage.objects.get(slug="home-page")
+        home.content = {"hero": {"video": None}}
+        home.save()
+
+        mock_client = MagicMock()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pub = Path(tmpdir)
+            (pub / "assets" / "about").mkdir(parents=True)
+            (pub / "assets" / "about" / "founder.png").write_bytes(self._make_jpeg_bytes(400, 600))
+            # Deliberately omit assets/videos/foyerintro.mp4
+
+            with patch(
+                "foyertech_cms.management.commands.optimize_foyertech_media_batch2._get_r2_client_and_bucket",
+                return_value=(mock_client, "foyertech-bucket"),
+            ):
+                with self.assertRaises(CommandError):
+                    call_command(
+                        "optimize_foyertech_media_batch2",
+                        foyertech_public_dir=str(pub),
+                        stdout=StringIO(),
+                    )
+
+        founder.refresh_from_db()
+        self.assertEqual(founder.filename, "founder.png")
+        mock_client.put_object.assert_not_called()
+
+    def test_copy_object_error_does_not_abort_legal_seeding_or_revalidation(self):
+        from unittest.mock import MagicMock
+        from botocore.exceptions import ClientError
+
+        call_command("seed_foyertech_cms")
+        FoyertechPage.objects.filter(slug__in=["privacy-policy-page", "terms-of-service-page"]).update(content={})
+        missing_obj = FoyertechMedia.objects.create(
+            filename="missing.png",
+            alt="Missing",
+            r2_key="media/missing.png",
+            url="https://cdn.example.test/media/missing.png",
+            mime_type="image/png",
+            filesize=1000,
+        )
+        healthy_obj = FoyertechMedia.objects.create(
+            filename="healthy.png",
+            alt="Healthy",
+            r2_key="media/healthy.png",
+            url="https://cdn.example.test/media/healthy.png",
+            mime_type="image/png",
+            filesize=1000,
+        )
+        home = FoyertechPage.objects.get(slug="home-page")
+        home.content = {"hero": {"video": None}}
+        home.save()
+
+        mock_client = MagicMock()
+
+        def _copy_side_effect(**kwargs):
+            if kwargs["Key"] == missing_obj.r2_key:
+                raise ClientError({"Error": {"Code": "NoSuchKey", "Message": "Missing"}}, "CopyObject")
+            return {}
+
+        mock_client.copy_object.side_effect = _copy_side_effect
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pub = Path(tmpdir)
+            (pub / "assets" / "videos").mkdir(parents=True)
+            (pub / "assets" / "videos" / "foyerintro.mp4").write_bytes(b"small-mp4" * 50)
+
+            with patch.dict(
+                os.environ,
+                {"FOYERTECH_R2_PUBLIC_URL": "https://cdn.example.test", "FOYERTECH_R2_PREFIX": "media"},
+                clear=False,
+            ), patch(
+                "foyertech_cms.management.commands.optimize_foyertech_media_batch2._get_r2_client_and_bucket",
+                return_value=(mock_client, "foyertech-bucket"),
+            ), patch(
+                "foyertech_cms.management.commands.optimize_foyertech_media_batch2.trigger_revalidation",
+                return_value={"triggered": True, "tags": [], "error": None},
+            ) as mock_reval:
+                stderr = StringIO()
+                call_command(
+                    "optimize_foyertech_media_batch2",
+                    foyertech_public_dir=str(pub),
+                    stdout=StringIO(),
+                    stderr=stderr,
+                )
+
+        # Missing object logged warning, healthy object copied, legal pages seeded, revalidation triggered
+        self.assertIn("media/missing.png", stderr.getvalue())
+        copied_keys = [c.kwargs["Key"] for c in mock_client.copy_object.call_args_list]
+        self.assertIn(healthy_obj.r2_key, copied_keys)
+        self.assertTrue(bool(FoyertechPage.objects.get(slug="privacy-policy-page").content))
+        self.assertTrue(bool(FoyertechPage.objects.get(slug="terms-of-service-page").content))
+        mock_reval.assert_called_once()
+
+    def test_deferred_prune_old_r2_removes_unreferenced_superseded_keys_on_second_run(self):
+        from unittest.mock import MagicMock
+
+        call_command("seed_foyertech_cms")
+        # Simulate post-Run-1 state: founder is already optimized to WebP and hero video is already optimized
+        active_founder = FoyertechMedia.objects.create(
+            filename="abc123-founder.webp",
+            alt="Founder",
+            r2_key="media/abc123-founder.webp",
+            url="https://cdn.example.test/media/abc123-founder.webp",
+            mime_type="image/webp",
+            filesize=150_000,
+        )
+        active_video = FoyertechMedia.objects.create(
+            filename="vid123-foyerintro-720p.mp4",
+            alt="Hero video",
+            r2_key="media/vid123-foyerintro-720p.mp4",
+            url="https://cdn.example.test/media/vid123-foyerintro-720p.mp4",
+            mime_type="video/mp4",
+            filesize=1_400_000,
+        )
+        home = FoyertechPage.objects.get(slug="home-page")
+        home.content = {"hero": {"video": active_video.id}}
+        home.save()
+
+        mock_client = MagicMock()
+        mock_client.list_objects_v2.return_value = {
+            "Contents": [
+                {"Key": active_founder.r2_key},
+                {"Key": active_video.r2_key},
+                {"Key": "media/founder.png"},
+                {"Key": "media/old-uuid-pegatto-suite.png"},
+                {"Key": "media/unrelated-photo.png"},
+            ],
+            "IsTruncated": False,
+        }
+
+        with patch.dict(
+            os.environ,
+            {"FOYERTECH_R2_PUBLIC_URL": "https://cdn.example.test", "FOYERTECH_R2_PREFIX": "media"},
+            clear=False,
+        ), patch(
+            "foyertech_cms.management.commands.optimize_foyertech_media_batch2._get_r2_client_and_bucket",
+            return_value=(mock_client, "foyertech-bucket"),
+        ), patch(
+            "foyertech_cms.management.commands.optimize_foyertech_media_batch2.delete_media_file"
+        ) as mock_delete:
+            call_command(
+                "optimize_foyertech_media_batch2",
+                prune_old_r2=True,
+                no_revalidate=True,
+                stdout=StringIO(),
+            )
+
+        deleted_keys = {c.args[0] for c in mock_delete.call_args_list}
+        self.assertEqual(deleted_keys, {"media/founder.png", "media/old-uuid-pegatto-suite.png"})

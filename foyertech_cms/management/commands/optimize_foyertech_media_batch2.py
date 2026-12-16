@@ -12,6 +12,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from botocore.exceptions import ClientError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from PIL import Image, ImageOps
@@ -224,6 +225,57 @@ def _find_media_row(spec: ImageOptimizationSpec) -> FoyertechMedia | None:
     return FoyertechMedia.objects.filter(filename__endswith=spec.target_filename).first()
 
 
+def _is_superseded_batch2_key(key: str) -> bool:
+    basename = key.rsplit("/", 1)[-1]
+    original_names = {spec.original_filename for spec in IMAGE_OPTIMIZATION_SPECS} | {"foyerintro.mp4"}
+    return any(
+        basename == orig or basename.endswith(f"-{orig}")
+        for orig in original_names
+    )
+
+
+def _discover_superseded_r2_keys(client: Any, bucket: str, active_r2_keys: set[str]) -> list[str]:
+    prefix = (os.getenv("FOYERTECH_R2_PREFIX") or "media").strip().strip("/")
+    list_prefix = f"{prefix}/" if prefix else ""
+    discovered: list[str] = []
+    continuation_token: str | None = None
+    while True:
+        kwargs: dict[str, Any] = {"Bucket": bucket}
+        if list_prefix:
+            kwargs["Prefix"] = list_prefix
+        if continuation_token:
+            kwargs["ContinuationToken"] = continuation_token
+        resp = client.list_objects_v2(**kwargs)
+        for obj in resp.get("Contents") or []:
+            key = obj.get("Key")
+            if isinstance(key, str) and key not in active_r2_keys and _is_superseded_batch2_key(key):
+                discovered.append(key)
+        if not resp.get("IsTruncated"):
+            break
+        continuation_token = resp.get("NextContinuationToken")
+        if not continuation_token:
+            break
+    return discovered
+
+
+def _can_reuse_local_webp(path: Path, spec: ImageOptimizationSpec) -> tuple[bytes, int, int] | None:
+    if not path.is_file() or path.stat().st_size > MAX_OPTIMIZED_IMAGE_BYTES:
+        return None
+    raw = path.read_bytes()
+    try:
+        with Image.open(BytesIO(raw)) as img:
+            if img.format != "WEBP":
+                return None
+            if img.getexif().get(274) not in (None, 1):
+                return None
+            out_w, out_h = img.size
+            if out_w > spec.max_width or out_h > spec.max_height:
+                return None
+            return raw, int(out_w), int(out_h)
+    except Exception:
+        return None
+
+
 def _default_foyertech_public_dir() -> Path:
     repo_parent = Path(__file__).resolve().parents[4]
     return repo_parent / "foyertech" / "public"
@@ -269,102 +321,24 @@ class Command(BaseCommand):
             raise CommandError("FOYERTECH_R2_BUCKET is not configured; cannot upload media to R2.")
 
         updated_media_ids: set[int] = set()
+        planned_image_media_ids: set[int] = set()
         reval_tags: set[str] = set()
         old_r2_keys: list[str] = []
 
         img_updated = 0
         img_skipped = 0
         img_missing = 0
-
-        # 1. Plan / execute the 9 image optimizations
-        for spec in IMAGE_OPTIMIZATION_SPECS:
-            media = _find_media_row(spec)
-            if media is None:
-                img_missing += 1
-                self.stdout.write(f"  [missing] image:{spec.original_filename}")
-                continue
-
-            if media.mime_type == "image/webp" and media.filesize <= MAX_OPTIMIZED_IMAGE_BYTES:
-                img_skipped += 1
-                self.stdout.write(f"  [unchanged] image:{media.filename} ({media.filesize} B)")
-                continue
-
-            if dry_run:
-                img_updated += 1
-                self.stdout.write(
-                    f"  [dry-run] image:{media.filename} ({media.filesize} B) -> {spec.target_filename}"
-                )
-                continue
-
-            target_local = public_dir / spec.target_fallback_rel
-            orig_local = public_dir / spec.original_fallback_rel
-            if target_local.is_file() and target_local.stat().st_size <= MAX_OPTIMIZED_IMAGE_BYTES:
-                webp_bytes = target_local.read_bytes()
-                with Image.open(BytesIO(webp_bytes)) as img:
-                    out_w, out_h = img.size
-            else:
-                if orig_local.is_file():
-                    raw_bytes = orig_local.read_bytes()
-                else:
-                    obj = client.get_object(Bucket=bucket, Key=media.r2_key)
-                    raw_bytes = obj["Body"].read()
-                webp_bytes, out_w, out_h = convert_image_to_webp(
-                    raw_bytes, spec.max_width, spec.max_height, spec.quality
-                )
-                if public_dir.exists():
-                    target_local.parent.mkdir(parents=True, exist_ok=True)
-                    target_local.write_bytes(webp_bytes)
-                    if orig_local.is_file() and orig_local != target_local:
-                        orig_local.unlink(missing_ok=True)
-
-            unique_name, new_r2_key, new_url = _build_r2_key_and_url(spec.target_filename)
-            client.put_object(
-                Bucket=bucket,
-                Key=new_r2_key,
-                Body=webp_bytes,
-                ContentType="image/webp",
-                CacheControl=R2_IMMUTABLE_CACHE_CONTROL,
-            )
-
-            old_key = media.r2_key
-            with transaction.atomic():
-                media.filename = unique_name
-                media.r2_key = new_r2_key
-                media.url = new_url
-                media.mime_type = "image/webp"
-                media.filesize = len(webp_bytes)
-                media.width = int(out_w)
-                media.height = int(out_h)
-                media.save(
-                    update_fields=[
-                        "filename",
-                        "r2_key",
-                        "url",
-                        "mime_type",
-                        "filesize",
-                        "width",
-                        "height",
-                        "updated_at",
-                    ]
-                )
-
-            updated_media_ids.add(media.id)
-            if old_key and old_key != new_r2_key:
-                old_r2_keys.append(old_key)
-            for ref in find_referencing_documents(media.id):
-                reval_tags.update(ref.get("tags", []))
-            img_updated += 1
-            self.stdout.write(
-                f"  [updated] image:{spec.original_filename} -> {unique_name} ({len(webp_bytes)} B, {out_w}x{out_h})"
-            )
-
-        # 2. Plan / execute hero video upload & home-page.hero.video linkage
         video_action = "unchanged"
+        backfilled = 0
+        legal_seeded = 0
+        pruned = 0
+
+        # Pre-flight validation for hero video BEFORE mutating any DB rows or R2 objects
         home_page = FoyertechPage.objects.filter(slug="home-page").first()
-        if home_page is None:
-            video_action = "missing-home-page"
-            self.stdout.write("  [missing] page:home-page")
-        else:
+        existing_video: FoyertechMedia | None = None
+        hero_video_needs_update = False
+        local_video = public_dir / HERO_VIDEO_SPEC["fallback_rel"]
+        if home_page is not None:
             hero_dict = (
                 copy.deepcopy(home_page.content.get("hero"))
                 if isinstance(home_page.content, dict) and isinstance(home_page.content.get("hero"), dict)
@@ -376,47 +350,155 @@ class Command(BaseCommand):
                 if isinstance(current_video_id, int)
                 else None
             )
-            if (
+            if not (
                 existing_video is not None
                 and existing_video.mime_type == "video/mp4"
                 and existing_video.filesize <= HERO_VIDEO_SPEC["max_optimized_bytes"]
             ):
+                hero_video_needs_update = True
+                if not local_video.is_file():
+                    raise CommandError(f"Hero video source not found at {local_video}")
+
+        try:
+            # 1. Plan / execute the 9 image optimizations
+            for spec in IMAGE_OPTIMIZATION_SPECS:
+                media = _find_media_row(spec)
+                if media is None:
+                    img_missing += 1
+                    self.stdout.write(f"  [missing] image:{spec.original_filename}")
+                    continue
+
+                if media.mime_type == "image/webp" and media.filesize <= MAX_OPTIMIZED_IMAGE_BYTES:
+                    img_skipped += 1
+                    self.stdout.write(f"  [unchanged] image:{media.filename} ({media.filesize} B)")
+                    continue
+
+                if dry_run:
+                    img_updated += 1
+                    planned_image_media_ids.add(media.id)
+                    self.stdout.write(
+                        f"  [dry-run] image:{media.filename} ({media.filesize} B) -> {spec.target_filename}"
+                    )
+                    continue
+
+                target_local = public_dir / spec.target_fallback_rel
+                orig_local = public_dir / spec.original_fallback_rel
+                reused = _can_reuse_local_webp(target_local, spec)
+                if reused is not None:
+                    webp_bytes, out_w, out_h = reused
+                else:
+                    if orig_local.is_file():
+                        raw_bytes = orig_local.read_bytes()
+                    else:
+                        obj = client.get_object(Bucket=bucket, Key=media.r2_key)
+                        raw_bytes = obj["Body"].read()
+                    webp_bytes, out_w, out_h = convert_image_to_webp(
+                        raw_bytes, spec.max_width, spec.max_height, spec.quality
+                    )
+                    if public_dir.exists():
+                        target_local.parent.mkdir(parents=True, exist_ok=True)
+                        target_local.write_bytes(webp_bytes)
+                        if orig_local.is_file() and orig_local != target_local:
+                            orig_local.unlink(missing_ok=True)
+
+                unique_name, new_r2_key, new_url = _build_r2_key_and_url(spec.target_filename)
+                client.put_object(
+                    Bucket=bucket,
+                    Key=new_r2_key,
+                    Body=webp_bytes,
+                    ContentType="image/webp",
+                    CacheControl=R2_IMMUTABLE_CACHE_CONTROL,
+                )
+
+                old_key = media.r2_key
+                with transaction.atomic():
+                    media.filename = unique_name
+                    media.r2_key = new_r2_key
+                    media.url = new_url
+                    media.mime_type = "image/webp"
+                    media.filesize = len(webp_bytes)
+                    media.width = int(out_w)
+                    media.height = int(out_h)
+                    media.save(
+                        update_fields=[
+                            "filename",
+                            "r2_key",
+                            "url",
+                            "mime_type",
+                            "filesize",
+                            "width",
+                            "height",
+                            "updated_at",
+                        ]
+                    )
+
+                updated_media_ids.add(media.id)
+                if old_key and old_key != new_r2_key:
+                    old_r2_keys.append(old_key)
+                for ref in find_referencing_documents(media.id):
+                    reval_tags.update(ref.get("tags", []))
+                img_updated += 1
+                self.stdout.write(
+                    f"  [updated] image:{spec.original_filename} -> {unique_name} ({len(webp_bytes)} B, {out_w}x{out_h})"
+                )
+
+            # 2. Plan / execute hero video upload & home-page.hero.video linkage
+            if home_page is None:
+                video_action = "missing-home-page"
+                self.stdout.write("  [missing] page:home-page")
+            elif not hero_video_needs_update and existing_video is not None:
                 video_action = "unchanged"
                 self.stdout.write(
                     f"  [unchanged] hero.video:{existing_video.filename} ({existing_video.filesize} B)"
                 )
+            elif dry_run:
+                video_action = "planned"
+                self.stdout.write(
+                    f"  [dry-run] hero.video:{local_video.name} ({local_video.stat().st_size} B) -> {HERO_VIDEO_SPEC['target_filename']}"
+                )
             else:
-                local_video = public_dir / HERO_VIDEO_SPEC["fallback_rel"]
-                if not local_video.is_file():
-                    raise CommandError(f"Hero video source not found at {local_video}")
-
-                if dry_run:
-                    video_action = "planned"
-                    self.stdout.write(
-                        f"  [dry-run] hero.video:{local_video.name} ({local_video.stat().st_size} B) -> {HERO_VIDEO_SPEC['target_filename']}"
-                    )
+                if local_video.stat().st_size <= HERO_VIDEO_SPEC["max_optimized_bytes"]:
+                    video_bytes = local_video.read_bytes()
                 else:
-                    if local_video.stat().st_size <= HERO_VIDEO_SPEC["max_optimized_bytes"]:
-                        video_bytes = local_video.read_bytes()
+                    with tempfile.TemporaryDirectory() as tmp:
+                        tmp_out = Path(tmp) / HERO_VIDEO_SPEC["target_filename"]
+                        transcode_hero_video(local_video, tmp_out)
+                        video_bytes = tmp_out.read_bytes()
+                    local_video.write_bytes(video_bytes)
+
+                unique_name, new_r2_key, new_url = _build_r2_key_and_url(
+                    HERO_VIDEO_SPEC["target_filename"]
+                )
+                client.put_object(
+                    Bucket=bucket,
+                    Key=new_r2_key,
+                    Body=video_bytes,
+                    ContentType="video/mp4",
+                    CacheControl=R2_IMMUTABLE_CACHE_CONTROL,
+                )
+
+                old_video_key = existing_video.r2_key if existing_video is not None else None
+                with transaction.atomic():
+                    if existing_video is not None:
+                        existing_video.filename = unique_name
+                        existing_video.alt = existing_video.alt or HERO_VIDEO_SPEC["alt"]
+                        existing_video.r2_key = new_r2_key
+                        existing_video.url = new_url
+                        existing_video.mime_type = "video/mp4"
+                        existing_video.filesize = len(video_bytes)
+                        existing_video.save(
+                            update_fields=[
+                                "filename",
+                                "alt",
+                                "r2_key",
+                                "url",
+                                "mime_type",
+                                "filesize",
+                                "updated_at",
+                            ]
+                        )
+                        video_media = existing_video
                     else:
-                        with tempfile.TemporaryDirectory() as tmp:
-                            tmp_out = Path(tmp) / HERO_VIDEO_SPEC["target_filename"]
-                            transcode_hero_video(local_video, tmp_out)
-                            video_bytes = tmp_out.read_bytes()
-                        local_video.write_bytes(video_bytes)
-
-                    unique_name, new_r2_key, new_url = _build_r2_key_and_url(
-                        HERO_VIDEO_SPEC["target_filename"]
-                    )
-                    client.put_object(
-                        Bucket=bucket,
-                        Key=new_r2_key,
-                        Body=video_bytes,
-                        ContentType="video/mp4",
-                        CacheControl=R2_IMMUTABLE_CACHE_CONTROL,
-                    )
-
-                    with transaction.atomic():
                         video_media = FoyertechMedia.objects.create(
                             filename=unique_name,
                             alt=HERO_VIDEO_SPEC["alt"],
@@ -437,72 +519,90 @@ class Command(BaseCommand):
                         home_page.content = new_content
                         home_page.save(update_fields=["content", "updated_at"])
 
-                    updated_media_ids.add(video_media.id)
-                    reval_tags.add("global:home-page")
-                    video_action = "updated"
-                    self.stdout.write(
-                        f"  [updated] hero.video -> {unique_name} ({len(video_bytes)} B, id={video_media.id})"
-                    )
+                updated_media_ids.add(video_media.id)
+                if old_video_key and old_video_key != new_r2_key:
+                    old_r2_keys.append(old_video_key)
+                reval_tags.add("global:home-page")
+                video_action = "updated"
+                self.stdout.write(
+                    f"  [updated] hero.video -> {unique_name} ({len(video_bytes)} B, id={video_media.id})"
+                )
 
-        # 3. Backfill immutable CacheControl on untouched R2 objects
-        backfilled = 0
-        if not dry_run:
-            for media in FoyertechMedia.objects.exclude(id__in=updated_media_ids):
-                if not media.r2_key or not media.url.startswith("https://"):
+            # 3. Backfill immutable CacheControl on untouched R2 objects (per-object error isolated)
+            if not dry_run:
+                for media in FoyertechMedia.objects.exclude(id__in=updated_media_ids):
+                    if not media.r2_key or not media.url.startswith("https://"):
+                        continue
+                    try:
+                        client.copy_object(
+                            Bucket=bucket,
+                            Key=media.r2_key,
+                            CopySource={"Bucket": bucket, "Key": media.r2_key},
+                            MetadataDirective="REPLACE",
+                            ContentType=media.mime_type or "application/octet-stream",
+                            CacheControl=R2_IMMUTABLE_CACHE_CONTROL,
+                        )
+                        backfilled += 1
+                    except ClientError as exc:
+                        self.stderr.write(
+                            f"Warning: R2 CacheControl backfill skipped for {media.r2_key}: {exc}"
+                        )
+            else:
+                backfilled = (
+                    FoyertechMedia.objects.filter(url__startswith="https://")
+                    .exclude(id__in=planned_image_media_ids)
+                    .count()
+                )
+
+            # 4. Seed legal pages (privacy-policy-page, terms-of-service-page) when absent or empty
+            for slug, default_payload in LEGAL_PAGE_DEFAULTS.items():
+                page = FoyertechPage.objects.filter(slug=slug).first()
+                needs_seed = page is None or not page.content
+                if not needs_seed:
+                    self.stdout.write(f"  [unchanged] legal:{slug}")
                     continue
-                client.copy_object(
-                    Bucket=bucket,
-                    Key=media.r2_key,
-                    CopySource={"Bucket": bucket, "Key": media.r2_key},
-                    MetadataDirective="REPLACE",
-                    ContentType=media.mime_type or "application/octet-stream",
-                    CacheControl=R2_IMMUTABLE_CACHE_CONTROL,
-                )
-                backfilled += 1
-        else:
-            backfilled = FoyertechMedia.objects.filter(url__startswith="https://").count()
-
-        # 4. Seed legal pages (privacy-policy-page, terms-of-service-page) when absent or empty
-        legal_seeded = 0
-        for slug, default_payload in LEGAL_PAGE_DEFAULTS.items():
-            page = FoyertechPage.objects.filter(slug=slug).first()
-            needs_seed = page is None or not page.content
-            if not needs_seed:
-                self.stdout.write(f"  [unchanged] legal:{slug}")
-                continue
-            if dry_run:
+                if dry_run:
+                    legal_seeded += 1
+                    self.stdout.write(f"  [dry-run] legal:{slug} (seed default content)")
+                    continue
+                errors = validate_content(get_page_schema(slug), default_payload)
+                if errors:
+                    raise CommandError(f"Legal page {slug} schema validation failed: {errors}")
+                with transaction.atomic():
+                    FoyertechPage.objects.update_or_create(
+                        slug=slug,
+                        defaults={
+                            "title": PAGE_TITLES[slug],
+                            "content": copy.deepcopy(default_payload),
+                        },
+                    )
+                reval_tags.add(f"global:{slug}")
                 legal_seeded += 1
-                self.stdout.write(f"  [dry-run] legal:{slug} (seed default content)")
-                continue
-            errors = validate_content(get_page_schema(slug), default_payload)
-            if errors:
-                raise CommandError(f"Legal page {slug} schema validation failed: {errors}")
-            with transaction.atomic():
-                FoyertechPage.objects.update_or_create(
-                    slug=slug,
-                    defaults={
-                        "title": PAGE_TITLES[slug],
-                        "content": copy.deepcopy(default_payload),
-                    },
-                )
-            reval_tags.add(f"global:{slug}")
-            legal_seeded += 1
-            self.stdout.write(f"  [seeded] legal:{slug}")
+                self.stdout.write(f"  [seeded] legal:{slug}")
 
-        # 5. Optional opt-in pruning of old R2 keys (retained by default!)
-        pruned = 0
-        if not dry_run and prune_old_r2:
-            for key in old_r2_keys:
-                delete_media_file(key)
-                pruned += 1
-
-        # 6. Trigger revalidation after DB commit (errors logged, never roll back DB)
-        if not dry_run and not skip_revalidate and reval_tags:
-            result = trigger_revalidation(sorted(reval_tags))
-            if not result.get("triggered"):
-                self.stderr.write(
-                    f"Warning: Next.js cache revalidation failed ({result.get('error')}); DB updates remain committed."
+            # 5. Optional opt-in pruning of old R2 keys (retained by default; supports deferred 24h+ pass)
+            if not dry_run and prune_old_r2:
+                active_r2_keys = set(
+                    FoyertechMedia.objects.exclude(r2_key="").values_list("r2_key", flat=True)
                 )
+                keys_to_prune: list[str] = list(dict.fromkeys(old_r2_keys))
+                for discovered_key in _discover_superseded_r2_keys(client, bucket, active_r2_keys):
+                    if discovered_key not in keys_to_prune:
+                        keys_to_prune.append(discovered_key)
+                for key in keys_to_prune:
+                    if key in active_r2_keys:
+                        continue
+                    delete_media_file(key)
+                    pruned += 1
+        finally:
+            # 6. Trigger revalidation after DB commit (errors logged, never roll back DB)
+            if not dry_run and not skip_revalidate and reval_tags:
+                result = trigger_revalidation(sorted(reval_tags))
+                if not result.get("triggered"):
+                    reason = result.get("error") or "FOYERTECH_REVALIDATE_URL not configured"
+                    self.stderr.write(
+                        f"Warning: Next.js cache revalidation failed ({reason}); DB updates remain committed."
+                    )
 
         mode_label = "Dry-run" if dry_run else "Applied"
         self.stdout.write(
