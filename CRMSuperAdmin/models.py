@@ -7251,5 +7251,216 @@ class AdminActivityLog(models.Model):
         db_table = 'AdminActivityLog'
 
 
+# Ticket Management :-
+
+class SupportTeam(models.Model):
+    LEVEL_CHOICES = (
+        ('L1', 'L1'),
+        ('L2', 'L2'),
+        ('L3', 'L3'),
+        ('L4', 'L4'),
+    )
+
+    # Organization and Team Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Team_Name = models.CharField(max_length=150)
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, related_name='Support_Teams')
+    Ticket_Level = models.CharField(max_length=10, choices=LEVEL_CHOICES)
+    Description = models.TextField(blank=True, null=True)
+
+    # Team Lead and Members
+    Team_Lead = models.ForeignKey(User, on_delete=models.PROTECT, related_name='Support_Team_Lead')
+    Team_Members = models.ManyToManyField(User, related_name='Support_Team_Members', blank=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Created_Support_Teams', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Updated_Support_Teams', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'SupportTeam'
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['Organization_Id', 'Product_Id', 'Team_Name'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_product_support_team'
+            )
+        ]
+
+    def __str__(self):
+        return self.Team_Name
+
+
+class TicketAssignmentWorkflow(models.Model):
+    # Organization and Workflow Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Workflow_Name = models.CharField(max_length=150)
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, related_name='Ticket_Assignment_Workflows')
+    Description = models.TextField(blank=True, null=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Created_Ticket_Workflows', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Updated_Ticket_Workflows', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'TicketAssignmentWorkflow'
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['Organization_Id', 'Product_Id', 'Workflow_Name'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_product_ticket_workflow'
+            )
+        ]
+
+    def __str__(self):
+        return self.Workflow_Name
+
+
+class TicketAssignmentWorkflowStep(models.Model):
+    # Workflow and Support Team Details
+    Workflow_Id = models.ForeignKey(TicketAssignmentWorkflow, on_delete=models.PROTECT, related_name='Workflow_Steps')
+    Team_Id = models.ForeignKey(SupportTeam, on_delete=models.PROTECT, related_name='Ticket_Workflow_Steps')
+    Step_Order = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+
+    class Meta:
+        db_table = 'TicketAssignmentWorkflowStep'
+        ordering = ['Step_Order']
+        constraints = [
+            models.UniqueConstraint(fields=['Workflow_Id', 'Step_Order'], name='unique_ticket_workflow_step_order'),
+            models.UniqueConstraint(fields=['Workflow_Id', 'Team_Id'], name='unique_team_in_ticket_workflow')
+        ]
+
+    def __str__(self):
+        return f"{self.Workflow_Id.Workflow_Name} - {self.Step_Order} - {self.Team_Id.Team_Name}"
+
+
+class TicketAssignmentRule(models.Model):
+    TICKET_TYPE_CHOICES = (
+        ('Customer', 'Customer'),
+        ('Partner', 'Partner'),
+        ('Internal', 'Internal'),
+    )
+
+    PRIORITY_CHOICES = (
+        ('P0-Critical', 'P0-Critical'),
+        ('P1-High', 'P1-High'),
+        ('P2-Medium', 'P2-Medium'),
+        ('P3-Low', 'P3-Low'),
+    )
+
+    # Organization and Rule Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Rule_Name = models.CharField(max_length=150)
+
+    # Assignment Conditions
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, related_name='Ticket_Assignment_Rules')
+    Type_Name = models.CharField(max_length=100, choices=TICKET_TYPE_CHOICES, blank=True, null=True)
+    Category = models.CharField(max_length=250, blank=True, null=True)
+    Priority = models.CharField(max_length=100, choices=PRIORITY_CHOICES, blank=True, null=True)
+
+    # Recommended Workflow Entry Step
+    WorkflowStep_Id = models.ForeignKey(TicketAssignmentWorkflowStep, on_delete=models.PROTECT, related_name='Assignment_Rules')
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Created_Ticket_Assignment_Rules', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Updated_Ticket_Assignment_Rules', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'TicketAssignmentRule'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Rule_Name
+
+
+class TicketEscalationRule(models.Model):
+    ESCALATION_TYPE_CHOICES = (
+        ('No_Allocation', 'No Allocation'),
+        ('No_Update', 'No Update'),
+        ('No_Resolution', 'No Resolution'),
+        ('SLA_Breach', 'SLA Breach'),
+        ('Manual_Request', 'Manual Request'),
+        ('Customer_Request', 'Customer Request'),
+    )
+
+    ESCALATION_MODE_CHOICES = (
+        ('Manual', 'Manual'),
+        ('Automatic', 'Automatic'),
+    )
+
+    PRIORITY_CHOICES = (
+        ('P0-Critical', 'P0-Critical'),
+        ('P1-High', 'P1-High'),
+        ('P2-Medium', 'P2-Medium'),
+        ('P3-Low', 'P3-Low'),
+    )
+
+    # Organization and Rule Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Rule_Name = models.CharField(max_length=150)
+
+    # Workflow Details
+    WorkflowStep_Id = models.ForeignKey(TicketAssignmentWorkflowStep, on_delete=models.PROTECT, related_name='Escalation_Rules')
+
+    # Escalation Conditions
+    Escalation_Type = models.CharField(max_length=50, choices=ESCALATION_TYPE_CHOICES)
+    Escalation_Mode = models.CharField(max_length=20, choices=ESCALATION_MODE_CHOICES, default='Manual')
+    Priority = models.CharField(max_length=100, choices=PRIORITY_CHOICES, blank=True, null=True)
+    Escalation_Hours = models.PositiveIntegerField(validators=[MinValueValidator(1)], blank=True, null=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Created_Ticket_Escalation_Rules', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Updated_Ticket_Escalation_Rules', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'TicketEscalationRule'
+        ordering = ['-id']
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(Escalation_Type__in=['No_Allocation', 'No_Update', 'No_Resolution'], Escalation_Hours__isnull=False, Escalation_Hours__gte=1)
+                    |
+                    models.Q(Escalation_Type__in=['SLA_Breach', 'Manual_Request', 'Customer_Request'], Escalation_Hours__isnull=True)
+                ),
+                name='valid_ticket_escalation_hours'
+            ),
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(Escalation_Type__in=['Manual_Request', 'Customer_Request'])
+                    |
+                    models.Q(Escalation_Mode='Manual')
+                ),
+                name='valid_ticket_escalation_mode'
+            )
+        ]
+
+    def __str__(self):
+        return self.Rule_Name
+
 
 

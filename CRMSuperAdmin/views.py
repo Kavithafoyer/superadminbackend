@@ -45757,7 +45757,7 @@ class TicketManagementCRUD(ListAPIView):
 
     def patch(self,request,*args,**kwargs):
         try:
-            data = data.copy()
+            data = request.data.copy()
 
             data.pop("Type_Name", None)
             data.pop("Partner_Id", None)
@@ -45771,6 +45771,8 @@ class TicketManagementCRUD(ListAPIView):
                 serializer.save(Updated_By=request.user,Updated_Date=timezone.now())
                 output = JSONRenderer().render(serializer.data)
                 return HttpResponse(output,content_type='application/json',status=status.HTTP_200_OK)
+            output = JSONRenderer().render(serializer.errors)
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
         except Exception as err:
             output = JSONRenderer().render({'Error':str(err)})
             return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
@@ -49001,3 +49003,637 @@ class AnalyticsReportFiltersAPI(APIView):
 
     def get(self, request, report, **kwargs):
         return Response(dict(status=True, data=_reports.filters(report)), headers={'Cache-Control': 'private, no-store'})
+
+
+# Ticket Management :-
+
+class SupportTeamCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SupportTeamSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SupportTeam.objects.get(id=data['id'])
+            serialize=SupportTeamSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SupportTeam.objects.get(id=data['id'])
+            serialize=SupportTeamSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SupportTeam.objects.get(id=data['id'])
+            serialize=SupportTeamSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SupportTeam.objects.get(id=data['id'])
+            serialize=SupportTeamSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class SupportTeamListwithPagination(ListAPIView):
+    queryset = SupportTeam.objects.all()
+    serializer_class = SupportTeamSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=SupportTeam.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SupportTeamSearch(ListAPIView):
+    queryset=SupportTeam.objects.all()
+    serializer_class = SupportTeamSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = SupportTeam.objects.filter(
+                (
+                    Q(Team_Name__icontains=data) |
+                    Q(Ticket_Level__icontains=data) |
+                    Q(Description__icontains=data)                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SupportTeamlistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = SupportTeam.objects.filter(Is_Deleted=False)
+        serialize = SupportTeamSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class SupportTeamFilter(ListAPIView):
+    queryset=SupportTeam.objects.all()
+    serializer_class=SupportTeamSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Team_Name"):
+                filter_data["Team_Name__icontains"]=data.get("Team_Name")
+        
+            if data.get("Ticket_Level"):
+                filter_data["Ticket_Level__icontains"]=data.get("Ticket_Level")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=SupportTeam,serializer=SupportTeamSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+# Ticket Assignment Workflow :-
+
+class TicketAssignmentWorkflowCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=TicketAssignmentWorkflowSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=TicketAssignmentWorkflow.objects.get(id=data['id'])
+            serialize=TicketAssignmentWorkflowSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=TicketAssignmentWorkflow.objects.get(id=data['id'])
+            serialize=TicketAssignmentWorkflowSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=TicketAssignmentWorkflow.objects.get(id=data['id'])
+            serialize=TicketAssignmentWorkflowSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=TicketAssignmentWorkflow.objects.get(id=data['id'])
+            serialize=TicketAssignmentWorkflowSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class TicketAssignmentWorkflowListwithPagination(ListAPIView):
+    queryset = TicketAssignmentWorkflow.objects.all()
+    serializer_class = TicketAssignmentWorkflowSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=TicketAssignmentWorkflow.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class TicketAssignmentWorkflowSearch(ListAPIView):
+    queryset=TicketAssignmentWorkflow.objects.all()
+    serializer_class = TicketAssignmentWorkflowSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = TicketAssignmentWorkflow.objects.filter(
+                (
+                    Q(Workflow_Name__icontains=data) |
+                    Q(Description__icontains=data) 
+                                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class TicketAssignmentWorkflowlistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = TicketAssignmentWorkflow.objects.filter(Is_Deleted=False)
+        serialize = TicketAssignmentWorkflowSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TicketAssignmentWorkflowFilter(ListAPIView):
+    queryset=TicketAssignmentWorkflow.objects.all()
+    serializer_class=TicketAssignmentWorkflowSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Workflow_Name"):
+                filter_data["Workflow_Name__icontains"]=data.get("Workflow_Name")
+        
+            if data.get("Description"):
+                filter_data["Description__icontains"]=data.get("Description")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=TicketAssignmentWorkflow,serializer=TicketAssignmentWorkflowSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+# TicketAssignmentWorkflowStep
+
+
+class TicketAssignmentWorkflowStepCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=TicketAssignmentWorkflowStepSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=TicketAssignmentWorkflowStep.objects.get(id=data['id'])
+            serialize=TicketAssignmentWorkflowStepSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=TicketAssignmentWorkflowStep.objects.get(id=data['id'])
+            serialize=TicketAssignmentWorkflowStepSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=TicketAssignmentWorkflowStep.objects.get(id=data['id'])
+            serialize=TicketAssignmentWorkflowStepSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=TicketAssignmentWorkflowStep.objects.get(id=data['id'])
+            serialize=TicketAssignmentWorkflowStepSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class TicketAssignmentWorkflowStepListwithPagination(ListAPIView):
+    queryset = TicketAssignmentWorkflowStep.objects.all()
+    serializer_class = TicketAssignmentWorkflowStepSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=TicketAssignmentWorkflowStep.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class TicketAssignmentWorkflowSteplistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = TicketAssignmentWorkflowStep.objects.filter(Is_Deleted=False)
+        serialize = TicketAssignmentWorkflowStepSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+# Ticket Assignment Rule
+
+
+class TicketAssignmentRuleCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=TicketAssignmentRuleSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=TicketAssignmentRule.objects.get(id=data['id'])
+            serialize=TicketAssignmentRuleSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=TicketAssignmentRule.objects.get(id=data['id'])
+            serialize=TicketAssignmentRuleSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=TicketAssignmentRule.objects.get(id=data['id'])
+            serialize=TicketAssignmentRuleSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=TicketAssignmentRule.objects.get(id=data['id'])
+            serialize=TicketAssignmentRuleSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class TicketAssignmentRuleListwithPagination(ListAPIView):
+    queryset = TicketAssignmentRule.objects.all()
+    serializer_class = TicketAssignmentRuleSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=TicketAssignmentRule.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class TicketAssignmentRuleSearch(ListAPIView):
+    queryset=TicketAssignmentRule.objects.all()
+    serializer_class = TicketAssignmentRuleSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = TicketAssignmentRule.objects.filter(
+                (
+                    Q(Rule_Name__icontains=data) |
+                    Q(Category__icontains=data) |
+                    Q(Priority__icontains=data) |
+                    Q(Type_Name__icontains=data) 
+                                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class TicketAssignmentRulelistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = TicketAssignmentRule.objects.filter(Is_Deleted=False)
+        serialize = TicketAssignmentRuleSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TicketAssignmentRuleFilter(ListAPIView):
+    queryset=TicketAssignmentRule.objects.all()
+    serializer_class=TicketAssignmentRuleSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Rule_Name"):
+                filter_data["Rule_Name__icontains"]=data.get("Rule_Name")
+        
+            if data.get("Type_Name"):
+                filter_data["Type_Name__icontains"]=data.get("Type_Name")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=TicketAssignmentRule,serializer=TicketAssignmentRuleSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+# Ticket Esclation Rule :-
+
+
+class TicketEscalationRuleCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=TicketEscalationRuleSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=TicketEscalationRule.objects.get(id=data['id'])
+            serialize=TicketEscalationRuleSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=TicketEscalationRule.objects.get(id=data['id'])
+            serialize=TicketEscalationRuleSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=TicketEscalationRule.objects.get(id=data['id'])
+            serialize=TicketEscalationRuleSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=TicketEscalationRule.objects.get(id=data['id'])
+            serialize=TicketEscalationRuleSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class TicketEscalationRuleListwithPagination(ListAPIView):
+    queryset = TicketEscalationRule.objects.all()
+    serializer_class = TicketEscalationRuleSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=TicketEscalationRule.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class TicketEscalationRuleSearch(ListAPIView):
+    queryset=TicketEscalationRule.objects.all()
+    serializer_class = TicketEscalationRuleSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = TicketEscalationRule.objects.filter(
+                (
+                    Q(Rule_Name__icontains=data) |
+                    Q(Escalation_Type__icontains=data) |
+                    Q(Priority__icontains=data) |
+                    Q(Escalation_Mode__icontains=data) 
+                                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class TicketEscalationRulelistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = TicketEscalationRule.objects.filter(Is_Deleted=False)
+        serialize = TicketEscalationRuleSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class TicketEscalationRuleFilter(ListAPIView):
+    queryset=TicketEscalationRule.objects.all()
+    serializer_class=TicketEscalationRuleSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Rule_Name"):
+                filter_data["Rule_Name__icontains"]=data.get("Rule_Name")
+        
+            if data.get("Priority"):
+                filter_data["Priority__icontains"]=data.get("Priority")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=TicketEscalationRule,serializer=TicketEscalationRuleSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+
