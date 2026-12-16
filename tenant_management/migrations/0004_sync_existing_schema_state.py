@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ('CRMSuperAdmin', '0058_sync_existing_schema_state'),
         ('partner', '0014_sync_partnercommission_state'),
-        ('tenant_management', '0003_tenantlifecycleprofile_application_and_more'),
+        ('tenant_management', '0001_initial'),
     ]
 
     operations = [

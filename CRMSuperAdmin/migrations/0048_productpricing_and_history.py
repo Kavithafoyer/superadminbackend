@@ -7,7 +7,7 @@ import django.utils.timezone
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('CRMSuperAdmin', '0047_addonproductcompatibility_local_dates'),
+        ('CRMSuperAdmin', '0045_sync_existing_schema_state'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
