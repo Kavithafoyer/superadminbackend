@@ -375,18 +375,34 @@ def _render_diagnostic_list(
     )
 
 
-def _render_inquiry_message_box(message: str) -> str:
+def _render_inquiry_message_box(
+    message: str, heading: str = "Inquiry Message:"
+) -> str:
     if not message:
         return ""
     return (
         '<div style="margin-top: 20px;">'
         '<div style="font-size: 12px; font-weight: 700; text-transform: uppercase; '
-        'letter-spacing: 0.05em; color: #475569; margin-bottom: 8px;">Inquiry Message:</div>'
+        f'letter-spacing: 0.05em; color: #475569; margin-bottom: 8px;">{escape_html(heading)}</div>'
         '<div style="background-color: #f0f7ff; border-left: 4px solid #158bff; '
         "padding: 14px 16px; border-radius: 0 8px 8px 0; font-size: 14px; "
         f'color: #1e293b; line-height: 1.6; white-space: pre-wrap;">{escape_html(message)}</div>'
         "</div>"
     )
+
+
+def _resolve_assessment_band(score: Any, explicit_band: str) -> str:
+    if explicit_band:
+        return explicit_band
+    try:
+        numeric_score = int(float(score))
+    except (TypeError, ValueError):
+        numeric_score = 0
+    if numeric_score >= 8:
+        return "WELL CONNECTED"
+    if numeric_score >= 4:
+        return "PARTLY CONNECTED"
+    return "MOSTLY MANUAL"
 
 
 def _build_contact_or_enquiry_email(
@@ -492,17 +508,7 @@ def _build_assessment_email(
     page_url = _pick_str(data, "pageUrl", "page_url")
     score = _pick(data, "score", default=0)
     max_score = _pick(data, "maxScore", "max_score", default=10) or 10
-    band = _pick_str(data, "band")
-    if not band:
-        try:
-            numeric_score = int(float(score))
-        except (TypeError, ValueError):
-            numeric_score = 0
-        band = (
-            "WELL CONNECTED"
-            if numeric_score >= 8
-            else ("PARTLY CONNECTED" if numeric_score >= 4 else "MOSTLY MANUAL")
-        )
+    band = _resolve_assessment_band(score, _pick_str(data, "band"))
     gap_findings = _pick(data, "gapFindings", "gap_findings", default=[])
     strengths = _pick(data, "strengths", default=[])
 
@@ -998,6 +1004,234 @@ def send_partner_confirmation_email(data: dict[str, Any]) -> dict[str, Any]:
         return {"success": True, "skipped": False, "error": None}
     except Exception as exc:
         logger.warning("send_partner_confirmation_email failed: %s", exc)
+        return {"success": False, "skipped": False, "error": str(exc)}
+
+
+_VISITOR_CONFIRMATION_EVENTS = {"contact", "product_enquiry", "assessment_demo"}
+
+
+def _build_visitor_contact_confirmation(
+    data: dict[str, Any], site_url: str
+) -> tuple[str, str]:
+    name = _pick_str(data, "name", "fullName", "full_name", default="there")
+    company = _pick_str(data, "company", "companyName", "company_name")
+    topic = _pick_str(data, "topic")
+    message = _pick_str(data, "message")
+
+    rows: list[dict[str, str]] = []
+    if topic:
+        rows.append({"label": "Topic", "value_html": escape_html(topic)})
+    if company:
+        rows.append(
+            {"label": "Company", "value_html": f"<strong>{escape_html(company)}</strong>"}
+        )
+
+    card_html = render_key_value_card(rows) if rows else ""
+    message_html = _render_inquiry_message_box(message, heading="Your Message:")
+    buttons = _render_action_buttons(
+        [
+            render_action_button("Visit Pegatto", site_url, "primary"),
+            render_action_button(
+                "Explore Solutions", f"{site_url}/industries", "secondary"
+            ),
+        ]
+    )
+    content_html = (
+        '<div style="margin-bottom: 20px;">'
+        '<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; '
+        'letter-spacing: 0.08em; color: #158bff; margin-bottom: 6px;">'
+        "Message Received</div>"
+        '<p style="margin: 0 0 12px 0; font-size: 15px; color: #0f172a; line-height: 1.6;">'
+        f"Hi <strong>{escape_html(name)}</strong>,</p>"
+        '<p style="margin: 0; font-size: 14px; color: #475569; line-height: 1.6;">'
+        "Thank you for contacting Pegatto. We have received your inquiry and our team "
+        "will follow up within 1 business day.</p></div>"
+        f"{card_html}{message_html}{buttons}"
+    )
+    subject = (
+        f"Thank You for Contacting Pegatto — {topic}"
+        if topic
+        else "Thank You for Contacting Pegatto"
+    )
+    return subject, render_email_shell(
+        "Thank You for Reaching Out", "CONFIRMATION", "blue", content_html
+    )
+
+
+def _build_visitor_product_enquiry_confirmation(
+    data: dict[str, Any], site_url: str
+) -> tuple[str, str]:
+    name = _pick_str(data, "name", "fullName", "full_name", default="there")
+    company = _pick_str(data, "company", "companyName", "company_name")
+    team_size = _pick_str(data, "teamSize", "team_size")
+    product_key = _pick_str(data, "product", "productKey", "product_key")
+    message = _pick_str(data, "message")
+    prod_label = format_product_label(product_key)
+
+    clean_slug = product_key.lower()
+    if clean_slug.startswith("pegatto-"):
+        clean_slug = clean_slug[len("pegatto-") :]
+    product_url = (
+        f"{site_url}/industries/pegatto-{clean_slug}"
+        if clean_slug
+        else f"{site_url}/industries"
+    )
+
+    rows: list[dict[str, str]] = [
+        {"label": "Product", "value_html": _product_pill_html(prod_label)}
+    ]
+    if company:
+        rows.append(
+            {"label": "Company", "value_html": f"<strong>{escape_html(company)}</strong>"}
+        )
+    if team_size:
+        rows.append({"label": "Team Size", "value_html": escape_html(team_size)})
+
+    message_html = _render_inquiry_message_box(message, heading="Your Enquiry:")
+    buttons = _render_action_buttons(
+        [
+            render_action_button(f"Explore {prod_label}", product_url, "primary"),
+            render_action_button("Visit Pegatto", site_url, "secondary"),
+        ]
+    )
+    content_html = (
+        '<div style="margin-bottom: 20px;">'
+        '<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; '
+        'letter-spacing: 0.08em; color: #158bff; margin-bottom: 6px;">'
+        "Product Enquiry Received</div>"
+        '<p style="margin: 0 0 12px 0; font-size: 15px; color: #0f172a; line-height: 1.6;">'
+        f"Hi <strong>{escape_html(name)}</strong>,</p>"
+        '<p style="margin: 0; font-size: 14px; color: #475569; line-height: 1.6;">'
+        f"Thank you for enquiring about <strong>{escape_html(prod_label)}</strong>. "
+        "We have received your details and our team will follow up within 1 business day "
+        "with tailored information and next steps.</p></div>"
+        f"{render_key_value_card(rows)}{message_html}{buttons}"
+    )
+    subject = f"Thank You for Your {prod_label} Enquiry"
+    return subject, render_email_shell(
+        f"Your {prod_label} Enquiry", "PRODUCT ENQUIRY", "blue", content_html
+    )
+
+
+def _build_visitor_assessment_demo_confirmation(
+    data: dict[str, Any], site_url: str
+) -> tuple[str, str]:
+    name = _pick_str(data, "name", "fullName", "full_name", default="there")
+    company = _pick_str(data, "companyName", "company_name", "company")
+    product_key = _pick_str(data, "productKey", "product_key", "product")
+    prod_label = format_product_label(product_key)
+    score = _pick(data, "score", default=0)
+    max_score = _pick(data, "maxScore", "max_score", default=10) or 10
+    band = _resolve_assessment_band(score, _pick_str(data, "band"))
+
+    score_display = f"{score}/{max_score}"
+    band_style = _band_pill_style(band)
+    score_badge_html = (
+        '<span style="display: inline-block; background-color: #0b101e; color: #ffffff; '
+        "border: 1px solid #158bff; font-weight: 800; font-size: 14px; padding: 4px 12px; "
+        f'border-radius: 6px;">{escape_html(score_display)}</span>'
+    )
+    band_pill_html = (
+        '<span style="display: inline-block; font-weight: 700; font-size: 12px; '
+        f'padding: 4px 10px; border-radius: 6px; {band_style}">{escape_html(band)}</span>'
+    )
+
+    rows: list[dict[str, str]] = [
+        {"label": "Product", "value_html": _product_pill_html(prod_label)}
+    ]
+    if company:
+        rows.append(
+            {"label": "Company", "value_html": f"<strong>{escape_html(company)}</strong>"}
+        )
+    rows.extend(
+        [
+            {"label": "Readiness Score", "value_html": score_badge_html},
+            {"label": "Readiness Band", "value_html": band_pill_html},
+        ]
+    )
+
+    buttons = _render_action_buttons(
+        [render_action_button("Visit Pegatto", site_url, "primary")]
+    )
+    content_html = (
+        '<div style="margin-bottom: 20px;">'
+        '<div style="font-size: 11px; font-weight: 700; text-transform: uppercase; '
+        'letter-spacing: 0.08em; color: #158bff; margin-bottom: 6px;">'
+        "Live Demo Request Confirmed</div>"
+        '<p style="margin: 0 0 12px 0; font-size: 15px; color: #0f172a; line-height: 1.6;">'
+        f"Hi <strong>{escape_html(name)}</strong>,</p>"
+        '<p style="margin: 0; font-size: 14px; color: #475569; line-height: 1.6;">'
+        f"We have confirmed your demo request for <strong>{escape_html(prod_label)}</strong>. "
+        "A product specialist will reach out shortly to schedule your live walkthrough "
+        "tailored to your readiness assessment.</p></div>"
+        f"{render_key_value_card(rows)}{buttons}"
+    )
+    subject = f"Demo Request Confirmed: {prod_label}"
+    return subject, render_email_shell(
+        f"Demo Request Confirmed: {prod_label}", "DEMO CONFIRMED", "blue", content_html
+    )
+
+
+def _build_visitor_confirmation_content(
+    event_type: str, payload: dict[str, Any], site_url: str
+) -> tuple[str, str]:
+    if event_type == "contact":
+        return _build_visitor_contact_confirmation(payload, site_url)
+    if event_type == "product_enquiry":
+        return _build_visitor_product_enquiry_confirmation(payload, site_url)
+    if event_type == "assessment_demo":
+        return _build_visitor_assessment_demo_confirmation(payload, site_url)
+    raise ValueError(f"Unsupported visitor confirmation event type: {event_type}")
+
+
+def send_visitor_confirmation_email(
+    event_type: str, data: dict[str, Any]
+) -> dict[str, Any]:
+    """Send a confirmation email to a website visitor, gated by master switch only."""
+    try:
+        if event_type not in _VISITOR_CONFIRMATION_EVENTS:
+            return {
+                "success": False,
+                "skipped": False,
+                "error": f"Unsupported visitor confirmation event type: {event_type}",
+            }
+
+        settings_obj = PegattoEmailSettings.get_solo()
+        if not settings_obj.enabled:
+            return {
+                "success": True,
+                "skipped": True,
+                "reason": "Email notifications are disabled globally (master switch).",
+                "error": None,
+            }
+
+        payload = data or {}
+        recipient = _pick_str(payload, "email").lower()
+        if not recipient:
+            return {
+                "success": False,
+                "skipped": False,
+                "error": "Visitor email address is required.",
+            }
+
+        config = _get_active_smtp_config()
+        if config is None:
+            return {
+                "success": False,
+                "skipped": False,
+                "error": "No active PegattoEmailConfig SMTP configuration found.",
+            }
+
+        site_url = _get_site_base_url()
+        subject, html_body = _build_visitor_confirmation_content(
+            event_type, payload, site_url
+        )
+        _send_smtp_message(config, [recipient], subject, html_body, is_html=True)
+        return {"success": True, "skipped": False, "error": None}
+    except Exception as exc:
+        logger.warning(
+            "send_visitor_confirmation_email failed for %s: %s", event_type, exc
+        )
         return {"success": False, "skipped": False, "error": str(exc)}
 
 

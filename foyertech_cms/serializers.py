@@ -1,10 +1,15 @@
 """DRF serializers for foyertech_cms admin endpoints."""
 
+from typing import Any
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import EmailValidator
 from rest_framework import serializers
 
 from foyertech_cms.constants import MAX_UPLOAD_BYTES
 from foyertech_cms.models import (
     FoyertechEmailConfig,
+    FoyertechEmailSettings,
     FoyertechIndustry,
     FoyertechMedia,
     FoyertechPage,
@@ -126,6 +131,51 @@ class TestEmailSerializer(serializers.Serializer):
     """Validate recipient address for SMTP test-email verification."""
 
     to = serializers.EmailField(required=True)
+
+
+_EMAIL_VALIDATOR = EmailValidator()
+
+
+class FoyertechEmailSettingsSerializer(serializers.ModelSerializer):
+    """Singleton serializer for FoyertechEmailSettings notification routing."""
+
+    class Meta:
+        model = FoyertechEmailSettings
+        fields = [
+            "id",
+            "enabled",
+            "recipient_emails",
+            "notify_contact",
+            "send_visitor_confirmation",
+            "updated_by",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "updated_by", "created_at", "updated_at"]
+
+    def validate_recipient_emails(self, value: Any) -> list[str]:
+        if not isinstance(value, list):
+            raise serializers.ValidationError(
+                "recipient_emails must be a list of valid email addresses."
+            )
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for entry in value:
+            if not isinstance(entry, str):
+                raise serializers.ValidationError(
+                    "Each entry in recipient_emails must be a valid email address."
+                )
+            addr = entry.strip().lower()
+            try:
+                _EMAIL_VALIDATOR(addr)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    f"Invalid recipient email address: '{entry}'."
+                ) from exc
+            if addr not in seen:
+                seen.add(addr)
+                cleaned.append(addr)
+        return cleaned
 
 
 class _BaseCmsDocumentDetailSerializer(serializers.ModelSerializer):
@@ -267,3 +317,23 @@ class FoyertechIndustryDetailSerializer(_BaseCmsDocumentDetailSerializer):
 
     def get_schema(self, instance):
         return INDUSTRY_SCHEMA
+
+
+class PublicContactNotifySerializer(serializers.Serializer):
+    """Validate public contact-notify payload for admin & visitor email dispatch."""
+
+    fullName = serializers.CharField(required=True, allow_blank=False, max_length=200)
+    companyName = serializers.CharField(required=True, allow_blank=False, max_length=255)
+    email = serializers.EmailField(required=True, max_length=254)
+    phone = serializers.CharField(required=True, allow_blank=False, max_length=50)
+    interest = serializers.CharField(required=True, allow_blank=False, max_length=120)
+    message = serializers.CharField(required=True, allow_blank=False, max_length=5000)
+    timeline = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default="", max_length=120
+    )
+    pageUrl = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default="", max_length=500
+    )
+    crmLeadId = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default=None, max_length=64
+    )

@@ -2,12 +2,26 @@ from CRMSuperAdmin.purchase_invoice_delivery import (
     confirm_local_invoice_test_payment, purchase_invoice_checkout,
     purchase_invoice_payment_webhook, start_purchase_invoice_checkout,
 )
+from CRMSuperAdmin.extension_invoice_delivery import (
+    confirm_local_extension_test_payment, extension_invoice_checkout,
+    extension_invoice_payment_webhook, start_extension_invoice_checkout,
+)
 
 from django.urls import path
 from CRMSuperAdmin.views import *
 from partner.views import PartnerMailConfigurationCRUD
 
+from .revenue_reports import RevenueReportsDashboardAPI, RevenueReportsBreakdownAPI
+
+from .revenue_export import RevenueReportsExportAPI
+
+from .revenue_filters import RevenueReportsFiltersAPI
+
 urlpatterns=[
+    path('RevenueReportsFiltersAPI/', RevenueReportsFiltersAPI.as_view(), name='revenue-reports-filters'),
+    path('RevenueReportsExportAPI/', RevenueReportsExportAPI.as_view(), name='revenue-reports-export'),
+    path('RevenueReportsDashboardAPI/', RevenueReportsDashboardAPI.as_view(), name='revenue-reports-dashboard'),
+    path('RevenueReportsBreakdownAPI/', RevenueReportsBreakdownAPI.as_view(), name='revenue-reports-breakdown'),
 
 path('CancelPlanPost/',CancelPlanPost.as_view()),
 
@@ -360,6 +374,14 @@ path('CEO_SLATrend_TKM/', CEO_SLATrend_TKM.as_view()),
 path('CEO_RecentCriticalBugs_TKM/', CEO_RecentCriticalBugs_TKM.as_view()),
 
 path('CEO_TicketSourceCount_TKM/', CEO_TicketSourceCount_TKM.as_view()),
+
+# Customer Support Dashboard
+path('CustomerSupportDashboard/', CustomerSupportDashboard.as_view(), name='customer-support-dashboard'),
+path('CustomerSupportTicketList/', CustomerSupportTicketList.as_view(), name='customer-support-ticket-list'),
+
+# Partner Support Dashboard
+path('PartnerSupportDashboard/', PartnerSupportDashboard.as_view(), name='partner-support-dashboard'),
+path('PartnerSupportTicketList/', PartnerSupportTicketList.as_view(), name='partner-support-ticket-list'),
 
 path('Developer_DashboardCards_TKM/', Developer_DashboardCards_TKM.as_view()),
 
@@ -787,6 +809,19 @@ path('ProductUsageOverview/', ProductUsageOverview.as_view(), name='ProductUsage
 path('UserActivityOverview/', UserActivityOverview.as_view(), name='UserActivityOverview'),
 path('UsageOverview/', UsageOverview.as_view(), name='UsageOverview'),
 path('UsageTrend/', UsageTrend.as_view(), name='UsageTrend'),
+path('ProjectExtensionComponentCRUD/', ProjectExtensionComponentCRUD.as_view(), name='ProjectExtensionComponentCRUD'),
+path('ProjectExtensionComponentList/', ProjectExtensionComponentList.as_view(), name='ProjectExtensionComponentList'),
+path('ExtensionPurchaseRequestCRUD/', ExtensionPurchaseRequestCRUD.as_view(), name='ExtensionPurchaseRequestCRUD'),
+path('ExtensionPurchaseRequestAction/', ExtensionPurchaseRequestAction.as_view(), name='ExtensionPurchaseRequestAction'),
+path('ExtensionPurchaseKPI/', ExtensionPurchaseKPI.as_view(), name='ExtensionPurchaseKPI'),
+path('ExtensionEntitlementStatus/', ExtensionEntitlementStatus.as_view(), name='ExtensionEntitlementStatus'),
+path('ExtensionInvoiceList/', ExtensionInvoiceList.as_view(), name='ExtensionInvoiceList'),
+path('ExtensionInvoicePay/', extension_invoice_checkout, name='extension-invoice-pay'),
+path('ExtensionInvoicePay/test/', confirm_local_extension_test_payment, name='extension-invoice-pay-test'),
+path('ExtensionInvoicePay/start/', start_extension_invoice_checkout, name='extension-invoice-pay-start'),
+path('ExtensionInvoicePaymentWebhook/', extension_invoice_payment_webhook, name='extension-invoice-payment-webhook'),
+path('ExtensionPaymentList/', ExtensionPaymentList.as_view(), name='ExtensionPaymentList'),
+path('ExtensionActivationList/', ExtensionActivationList.as_view(), name='ExtensionActivationList'),
 
 path('CustomAssetCRUD/', CustomAssetCRUD.as_view()),
 path('CustomAssetSearch/', CustomAssetSearch.as_view()),
@@ -978,6 +1013,14 @@ path('InvoiceTaxDetailFilter/', InvoiceTaxDetailFilter.as_view(), name='invoice-
 path('InvoiceTaxDetailExport/', InvoiceTaxDetailExportAPI.as_view(), name='invoice-tax-detail-export'),
 path('TaxReportSummary/', TaxReportSummaryAPI.as_view(), name='tax-report-summary'),
 path('TaxReportExport/', TaxReportExportAPI.as_view(), name='tax-report-export'),
+path('TaxRateKPI/', TaxRateKPIAPI.as_view(), name='tax-rate-kpi'),
+path('TaxRuleKPI/', TaxRuleKPIAPI.as_view(), name='tax-rule-kpi'),
+path('TaxUnmappedItems/', TaxUnmappedItemsAPI.as_view(), name='tax-unmapped-items'),
+path('TaxPurchaseMapping/', TaxPurchaseMappingAPI.as_view(), name='tax-purchase-mapping'),
+path('TaxMappingKPI/', TaxMappingKPIAPI.as_view(), name='tax-mapping-kpi'),
+path('TaxExemptionKPI/', TaxExemptionKPIAPI.as_view(), name='tax-exemption-kpi'),
+path('TaxMasterKPI/', TaxMasterKPIAPI.as_view(), name='tax-master-kpi'),
+path('TaxMasterLookups/', TaxMasterLookupsAPI.as_view(), name='tax-master-lookups'),
 
 # Country & Currency - Countries
 path('CountryCRUD/', CountryCRUD.as_view(), name='country-crud'),
@@ -1018,6 +1061,8 @@ path('CountryCurrencySettingsSearch/', CountryCurrencySettingsSearch.as_view(), 
 path('CountryCurrencySettingslistwithoutpaginaton/', CountryCurrencySettingslistwithoutpaginaton.as_view(), name='country-currency-settings-list-without-pagination'),
 path('CountryCurrencySettingsFilter/', CountryCurrencySettingsFilter.as_view(), name='country-currency-settings-filter'),
 path('CountryCurrencySettingsExport/', CountryCurrencySettingsExportAPI.as_view(), name='country-currency-settings-export'),
+path('CountryCurrencyKPI/', CountryCurrencyKPIAPI.as_view(), name='country-currency-kpi'),
+path('CountryCurrencyLookups/', CountryCurrencyLookupsAPI.as_view(), name='country-currency-lookups'),
 
 
 # Incident Management :-
@@ -1075,6 +1120,130 @@ path('IncidentReviewActionUpdate/', IncidentReviewActionUpdate.as_view()),
 path('IncidentServiceHealth/', IncidentServiceHealth.as_view()),
 path('IncidentOverview/', IncidentOverview.as_view()),
 path('IncidentTrend/', IncidentTrend.as_view()),
+
+# Integration Management Phase 1: Registry, Credentials & Central Logs
+path('IntegrationCategoryCRUD/', IntegrationCategoryCRUD.as_view(), name='integration-category-crud'),
+path('IntegrationCategoryListwithPagination/', IntegrationCategoryListwithPagination.as_view(), name='integration-category-list-paginated'),
+path('IntegrationCategorySearch/', IntegrationCategorySearch.as_view(), name='integration-category-search'),
+path('IntegrationCategorylistwithoutpaginaton/', IntegrationCategorylistwithoutpaginaton.as_view(), name='integration-category-list-without-pagination'),
+path('IntegrationCategoryFilter/', IntegrationCategoryFilter.as_view(), name='integration-category-filter'),
+path('IntegrationCategoryExport/', IntegrationCategoryExportAPI.as_view(), name='integration-category-export'),
+
+path('IntegrationProviderCRUD/', IntegrationProviderCRUD.as_view(), name='integration-provider-crud'),
+path('IntegrationProviderListwithPagination/', IntegrationProviderListwithPagination.as_view(), name='integration-provider-list-paginated'),
+path('IntegrationProviderSearch/', IntegrationProviderSearch.as_view(), name='integration-provider-search'),
+path('IntegrationProviderlistwithoutpaginaton/', IntegrationProviderlistwithoutpaginaton.as_view(), name='integration-provider-list-without-pagination'),
+path('IntegrationProviderFilter/', IntegrationProviderFilter.as_view(), name='integration-provider-filter'),
+path('IntegrationProviderExport/', IntegrationProviderExportAPI.as_view(), name='integration-provider-export'),
+path('IntegrationProviderTestConnection/', IntegrationProviderTestConnectionAPI.as_view(), name='integration-provider-test-connection'),
+path('IntegrationProviderToggleStatus/', IntegrationProviderToggleStatusAPI.as_view(), name='integration-provider-toggle-status'),
+
+path('IntegrationCredentialCRUD/', IntegrationCredentialCRUD.as_view(), name='integration-credential-crud'),
+path('IntegrationCredentialListwithPagination/', IntegrationCredentialListwithPagination.as_view(), name='integration-credential-list-paginated'),
+path('IntegrationCredentialSearch/', IntegrationCredentialSearch.as_view(), name='integration-credential-search'),
+path('IntegrationCredentiallistwithoutpaginaton/', IntegrationCredentiallistwithoutpaginaton.as_view(), name='integration-credential-list-without-pagination'),
+path('IntegrationCredentialFilter/', IntegrationCredentialFilter.as_view(), name='integration-credential-filter'),
+
+path('IntegrationLogCRUD/', IntegrationLogCRUD.as_view(), name='integration-log-crud'),
+path('IntegrationLogListwithPagination/', IntegrationLogListwithPagination.as_view(), name='integration-log-list-paginated'),
+path('IntegrationLogSearch/', IntegrationLogSearch.as_view(), name='integration-log-search'),
+path('IntegrationLoglistwithoutpaginaton/', IntegrationLoglistwithoutpaginaton.as_view(), name='integration-log-list-without-pagination'),
+path('IntegrationLogFilter/', IntegrationLogFilter.as_view(), name='integration-log-filter'),
+path('IntegrationLogExport/', IntegrationLogExportAPI.as_view(), name='integration-log-export'),
+path('IntegrationLogsSummaryKPI/', IntegrationLogsSummaryKPIAPI.as_view(), name='integration-logs-summary-kpi'),
+
+# Integration Management Phase 2: WhatsApp & Email + Payment Gateways
+path('CommunicationTemplateCRUD/', CommunicationTemplateCRUD.as_view(), name='comm-template-crud'),
+path('CommunicationTemplateListwithPagination/', CommunicationTemplateListwithPagination.as_view(), name='comm-template-list-paginated'),
+path('CommunicationTemplateSearch/', CommunicationTemplateSearch.as_view(), name='comm-template-search'),
+path('CommunicationTemplatelistwithoutpaginaton/', CommunicationTemplatelistwithoutpaginaton.as_view(), name='comm-template-list-without-pagination'),
+path('CommunicationTemplateFilter/', CommunicationTemplateFilter.as_view(), name='comm-template-filter'),
+path('CommunicationTemplateExport/', CommunicationTemplateExportAPI.as_view(), name='comm-template-export'),
+
+path('CommunicationMessageCRUD/', CommunicationMessageCRUD.as_view(), name='comm-message-crud'),
+path('CommunicationMessageListwithPagination/', CommunicationMessageListwithPagination.as_view(), name='comm-message-list-paginated'),
+path('CommunicationMessageSearch/', CommunicationMessageSearch.as_view(), name='comm-message-search'),
+path('CommunicationMessagelistwithoutpaginaton/', CommunicationMessagelistwithoutpaginaton.as_view(), name='comm-message-list-without-pagination'),
+path('CommunicationMessageFilter/', CommunicationMessageFilter.as_view(), name='comm-message-filter'),
+path('CommunicationMessageExport/', CommunicationMessageExportAPI.as_view(), name='comm-message-export'),
+path('CommunicationSend/', CommunicationSendAPI.as_view(), name='comm-send'),
+path('CommunicationWebhookCallback/', CommunicationWebhookCallbackAPI.as_view(), name='comm-webhook-callback'),
+
+path('CommunicationCampaignCRUD/', CommunicationCampaignCRUD.as_view(), name='comm-campaign-crud'),
+path('CommunicationCampaignListwithPagination/', CommunicationCampaignListwithPagination.as_view(), name='comm-campaign-list-paginated'),
+path('CommunicationCampaignSearch/', CommunicationCampaignSearch.as_view(), name='comm-campaign-search'),
+path('CommunicationCampaignlistwithoutpaginaton/', CommunicationCampaignlistwithoutpaginaton.as_view(), name='comm-campaign-list-without-pagination'),
+path('CommunicationCampaignFilter/', CommunicationCampaignFilter.as_view(), name='comm-campaign-filter'),
+path('CommunicationCampaignExport/', CommunicationCampaignExportAPI.as_view(), name='comm-campaign-export'),
+path('CommunicationOverviewKPI/', CommunicationOverviewKPIAPI.as_view(), name='comm-overview-kpi'),
+
+path('PaymentGatewayConfigurationCRUD/', PaymentGatewayConfigurationCRUD.as_view(), name='pg-config-crud'),
+path('PaymentGatewayConfigurationListwithPagination/', PaymentGatewayConfigurationListwithPagination.as_view(), name='pg-config-list-paginated'),
+path('PaymentGatewayConfigurationSearch/', PaymentGatewayConfigurationSearch.as_view(), name='pg-config-search'),
+path('PaymentGatewayConfigurationlistwithoutpaginaton/', PaymentGatewayConfigurationlistwithoutpaginaton.as_view(), name='pg-config-list-without-pagination'),
+path('PaymentGatewayConfigurationFilter/', PaymentGatewayConfigurationFilter.as_view(), name='pg-config-filter'),
+path('PaymentGatewayConfigurationExport/', PaymentGatewayConfigurationExportAPI.as_view(), name='pg-config-export'),
+path('PaymentGatewayTestConnection/', PaymentGatewayTestConnectionAPI.as_view(), name='pg-test-connection'),
+path('PaymentGatewayTransactions/', PaymentGatewayTransactionsAPI.as_view(), name='pg-transactions'),
+path('PaymentGatewayWebhookVerify/', PaymentGatewayWebhookVerifyAPI.as_view(), name='pg-webhook-verify'),
+
+# Integration Management Phase 3: Connectors, API Keys, Webhooks & Interlinks
+path('ThirdPartyConnectorCRUD/', ThirdPartyConnectorCRUD.as_view(), name='tp-connector-crud'),
+path('ThirdPartyConnectorListwithPagination/', ThirdPartyConnectorListwithPagination.as_view(), name='tp-connector-list-paginated'),
+path('ThirdPartyConnectorSearch/', ThirdPartyConnectorSearch.as_view(), name='tp-connector-search'),
+path('ThirdPartyConnectorlistwithoutpaginaton/', ThirdPartyConnectorlistwithoutpaginaton.as_view(), name='tp-connector-list-without-pagination'),
+path('ThirdPartyConnectorFilter/', ThirdPartyConnectorFilter.as_view(), name='tp-connector-filter'),
+path('ThirdPartyConnectorExport/', ThirdPartyConnectorExportAPI.as_view(), name='tp-connector-export'),
+path('ConnectorOAuthAuthorize/', ConnectorOAuthAuthorizeAPI.as_view(), name='tp-connector-oauth-authorize'),
+path('ConnectorSyncRun/', ConnectorSyncRunAPI.as_view(), name='tp-connector-sync-run'),
+path('ConnectorSyncJobListwithPagination/', ConnectorSyncJobListwithPagination.as_view(), name='tp-connector-sync-jobs'),
+
+path('APIKeyCRUD/', APIKeyCRUD.as_view(), name='api-key-crud'),
+path('APIKeyListwithPagination/', APIKeyListwithPagination.as_view(), name='api-key-list-paginated'),
+path('APIKeySearch/', APIKeySearch.as_view(), name='api-key-search'),
+path('APIKeylistwithoutpaginaton/', APIKeylistwithoutpaginaton.as_view(), name='api-key-list-without-pagination'),
+path('APIKeyFilter/', APIKeyFilter.as_view(), name='api-key-filter'),
+path('APIKeyRevoke/', APIKeyRevokeAPI.as_view(), name='api-key-revoke'),
+path('APIKeyValidate/', APIKeyValidateAndTrackAPI.as_view(), name='api-key-validate'),
+
+path('WebhookEndpointCRUD/', WebhookEndpointCRUD.as_view(), name='webhook-endpoint-crud'),
+path('WebhookEndpointListwithPagination/', WebhookEndpointListwithPagination.as_view(), name='webhook-endpoint-list-paginated'),
+path('WebhookEndpointSearch/', WebhookEndpointSearch.as_view(), name='webhook-endpoint-search'),
+path('WebhookEndpointlistwithoutpaginaton/', WebhookEndpointlistwithoutpaginaton.as_view(), name='webhook-endpoint-list-without-pagination'),
+path('WebhookEndpointFilter/', WebhookEndpointFilter.as_view(), name='webhook-endpoint-filter'),
+path('WebhookDispatch/', WebhookDispatchAPI.as_view(), name='webhook-dispatch'),
+path('WebhookDeliveryListwithPagination/', WebhookDeliveryListwithPagination.as_view(), name='webhook-delivery-list-paginated'),
+
+path('IntegrationProviderInterlink/', IntegrationProviderDetailInterlinkAPI.as_view(), name='integration-provider-interlink'),
+path('IntegrationOverviewDashboard/', IntegrationOverviewDashboardAPI.as_view(), name='integration-overview-dashboard'),
+
+path('ProductAdminAccessCRUD/',ProductAdminAccessCRUD.as_view()),
+path('ProductAdminAccessListwithPagination/',ProductAdminAccessListwithPagination.as_view()),
+path('ProductAdminAccessSearch/',ProductAdminAccessSearch.as_view()),
+path('ProductAdminAccesslistwithoutpaginaton/',ProductAdminAccesslistwithoutpaginaton.as_view()),
+path('ProductAdminAccessFilter/',ProductAdminAccessFilter.as_view()),
+path('ProductAdminDashboard/',ProductAdminDashboard.as_view()),
+path('ProductWithAdminCount/',ProductWithAdminCount.as_view()),
+
+path('PartnerAdminAccessCRUD/',PartnerAdminAccessCRUD.as_view()),
+path('PartnerAdminAccessListwithPagination/',PartnerAdminAccessListwithPagination.as_view()),
+path('PartnerAdminAccessSearch/',PartnerAdminAccessSearch.as_view()),
+path('PartnerAdminAccesslistwithoutpaginaton/',PartnerAdminAccesslistwithoutpaginaton.as_view()),
+path('PartnerAdminAccessFilter/',PartnerAdminAccessFilter.as_view()),
+path('PartnerAdminDashboard/',PartnerAdminDashboard.as_view()),
+path('PartnerWithAdminCount/',PartnerWithAdminCount.as_view()),
+
+path('AccessGroupCRUD/',AccessGroupCRUD.as_view()),
+path('AccessGroupListwithPagination/',AccessGroupListwithPagination.as_view()),
+path('AccessGroupSearch/',AccessGroupSearch.as_view()),
+path('AccessGrouplistwithoutpaginaton/',AccessGrouplistwithoutpaginaton.as_view()),
+path('AccessGroupFilter/',AccessGroupFilter.as_view()),
+path('AccessGroupDashboard/',AccessGroupDashboard.as_view()),
+path('AccessGroupWithUserCount/',AccessGroupWithUserCount.as_view()),
+
+path('TicketManagementDashboard/',TicketManagementDashboard.as_view()),
+path('TicketManagementExport/',TicketManagementExport.as_view()),
+
 
 
 ]

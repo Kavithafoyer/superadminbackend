@@ -5,6 +5,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('CRMSuperAdmin', '0053_purchase_payment_and_invoice'),
+        ('CRMSuperAdmin', '0054_subscription_lifecycle'),
     ]
 
     operations = [

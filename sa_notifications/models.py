@@ -960,6 +960,18 @@ def AssignmentRule_I():
     return _generate_workflow_code(AssignmentRule, 'AssignmentRule_Id', 'ASR', 9)
 
 
+def SLARule_I():
+    return _generate_workflow_code(SLARule, 'SLARule_Id', 'SLR', 9)
+
+
+def SLABusinessHours_I():
+    return _generate_workflow_code(SLABusinessHours, 'SLABusinessHours_Id', 'SBH', 9)
+
+
+def SLAHoliday_I():
+    return _generate_workflow_code(SLAHoliday, 'SLAHoliday_Id', 'SLH', 9)
+
+
 class SLAPolicy(models.Model):
     PRIORITY_CHOICES = (
         ('Critical', 'Critical'),
@@ -1004,6 +1016,13 @@ class SLAPolicy(models.Model):
     Business_Hours_Label = models.CharField(max_length=150, blank=True, null=True)
     Business_Hours_Id = models.ForeignKey(
         'CRMUserAdmin.Business_Hours',
+        on_delete=models.SET_NULL,
+        related_name='sla_policies',
+        blank=True,
+        null=True,
+    )
+    Role_Id = models.ForeignKey(
+        'authapp.RoleMaster',
         on_delete=models.SET_NULL,
         related_name='sla_policies',
         blank=True,
@@ -1449,4 +1468,201 @@ class AssignmentRule(models.Model):
 
     def __str__(self):
         return self.Rule_Name or self.AssignmentRule_Id
+
+
+class SLABusinessHours(models.Model):
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+    )
+
+    SLABusinessHours_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=SLABusinessHours_I,
+    )
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='sla_business_hours',
+        blank=True,
+        null=True,
+    )
+    Legacy_Business_Hours_Id = models.ForeignKey(
+        'CRMUserAdmin.Business_Hours',
+        on_delete=models.SET_NULL,
+        related_name='sla_business_hours',
+        blank=True,
+        null=True,
+    )
+    Schedule_Name = models.CharField(max_length=200)
+    Timezone = models.CharField(max_length=100, default='Asia/Kolkata')
+    Weekly_Schedule = models.JSONField(default=list, blank=True)
+    Is_24x7_Critical = models.BooleanField(default=True, blank=True, null=True)
+    Is_Default = models.BooleanField(default=False, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_sla_business_hours_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_sla_business_hours_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'SLABusinessHours'
+        ordering = ['-id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'SLABusinessHours_Id', SLABusinessHours_I, *args, **kwargs)
+
+    def __str__(self):
+        return self.Schedule_Name or self.SLABusinessHours_Id
+
+
+class SLAHoliday(models.Model):
+    SLAHoliday_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=SLAHoliday_I,
+    )
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='sla_holidays',
+        blank=True,
+        null=True,
+    )
+    Business_Hours_Id = models.ForeignKey(
+        SLABusinessHours,
+        on_delete=models.SET_NULL,
+        related_name='holidays',
+        blank=True,
+        null=True,
+    )
+    Holiday_Name = models.CharField(max_length=200)
+    Holiday_Date = models.DateField()
+    Region = models.CharField(max_length=150, default='India (All Tenants)', blank=True, null=True)
+    Is_Recurring = models.BooleanField(default=False, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_sla_holiday_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_sla_holiday_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'SLAHoliday'
+        ordering = ['Holiday_Date', '-id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'SLAHoliday_Id', SLAHoliday_I, *args, **kwargs)
+
+    def __str__(self):
+        return f"{self.Holiday_Name} ({self.Holiday_Date})"
+
+
+class SLARule(models.Model):
+    PRIORITY_CHOICES = (
+        ('All', 'All'),
+        ('Critical', 'Critical'),
+        ('High', 'High'),
+        ('Medium', 'Medium'),
+        ('Low', 'Low'),
+    )
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+    )
+
+    SLARule_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=SLARule_I,
+    )
+    Organization_Id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='sla_rules',
+        blank=True,
+        null=True,
+    )
+    SLAPolicy_Id = models.ForeignKey(
+        SLAPolicy,
+        on_delete=models.CASCADE,
+        related_name='sla_rules',
+    )
+    Business_Hours_Id = models.ForeignKey(
+        SLABusinessHours,
+        on_delete=models.SET_NULL,
+        related_name='sla_rules',
+        blank=True,
+        null=True,
+    )
+    Rule_Name = models.CharField(max_length=200)
+    Rule_Code = models.CharField(max_length=100, blank=True, null=True)
+    Module = models.CharField(max_length=100, default='Support', blank=True, null=True)
+    Applies_To = models.CharField(max_length=100, default='All Products', blank=True, null=True)
+    Ticket_Category = models.CharField(max_length=150, blank=True, null=True)
+    Priority = models.CharField(max_length=30, choices=PRIORITY_CHOICES, default='All')
+    Conditions = models.JSONField(default=list, blank=True)
+    Execution_Order = models.PositiveIntegerField(default=1)
+    Stop_Processing_On_Match = models.BooleanField(default=False, blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='created_sla_rule_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name='updated_sla_rule_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'SLARule'
+        ordering = ['Execution_Order', '-id']
+
+    def save(self, *args, **kwargs):
+        return _save_with_generated_id(self, super().save, 'SLARule_Id', SLARule_I, *args, **kwargs)
+
+    def __str__(self):
+        return self.Rule_Name or self.SLARule_Id
 

@@ -1,5 +1,6 @@
 """DRF serializers for pegatto_cms admin endpoints."""
 
+import copy
 import re
 from typing import Any
 
@@ -26,30 +27,24 @@ from pegatto_cms.models import (
     PegattoLandingPage,
     PegattoMedia,
     PegattoNewsletterSubscriber,
+    PegattoPage,
     PegattoPost,
     PegattoProductDemo,
+    PegattoProductPage,
     PegattoTag,
 )
+from pegatto_cms.schemas import PRODUCT_PAGE_SCHEMA, get_page_schema, validate_content
+from pegatto_cms.schemas.base import iter_top_level_fields
 from pegatto_cms.services.crypto import encrypt_secret
 from pegatto_cms.services.lexical_converter import sanitize_html
+from pegatto_cms.services.media_resolver import (
+    build_media_ref_map_by_ids,
+    resolve_content_media_map,
+    serialize_media_ref,
+)
 
 _VALID_CTA_VARIANTS = {choice[0] for choice in CTA_VARIANT_CHOICES}
 _EMAIL_VALIDATOR = EmailValidator()
-
-
-def serialize_media_ref(media: PegattoMedia) -> dict[str, Any]:
-    """Serialize a PegattoMedia instance into an embedded admin media reference."""
-    return {
-        "id": media.id,
-        "url": media.url,
-        "alt": media.alt,
-        "filename": media.filename,
-        "mime_type": media.mime_type,
-        "resource_type": media.resource_type,
-        "filesize": media.filesize,
-        "width": media.width,
-        "height": media.height,
-    }
 
 
 def build_media_ref_map(*media_objects: PegattoMedia | None) -> dict[str, dict[str, Any]]:
@@ -1128,3 +1123,123 @@ class PegattoAssessmentSubmissionSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = fields
+
+
+def _merge_mapping_content(
+    fields: list[dict[str, Any]],
+    existing: dict[str, Any] | None,
+    incoming: dict[str, Any],
+) -> dict[str, Any]:
+    """Recursively merge schema-validated `group` dicts while replacing arrays/scalars."""
+    merged = copy.deepcopy(existing) if isinstance(existing, dict) else {}
+    field_by_name = {field["name"]: field for field in fields}
+    for key, val in incoming.items():
+        field = field_by_name.get(key)
+        if field is not None and field.get("type") == "group" and isinstance(val, dict):
+            merged[key] = _merge_mapping_content(
+                field.get("fields", []),
+                merged.get(key),
+                val,
+            )
+        else:
+            merged[key] = copy.deepcopy(val)
+    return merged
+
+
+class _BaseSchemaDocumentDetailSerializer(serializers.ModelSerializer):
+    """Shared detail and PUT/PATCH validation serializer for schema-backed documents."""
+
+    content = serializers.JSONField(required=True)
+    resolved_media = serializers.SerializerMethodField(read_only=True)
+
+    def get_schema(self, instance) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def get_resolved_media(self, obj) -> dict[str, dict[str, Any]]:
+        return resolve_content_media_map(self.get_schema(obj), obj.content or {})
+
+    def validate(self, attrs):
+        if "content" in attrs:
+            schema = self.get_schema(self.instance)
+            normalized, errors = validate_content(
+                schema, attrs["content"], partial=self.partial
+            )
+            if errors:
+                raise serializers.ValidationError({"content": errors})
+            if self.partial and self.instance is not None:
+                attrs["content"] = _merge_mapping_content(
+                    iter_top_level_fields(schema),
+                    self.instance.content,
+                    normalized,
+                )
+            else:
+                attrs["content"] = normalized
+        return attrs
+
+
+class PegattoPageListSerializer(serializers.ModelSerializer):
+    """Summary serializer for listing the 6 global PegattoPage documents."""
+
+    class Meta:
+        model = PegattoPage
+        fields = ["id", "slug", "title", "updated_at", "updated_by"]
+        read_only_fields = fields
+
+
+class PegattoPageDetailSerializer(_BaseSchemaDocumentDetailSerializer):
+    """Detail and update serializer for a PegattoPage global document."""
+
+    class Meta:
+        model = PegattoPage
+        fields = [
+            "id",
+            "slug",
+            "title",
+            "content",
+            "resolved_media",
+            "updated_at",
+            "updated_by",
+        ]
+        read_only_fields = ["id", "slug", "resolved_media", "updated_at", "updated_by"]
+        extra_kwargs = {"title": {"required": False, "allow_blank": False}}
+
+    def get_schema(self, instance) -> dict[str, Any]:
+        return get_page_schema(instance.slug)
+
+
+class PegattoProductPageListSerializer(serializers.ModelSerializer):
+    """Summary serializer for listing the 5 PegattoProductPage documents."""
+
+    class Meta:
+        model = PegattoProductPage
+        fields = ["id", "slug", "title", "display_order", "updated_at", "updated_by"]
+        read_only_fields = fields
+
+
+class PegattoProductPageDetailSerializer(_BaseSchemaDocumentDetailSerializer):
+    """Detail and update serializer for a PegattoProductPage document."""
+
+    class Meta:
+        model = PegattoProductPage
+        fields = [
+            "id",
+            "slug",
+            "title",
+            "display_order",
+            "content",
+            "resolved_media",
+            "updated_at",
+            "updated_by",
+        ]
+        read_only_fields = [
+            "id",
+            "slug",
+            "display_order",
+            "resolved_media",
+            "updated_at",
+            "updated_by",
+        ]
+        extra_kwargs = {"title": {"required": False, "allow_blank": False}}
+
+    def get_schema(self, instance) -> dict[str, Any]:
+        return PRODUCT_PAGE_SCHEMA

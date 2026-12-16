@@ -324,6 +324,10 @@ path('RolePermissionSearch/', RolePermissionSearch.as_view()),
 
 path('RolePermissionFilter/', RolePermissionFilter.as_view()),
 
+# USer Filter
+
+path('UserManagementFilter/', UserManagementFilter.as_view()),
+
 
 
 
