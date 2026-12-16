@@ -11204,6 +11204,25 @@ def TicketManagement_I():
     return "TKM" + str(new_id).zfill(9)
 
 
+
+def TicketManagementBaseQueryset(request):
+
+    # Global SuperAdmin access only.
+    # Replace with your existing role-based scope
+    # when allowing Team Leads and Team Members.
+
+    print("TicketManagement:", TicketManagement)
+    print("Object Type:", type(TicketManagement))
+
+
+
+    return TicketManagement.objects.filter(
+        Is_Deleted=False
+    )
+
+
+
+
 class TicketManagementCRUD(ListAPIView):
     queryset=TicketManagement.objects.all()
     # authentication_classes=[JWTAuthentication]
@@ -11244,18 +11263,42 @@ class TicketManagementCRUD(ListAPIView):
                 content_type='application/json',
                 status=status.HTTP_400_BAD_REQUEST
             )
+    
     def get(self, request, *args, **kwargs):
+
         try:
-            data = request.query_params
-            db=request.headers
-            id = data['id']
-            module = TicketManagement.objects.get(id=id)
+
+            id = request.query_params.get('id')
+
+            if not id:
+                return Response(
+                    {"Error": "id is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            module = TicketManagementBaseQueryset(request).get(id=id)
+
             serializer = TicketManagementSerializers(module)
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
+
+            return HttpResponse(
+                JSONRenderer().render(serializer.data),
+                content_type='application/json',
+                status=status.HTTP_200_OK
+            )
+
+        except TicketManagement.DoesNotExist:
+
+            return Response(
+                {"Error": "Ticket not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
         except Exception as e:
-            output = JSONRenderer().render({"Error": str(e)})
-            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+            return Response(
+                {"Error": str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
     def put(self, request, *args, **kwargs):
         try:
@@ -42592,16 +42635,6 @@ TICKET_STATUS_MAPPING = {
 
 
 
-def TicketManagementBaseQueryset(request):
-
-    # Global SuperAdmin access only.
-    # Replace with your existing role-based scope
-    # when allowing Team Leads and Team Members.
-    return TicketManagement.objects.filter(
-        Is_Deleted=False
-    )
-
-
 def TicketManagementCommonFilter(
     request,
     data,
@@ -42932,7 +42965,7 @@ class TicketManagementCRUD(ListAPIView):
             data = request.query_params
             db=request.headers
             id = data['id']
-            module = TicketManagementBaseQueryset.objects.get(id=id)
+            module = TicketManagementBaseQueryset(request).get(id=id)
             serializer = TicketManagementSerializers(module)
             output = JSONRenderer().render(serializer.data)
             return HttpResponse(output, content_type='application/json')
@@ -45729,7 +45762,7 @@ class AdminActivityLogExport(APIView):
         response['Cache-Control'] = 'no-store'
 
         return response
-        
+
 class CSVBuffer:
 
     def write(self, value):

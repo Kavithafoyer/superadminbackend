@@ -2564,12 +2564,12 @@ class TicketManagementSerializer(serializers.ModelSerializer):
         model = TicketManagement
         fields = '__all__'
 
-class TicketManagementSerializers(serializers.ModelSerializer):
+# class TicketManagementSerializers(serializers.ModelSerializer):
 
-    class Meta:
-        model = TicketManagement
-        fields = '__all__'
-        depth = 1
+#     class Meta:
+#         model = TicketManagement
+#         fields = '__all__'
+#         depth = 1
 
 class ProformaInvoiceSerializer(serializers.ModelSerializer):
     class Meta:
