@@ -577,3 +577,219 @@ class UpdateFoyertechSeoBatch1CommandTests(TestCase):
         # Earlier document (home-page) must remain untouched due to transaction.atomic().
         home_page = FoyertechPage.objects.get(slug="home-page")
         self.assertEqual(home_page.content["seo"]["metaTitle"], "Old Home Title")
+
+
+class OptimizeFoyertechMediaBatch2CommandTests(TestCase):
+    def _make_jpeg_bytes(self, width=600, height=400, orientation: int | None = None) -> bytes:
+        from io import BytesIO
+        from PIL import Image
+
+        img = Image.new("RGB", (width, height), color=(24, 27, 34))
+        exif = img.getexif()
+        if orientation is not None:
+            exif[274] = orientation  # Orientation tag (6 = rotate 270 CW / 90 CCW -> portrait)
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=90, exif=exif)
+        return buf.getvalue()
+
+    def test_convert_image_to_webp_applies_exif_transpose_and_caps_dimensions(self):
+        from io import BytesIO
+        from PIL import Image
+        from foyertech_cms.management.commands.optimize_foyertech_media_batch2 import (
+            convert_image_to_webp,
+        )
+
+        # Raw 600x400 with EXIF Orientation=6 represents a 400x600 portrait photo
+        raw_jpeg = self._make_jpeg_bytes(width=600, height=400, orientation=6)
+        webp_bytes, out_w, out_h = convert_image_to_webp(raw_jpeg, max_width=200, max_height=300, quality=82)
+
+        with Image.open(BytesIO(webp_bytes)) as out_img:
+            self.assertEqual(out_img.format, "WEBP")
+            self.assertEqual(out_img.size, (out_w, out_h))
+        self.assertLessEqual(out_w, 200)
+        self.assertEqual(out_h, 300)
+        self.assertLess(out_w, out_h)  # Portrait preserved, not sideways
+
+    def test_dry_run_makes_zero_db_r2_or_revalidation_calls(self):
+        from unittest.mock import MagicMock
+
+        call_command("seed_foyertech_cms")
+        founder = FoyertechMedia.objects.create(
+            filename="founder.png",
+            alt="Founder portrait",
+            r2_key="media/founder.png",
+            url="https://cdn.example.test/media/founder.png",
+            mime_type="image/jpeg",
+            filesize=14_805_744,
+            width=4000,
+            height=6000,
+        )
+        home = FoyertechPage.objects.get(slug="home-page")
+        home.content = {"hero": {"video": None, "headline": "Test"}}
+        home.save()
+
+        mock_client = MagicMock()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pub = Path(tmpdir)
+            (pub / "assets" / "about").mkdir(parents=True)
+            (pub / "assets" / "about" / "founder.png").write_bytes(self._make_jpeg_bytes())
+            (pub / "assets" / "videos").mkdir(parents=True)
+            (pub / "assets" / "videos" / "foyerintro.mp4").write_bytes(b"0" * 3_000_000)
+
+            with patch(
+                "foyertech_cms.management.commands.optimize_foyertech_media_batch2._get_r2_client_and_bucket",
+                return_value=(mock_client, "foyertech-bucket"),
+            ), patch(
+                "foyertech_cms.management.commands.optimize_foyertech_media_batch2.trigger_revalidation"
+            ) as mock_reval:
+                out = StringIO()
+                call_command(
+                    "optimize_foyertech_media_batch2",
+                    dry_run=True,
+                    foyertech_public_dir=str(pub),
+                    stdout=out,
+                )
+
+        founder.refresh_from_db()
+        self.assertEqual(founder.filename, "founder.png")
+        self.assertEqual(founder.mime_type, "image/jpeg")
+        home.refresh_from_db()
+        self.assertIsNone(home.content["hero"]["video"])
+        mock_client.put_object.assert_not_called()
+        mock_client.copy_object.assert_not_called()
+        mock_client.delete_object.assert_not_called()
+        mock_reval.assert_not_called()
+        self.assertIn("dry-run", out.getvalue().lower())
+
+    def test_updates_in_place_retains_old_r2_keys_revalidates_and_is_idempotent(self):
+        from unittest.mock import MagicMock
+
+        call_command("seed_foyertech_cms")
+        # Clear legal pages so command proves it seeds empty legal pages too
+        FoyertechPage.objects.filter(slug__in=["privacy-policy-page", "terms-of-service-page"]).update(content={})
+
+        founder = FoyertechMedia.objects.create(
+            filename="founder.png",
+            alt="Founder portrait",
+            r2_key="media/founder.png",
+            url="https://cdn.example.test/media/founder.png",
+            mime_type="image/jpeg",
+            filesize=14_805_744,
+            width=4000,
+            height=6000,
+        )
+        unchanged_logo = FoyertechMedia.objects.create(
+            filename="logo.png",
+            alt="Logo",
+            r2_key="media/logo.png",
+            url="https://cdn.example.test/media/logo.png",
+            mime_type="image/png",
+            filesize=10_788,
+            width=680,
+            height=214,
+        )
+        about = FoyertechPage.objects.get(slug="about-page")
+        about.content = {"leadership": {"founder": {"image": founder.id}}}
+        about.save()
+        home = FoyertechPage.objects.get(slug="home-page")
+        home.content = {"hero": {"video": None, "headline": "Hero"}}
+        home.save()
+
+        mock_client = MagicMock()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pub = Path(tmpdir)
+            (pub / "assets" / "about").mkdir(parents=True)
+            (pub / "assets" / "about" / "founder.png").write_bytes(self._make_jpeg_bytes(600, 900))
+            (pub / "assets" / "videos").mkdir(parents=True)
+            (pub / "assets" / "videos" / "foyerintro.mp4").write_bytes(b"mp4-optimized-bytes" * 100)
+
+            with patch.dict(
+                os.environ,
+                {"FOYERTECH_R2_PUBLIC_URL": "https://cdn.example.test", "FOYERTECH_R2_PREFIX": "media"},
+                clear=False,
+            ), patch(
+                "foyertech_cms.management.commands.optimize_foyertech_media_batch2._get_r2_client_and_bucket",
+                return_value=(mock_client, "foyertech-bucket"),
+            ), patch(
+                "foyertech_cms.management.commands.optimize_foyertech_media_batch2.trigger_revalidation",
+                return_value={"triggered": True, "tags": [], "error": None},
+            ) as mock_reval:
+                call_command(
+                    "optimize_foyertech_media_batch2",
+                    foyertech_public_dir=str(pub),
+                    stdout=StringIO(),
+                )
+
+                founder.refresh_from_db()
+                self.assertEqual(founder.id, about.content["leadership"]["founder"]["image"])
+                self.assertEqual(founder.mime_type, "image/webp")
+                self.assertTrue(founder.filename.endswith("founder.webp"))
+                self.assertNotEqual(founder.r2_key, "media/founder.png")
+
+                home.refresh_from_db()
+                video_id = home.content["hero"]["video"]
+                self.assertIsInstance(video_id, int)
+                video_row = FoyertechMedia.objects.get(pk=video_id)
+                self.assertEqual(video_row.mime_type, "video/mp4")
+
+                # Old R2 keys MUST be retained by default (no delete_object call)
+                mock_client.delete_object.assert_not_called()
+                # Every put_object call must set immutable CacheControl
+                for call in mock_client.put_object.call_args_list:
+                    self.assertEqual(call.kwargs["CacheControl"], "public, max-age=31536000, immutable")
+                # Unchanged R2 objects get CacheControl backfilled via copy_object
+                copy_keys = [c.kwargs["Key"] for c in mock_client.copy_object.call_args_list]
+                self.assertIn(unchanged_logo.r2_key, copy_keys)
+
+                # Revalidation triggered with home, about, and legal page tags
+                mock_reval.assert_called_once()
+                reval_tags = set(mock_reval.call_args[0][0])
+                self.assertTrue(
+                    {"global:home-page", "global:about-page", "global:privacy-policy-page", "global:terms-of-service-page"}.issubset(reval_tags)
+                )
+
+                # Second run is idempotent (0 new put_object calls)
+                mock_client.put_object.reset_mock()
+                call_command(
+                    "optimize_foyertech_media_batch2",
+                    foyertech_public_dir=str(pub),
+                    stdout=StringIO(),
+                )
+                mock_client.put_object.assert_not_called()
+
+    def test_isolates_revalidation_failure_without_rolling_back_db(self):
+        from unittest.mock import MagicMock
+
+        call_command("seed_foyertech_cms")
+        home = FoyertechPage.objects.get(slug="home-page")
+        home.content = {"hero": {"video": None}}
+        home.save()
+
+        mock_client = MagicMock()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pub = Path(tmpdir)
+            (pub / "assets" / "videos").mkdir(parents=True)
+            (pub / "assets" / "videos" / "foyerintro.mp4").write_bytes(b"small-mp4" * 50)
+
+            with patch.dict(
+                os.environ,
+                {"FOYERTECH_R2_PUBLIC_URL": "https://cdn.example.test", "FOYERTECH_R2_PREFIX": "media"},
+                clear=False,
+            ), patch(
+                "foyertech_cms.management.commands.optimize_foyertech_media_batch2._get_r2_client_and_bucket",
+                return_value=(mock_client, "foyertech-bucket"),
+            ), patch(
+                "foyertech_cms.management.commands.optimize_foyertech_media_batch2.trigger_revalidation",
+                return_value={"triggered": False, "tags": ["global:home-page"], "error": "HTTP 502"},
+            ):
+                stderr = StringIO()
+                call_command(
+                    "optimize_foyertech_media_batch2",
+                    foyertech_public_dir=str(pub),
+                    stdout=StringIO(),
+                    stderr=stderr,
+                )
+
+        home.refresh_from_db()
+        self.assertIsInstance(home.content["hero"]["video"], int)
+        self.assertIn("502", stderr.getvalue())
