@@ -43934,6 +43934,2560 @@ class TicketManagementExport(APIView):
         return response
 
 
+# Login POlicies :-
+
+
+class LoginPolicyCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=LoginPolicySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=LoginPolicy.objects.get(id=data['id'])
+            serialize=LoginPolicySerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=LoginPolicy.objects.get(id=data['id'])
+            serialize=LoginPolicySerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=LoginPolicy.objects.get(id=data['id'])
+            serialize=LoginPolicySerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=LoginPolicy.objects.get(id=data['id'])
+            serialize=LoginPolicySerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+# Security Setting :-
+
+
+
+class SecuritySettingsCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SecuritySettingsSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SecuritySettings.objects.get(id=data['id'])
+            serialize=SecuritySettingsSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SecuritySettings.objects.get(id=data['id'])
+            serialize=SecuritySettingsSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SecuritySettings.objects.get(id=data['id'])
+            serialize=SecuritySettingsSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SecuritySettings.objects.get(id=data['id'])
+            serialize=SecuritySettingsSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+# Login Activity :-
+
+
+class LoginActivityCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=LoginActivitySerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=LoginActivity.objects.get(id=data['id'])
+            serialize=LoginActivitySerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=LoginActivity.objects.get(id=data['id'])
+            serialize=LoginActivitySerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=LoginActivity.objects.get(id=data['id'])
+            serialize=LoginActivitySerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=LoginActivity.objects.get(id=data['id'])
+            serialize=LoginActivitySerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class LoginSecurityDashboard(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        try:
+            # Security Administrator Access
+            if not request.user.is_superuser:
+                return Response(
+                    {"Error": "Permission denied"},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            organization_id = request.user.Organization_Id_id
+
+            if not organization_id:
+                return Response(
+                    {"Error": "Organization not found"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # User Details
+            users = User.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False
+            )
+
+            user_counts = users.aggregate(
+                Total_Users=Count('id'),
+                Active_Users=Count(
+                    'id', filter=Q(is_active=True)
+                ),
+                Inactive_Users=Count(
+                    'id', filter=Q(is_active=False)
+                )
+            )
+
+            # Last 30 Days Login Activity
+            from_date = timezone.now() - timedelta(days=30)
+
+            login_activity = LoginActivity.objects.filter(
+                Organization_Id_id=organization_id,
+                Login_Date__gte=from_date
+            )
+
+            login_counts = login_activity.aggregate(
+                Login_Attempts=Count('id'),
+                Successful_Logins=Count(
+                    'id', filter=Q(Login_Status='Success')
+                ),
+                Failed_Logins=Count(
+                    'id', filter=Q(Login_Status='Failed')
+                )
+            )
+
+            total_attempts = login_counts['Login_Attempts']
+            successful_logins = login_counts['Successful_Logins']
+            failed_logins = login_counts['Failed_Logins']
+
+            success_percentage = round(
+                (successful_logins / total_attempts) * 100, 1
+            ) if total_attempts else 0
+
+            failed_percentage = round(
+                (failed_logins / total_attempts) * 100, 1
+            ) if total_attempts else 0
+
+            return Response({
+                "Status": "Success",
+                **user_counts,
+                **login_counts,
+                "Successful_Login_Percentage": success_percentage,
+                "Failed_Login_Percentage": failed_percentage,
+                "Login_Activity_Period_Days": 30
+            }, status=status.HTTP_200_OK)
+
+        except Exception:
+            return Response(
+                {"Error": "Unable to fetch login security dashboard"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+from rest_framework.pagination import PageNumberPagination
+from rest_framework import generics, status
+from django.utils.dateparse import parse_date
+
+
+class LoginActivityPagination(PageNumberPagination):
+
+    page_size = 10
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
+class LoginActivityBase(generics.GenericAPIView):
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = LoginActivitySerializer
+    pagination_class = LoginActivityPagination
+
+    def get_queryset(self):
+
+        if not self.request.user.is_superuser:
+            raise PermissionDenied("Permission denied")
+
+        organization_id = self.request.user.Organization_Id_id
+
+        if not organization_id:
+            raise ValidationError("Organization not found")
+
+        return LoginActivity.objects.filter(
+            Organization_Id_id=organization_id
+        ).select_related(
+            'User_Id'
+        ).order_by('-Login_Date', '-id')
+
+    def get_list_response(self, queryset):
+
+        page = self.paginate_queryset(queryset)
+
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(queryset, many=True)
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+
+class RecentLoginActivity(LoginActivityBase):
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = self.get_queryset()[:5]
+
+        serializer = self.get_serializer(
+            queryset,
+            many=True
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+
+class LoginActivityList(LoginActivityBase):
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = self.get_queryset()
+
+        return self.get_list_response(queryset)
+
+
+class LoginActivitySearch(LoginActivityBase):
+
+    def get(self, request, *args, **kwargs):
+
+        search = request.query_params.get(
+            'search', ''
+        ).strip()
+
+        queryset = self.get_queryset()
+
+        if search:
+
+            queryset = queryset.filter(
+                Q(User_Id__username__icontains=search) |
+                Q(User_Id__first_name__icontains=search) |
+                Q(User_Id__last_name__icontains=search) |
+                Q(User_Id__email__icontains=search) |
+                Q(Login_Identifier__icontains=search) |
+                Q(IP_Address__icontains=search) |
+                Q(Location__icontains=search) |
+                Q(Device__icontains=search) |
+                Q(Browser__icontains=search) |
+                Q(Login_Status__icontains=search)
+            )
+
+        return self.get_list_response(queryset)
+
+
+class LoginActivityFilter(LoginActivityBase):
+
+    def post(self, request, *args, **kwargs):
+
+        queryset = self.get_queryset()
+
+        user_id = request.data.get('User_Id')
+        login_status = request.data.get('Login_Status')
+        ip_address = request.data.get('IP_Address')
+        location = request.data.get('Location')
+        device = request.data.get('Device')
+        browser = request.data.get('Browser')
+        from_date = request.data.get('From_Date')
+        to_date = request.data.get('To_Date')
+
+        # User Filter
+        if user_id not in (None, ''):
+
+            try:
+                user_id = int(user_id)
+
+                if user_id <= 0:
+                    raise ValueError
+
+            except (ValueError, TypeError):
+                raise ValidationError({
+                    "User_Id": "Invalid user ID"
+                })
+
+            queryset = queryset.filter(
+                User_Id_id=user_id
+            )
+
+        # Login Status Filter
+        if login_status:
+
+            if login_status not in ['Success', 'Failed']:
+                raise ValidationError({
+                    "Login_Status": "Use Success or Failed"
+                })
+
+            queryset = queryset.filter(
+                Login_Status=login_status
+            )
+
+        # IP Address Filter
+        if ip_address:
+            queryset = queryset.filter(
+                IP_Address__icontains=ip_address
+            )
+
+        # Location Filter
+        if location:
+            queryset = queryset.filter(
+                Location__icontains=location
+            )
+
+        # Device Filter
+        if device:
+            queryset = queryset.filter(
+                Device__icontains=device
+            )
+
+        # Browser Filter
+        if browser:
+            queryset = queryset.filter(
+                Browser__icontains=browser
+            )
+
+        # Date Validation
+        try:
+
+            start_date = parse_date(from_date) if from_date else None
+            end_date = parse_date(to_date) if to_date else None
+
+        except (ValueError, TypeError):
+            raise ValidationError({
+                "Error": "Invalid date format. Use YYYY-MM-DD"
+            })
+
+        if from_date and not start_date:
+            raise ValidationError({
+                "From_Date": "Use YYYY-MM-DD format"
+            })
+
+        if to_date and not end_date:
+            raise ValidationError({
+                "To_Date": "Use YYYY-MM-DD format"
+            })
+
+        if start_date and end_date:
+
+            if start_date > end_date:
+                raise ValidationError({
+                    "Error": "From_Date cannot be greater than To_Date"
+                })
+
+        # Date Range Filter
+        if start_date:
+            queryset = queryset.filter(
+                Login_Date__date__gte=start_date
+            )
+
+        if end_date:
+            queryset = queryset.filter(
+                Login_Date__date__lte=end_date
+            )
+
+        return self.get_list_response(queryset)
+
+
+
+class LoginSecuritySummary(APIView):
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+
+        now = timezone.now()
+        start_date = now - timedelta(days=30)
+
+        queryset = LoginActivity.objects.filter(
+            Login_Date__gte=start_date,
+            Login_Date__lte=now
+        )
+
+        summary = queryset.aggregate(
+
+            Total_Login_Attempts=Count("id"),
+
+            Successful_Logins=Count(
+                "id",
+                filter=Q(Login_Status__iexact="Success")
+            ),
+
+            Failed_Logins=Count(
+                "id",
+                filter=Q(Login_Status__iexact="Failed")
+            ),
+
+            Unique_Logged_In_Users=Count(
+                "User_Id",
+                distinct=True,
+                filter=Q(Login_Status__iexact="Success")
+            ),
+
+            Unique_IP_Addresses=Count(
+                "IP_Address",
+                distinct=True
+            )
+        )
+
+        total = summary["Total_Login_Attempts"]
+        success = summary["Successful_Logins"]
+        failed = summary["Failed_Logins"]
+
+        return Response({
+            "Status": "Success",
+            "Total_Login_Attempts": total,
+            "Successful_Logins": success,
+            "Failed_Logins": failed,
+
+            "Login_Success_Rate": round(
+                (success / total) * 100, 2
+            ) if total else 0.0,
+
+            "Login_Failure_Rate": round(
+                (failed / total) * 100, 2
+            ) if total else 0.0,
+
+            "Unique_Logged_In_Users": summary[
+                "Unique_Logged_In_Users"
+            ],
+
+            "Unique_IP_Addresses": summary[
+                "Unique_IP_Addresses"
+            ]
+        })
+
+
+
+# ----
+
+class MFASettingsCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=MFASettingsSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=MFASettings.objects.get(id=data['id'])
+            serialize=MFASettingsSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=MFASettings.objects.get(id=data['id'])
+            serialize=MFASettingsSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=MFASettings.objects.get(id=data['id'])
+            serialize=MFASettingsSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=MFASettings.objects.get(id=data['id'])
+            serialize=MFASettingsSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+
+
+class SSOProviderCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=SSOProviderSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SSOProvider.objects.get(id=data['id'])
+            serialize=SSOProviderSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SSOProvider.objects.get(id=data['id'])
+            serialize=SSOProviderSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=SSOProvider.objects.get(id=data['id'])
+            serialize=SSOProviderSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=SSOProvider.objects.get(id=data['id'])
+            serialize=SSOProviderSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class SSOProviderListwithPagination(ListAPIView):
+    queryset = SSOProvider.objects.all()
+    serializer_class = SSOProviderSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=SSOProvider.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SSOProviderSearch(ListAPIView):
+    queryset=SSOProvider.objects.all()
+    serializer_class = SSOProviderSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = SSOProvider.objects.filter(
+                (
+                    Q(Provider_Name__icontains=data) |
+                    Q(Provider_Type__icontains=data) |
+                    Q(Client_Secret_Reference__icontains=data)                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class SSOProviderlistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = SSOProvider.objects.filter(Is_Deleted=False)
+        serialize = SSOProviderSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class SSOProviderFilter(ListAPIView):
+    queryset=SSOProvider.objects.all()
+    serializer_class=SSOProviderSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Provider_Name"):
+                filter_data["Provider_Name__icontains"]=data.get("Provider_Name")
+        
+            if data.get("Provider_Type"):
+                filter_data["Provider_Type__icontains"]=data.get("Provider_Type")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=SSOProvider,serializer=SSOProviderSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+# Access Review :-
+
+
+class AccessReviewCRUD(APIView):
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            serialize=AccessReviewSerializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=AccessReview.objects.get(id=data['id'])
+            serialize=AccessReviewSerializer(module)
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=AccessReview.objects.get(id=data['id'])
+            serialize=AccessReviewSerializer(instance=module,data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            module=AccessReview.objects.get(id=data['id'])
+            serialize=AccessReviewSerializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            module=AccessReview.objects.get(id=data['id'])
+            serialize=AccessReviewSerializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+
+
+class AccessReviewListwithPagination(ListAPIView):
+    queryset = AccessReview.objects.all()
+    serializer_class = AccessReviewSerializer
+    # pagination_class = CustomPagination
+    def get_queryset(self):
+        try:
+            data=self.request.headers
+            module=AccessReview.objects.filter(Q(Is_Deleted=False)).order_by('-id')
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class AccessReviewSearch(ListAPIView):
+    queryset=AccessReview.objects.all()
+    serializer_class = AccessReviewSerializer
+
+    def get_queryset(self):
+        try:
+            data = self.request.GET.get('search')
+            module = AccessReview.objects.filter(
+                (
+                    Q(Review_Name__icontains=data) |
+                    Q(Scope__icontains=data) |
+                    Q(Frequency__icontains=data)                                                  
+                ) & Q(Is_Deleted=False)
+            )
+            return module
+        except Exception as e:
+            raise Exception(f"Error while fetching Expense: {str(e)}")
+
+
+class AccessReviewlistwithoutpaginaton(APIView):
+    def get(self,request,*args,**kwargs):
+        data=request.query_params
+        module = AccessReview.objects.filter(Is_Deleted=False)
+        serialize = AccessReviewSerializer(module,many=True)
+        output = JSONRenderer().render(serialize.data)
+        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+
+
+class AccessReviewFilter(ListAPIView):
+    queryset=AccessReview.objects.all()
+    serializer_class=AccessReviewSerializer
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            filter_data={"Is_Deleted":False}
+
+            if data.get("Review_Name"):
+                filter_data["Review_Name__icontains"]=data.get("Review_Name")
+        
+            if data.get("Scope"):
+                filter_data["Scope__icontains"]=data.get("Scope")
+
+            if data.get("Created_By"):
+                filter_data["Created_By"]=data.get("Created_By")
+            if data.get("fromdate") and data.get("todate"):
+                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+
+            return requestget(model=AccessReview,serializer=AccessReviewSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+def get_review_organization(request):
+
+    if not request.user.is_superuser:
+        raise PermissionDenied("Permission denied")
+
+    organization_id = request.user.Organization_Id_id
+
+    if not organization_id:
+        raise ValidationError("Organization not found")
+
+    return organization_id
+
+
+def get_review_details(request):
+
+    organization_id = get_review_organization(request)
+
+    return AccessReviewDetail.objects.filter(
+        AccessReview_Id__Organization_Id_id=organization_id,
+        AccessReview_Id__Is_Deleted=False
+    ).select_related(
+        'AccessReview_Id',
+        'User_Id',
+        'Reviewer'
+    ).order_by('-id')
+
+
+def review_paginated_response(request, queryset):
+
+    paginator = PageNumberPagination()
+    paginator.page_size = 10
+    paginator.page_size_query_param = 'page_size'
+    paginator.max_page_size = 100
+
+    page = paginator.paginate_queryset(queryset, request)
+
+    serializer = AccessReviewDetailSerializer(
+        page,
+        many=True
+    )
+
+    return paginator.get_paginated_response(serializer.data)
+
+
+class AccessReviewDetailRetrieve(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk, *args, **kwargs):
+
+        queryset = get_review_details(request)
+
+        instance = get_object_or_404(
+            queryset,
+            pk=pk
+        )
+
+        serializer = AccessReviewDetailSerializer(instance)
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+
+class AccessReviewDetailList(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = get_review_details(request)
+
+        review_id = request.query_params.get(
+            'AccessReview_Id'
+        )
+
+        if review_id:
+
+            if not review_id.isdigit():
+                raise ValidationError("Invalid AccessReview_Id")
+
+            queryset = queryset.filter(
+                AccessReview_Id_id=review_id
+            )
+
+        return review_paginated_response(
+            request,
+            queryset
+        )
+
+
+class AccessReviewDetailSearch(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = get_review_details(request)
+
+        search = request.query_params.get(
+            'search', ''
+        ).strip()
+
+        review_id = request.query_params.get(
+            'AccessReview_Id'
+        )
+
+        if review_id:
+
+            if not review_id.isdigit():
+                raise ValidationError("Invalid AccessReview_Id")
+
+            queryset = queryset.filter(
+                AccessReview_Id_id=review_id
+            )
+
+        if search:
+
+            queryset = queryset.filter(
+                Q(User_Id__username__icontains=search) |
+                Q(User_Id__first_name__icontains=search) |
+                Q(User_Id__last_name__icontains=search) |
+                Q(User_Id__email__icontains=search) |
+                Q(Reviewer__username__icontains=search) |
+                Q(Review_Status__icontains=search) |
+                Q(AccessReview_Id__Review_Name__icontains=search)
+            )
+
+        return review_paginated_response(
+            request,
+            queryset
+        )
+
+
+class AccessReviewDetailFilter(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+
+        queryset = get_review_details(request)
+
+        data = request.data
+
+        id_fields = {
+            'AccessReview_Id': 'AccessReview_Id_id',
+            'User_Id': 'User_Id_id',
+            'Reviewer': 'Reviewer_id'
+        }
+
+        for field, lookup in id_fields.items():
+
+            value = data.get(field)
+
+            if value not in (None, ''):
+
+                if not str(value).isdigit():
+                    raise ValidationError({
+                        field: "Invalid ID"
+                    })
+
+                queryset = queryset.filter(
+                    **{lookup: int(value)}
+                )
+
+        review_status = data.get('Review_Status')
+
+        if review_status:
+
+            valid_status = dict(
+                AccessReviewDetail.REVIEW_STATUS_CHOICES
+            )
+
+            if review_status not in valid_status:
+                raise ValidationError("Invalid Review_Status")
+
+            queryset = queryset.filter(
+                Review_Status=review_status
+            )
+
+        return review_paginated_response(
+            request,
+            queryset
+        )
+
+
+def get_user_access_snapshot(user, organization_id):
+
+    product_access = ProductAdminAccess.objects.filter(
+        Organization_Id_id=organization_id,
+        User_Id=user,
+        Is_Deleted=False,
+        is_active=True
+    )
+
+    partner_access = PartnerAdminAccess.objects.filter(
+        Organization_Id_id=organization_id,
+        User_Id=user,
+        Is_Deleted=False,
+        is_active=True
+    )
+
+    access_groups = AccessGroup.objects.filter(
+        Organization_Id_id=organization_id,
+        Users=user,
+        Is_Deleted=False,
+        is_active=True
+    )
+
+    return {
+
+        "Roles": list(
+            user.groups.values_list('id', flat=True)
+        ),
+
+        "Permissions": list(
+            user.user_permissions.values_list(
+                'id', flat=True
+            )
+        ),
+
+        "Products": list(
+            product_access.values_list(
+                'Product_Id_id', flat=True
+            ).distinct()
+        ),
+
+        "Modules": list(
+            product_access.filter(
+                Modules__isnull=False
+            ).values_list(
+                'Modules__id', flat=True
+            ).distinct()
+        ),
+
+        "Product_Admin_Access_Ids": list(
+            product_access.values_list('id', flat=True)
+        ),
+
+        "Partner_Admin_Access_Ids": list(
+            partner_access.values_list('id', flat=True)
+        ),
+
+        "Access_Group_Ids": list(
+            access_groups.values_list('id', flat=True)
+        ),
+
+        "Product_Access_Details": [
+            {
+                "id": access.id,
+                "Product_Id": access.Product_Id_id,
+                "Role_Id": access.Role_Id_id,
+                "Access_Scope": access.Access_Scope,
+                "Assigned_Tenants": list(
+                    access.Assigned_Tenants.values_list(
+                        'id', flat=True
+                    )
+                ),
+                "Modules": list(
+                    access.Modules.values_list(
+                        'id', flat=True
+                    )
+                ),
+                "Permissions": list(
+                    access.Permissions.values_list(
+                        'id', flat=True
+                    )
+                )
+            }
+            for access in product_access.order_by('id')
+        ],
+
+        "Partner_Access_Details": [
+            {
+                "id": access.id,
+                "Partner_Id": access.Partner_Id_id,
+                "Role_Id": access.Role_Id_id,
+                "Products": list(
+                    access.Products.values_list(
+                        'id', flat=True
+                    )
+                ),
+                "Permissions": list(
+                    access.Permissions.values_list(
+                        'id', flat=True
+                    )
+                ),
+                "Portal_Privileges": access.Portal_Privileges
+            }
+            for access in partner_access.order_by('id')
+        ]
+    }
+
+
+
+class StartAccessReview(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        organization_id = get_review_organization(request)
+
+        review_id = request.data.get('AccessReview_Id')
+
+        review = get_object_or_404(
+            AccessReview.objects.select_for_update(),
+            id=review_id,
+            Organization_Id_id=organization_id,
+            Is_Deleted=False
+        )
+
+        if review.Status not in ['Not Started', 'Pending']:
+
+            return Response({
+                "Status": "Failed",
+                "Message": "Review already started or completed"
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        if (
+            review.Reviewer.Organization_Id_id != organization_id
+            or not review.Reviewer.is_active
+        ):
+            raise ValidationError("Invalid reviewer")
+
+        if review.review_details.exists():
+            raise ValidationError(
+                "Review details already generated"
+            )
+
+        users = User.objects.filter(
+            Organization_Id_id=organization_id,
+            Is_Deleted=False
+        )
+
+        # Partner Admin Users
+        if review.Scope == 'Partners':
+
+            partner_users = PartnerAdminAccess.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False,
+                is_active=True
+            ).values_list('User_Id_id', flat=True)
+
+            users = users.filter(id__in=partner_users)
+
+        # Product Admin Users
+        elif review.Scope == 'Product Admins':
+
+            product_users = ProductAdminAccess.objects.filter(
+                Organization_Id_id=organization_id,
+                Is_Deleted=False,
+                is_active=True
+            ).values_list('User_Id_id', flat=True)
+
+            users = users.filter(id__in=product_users)
+
+        # Privileged Users
+        elif review.Scope == 'Privileged Users':
+
+            users = users.filter(
+                Q(is_superuser=True) |
+                Q(is_staff=True)
+            )
+
+        # Inactive Users
+        elif review.Scope == 'Inactive Users':
+
+            users = users.filter(is_active=False)
+
+        elif review.Scope != 'All Users':
+
+            raise ValidationError("Invalid review scope")
+
+        users = users.distinct()
+
+        if users.filter(id=review.Reviewer_id).exists():
+            raise ValidationError(
+                "Reviewer cannot review their own access. "
+                "Assign another eligible reviewer."
+            )
+
+        review_details = []
+
+        for user in users:
+
+            current_access = get_user_access_snapshot(
+                user,
+                organization_id
+            )
+
+            review_details.append(
+                AccessReviewDetail(
+                    AccessReview_Id=review,
+                    User_Id=user,
+                    Reviewer=review.Reviewer,
+                    Current_Access=current_access,
+                    Review_Status='Pending'
+                )
+            )
+
+        if not review_details:
+
+            return Response({
+                "Status": "Failed",
+                "Message": "No eligible users found"
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        AccessReviewDetail.objects.bulk_create(
+            review_details
+        )
+
+        review.Status = 'In Progress'
+        review.Updated_By = request.user
+        review.save()
+
+        return Response({
+            "Status": "Success",
+            "Message": "Access review started successfully",
+            "AccessReview_Id": review.id,
+            "Total_Users": len(review_details),
+            "Review_Status": review.Status
+        }, status=status.HTTP_200_OK)
+
+
+class AccessReviewAction(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        organization_id = get_review_organization(request)
+
+        data = request.data
+
+        detail_id = data.get('AccessReviewDetail_Id')
+        action = data.get('Action')
+        remarks = data.get('Remarks', '')
+
+        valid_actions = [
+            'Approve',
+            'Revoke',
+            'Modify',
+            'Needs Action',
+            'In Review'
+        ]
+
+        if action not in valid_actions:
+            raise ValidationError("Invalid review action")
+
+        detail = get_object_or_404(
+            get_review_details(request),
+            id=detail_id
+        )
+
+        review = get_object_or_404(
+            AccessReview.objects.select_for_update(),
+            id=detail.AccessReview_Id_id,
+            Organization_Id_id=organization_id,
+            Is_Deleted=False
+        )
+
+        detail = get_object_or_404(
+            AccessReviewDetail.objects.select_for_update(),
+            id=detail_id,
+            AccessReview_Id=review
+        )
+
+        if detail.Reviewer_id != request.user.id:
+            raise PermissionDenied(
+                "Only assigned reviewer can perform this action"
+            )
+
+        if detail.User_Id_id == request.user.id:
+            raise PermissionDenied(
+                "Self access review is not allowed"
+            )
+
+        if review.Status != 'In Progress':
+            raise ValidationError("Review is not in progress")
+
+        if detail.Review_Status in [
+            'Approved', 'Revoked', 'Modified'
+        ]:
+            raise ValidationError("User review already completed")
+
+        user = get_object_or_404(
+            User.objects.select_for_update(),
+            id=detail.User_Id_id,
+            Organization_Id_id=organization_id,
+            Is_Deleted=False
+        )
+
+        if action in ['Revoke', 'Modify', 'Needs Action']:
+
+            if not isinstance(remarks, str) or not remarks.strip():
+                raise ValidationError("Remarks are required")
+
+        current_access = get_user_access_snapshot(
+            user,
+            organization_id
+        )
+
+        # Prevent decisions based on stale access
+        if action in ['Approve', 'Revoke', 'Modify']:
+
+            if current_access != detail.Current_Access:
+                raise ValidationError(
+                    "User access changed after review started. "
+                    "Reassessment is required."
+                )
+
+        # 1. Approve Access
+        if action == 'Approve':
+
+            detail.Review_Status = 'Approved'
+
+        # 2. Revoke Access
+        elif action == 'Revoke':
+
+            product_access_ids = data.get(
+                'Product_Admin_Access_Ids', []
+            )
+
+            partner_access_ids = data.get(
+                'Partner_Admin_Access_Ids', []
+            )
+
+            if (
+                not isinstance(product_access_ids, list)
+                or not isinstance(partner_access_ids, list)
+            ):
+                raise ValidationError(
+                    "Access IDs must be lists"
+                )
+
+            if not product_access_ids and not partner_access_ids:
+                raise ValidationError(
+                    "Select access assignments to revoke"
+                )
+
+            for ids in [product_access_ids, partner_access_ids]:
+
+                if any(
+                    type(value) is not int or value <= 0
+                    for value in ids
+                ):
+                    raise ValidationError("Invalid access ID")
+
+            product_access = ProductAdminAccess.objects.filter(
+                id__in=product_access_ids,
+                Organization_Id_id=organization_id,
+                User_Id=user,
+                Is_Deleted=False,
+                is_active=True
+            )
+
+            partner_access = PartnerAdminAccess.objects.filter(
+                id__in=partner_access_ids,
+                Organization_Id_id=organization_id,
+                User_Id=user,
+                Is_Deleted=False,
+                is_active=True
+            )
+
+            if product_access.count() != len(
+                set(product_access_ids)
+            ):
+                raise ValidationError(
+                    "Invalid product access selection"
+                )
+
+            if partner_access.count() != len(
+                set(partner_access_ids)
+            ):
+                raise ValidationError(
+                    "Invalid partner access selection"
+                )
+
+            product_access.update(
+                is_active=False,
+                Updated_By=request.user,
+                Updated_Date=timezone.now()
+            )
+
+            partner_access.update(
+                is_active=False,
+                Updated_By=request.user,
+                Updated_Date=timezone.now()
+            )
+
+            detail.Review_Status = 'Revoked'
+
+        # 3. Modify Access
+        elif action == 'Modify':
+
+            product_access_id = data.get(
+                'Product_Admin_Access_Id'
+            )
+
+            modules = data.get('Modules')
+            permissions = data.get('Permissions')
+
+            if modules is None and permissions is None:
+                raise ValidationError(
+                    "Provide Modules or Permissions"
+                )
+
+            access = get_object_or_404(
+                ProductAdminAccess.objects.select_for_update(),
+                id=product_access_id,
+                Organization_Id_id=organization_id,
+                User_Id=user,
+                Is_Deleted=False,
+                is_active=True
+            )
+
+            if modules is not None:
+
+                if not isinstance(modules, list):
+                    raise ValidationError(
+                        "Modules must be a list"
+                    )
+
+                existing_modules = set(
+                    access.Modules.values_list(
+                        'id', flat=True
+                    )
+                )
+
+                if any(
+                    type(value) is not int
+                    for value in modules
+                ):
+                    raise ValidationError("Invalid module ID")
+
+                if not set(modules).issubset(existing_modules):
+                    raise ValidationError(
+                        "Review cannot grant new modules"
+                    )
+
+                access.Modules.set(modules)
+
+            if permissions is not None:
+
+                if not isinstance(permissions, list):
+                    raise ValidationError(
+                        "Permissions must be a list"
+                    )
+
+                existing_permissions = set(
+                    access.Permissions.values_list(
+                        'id', flat=True
+                    )
+                )
+
+                if any(
+                    type(value) is not int
+                    for value in permissions
+                ):
+                    raise ValidationError(
+                        "Invalid permission ID"
+                    )
+
+                if not set(permissions).issubset(
+                    existing_permissions
+                ):
+                    raise ValidationError(
+                        "Review cannot grant new permissions"
+                    )
+
+                access.Permissions.set(permissions)
+
+            access.Updated_By = request.user
+            access.save()
+
+            detail.Review_Status = 'Modified'
+
+        # 4. Needs Action
+        elif action == 'Needs Action':
+
+            detail.Review_Status = 'Needs Action'
+
+        # 5. In Review
+        elif action == 'In Review':
+
+            detail.Review_Status = 'In Review'
+
+        detail.Remarks = remarks
+
+        if action in ['Approve', 'Revoke', 'Modify']:
+
+            detail.Updated_Access = get_user_access_snapshot(
+                user,
+                organization_id
+            )
+
+            detail.Reviewed_Date = timezone.now()
+
+        detail.save()
+
+        return Response({
+            "Status": "Success",
+            "Message": "Review action completed successfully",
+            "AccessReviewDetail_Id": detail.id,
+            "Review_Status": detail.Review_Status
+        }, status=status.HTTP_200_OK)
+
+class CompleteAccessReview(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+
+        organization_id = get_review_organization(request)
+
+        review_id = request.data.get('AccessReview_Id')
+
+        review = get_object_or_404(
+            AccessReview.objects.select_for_update(),
+            id=review_id,
+            Organization_Id_id=organization_id,
+            Is_Deleted=False
+        )
+
+        if review.Status != 'In Progress':
+            raise ValidationError(
+                "Review is not in progress"
+            )
+
+        details = AccessReviewDetail.objects.filter(
+            AccessReview_Id=review
+        )
+
+        total_users = details.count()
+
+        if total_users == 0:
+            raise ValidationError(
+                "No review details available"
+            )
+
+        pending_users = details.exclude(
+            Review_Status__in=[
+                'Approved',
+                'Revoked',
+                'Modified'
+            ]
+        ).count()
+
+        if pending_users > 0:
+
+            return Response({
+                "Status": "Failed",
+                "Message": "Complete all pending user reviews",
+                "Pending_Users": pending_users
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        review.Status = 'Completed'
+        review.Completed_Date = timezone.now()
+        review.Updated_By = request.user
+        review.save()
+
+        return Response({
+            "Status": "Success",
+            "Message": "Access review completed successfully",
+            "AccessReview_Id": review.id,
+            "Total_Users": total_users,
+            "Review_Status": review.Status
+        }, status=status.HTTP_200_OK)
+
+    
+class AccessReviewHistory(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = get_review_details(request).filter(
+            Review_Status__in=[
+                'Approved',
+                'Revoked',
+                'Modified'
+            ]
+        ).order_by('-Reviewed_Date', '-id')
+
+        user_id = request.query_params.get('User_Id')
+
+        review_id = request.query_params.get(
+            'AccessReview_Id'
+        )
+
+        if user_id:
+
+            if not user_id.isdigit():
+                raise ValidationError("Invalid User_Id")
+
+            queryset = queryset.filter(
+                User_Id_id=user_id
+            )
+
+        if review_id:
+
+            if not review_id.isdigit():
+                raise ValidationError("Invalid AccessReview_Id")
+
+            queryset = queryset.filter(
+                AccessReview_Id_id=review_id
+            )
+
+        return review_paginated_response(
+            request,
+            queryset
+        )
+
+class AccessReviewDashboard(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        organization_id = get_review_organization(request)
+
+        today = timezone.localdate()
+        next_week = today + timedelta(days=7)
+
+        reviews = AccessReview.objects.filter(
+            Organization_Id_id=organization_id,
+            Is_Deleted=False
+        )
+
+        details = AccessReviewDetail.objects.filter(
+            AccessReview_Id__in=reviews
+        )
+
+        # Completed Reviews
+        completed = reviews.filter(
+            Status='Completed'
+        ).count()
+
+        # Overdue Reviews
+        overdue = reviews.exclude(
+            Status='Completed'
+        ).filter(
+            Due_Date__lt=today
+        ).count()
+
+        # In Progress Reviews
+        in_progress = reviews.filter(
+            Status='In Progress',
+            Due_Date__gte=today
+        ).count()
+
+        # Pending Reviews
+        pending = reviews.filter(
+            Status='Pending',
+            Due_Date__gte=today
+        ).count()
+
+        # Not Started Reviews
+        not_started = reviews.filter(
+            Status='Not Started',
+            Due_Date__gte=today
+        ).count()
+
+        # Reviews Due Within 7 Days
+        reviews_due = reviews.exclude(
+            Status='Completed'
+        ).filter(
+            Due_Date__gte=today,
+            Due_Date__lte=next_week
+        ).count()
+
+        # Users Under Review
+        users_under_review = details.filter(
+            AccessReview_Id__Status='In Progress',
+            Review_Status__in=[
+                'Pending',
+                'In Review',
+                'Needs Action'
+            ]
+        ).values(
+            'User_Id_id'
+        ).distinct().count()
+
+        # Exceptions
+        exceptions = details.filter(
+            AccessReview_Id__Status='In Progress',
+            Review_Status='Needs Action'
+        ).count()
+
+        total_reviews = reviews.count()
+
+        def calculate_percentage(count):
+
+            if total_reviews == 0:
+                return 0
+
+            return round(
+                (count / total_reviews) * 100,
+                1
+            )
+
+        return Response({
+
+            "Status": "Success",
+
+            "Reviews_Due": reviews_due,
+            "Completed": completed,
+            "In_Progress": in_progress,
+            "Overdue": overdue,
+            "Users_Under_Review": users_under_review,
+            "Exceptions": exceptions,
+
+            "Review_Progress": {
+
+                "Total_Reviews": total_reviews,
+
+                "Completed": completed,
+                "Completed_Percentage":
+                    calculate_percentage(completed),
+
+                "In_Progress": in_progress,
+                "In_Progress_Percentage":
+                    calculate_percentage(in_progress),
+
+                "Pending": pending,
+                "Pending_Percentage":
+                    calculate_percentage(pending),
+
+                "Overdue": overdue,
+                "Overdue_Percentage":
+                    calculate_percentage(overdue),
+
+                "Not_Started": not_started,
+                "Not_Started_Percentage":
+                    calculate_percentage(not_started)
+            }
+
+        }, status=status.HTTP_200_OK)
+
+
+# Admin Log Activity :-
+
+from django.http import StreamingHttpResponse
+
+from django.db.models.functions import TruncDate
+from django.utils import timezone
+
+
+def get_admin_activity_queryset(request):
+
+    if not request.user.is_superuser:
+        raise PermissionDenied("Permission denied")
+
+    organization_id = request.user.Organization_Id_id
+
+    if not organization_id:
+        raise ValidationError("Organization not found")
+
+    return AdminActivityLog.objects.filter(
+        Organization_Id_id=organization_id
+    ).order_by('-Created_Date', '-id')
+
+
+def filter_admin_activity_logs(queryset, data):
+
+    from_date = data.get('From_Date')
+    to_date = data.get('To_Date')
+    activity = data.get('Activity')
+    user_id = data.get('User_Id')
+    module = data.get('Module')
+    log_status = data.get('Status')
+    is_critical = data.get('Is_Critical')
+    search = data.get('search')
+
+    try:
+
+        if from_date:
+            from_date = date.fromisoformat(from_date)
+
+        if to_date:
+            to_date = date.fromisoformat(to_date)
+
+    except (ValueError, TypeError):
+
+        raise ValidationError(
+            "Date format must be YYYY-MM-DD"
+        )
+
+    if from_date and to_date and from_date > to_date:
+
+        raise ValidationError(
+            "From_Date cannot be greater than To_Date"
+        )
+
+    if from_date:
+
+        queryset = queryset.filter(
+            Created_Date__date__gte=from_date
+        )
+
+    if to_date:
+
+        queryset = queryset.filter(
+            Created_Date__date__lte=to_date
+        )
+
+    if activity:
+
+        queryset = queryset.filter(
+            Activity__iexact=activity
+        )
+
+    if user_id not in (None, ''):
+
+        if not str(user_id).isdigit():
+
+            raise ValidationError("Invalid User_Id")
+
+        queryset = queryset.filter(
+            User_Id_id=user_id
+        )
+
+    if module:
+
+        queryset = queryset.filter(
+            Module__iexact=module
+        )
+
+    if log_status:
+
+        if log_status not in ['Success', 'Failed', 'Blocked']:
+
+            raise ValidationError("Invalid Status")
+
+        queryset = queryset.filter(
+            Status=log_status
+        )
+
+    if is_critical not in (None, ''):
+
+        if str(is_critical).lower() not in ['true', 'false']:
+
+            raise ValidationError(
+                "Is_Critical must be true or false"
+            )
+
+        queryset = queryset.filter(
+            Is_Critical=str(is_critical).lower() == 'true'
+        )
+
+    if search:
+
+        queryset = queryset.filter(
+            Q(User_Name__icontains=search) |
+            Q(Activity__icontains=search) |
+            Q(Module__icontains=search) |
+            Q(Details__icontains=search) |
+            Q(IP_Address__icontains=search) |
+            Q(Status__icontains=search)
+        )
+
+    return queryset
+
+
+class AdminActivityLogPagination(PageNumberPagination):
+
+    page_size = 10
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
+class AdminActivityLogRetrieve(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk, *args, **kwargs):
+
+        queryset = get_admin_activity_queryset(request)
+
+        instance = get_object_or_404(
+            queryset,
+            id=pk
+        )
+
+        serializer = AdminActivityLogSerializer(instance)
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+class AdminActivityLogList(ListAPIView):
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = AdminActivityLogListSerializer
+    pagination_class = AdminActivityLogPagination
+
+    def get_queryset(self):
+
+        queryset = get_admin_activity_queryset(
+            self.request
+        )
+
+        return filter_admin_activity_logs(
+            queryset,
+            self.request.query_params
+        )
+
+class AdminActivityLogSearch(ListAPIView):
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = AdminActivityLogListSerializer
+    pagination_class = AdminActivityLogPagination
+
+    def get_queryset(self):
+
+        queryset = get_admin_activity_queryset(
+            self.request
+        )
+
+        return filter_admin_activity_logs(
+            queryset,
+            self.request.query_params
+        )
+
+class AdminActivityLogFilter(ListAPIView):
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = AdminActivityLogListSerializer
+    pagination_class = AdminActivityLogPagination
+
+    def post(self, request, *args, **kwargs):
+
+        queryset = get_admin_activity_queryset(request)
+
+        queryset = filter_admin_activity_logs(
+            queryset,
+            request.data
+        )
+
+        page = self.paginate_queryset(queryset)
+
+        if page is not None:
+
+            serializer = self.get_serializer(
+                page,
+                many=True
+            )
+
+            return self.get_paginated_response(
+                serializer.data
+            )
+
+        serializer = self.get_serializer(
+            queryset,
+            many=True
+        )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+class AdminActivityLogDashboard(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = get_admin_activity_queryset(request)
+
+        queryset = filter_admin_activity_logs(
+            queryset,
+            request.query_params
+        )
+
+        dashboard = queryset.aggregate(
+
+            Total_Activities=Count('id'),
+
+            Admin_Users=Count(
+                'User_Id',
+                distinct=True
+            ),
+
+            Critical_Actions=Count(
+                'id',
+                filter=Q(Is_Critical=True)
+            ),
+
+            Failed_Blocked=Count(
+                'id',
+                filter=Q(
+                    Status__in=['Failed', 'Blocked']
+                )
+            )
+        )
+
+        return Response({
+
+            "Status": "Success",
+
+            "Total_Activities":
+                dashboard['Total_Activities'],
+
+            "Admin_Users":
+                dashboard['Admin_Users'],
+
+            "Critical_Actions":
+                dashboard['Critical_Actions'],
+
+            "Failed_Blocked":
+                dashboard['Failed_Blocked']
+
+        }, status=status.HTTP_200_OK)
+
+class AdminActivityTrend(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = get_admin_activity_queryset(request)
+
+        try:
+
+            days = int(
+                request.query_params.get('days', 30)
+            )
+
+        except (ValueError, TypeError):
+
+            raise ValidationError("Invalid days")
+
+        if days < 1 or days > 365:
+
+            raise ValidationError(
+                "Days must be between 1 and 365"
+            )
+
+        today = timezone.localdate()
+
+        start_date = today - timedelta(
+            days=days - 1
+        )
+
+        queryset = queryset.filter(
+            Created_Date__date__gte=start_date,
+            Created_Date__date__lte=today
+        )
+
+        activity_data = queryset.annotate(
+
+            Date=TruncDate(
+                'Created_Date',
+                tzinfo=timezone.get_current_timezone()
+            )
+
+        ).values('Date').annotate(
+
+            Total_Activities=Count('id'),
+
+            Successful_Activities=Count(
+                'id',
+                filter=Q(Status='Success')
+            ),
+
+            Failed_Blocked=Count(
+                'id',
+                filter=Q(
+                    Status__in=['Failed', 'Blocked']
+                )
+            )
+
+        ).order_by('Date')
+
+        activity_map = {
+            item['Date']: item
+            for item in activity_data
+        }
+
+        result = []
+
+        for i in range(days):
+
+            current_date = start_date + timedelta(
+                days=i
+            )
+
+            activity = activity_map.get(
+                current_date,
+                {}
+            )
+
+            result.append({
+
+                "Date": current_date.isoformat(),
+
+                "Total_Activities":
+                    activity.get('Total_Activities', 0),
+
+                "Successful_Activities":
+                    activity.get('Successful_Activities', 0),
+
+                "Failed_Blocked":
+                    activity.get('Failed_Blocked', 0)
+            })
+
+        return Response({
+
+            "Status": "Success",
+            "Days": days,
+            "From_Date": start_date.isoformat(),
+            "To_Date": today.isoformat(),
+            "Activity_Trend": result
+
+        }, status=status.HTTP_200_OK)
+
+class AdminActivityByModule(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = get_admin_activity_queryset(request)
+
+        queryset = filter_admin_activity_logs(
+            queryset,
+            request.query_params
+        )
+
+        total_activities = queryset.count()
+
+        module_data = queryset.values(
+            'Module'
+        ).annotate(
+
+            Total_Activities=Count('id')
+
+        ).order_by('-Total_Activities', 'Module')
+
+        result = []
+
+        for item in module_data:
+
+            percentage = 0
+
+            if total_activities > 0:
+
+                percentage = round(
+                    (
+                        item['Total_Activities'] /
+                        total_activities
+                    ) * 100,
+                    2
+                )
+
+            result.append({
+
+                "Module": item['Module'],
+
+                "Total_Activities":
+                    item['Total_Activities'],
+
+                "Percentage": percentage
+            })
+
+        return Response({
+
+            "Status": "Success",
+            "Total_Activities": total_activities,
+            "Activity_By_Module": result
+
+        }, status=status.HTTP_200_OK)
+
+class RecentCriticalActions(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = get_admin_activity_queryset(request)
+
+        try:
+
+            limit = int(
+                request.query_params.get('limit', 5)
+            )
+
+        except (ValueError, TypeError):
+
+            raise ValidationError("Invalid limit")
+
+        if limit < 1 or limit > 100:
+
+            raise ValidationError(
+                "Limit must be between 1 and 100"
+            )
+
+        queryset = queryset.filter(
+            Is_Critical=True
+        ).order_by('-Created_Date', '-id')
+
+        serializer = AdminActivityLogListSerializer(
+            queryset[:limit],
+            many=True
+        )
+
+        return Response({
+
+            "Status": "Success",
+            "Total_Critical_Actions": queryset.count(),
+            "Recent_Critical_Actions": serializer.data
+
+        }, status=status.HTTP_200_OK)
+
+class CSVBuffer:
+
+    def write(self, value):
+
+        return value
+
+
+def safe_csv_value(value):
+
+    if value is None:
+        return ''
+
+    value = str(value)
+
+    if value.lstrip().startswith(
+        ('=', '+', '-', '@', '\t', '\r', '\n')
+    ):
+
+        return "'" + value
+
+    return value
+
+
+class AdminActivityLogExport(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = get_admin_activity_queryset(request)
+
+        queryset = filter_admin_activity_logs(
+            queryset,
+            request.query_params
+        )
+
+        log_ids = request.query_params.get('ids')
+
+        if log_ids:
+
+            ids = log_ids.split(',')
+
+            if any(
+                not value.isdigit()
+                for value in ids
+            ):
+
+                raise ValidationError("Invalid log IDs")
+
+            queryset = queryset.filter(
+                id__in=ids
+            )
+
+        writer = csv.writer(CSVBuffer())
+
+        def generate_rows():
+
+            yield writer.writerow([
+                'Timestamp',
+                'User',
+                'Activity',
+                'Module',
+                'Details',
+                'IP Address',
+                'Status',
+                'Is Critical'
+            ])
+
+            for log in queryset.iterator(chunk_size=2000):
+
+                yield writer.writerow([
+
+                    timezone.localtime(
+                        log.Created_Date
+                    ).strftime('%d-%m-%Y %H:%M:%S'),
+
+                    safe_csv_value(log.User_Name),
+
+                    safe_csv_value(log.Activity),
+
+                    safe_csv_value(log.Module),
+
+                    safe_csv_value(log.Details),
+
+                    safe_csv_value(log.IP_Address),
+
+                    safe_csv_value(log.Status),
+
+                    'Yes' if log.Is_Critical else 'No'
+                ])
+
+        response = StreamingHttpResponse(
+            generate_rows(),
+            content_type='text/csv; charset=utf-8'
+        )
+
+        filename = (
+            f"AdminActivityLogs_"
+            f"{timezone.localdate()}.csv"
+        )
+
+        response['Content-Disposition'] = (
+            f'attachment; filename="{filename}"'
+        )
+
+        response['Cache-Control'] = 'no-store'
+
+        return response
+        
+class CSVBuffer:
+
+    def write(self, value):
+
+        return value
+
+
+def safe_csv_value(value):
+
+    if value is None:
+        return ''
+
+    value = str(value)
+
+    if value.lstrip().startswith(
+        ('=', '+', '-', '@', '\t', '\r', '\n')
+    ):
+
+        return "'" + value
+
+    return value
+
+
+class AdminActivityLogExport(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+
+        queryset = get_admin_activity_queryset(request)
+
+        queryset = filter_admin_activity_logs(
+            queryset,
+            request.query_params
+        )
+
+        log_ids = request.query_params.get('ids')
+
+        if log_ids:
+
+            ids = log_ids.split(',')
+
+            if any(
+                not value.isdigit()
+                for value in ids
+            ):
+
+                raise ValidationError("Invalid log IDs")
+
+            queryset = queryset.filter(
+                id__in=ids
+            )
+
+        writer = csv.writer(CSVBuffer())
+
+        def generate_rows():
+
+            yield writer.writerow([
+                'Timestamp',
+                'User',
+                'Activity',
+                'Module',
+                'Details',
+                'IP Address',
+                'Status',
+                'Is Critical'
+            ])
+
+            for log in queryset.iterator(chunk_size=2000):
+
+                yield writer.writerow([
+
+                    timezone.localtime(
+                        log.Created_Date
+                    ).strftime('%d-%m-%Y %H:%M:%S'),
+
+                    safe_csv_value(log.User_Name),
+
+                    safe_csv_value(log.Activity),
+
+                    safe_csv_value(log.Module),
+
+                    safe_csv_value(log.Details),
+
+                    safe_csv_value(log.IP_Address),
+
+                    safe_csv_value(log.Status),
+
+                    'Yes' if log.Is_Critical else 'No'
+                ])
+
+        response = StreamingHttpResponse(
+            generate_rows(),
+            content_type='text/csv; charset=utf-8'
+        )
+
+        filename = (
+            f"AdminActivityLogs_"
+            f"{timezone.localdate()}.csv"
+        )
+
+        response['Content-Disposition'] = (
+            f'attachment; filename="{filename}"'
+        )
+
+        response['Cache-Control'] = 'no-store'
+
+        return response
+
+
+
+
+
+
 
 
 # Support performance: one creation-date cohort for all cards, charts and exports.

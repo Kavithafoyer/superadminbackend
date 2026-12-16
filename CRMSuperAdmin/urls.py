@@ -1192,6 +1192,57 @@ path('AccessGroupWithUserCount/',AccessGroupWithUserCount.as_view()),
 path('TicketManagementDashboard/',TicketManagementDashboard.as_view()),
 path('TicketManagementExport/',TicketManagementExport.as_view()),
 
+path('LoginPolicyCRUD/',LoginPolicyCRUD.as_view()),
+path('SecuritySettingsCRUD/',SecuritySettingsCRUD.as_view()),
+path('LoginSecurityDashboard/',LoginSecurityDashboard.as_view()),
+
+path('RecentLoginActivity/', RecentLoginActivity.as_view()),
+path('LoginActivityList/', LoginActivityList.as_view()),
+path('LoginActivitySearch/', LoginActivitySearch.as_view()),
+path('LoginActivityFilter/', LoginActivityFilter.as_view()),
+path('LoginSecuritySummary/',LoginSecuritySummary.as_view()),
+
+path('MFASettingsCRUD/',MFASettingsCRUD.as_view()),
+path('SSOProviderCRUD/',SSOProviderCRUD.as_view()),
+path('SSOProviderListwithPagination/',SSOProviderListwithPagination.as_view()),
+path('SSOProviderSearch/',SSOProviderSearch.as_view()),
+path('SSOProviderlistwithoutpaginaton/',SSOProviderlistwithoutpaginaton.as_view()),
+path('SSOProviderFilter/',SSOProviderFilter.as_view()),
+
+path('AccessReviewCRUD/',AccessReviewCRUD.as_view()),
+path('AccessReviewListwithPagination/',AccessReviewListwithPagination.as_view()),
+path('AccessReviewSearch/',AccessReviewSearch.as_view()),
+path('AccessReviewlistwithoutpaginaton/',AccessReviewlistwithoutpaginaton.as_view()),
+path('AccessReviewFilter/',AccessReviewFilter.as_view()),
+
+path('AccessReviewDetailRetrieve/<int:pk>/', AccessReviewDetailRetrieve.as_view(), name='AccessReviewDetailRetrieve'),
+path('AccessReviewDetailList/', AccessReviewDetailList.as_view(), name='AccessReviewDetailList'),
+path('AccessReviewDetailSearch/', AccessReviewDetailSearch.as_view(), name='AccessReviewDetailSearch'),
+path('AccessReviewDetailFilter/', AccessReviewDetailFilter.as_view(), name='AccessReviewDetailFilter'),
+
+# Access Review Functional APIs
+path('StartAccessReview/', StartAccessReview.as_view(), name='StartAccessReview'),
+path('AccessReviewAction/', AccessReviewAction.as_view(), name='AccessReviewAction'),
+path('CompleteAccessReview/', CompleteAccessReview.as_view(), name='CompleteAccessReview'),
+path('AccessReviewHistory/', AccessReviewHistory.as_view(), name='AccessReviewHistory'),
+path('AccessReviewDashboard/', AccessReviewDashboard.as_view(), name='AccessReviewDashboard'),
+
+
+# Admin Activity Log APIs
+path('AdminActivityLogRetrieve/<int:pk>/', AdminActivityLogRetrieve.as_view(), name='AdminActivityLogRetrieve'),
+path('AdminActivityLogList/', AdminActivityLogList.as_view(), name='AdminActivityLogList'),
+path('AdminActivityLogSearch/', AdminActivityLogSearch.as_view(), name='AdminActivityLogSearch'),
+path('AdminActivityLogFilter/', AdminActivityLogFilter.as_view(), name='AdminActivityLogFilter'),
+
+# Dashboard and Analytics APIs
+path('AdminActivityLogDashboard/', AdminActivityLogDashboard.as_view(), name='AdminActivityLogDashboard'),
+path('AdminActivityTrend/', AdminActivityTrend.as_view(), name='AdminActivityTrend'),
+path('AdminActivityByModule/', AdminActivityByModule.as_view(), name='AdminActivityByModule'),
+path('RecentCriticalActions/', RecentCriticalActions.as_view(), name='RecentCriticalActions'),
+
+# Export API
+path('AdminActivityLogExport/', AdminActivityLogExport.as_view(), name='AdminActivityLogExport'),
+
 
 
 ]
