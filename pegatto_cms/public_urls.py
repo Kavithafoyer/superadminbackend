@@ -14,14 +14,28 @@ from pegatto_cms.public_views import (
     PublicLandingPageDetailView,
     PublicLandingPageListView,
     PublicNewsletterView,
+    PublicPageDetailView,
     PublicPartnerRegisterView,
     PublicPostDetailView,
     PublicPostListView,
     PublicProductDemoListView,
+    PublicProductPageDetailView,
+    PublicProductPageListView,
     PublicTagListView,
 )
 
 urlpatterns = [
+    path("pages/<slug:slug>/", PublicPageDetailView.as_view(), name="public-page-detail"),
+    path(
+        "product-pages/",
+        PublicProductPageListView.as_view(),
+        name="public-product-page-list",
+    ),
+    path(
+        "product-pages/<slug:slug>/",
+        PublicProductPageDetailView.as_view(),
+        name="public-product-page-detail",
+    ),
     path("posts/", PublicPostListView.as_view(), name="public-post-list"),
     path("posts/<slug:slug>/", PublicPostDetailView.as_view(), name="public-post-detail"),
     path(

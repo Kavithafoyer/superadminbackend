@@ -19,12 +19,16 @@ from pegatto_cms.models import (
     PegattoCategory,
     PegattoComment,
     PegattoLandingPage,
+    PegattoMedia,
     PegattoNewsletterSubscriber,
+    PegattoPage,
     PegattoPost,
     PegattoProductDemo,
+    PegattoProductPage,
     PegattoTag,
 )
 from pegatto_cms.permissions import PegattoCmsPublicApiKeyPermission
+from pegatto_cms.schemas import PRODUCT_PAGE_SCHEMA, get_page_schema
 from pegatto_cms.public_serializers import (
     PublicAssessmentBookDemoSerializer,
     PublicAssessmentSubmitSerializer,
@@ -52,6 +56,11 @@ from pegatto_cms.services.crm_sync import (
 from pegatto_cms.services.email_service import (
     send_notification_email,
     send_partner_confirmation_email,
+    send_visitor_confirmation_email,
+)
+from pegatto_cms.services.media_resolver import (
+    collect_media_ids,
+    resolve_content_media_map,
 )
 from pegatto_cms.services.revalidation import trigger_revalidation
 
@@ -125,6 +134,17 @@ def _safe_send_notification_email(event_type: str, data: dict[str, Any]) -> None
 
 def _safe_send_partner_confirmation_email(data: dict[str, Any]) -> None:
     _run_safely("Partner confirmation email", send_partner_confirmation_email, data)
+
+
+def _safe_send_visitor_confirmation_email(
+    event_type: str, data: dict[str, Any]
+) -> None:
+    _run_safely(
+        f"Pegatto {event_type} visitor confirmation email",
+        send_visitor_confirmation_email,
+        event_type,
+        data,
+    )
 
 
 def _safe_trigger_revalidation(tags: list[str]) -> None:
@@ -458,25 +478,27 @@ class PublicContactView(_PegattoPublicWriteMixin, APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        _safe_send_notification_email(
-            event_type,
-            {
-                "source": "product_enquiry" if is_enquiry else "contact_page",
-                "name": data["name"],
-                "email": data["email"],
-                "phone": data["phone"] or None,
-                "countryCode": data["country_code"] or None,
-                "company": data["company"],
-                "teamSize": data["team_size"],
-                "topic": data["topic"] or data["interest"] or None,
-                "product": product_key,
-                "pageUrl": page_url,
-                "message": data["message"],
-            },
-        )
+        crm_lead_id = crm_result.get("crm_lead_id")
+        notification_data: dict[str, Any] = {
+            "source": "product_enquiry" if is_enquiry else "contact_page",
+            "name": data["name"],
+            "email": data["email"],
+            "phone": data["phone"] or None,
+            "countryCode": data["country_code"] or None,
+            "company": data["company"],
+            "teamSize": data["team_size"],
+            "topic": data["topic"] or data["interest"] or None,
+            "product": product_key,
+            "pageUrl": page_url,
+            "message": data["message"],
+        }
+        if crm_lead_id:
+            notification_data["leadId"] = crm_lead_id
+
+        _safe_send_notification_email(event_type, notification_data)
 
         if crm_result.get("success"):
-            crm_lead_id = crm_result.get("crm_lead_id")
+            _safe_send_visitor_confirmation_email(event_type, notification_data)
             return Response(
                 {
                     "success": True,
@@ -755,26 +777,25 @@ class PublicAssessmentBookDemoView(_PegattoPublicWriteMixin, APIView):
         )
         _run_safely("Assessment book-demo CRM sync", send_lead_to_crm, crm_payload)
 
-        _safe_send_notification_email(
-            "assessment_demo",
-            {
-                "leadId": (
-                    (submission.crm_lead_id or None) if submission else data["lead_id"]
-                ),
-                "submissionId": submission.id if submission else None,
-                "name": effective_name or "Prospective Client",
-                "email": data["email"],
-                "phone": effective_phone,
-                "countryCode": effective_country,
-                "companyName": data["company_name"],
-                "productKey": data["product_key"],
-                "pageUrl": effective_page_url,
-                "score": effective_score,
-                "maxScore": effective_max_score,
-                "band": effective_band,
-                "gapFindings": effective_gaps,
-            },
-        )
+        notification_data: dict[str, Any] = {
+            "leadId": (
+                (submission.crm_lead_id or None) if submission else data["lead_id"]
+            ),
+            "submissionId": submission.id if submission else None,
+            "name": effective_name or "Prospective Client",
+            "email": data["email"],
+            "phone": effective_phone,
+            "countryCode": effective_country,
+            "companyName": data["company_name"],
+            "productKey": data["product_key"],
+            "pageUrl": effective_page_url,
+            "score": effective_score,
+            "maxScore": effective_max_score,
+            "band": effective_band,
+            "gapFindings": effective_gaps,
+        }
+        _safe_send_notification_email("assessment_demo", notification_data)
+        _safe_send_visitor_confirmation_email("assessment_demo", notification_data)
 
         return Response(
             {"success": True, "message": "Demo request received"},
@@ -848,5 +869,86 @@ class PublicPartnerRegisterView(_PegattoPublicWriteMixin, APIView):
                 "leadId": None,
                 "warning": "CRM sync queued/failed",
             },
+            status=status.HTTP_200_OK,
+        )
+
+
+def _serialize_public_schema_doc(
+    obj: PegattoPage | PegattoProductPage,
+    schema: dict[str, Any],
+    *,
+    include_display_order: bool = False,
+    media_map: dict[int, PegattoMedia] | None = None,
+) -> dict[str, Any]:
+    """Serialize a PegattoPage or PegattoProductPage into the native public payload."""
+    content = obj.content if isinstance(obj.content, dict) else {}
+    resolved_media = resolve_content_media_map(
+        schema, content, media_by_id=media_map
+    )
+    payload: dict[str, Any] = {
+        "slug": obj.slug,
+        "title": obj.title,
+        "updated_at": obj.updated_at.isoformat(),
+        "content": content,
+        "resolved_media": resolved_media,
+    }
+    if include_display_order:
+        payload["display_order"] = obj.display_order
+    return payload
+
+
+class PublicPageDetailView(_PegattoPublicReadMixin, APIView):
+    """Return a single global PegattoPage document with resolved_media."""
+
+    def get(self, request, slug, *args, **kwargs):
+        page = get_object_or_404(PegattoPage, slug=slug)
+        try:
+            schema = get_page_schema(page.slug)
+        except KeyError as exc:
+            raise Http404("Page schema not found.") from exc
+        return Response(
+            _serialize_public_schema_doc(page, schema),
+            status=status.HTTP_200_OK,
+        )
+
+
+class PublicProductPageListView(_PegattoPublicReadMixin, APIView):
+    """Return all PegattoProductPage items ordered by display_order with bulk media resolution."""
+
+    def get(self, request, *args, **kwargs):
+        products = list(
+            PegattoProductPage.objects.all().order_by("display_order", "id")
+        )
+        all_media_ids: set[int] = set()
+        for product in products:
+            all_media_ids.update(
+                collect_media_ids(PRODUCT_PAGE_SCHEMA, product.content or {})
+            )
+        media_map = (
+            PegattoMedia.objects.in_bulk(all_media_ids) if all_media_ids else {}
+        )
+        payload = [
+            _serialize_public_schema_doc(
+                product,
+                PRODUCT_PAGE_SCHEMA,
+                include_display_order=True,
+                media_map=media_map,
+            )
+            for product in products
+        ]
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class PublicProductPageDetailView(_PegattoPublicReadMixin, APIView):
+    """Return a single PegattoProductPage document with resolved_media."""
+
+    def get(self, request, slug, *args, **kwargs):
+        product = get_object_or_404(PegattoProductPage, slug=slug)
+        return Response(
+            _serialize_public_schema_doc(
+                product,
+                PRODUCT_PAGE_SCHEMA,
+                include_display_order=True,
+            ),
             status=status.HTTP_200_OK,
         )

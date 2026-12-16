@@ -11,7 +11,17 @@ from django.urls import path
 from CRMSuperAdmin.views import *
 from partner.views import PartnerMailConfigurationCRUD
 
+from .revenue_reports import RevenueReportsDashboardAPI, RevenueReportsBreakdownAPI
+
+from .revenue_export import RevenueReportsExportAPI
+
+from .revenue_filters import RevenueReportsFiltersAPI
+
 urlpatterns=[
+    path('RevenueReportsFiltersAPI/', RevenueReportsFiltersAPI.as_view(), name='revenue-reports-filters'),
+    path('RevenueReportsExportAPI/', RevenueReportsExportAPI.as_view(), name='revenue-reports-export'),
+    path('RevenueReportsDashboardAPI/', RevenueReportsDashboardAPI.as_view(), name='revenue-reports-dashboard'),
+    path('RevenueReportsBreakdownAPI/', RevenueReportsBreakdownAPI.as_view(), name='revenue-reports-breakdown'),
 
 path('CancelPlanPost/',CancelPlanPost.as_view()),
 
@@ -364,6 +374,14 @@ path('CEO_SLATrend_TKM/', CEO_SLATrend_TKM.as_view()),
 path('CEO_RecentCriticalBugs_TKM/', CEO_RecentCriticalBugs_TKM.as_view()),
 
 path('CEO_TicketSourceCount_TKM/', CEO_TicketSourceCount_TKM.as_view()),
+
+# Customer Support Dashboard
+path('CustomerSupportDashboard/', CustomerSupportDashboard.as_view(), name='customer-support-dashboard'),
+path('CustomerSupportTicketList/', CustomerSupportTicketList.as_view(), name='customer-support-ticket-list'),
+
+# Partner Support Dashboard
+path('PartnerSupportDashboard/', PartnerSupportDashboard.as_view(), name='partner-support-dashboard'),
+path('PartnerSupportTicketList/', PartnerSupportTicketList.as_view(), name='partner-support-ticket-list'),
 
 path('Developer_DashboardCards_TKM/', Developer_DashboardCards_TKM.as_view()),
 
@@ -1138,5 +1156,34 @@ path('WebhookDeliveryListwithPagination/', WebhookDeliveryListwithPagination.as_
 
 path('IntegrationProviderInterlink/', IntegrationProviderDetailInterlinkAPI.as_view(), name='integration-provider-interlink'),
 path('IntegrationOverviewDashboard/', IntegrationOverviewDashboardAPI.as_view(), name='integration-overview-dashboard'),
+
+path('ProductAdminAccessCRUD/',ProductAdminAccessCRUD.as_view()),
+path('ProductAdminAccessListwithPagination/',ProductAdminAccessListwithPagination.as_view()),
+path('ProductAdminAccessSearch/',ProductAdminAccessSearch.as_view()),
+path('ProductAdminAccesslistwithoutpaginaton/',ProductAdminAccesslistwithoutpaginaton.as_view()),
+path('ProductAdminAccessFilter/',ProductAdminAccessFilter.as_view()),
+path('ProductAdminDashboard/',ProductAdminDashboard.as_view()),
+path('ProductWithAdminCount/',ProductWithAdminCount.as_view()),
+
+path('PartnerAdminAccessCRUD/',PartnerAdminAccessCRUD.as_view()),
+path('PartnerAdminAccessListwithPagination/',PartnerAdminAccessListwithPagination.as_view()),
+path('PartnerAdminAccessSearch/',PartnerAdminAccessSearch.as_view()),
+path('PartnerAdminAccesslistwithoutpaginaton/',PartnerAdminAccesslistwithoutpaginaton.as_view()),
+path('PartnerAdminAccessFilter/',PartnerAdminAccessFilter.as_view()),
+path('PartnerAdminDashboard/',PartnerAdminDashboard.as_view()),
+path('PartnerWithAdminCount/',PartnerWithAdminCount.as_view()),
+
+path('AccessGroupCRUD/',AccessGroupCRUD.as_view()),
+path('AccessGroupListwithPagination/',AccessGroupListwithPagination.as_view()),
+path('AccessGroupSearch/',AccessGroupSearch.as_view()),
+path('AccessGrouplistwithoutpaginaton/',AccessGrouplistwithoutpaginaton.as_view()),
+path('AccessGroupFilter/',AccessGroupFilter.as_view()),
+path('AccessGroupDashboard/',AccessGroupDashboard.as_view()),
+path('AccessGroupWithUserCount/',AccessGroupWithUserCount.as_view()),
+
+path('TicketManagementDashboard/',TicketManagementDashboard.as_view()),
+path('TicketManagementExport/',TicketManagementExport.as_view()),
+
+
 
 ]

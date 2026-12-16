@@ -11,15 +11,20 @@ from unittest.mock import MagicMock, patch
 import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from PIL import Image
 
 from foyertech_cms.constants import MAX_UPLOAD_BYTES
-from foyertech_cms.models import FoyertechEmailConfig
+from foyertech_cms.models import FoyertechEmailConfig, FoyertechEmailSettings
 from foyertech_cms.services.crypto import (
     decrypt_secret,
     encrypt_secret,
     is_encrypted_secret,
+)
+from foyertech_cms.services.email_service import (
+    FOYERTECH_INTEREST_LABELS,
+    send_contact_admin_notification,
+    send_contact_visitor_confirmation,
 )
 from foyertech_cms.services.email_tester import verify_and_send_test_email
 from foyertech_cms.services.r2_storage import delete_media_file, upload_media_file
@@ -295,3 +300,261 @@ class EmailTesterServiceTest(SimpleTestCase):
                 result = verify_and_send_test_email(config, "dest@example.com")
                 self.assertFalse(result["ok"])
                 self.assertIn("Bad credentials", result["error"])
+
+
+class EmailServiceTest(TestCase):
+    def setUp(self):
+        self.env_patch = patch.dict(
+            os.environ, {"FOYERTECH_EMAIL_ENCRYPTION_KEY": "smtp-key"}, clear=False
+        )
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+
+        self.config = FoyertechEmailConfig.objects.create(
+            name="Primary SMTP",
+            purpose="notifications",
+            is_active=True,
+            is_default=True,
+            host="smtp.example.com",
+            port=587,
+            secure=False,
+            user="mailer@example.com",
+            password_encrypted=encrypt_secret("my-smtp-password"),
+            from_name="Foyertech",
+            from_email="noreply@foyertech.com",
+            reply_to="support@foyertech.com",
+        )
+        self.email_settings = FoyertechEmailSettings.get_solo()
+        self.email_settings.enabled = True
+        self.email_settings.recipient_emails = [
+            "info@foyertech.com",
+            "karthik@foyertech.com",
+        ]
+        self.email_settings.notify_contact = True
+        self.email_settings.send_visitor_confirmation = True
+        self.email_settings.save()
+
+    def _base_payload(self, **overrides):
+        payload = {
+            "fullName": "Alice <script>alert(1)</script>",
+            "companyName": 'Acme "Corp" & Co',
+            "email": "alice@example.com",
+            "phone": "+91 9876543210",
+            "interest": "ai-automation",
+            "timeline": "Q2 2026",
+            "pageUrl": "https://foyertech.com/contact?ref=<xss>",
+            "crmLeadId": "SA-101",
+            "message": 'Need help <script>evil()</script> & "quotes"',
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_admin_notification_renders_escaped_html_and_sanitizes_headers(self):
+        self.assertEqual(
+            FOYERTECH_INTEREST_LABELS,
+            {
+                "custom-software": "Custom Software",
+                "ai-automation": "AI & Automation",
+                "pegatto-saas": "Pegatto SaaS Demo",
+                "qintra-qa": "Software QA / Qintra",
+                "general": "Partnership / General",
+            },
+        )
+
+        mock_smtp = MagicMock()
+        mock_smtp.__enter__.return_value = mock_smtp
+        payload = self._base_payload(email="alice@example.com\r\nBcc: evil@attacker.com")
+
+        with patch(
+            "foyertech_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp
+        ):
+            result = send_contact_admin_notification(payload)
+
+        self.assertEqual(
+            result, {"success": True, "skipped": False, "reason": None, "error": None}
+        )
+        mock_smtp.send_message.assert_called_once()
+        sent_msg = mock_smtp.send_message.call_args.args[0]
+
+        self.assertIn("info@foyertech.com", sent_msg["To"])
+        self.assertIn("karthik@foyertech.com", sent_msg["To"])
+        self.assertNotIn("\r", sent_msg["Reply-To"])
+        self.assertNotIn("\n", sent_msg["Reply-To"])
+        self.assertNotIn("\r", sent_msg["Subject"])
+        self.assertNotIn("\n", sent_msg["Subject"])
+        self.assertNotIn("\r", sent_msg["From"])
+        self.assertNotIn("\n", sent_msg["From"])
+        self.assertNotIn("\r", sent_msg["To"])
+        self.assertNotIn("\n", sent_msg["To"])
+
+        body = sent_msg.get_content()
+        self.assertIn("#0f172a", body)
+        self.assertIn("#e11d48", body)
+        self.assertNotIn("<script>", body)
+        self.assertIn("Alice &lt;script&gt;alert(1)&lt;/script&gt;", body)
+        self.assertIn("Acme &quot;Corp&quot; &amp; Co", body)
+        self.assertIn("+91 9876543210", body)
+        self.assertIn("AI &amp; Automation", body)
+        self.assertIn("Q2 2026", body)
+        self.assertIn("https://foyertech.com/contact?ref=&lt;xss&gt;", body)
+        self.assertIn("SA-101", body)
+        self.assertIn("Need help &lt;script&gt;evil()&lt;/script&gt; &amp; &quot;quotes&quot;", body)
+
+        # Raw fallback when interest key is not in FOYERTECH_INTEREST_LABELS
+        mock_smtp.reset_mock()
+        with patch(
+            "foyertech_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp
+        ):
+            fallback_res = send_contact_admin_notification(
+                self._base_payload(interest="Custom Legacy <Audit>")
+            )
+        self.assertTrue(fallback_res["success"])
+        fallback_body = mock_smtp.send_message.call_args.args[0].get_content()
+        self.assertIn("Custom Legacy &lt;Audit&gt;", fallback_body)
+
+    def test_visitor_confirmation_addresses_visitor_with_support_reply_to(self):
+        mock_smtp = MagicMock()
+        mock_smtp.__enter__.return_value = mock_smtp
+        payload = self._base_payload(email="visitor@example.com")
+
+        with patch(
+            "foyertech_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp
+        ):
+            result = send_contact_visitor_confirmation(payload)
+
+        self.assertEqual(
+            result, {"success": True, "skipped": False, "reason": None, "error": None}
+        )
+        sent_msg = mock_smtp.send_message.call_args.args[0]
+        self.assertEqual(sent_msg["To"], "visitor@example.com")
+        self.assertEqual(sent_msg["Reply-To"], "support@foyertech.com")
+        self.assertNotEqual(sent_msg["Reply-To"], "visitor@example.com")
+
+        body = sent_msg.get_content()
+        self.assertIn("info@foyertech.com", body)
+        self.assertIn("https://foyertech.com", body)
+        self.assertNotIn("<script>", body)
+        self.assertIn("Alice &lt;script&gt;alert(1)&lt;/script&gt;", body)
+
+        # Falls back to config.from_email when config.reply_to is empty
+        self.config.reply_to = ""
+        self.config.save()
+        mock_smtp.reset_mock()
+        with patch(
+            "foyertech_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp
+        ):
+            send_contact_visitor_confirmation(payload)
+        sent_msg_fallback = mock_smtp.send_message.call_args.args[0]
+        self.assertEqual(sent_msg_fallback["Reply-To"], "noreply@foyertech.com")
+
+    def test_settings_gates_and_empty_recipients_skip_independently(self):
+        mock_smtp = MagicMock()
+        mock_smtp.__enter__.return_value = mock_smtp
+        payload = self._base_payload()
+
+        # enabled=False skips both
+        self.email_settings.enabled = False
+        self.email_settings.save()
+        with patch(
+            "foyertech_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp
+        ):
+            admin_res = send_contact_admin_notification(payload)
+            visitor_res = send_contact_visitor_confirmation(payload)
+        self.assertTrue(admin_res["success"])
+        self.assertTrue(admin_res["skipped"])
+        self.assertTrue(visitor_res["success"])
+        self.assertTrue(visitor_res["skipped"])
+        mock_smtp.send_message.assert_not_called()
+
+        # notify_contact=False skips admin while visitor still sends
+        self.email_settings.enabled = True
+        self.email_settings.notify_contact = False
+        self.email_settings.send_visitor_confirmation = True
+        self.email_settings.save()
+        with patch(
+            "foyertech_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp
+        ):
+            admin_res = send_contact_admin_notification(payload)
+            visitor_res = send_contact_visitor_confirmation(payload)
+        self.assertTrue(admin_res["skipped"])
+        self.assertFalse(visitor_res["skipped"])
+        self.assertTrue(visitor_res["success"])
+        mock_smtp.send_message.assert_called_once()
+        self.assertEqual(
+            mock_smtp.send_message.call_args.args[0]["To"], "alice@example.com"
+        )
+
+        # send_visitor_confirmation=False skips visitor while admin still sends
+        mock_smtp.reset_mock()
+        self.email_settings.notify_contact = True
+        self.email_settings.send_visitor_confirmation = False
+        self.email_settings.save()
+        with patch(
+            "foyertech_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp
+        ):
+            admin_res = send_contact_admin_notification(payload)
+            visitor_res = send_contact_visitor_confirmation(payload)
+        self.assertFalse(admin_res["skipped"])
+        self.assertTrue(admin_res["success"])
+        self.assertTrue(visitor_res["skipped"])
+        mock_smtp.send_message.assert_called_once()
+        self.assertIn("info@foyertech.com", mock_smtp.send_message.call_args.args[0]["To"])
+
+        # recipient_emails=[] skips admin cleanly while visitor still sends
+        mock_smtp.reset_mock()
+        self.email_settings.notify_contact = True
+        self.email_settings.send_visitor_confirmation = True
+        self.email_settings.recipient_emails = []
+        self.email_settings.save()
+        with patch(
+            "foyertech_cms.services.email_service.smtplib.SMTP", return_value=mock_smtp
+        ):
+            admin_res = send_contact_admin_notification(payload)
+            visitor_res = send_contact_visitor_confirmation(payload)
+        self.assertTrue(admin_res["success"])
+        self.assertTrue(admin_res["skipped"])
+        self.assertFalse(visitor_res["skipped"])
+        self.assertTrue(visitor_res["success"])
+        mock_smtp.send_message.assert_called_once()
+
+    def test_smtp_exception_returns_error_dict_without_raising(self):
+        payload = self._base_payload()
+        with patch(
+            "foyertech_cms.services.email_service.smtplib.SMTP",
+            side_effect=smtplib.SMTPException("SMTP connection refused"),
+        ):
+            admin_res = send_contact_admin_notification(payload)
+            visitor_res = send_contact_visitor_confirmation(payload)
+
+        self.assertEqual(
+            admin_res,
+            {
+                "success": False,
+                "skipped": False,
+                "reason": None,
+                "error": "SMTP connection refused",
+            },
+        )
+        self.assertEqual(
+            visitor_res,
+            {
+                "success": False,
+                "skipped": False,
+                "reason": None,
+                "error": "SMTP connection refused",
+            },
+        )
+
+        # Missing active config also returns error dict without raising
+        self.config.is_active = False
+        self.config.save()
+        admin_missing = send_contact_admin_notification(payload)
+        visitor_missing = send_contact_visitor_confirmation(payload)
+        self.assertFalse(admin_missing["success"])
+        self.assertFalse(admin_missing["skipped"])
+        self.assertIsNone(admin_missing["reason"])
+        self.assertTrue(admin_missing["error"])
+        self.assertFalse(visitor_missing["success"])
+        self.assertFalse(visitor_missing["skipped"])
+        self.assertIsNone(visitor_missing["reason"])
+        self.assertTrue(visitor_missing["error"])

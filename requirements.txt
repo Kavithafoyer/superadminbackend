@@ -35,3 +35,5 @@ boto3
 channels==4.3.2
 channels-redis==4.3.0
 daphne==4.2.3
+
+reportlab==5.1.3

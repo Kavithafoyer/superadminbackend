@@ -776,9 +776,6 @@ class DailyWorkUpdate(models.Model):
 
 # PARTNER COMMISSION
 
-from CRMSuperAdmin.models import *
-from CRMUserAdmin.models import *
-
 
 def PartnerCommissionRule_ID_I():
     try:
@@ -841,9 +838,9 @@ class PartnerCommission(models.Model):
 
     PartnerCommission_id = models.CharField(max_length=64, default=PartnerCommission_ID_I, blank=True, null=True)
     Partner_Id = models.ForeignKey(Partner, on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
-    Customer_Id = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
-    Invoice_Id = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
-    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
+    Customer_Id = models.ForeignKey('CRMSuperAdmin.Account', on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
+    Invoice_Id = models.ForeignKey('CRMSuperAdmin.Invoice', on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
+    Product_Id = models.ForeignKey('CRMSuperAdmin.ProductMaster', on_delete=models.CASCADE, related_name='partner_commissions', blank=True, null=True)
     Rule_Id = models.ForeignKey(PartnerCommissionRule, on_delete=models.SET_NULL, related_name='partner_commissions', blank=True, null=True)
     Commission_Type = models.CharField(max_length=50, choices=COMMISSION_TYPES, blank=True, null=True)
     Sales_Order_Value = models.DecimalField(max_digits=15, decimal_places=2, default=0.00, blank=True, null=True)
@@ -900,7 +897,7 @@ class PartnerCommissionInvoice(models.Model):
     Invoice_File = models.FileField(blank=True, null=True)
     Invoice_File_Name = models.CharField(max_length=100, blank=True, null=True)
     Approval_Status = models.CharField(max_length=30, choices=APPROVAL_STATUS, default='Submitted', blank=True, null=True)
-    Approved_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='approved_partner_commission_invoices', blank=True, null=True)
+    Approved_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='approved_partner_commission_invoices', blank=True, null=True)
     Approved_Date = models.DateTimeField(blank=True, null=True)
     Rejection_Reason = models.TextField(blank=True, null=True)
     Payment_Status = models.CharField(max_length=30, choices=PAYMENT_STATUS, default='Pending', blank=True, null=True)
