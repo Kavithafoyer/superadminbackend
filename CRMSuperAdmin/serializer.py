@@ -6169,3 +6169,95 @@ class SSOProviderSerializers(serializers.ModelSerializer):
         model = SSOProvider
         fields = '__all__'
         depth = 1
+
+
+
+class AccessReviewSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessReview
+        fields = '__all__'
+
+class AccessReviewSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessReview
+        fields = '__all__'
+        depth = 1
+
+
+class AccessReviewDetailSerializer(serializers.ModelSerializer):
+
+    User_Name = serializers.CharField(
+        source='User_Id.username',
+        read_only=True
+    )
+
+    Reviewer_Name = serializers.CharField(
+        source='Reviewer.username',
+        read_only=True
+    )
+
+    Review_Name = serializers.CharField(
+        source='AccessReview_Id.Review_Name',
+        read_only=True
+    )
+
+    class Meta:
+        model = AccessReviewDetail
+        fields = '__all__'
+        read_only_fields = (
+            'AccessReview_Id',
+            'User_Id',
+            'Reviewer',
+            'Current_Access',
+            'Updated_Access',
+            'Review_Status',
+            'Remarks',
+            'Reviewed_Date',
+            'Created_Date',
+            'Updated_Date'
+        )
+
+
+class AdminActivityLogSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AdminActivityLog
+        fields = '__all__'
+        read_only_fields = (
+            'Organization_Id',
+            'User_Id',
+            'User_Name',
+            'Activity',
+            'Module',
+            'Details',
+            'Record_Id',
+            'Old_Data',
+            'New_Data',
+            'IP_Address',
+            'Status',
+            'Is_Critical',
+            'Created_Date'
+        )
+
+
+class AdminActivityLogListSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AdminActivityLog
+        fields = (
+            'id',
+            'User_Id',
+            'User_Name',
+            'Activity',
+            'Module',
+            'Details',
+            'IP_Address',
+            'Status',
+            'Is_Critical',
+            'Created_Date'
+        )
+
+
+

@@ -6450,6 +6450,88 @@ class SSOProvider(models.Model):
         db_table = 'SSOProvider'
 
 
+class AccessReview(models.Model):
+
+    # Organization and Review Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Review_Name = models.CharField(max_length=200)
+    Description = models.TextField(blank=True, null=True)
+
+    # Review Configuration
+    Scope = models.CharField(max_length=50, null=True,blank=True)
+    Frequency = models.CharField(max_length=50, null=True,blank=True)
+    Due_Date = models.DateField()
+    Reviewer = models.ForeignKey(User, on_delete=models.PROTECT, related_name='assigned_access_reviews')
+
+    # Status Management
+    Status = models.CharField(max_length=30,null=True,blank=True )
+    Completed_Date = models.DateTimeField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_review_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_review_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'AccessReview'
+
+
+
+class AccessReviewDetail(models.Model):
+    
+    # Review and User Details
+    AccessReview_Id = models.ForeignKey(AccessReview, on_delete=models.PROTECT, related_name='review_details')
+    User_Id = models.ForeignKey(User, on_delete=models.PROTECT, related_name='user_access_reviews')
+    Reviewer = models.ForeignKey(User, on_delete=models.PROTECT, related_name='assigned_user_access_reviews')
+
+    # Access Snapshot
+    Current_Access = models.JSONField(default=dict, blank=True)
+    Updated_Access = models.JSONField(default=dict, blank=True)
+
+    # Review Status
+    Review_Status = models.CharField(max_length=30, blank=True,null=True)
+    Remarks = models.TextField(blank=True, null=True)
+    Reviewed_Date = models.DateTimeField(blank=True, null=True)
+
+    # Audit Fields
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'AccessReviewDetail'
+
+
+
+class AdminActivityLog(models.Model):
+    # Organization and User Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    User_Id = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='admin_activity_logs', blank=True, null=True)
+    User_Name = models.CharField(max_length=255, blank=True, null=True)
+
+    # Activity Details
+    Activity = models.CharField(max_length=150)
+    Module = models.CharField(max_length=150)
+    Details = models.TextField(blank=True, null=True)
+    Record_Id = models.CharField(max_length=100, blank=True, null=True)
+
+    # Data Change History
+    Old_Data = models.JSONField(default=dict, blank=True)
+    New_Data = models.JSONField(default=dict, blank=True)
+
+    # Request Details
+    IP_Address = models.GenericIPAddressField(blank=True, null=True)
+
+    # Status Management
+    Status = models.CharField(max_length=20, )
+    Is_Critical = models.BooleanField(default=False)
+
+    # Activity Timestamp
+    Created_Date = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'AdminActivityLog'
 
 
 
