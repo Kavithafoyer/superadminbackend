@@ -12973,28 +12973,7 @@ class GeneratePerformanceInvoice(APIView):
 
             with transaction.atomic():
 
-<<<<<<<<< Temporary merge branch 1
-                performance_invoice_id = (
-                    "PIN" +
-                    str(
-                        ID(
-                            PerformanceInvoice,
-                            PerformanceInvoiceSerializer,
-                            "PerformanceInvoice_Id"
-                        )
-                    )
-
-
-
-
-                )
-
-                invoice = PerformanceInvoice.objects.create(
-
-                    PerformanceInvoice_Id=performance_invoice_id,
-=========
                 invoice = ProformaInvoice.objects.create(
->>>>>>>>> Temporary merge branch 2
 
                     Organization_Id=renewal.Organization_Id,
 
