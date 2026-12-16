@@ -168,22 +168,34 @@ def send_extension_invoice_email(invoice, to_email=None, request=None):
         f'</tr>'
     )
 
+    is_paid = str(invoice.Status or '').upper() == 'PAID'
+    status_line = 'Payment Confirmed (PAID) — Your extension(s) are now active.' if is_paid else 'is ready for payment.'
+
     text_body = (
         f'Hello {customer_label},\n\n'
-        f'Your extension invoice {invoice.Invoice_No} for {invoice.Project_Code} is ready.\n\n'
+        f'Your extension invoice {invoice.Invoice_No} for {invoice.Project_Code} — {status_line}\n\n'
         f'Items:\n{item_lines_txt}\n\n'
         f'Total Amount: {invoice.Currency_Code} {invoice.Total_Amount}\n'
-        f'Due Date: {invoice.Due_Date or "Immediate"}\n\n'
-        f'Pay Now: {pay_url}\n\n'
-        f'Thank you,\nPegatto SuperAdmin Billing'
+        f'Status: {invoice.Status}\n'
+        + ('' if is_paid else f'Due Date: {invoice.Due_Date or "Immediate"}\n\nPay Now: {pay_url}\n')
+        + '\nThank you,\nPegatto SuperAdmin Billing'
+    )
+
+    action_block = (
+        '<div style="display:inline-block;background:#01875f;color:#ffffff;font-weight:bold;padding:10px 18px;border-radius:8px;">'
+        'PAID &amp; ACTIVATED'
+        '</div>'
+        if is_paid
+        else f'<a href="{escape(pay_url)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:8px;">Pay Now</a>'
+        f'<p style="margin:16px 0 0;font-size:12px;color:#64748b;">Or open this payment link: <a href="{escape(pay_url)}">{escape(pay_url)}</a></p>'
     )
 
     html_body = f"""
     <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#0f172a;background:#f8fafc;">
       <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:24px;">
-        <h2 style="margin:0 0 8px;color:#0f172a;">Invoice {escape(invoice.Invoice_No)}</h2>
+        <h2 style="margin:0 0 8px;color:#0f172a;">Invoice {escape(invoice.Invoice_No)} ({escape(invoice.Status)})</h2>
         <p style="margin:0 0 16px;color:#475569;font-size:14px;">
-          Hello {escape(customer_label)}, your extension invoice for <strong>{escape(invoice.Project_Code)}</strong> is ready for payment.
+          Hello {escape(customer_label)}, your extension invoice for <strong>{escape(invoice.Project_Code)}</strong> {escape(status_line)}
         </p>
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:16px;">
           <thead>
@@ -198,20 +210,15 @@ def send_extension_invoice_email(invoice, to_email=None, request=None):
         <div style="background:#f8fafc;border-radius:8px;padding:12px 14px;font-size:13px;margin-bottom:20px;">
           <div><strong>Subtotal:</strong> {escape(invoice.Currency_Code)} {invoice.Base_Amount}</div>
           <div><strong>Tax ({invoice.Tax_Percentage}%):</strong> {escape(invoice.Currency_Code)} {invoice.Tax_Amount}</div>
-          <div style="font-size:16px;margin-top:6px;"><strong>Total Payable:</strong> {escape(invoice.Currency_Code)} {invoice.Total_Amount}</div>
+          <div style="font-size:16px;margin-top:6px;"><strong>Total {"Paid" if is_paid else "Payable"}:</strong> {escape(invoice.Currency_Code)} {invoice.Total_Amount}</div>
         </div>
-        <a href="{escape(pay_url)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:8px;">
-          Pay Now
-        </a>
-        <p style="margin:16px 0 0;font-size:12px;color:#64748b;">
-          Or open this payment link: <a href="{escape(pay_url)}">{escape(pay_url)}</a>
-        </p>
+        {action_block}
       </div>
     </div>
     """
 
     message = EmailMultiAlternatives(
-        subject=f'Extension Invoice {invoice.Invoice_No} ({invoice.Project_Code})',
+        subject=f'{"Paid " if is_paid else ""}Extension Invoice {invoice.Invoice_No} ({invoice.Project_Code})',
         body=text_body,
         from_email=getattr(settings, 'EMAIL_HOST_USER', None) or getattr(settings, 'DEFAULT_FROM_EMAIL', 'billing@pegatto.com'),
         to=[recipient],
