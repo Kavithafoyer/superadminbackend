@@ -832,6 +832,69 @@ path('ExtensionMediaUpload/', ExtensionMediaUploadAPI.as_view(), name='Extension
 path('ExtensionReviewCRUD/', ExtensionReviewCRUD.as_view(), name='ExtensionReviewCRUD'),
 path('ExtensionReviewHelpful/', ExtensionReviewHelpful.as_view(), name='ExtensionReviewHelpful'),
 
+path('CustomAssetCRUD/', CustomAssetCRUD.as_view()),
+path('CustomAssetSearch/', CustomAssetSearch.as_view()),
+path('CustomAssetFilter/', CustomAssetFilter.as_view()),
+path('CustomAssetList/', CustomAssetList.as_view()),
+path('CustomAssetwithoutpagination/', CustomAssetwithoutpagination.as_view()),
+path('CustomAssetCategoryCount/', CustomAssetCategoryCount.as_view()),
+path('CustomAssetBulkAction/', CustomAssetBulkAction.as_view()),
+
+path('BrandingSettingCRUD/', BrandingSettingCRUD.as_view()),
+path('BrandingSettingReset/', BrandingSettingReset.as_view()),
+
+path('AuthenticationSettingCRUD/', AuthenticationSettingCRUD.as_view()),
+path('AuthenticationSettingReset/', AuthenticationSettingReset.as_view()),
+path('AuthenticationSettingSearch/', AuthenticationSettingSearch.as_view()),
+path('AuthenticationSettingList/', AuthenticationSettingList.as_view()),
+path('AuthenticationSettingwithoutpagination/', AuthenticationSettingwithoutpagination.as_view()),
+
+path('JobQueueCRUD/', JobQueueCRUD.as_view()),
+path('JobQueueList/', JobQueueList.as_view()),
+path('JobQueueAction/', JobQueueAction.as_view()),
+path('JobQueueMetrics/', JobQueueMetrics.as_view()),
+
+path('BackgroundWorkerCRUD/', BackgroundWorkerCRUD.as_view()),
+path('BackgroundWorkerList/', BackgroundWorkerList.as_view()),
+path('BackgroundWorkerAction/', BackgroundWorkerAction.as_view()),
+path('BackgroundWorkerMetrics/', BackgroundWorkerMetrics.as_view()),
+
+path('PermissionSetCRUD/', PermissionSetCRUD.as_view()),
+path('DataAccessRestrictionCRUD/', DataAccessRestrictionCRUD.as_view()),
+path('AccessControlOverview/', AccessControlOverview.as_view()),
+path('AccessControlMatrix/', AccessControlMatrix.as_view()),
+
+path('AccessProfileCRUD/', AccessProfileCRUD.as_view()),
+path('AccessProfileList/', AccessProfileList.as_view()),
+path('AccessProfileKPI/', AccessProfileKPI.as_view()),
+
+path('FeatureConfigurationCRUD/', FeatureConfigurationCRUD.as_view()),
+path('FeatureBusinessRuleCRUD/', FeatureBusinessRuleCRUD.as_view()),
+path('FeatureConfigurationSummary/', FeatureConfigurationSummary.as_view()),
+
+path('PlatformTenantCRUD/', PlatformTenantCRUD.as_view()),
+path('PlatformTenantList/', PlatformTenantList.as_view()),
+path('PlatformTenantDomainCheck/', PlatformTenantDomainCheck.as_view()),
+
+path('AuditMonitoringOverview/', AuditMonitoringOverview.as_view()),
+path('AuditLogExport/', AuditLogExport.as_view()),
+path('SecurityEventAlertCRUD/', SecurityEventAlertCRUD.as_view()),
+path('SecurityEventAlertAction/', SecurityEventAlertAction.as_view()),
+
+path('GeneralSettingCRUD/', GeneralSettingCRUD.as_view()),
+path('GeneralSecuritySettingCRUD/', GeneralSecuritySettingCRUD.as_view()),
+path('SessionAccessSettingCRUD/', SessionAccessSettingCRUD.as_view()),
+path('DataProtectionSettingCRUD/', DataProtectionSettingCRUD.as_view()),
+path('ComplianceSettingCRUD/', ComplianceSettingCRUD.as_view()),
+path('SystemParameterCRUD/', SystemParameterCRUD.as_view()),
+path('ScheduledJobCRUD/', ScheduledJobCRUD.as_view()),
+path('ScheduledJobAction/', ScheduledJobAction.as_view()),
+path('JobHistoryCRUD/', JobHistoryCRUD.as_view()),
+path('JobHistoryAction/', JobHistoryAction.as_view()),
+path('JobAlertCRUD/', JobAlertCRUD.as_view()),
+path('JobAlertAction/', JobAlertAction.as_view()),
+path('TenantRuntimeConfig/', TenantRuntimeConfig.as_view()),
+
 # Demo Requests
 path('DemoRequestCRUD/', DemoRequestCRUD.as_view(), name='demo-request-crud'),
 path('DemoRequestListwithPagination/', DemoRequestListwithPagination.as_view(), name='demo-request-list-paginated'),

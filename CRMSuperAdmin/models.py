@@ -234,7 +234,7 @@ def Account_ID_I():
 
 
 class Account(models.Model):
-    
+
     #for customer
     Account_Status=models.CharField(max_length=1000,blank=True,null=True)
     Account_Classification=models.CharField(max_length=1000,blank=True,null=True)
@@ -246,10 +246,10 @@ class Account(models.Model):
     SLA_Tier=models.CharField(max_length=1000,blank=True,null=True)
     Description=models.CharField(max_length=1000,blank=True,null=True)
     Cloudflare_File=models.JSONField(max_length=1000,blank=True,null=True)
-    
-    
-    
-    
+
+
+
+
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
     Account_Id = models.CharField(unique=True, max_length=20, default=Account_ID_I, blank=True, null=True)
     File = models.FileField(blank=True, null=True)
@@ -475,8 +475,8 @@ class DocumentMaster(models.Model):
     Is_Deleted = models.BooleanField(default=False)
     class Meta:
         db_table = 'DocumentMaster'
-        
-        
+
+
 class AddonMaster(models.Model):
     BILLING_CYCLE_CHOICES = BILLING_CYCLE_CHOICES
 
@@ -566,7 +566,7 @@ class AddonProductCompatibility(models.Model):
 # 4. PRICE TEMPLATES
 
 class AddonPriceTemplate(models.Model):
-    AddonPriceTemplate_Id = models.CharField(max_length=50,unique=True,default=AddonPriceTemplate_I)   
+    AddonPriceTemplate_Id = models.CharField(max_length=50,unique=True,default=AddonPriceTemplate_I)
     Template_Code = models.CharField(max_length=50, unique=True)
     Template_Name = models.CharField(max_length=150)
     Description = models.TextField(blank=True, default='')
@@ -593,7 +593,7 @@ class AddonPriceTemplate(models.Model):
 
 class AddonPricing(models.Model):
 
-    AddonPricing_Id = models.CharField(max_length=50,unique=True,default=AddonPricing_I)   
+    AddonPricing_Id = models.CharField(max_length=50,unique=True,default=AddonPricing_I)
     Addon = models.ForeignKey('AddonMaster', on_delete=models.CASCADE, related_name='PricingDetails')
     Price_Template = models.ForeignKey('AddonPriceTemplate', on_delete=models.CASCADE, related_name='AddonPrices')
     Addon_Name = models.CharField(max_length=250, blank=True, null=True)
@@ -617,7 +617,7 @@ class AddonPricing(models.Model):
 # 6. TIERED PRICING
 
 class AddonTieredPricing(models.Model):
-    AddonTieredPricing_Id = models.CharField(max_length=50,unique=True,default=AddonTieredPricing_I)   
+    AddonTieredPricing_Id = models.CharField(max_length=50,unique=True,default=AddonTieredPricing_I)
     Addon_Pricing = models.ForeignKey('AddonPricing', on_delete=models.CASCADE, related_name='Tiers')
     Name = models.CharField(max_length=100, blank=True, default='')
     Rate_Details = models.JSONField(default=dict, blank=True)
@@ -651,7 +651,7 @@ class AddonDiscountCoupon(models.Model):
     Applicable_Products = models.ManyToManyField('ProductMaster', blank=True, related_name='DiscountCoupons')
     Applicable_Plans = models.ManyToManyField('Plan', blank=True, related_name='DiscountCoupons')
     Per_Customer_Limit = models.PositiveIntegerField(blank=True, null=True)
-    AddonDiscountCoupon_Id = models.CharField(max_length=50,unique=True,default=AddonDiscountCoupon_I)   
+    AddonDiscountCoupon_Id = models.CharField(max_length=50,unique=True,default=AddonDiscountCoupon_I)
     Coupon_Code = models.CharField(max_length=50, unique=True)
     Discount_Type = models.CharField(max_length=100,blank=True,null=True)
     Discount_Value = models.DecimalField(max_digits=12, decimal_places=2)
@@ -674,7 +674,7 @@ class AddonDiscountCoupon(models.Model):
 # 8. PRICE HISTORY
 
 class AddonPriceHistory(models.Model):
-    AddonPriceHistory_Id = models.CharField(max_length=50,unique=True,default=AddonPriceHistory_I)   
+    AddonPriceHistory_Id = models.CharField(max_length=50,unique=True,default=AddonPriceHistory_I)
     Addon_Pricing = models.ForeignKey('AddonPricing', on_delete=models.PROTECT, related_name='PriceHistory')
     Old_Base_Price = models.DecimalField(max_digits=12, decimal_places=2)
     New_Base_Price = models.DecimalField(max_digits=12, decimal_places=2)
@@ -682,7 +682,7 @@ class AddonPriceHistory(models.Model):
     Changed_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='Created_PriceHistory', blank=True, null=True)
     Change_Date = models.DateTimeField(default=date.today, blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-   
+
     class Meta:
         db_table = 'AddonPriceHistory'
         ordering = ['-Change_Date']
@@ -692,7 +692,7 @@ class AddonPriceHistory(models.Model):
 
 
 
-##created by Kavitha 
+##created by Kavitha
 
 def ProductCategory_I():
     Task = ProductCategory.objects.all().order_by('id').last()
@@ -804,7 +804,7 @@ class ProductMaster(models.Model):
     Release_Date = models.DateField(blank=True, null=True)
     Product_Logo = models.CharField(max_length=500,blank=True,null=True)
     Product_Icon = models.CharField(max_length=500,blank=True,null=True)
-    Lifecycle_stage = models.CharField(max_length=100,blank=True , null=True) 
+    Lifecycle_stage = models.CharField(max_length=100,blank=True , null=True)
     Is_Active = models.BooleanField(default=True, blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
     Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_product_master_set', blank=True, null=True)
@@ -4415,6 +4415,652 @@ class ExtensionReview(models.Model):
 
 
 
+
+
+from django.contrib.auth import get_user_model
+User = get_user_model()
+
+# ===============================================================
+# Branding & UI Module
+# ===============================================================
+
+# -----------------------------------------------------------------------
+# Custom Assets  (Screen 5 - all uploaded files are saved here)
+# -----------------------------------------------------------------------
+
+class CustomAsset(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Asset_Category = models.CharField(max_length=50, default='Other Assets', null=True, blank=True)     # Logos, Favicons / App Icons, Banners / Sliders, Login Backgrounds ...
+    Asset_Name = models.CharField(max_length=255, null=True, blank=True)                               # logo-light.png
+    Asset_File = models.FileField(null=True, blank=True)
+    Asset_File_Type = models.CharField(max_length=20, null=True, blank=True)                           # PNG, JPG, ICO, SVG, PDF
+    Asset_Mime_Type = models.CharField(max_length=100, null=True, blank=True)                          # image/png
+    Asset_File_Size_In_Bytes = models.BigIntegerField(null=True, blank=True)                           # 24580
+    Asset_Width_In_Px = models.IntegerField(null=True, blank=True)                                     # 300
+    Asset_Height_In_Px = models.IntegerField(null=True, blank=True)                                    # 80
+    Asset_Usage = models.CharField(max_length=50, default='Other', null=True, blank=True)              # Logo, Favicon, Banner, Login Background, Email Asset, UI Icon
+    Asset_Tags = models.TextField(null=True, blank=True)                                               # comma separated: "dark,header,education"
+    Asset_Alt_Text = models.CharField(max_length=255, null=True, blank=True)
+    Asset_Description = models.TextField(null=True, blank=True)
+    Asset_Status = models.CharField(max_length=20, default='Active', null=True, blank=True)            # Active / Inactive
+    Is_Default_Asset = models.BooleanField(default=False, null=True, blank=True)
+    Asset_Version = models.IntegerField(default=1, null=True, blank=True)                              # +1 when file is replaced
+
+    Uploaded_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='customasset_uploaded')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='customasset_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+
+    class Meta:
+        db_table = 'CustomAsset'
+        ordering = ['-id']
+
+
+# -------------------------------------------------------------------
+# Table 2 : Branding Setting  (only 1 row - setup for screens 1 to 4)
+# Each screen's fields start with that screen's name.
+# Each screen's Save Changes sends only its own fields (PATCH).
+# All images are FK to CustomAsset.
+# -------------------------------------------------------------------
+
+class BrandingSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, unique=True)
+    # ===========================================================
+    # Branding & Appearance
+    # ===========================================================
+    # Brand Identity
+    Branding_Platform_Name = models.CharField(max_length=150, default='Pegatto', null=True, blank=True)
+    Branding_Tagline = models.CharField(max_length=255, null=True, blank=True)
+    Branding_Company_Name = models.CharField(max_length=200, null=True, blank=True)
+    Branding_Support_Email = models.CharField(max_length=255, null=True, blank=True)
+    # Logo & Favicon
+    Branding_Platform_Logo = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Branding_Platform_Logo_+')     # 300 x 80 px
+    Branding_Favicon = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Branding_Favicon_+')           # 32 x 32 px
+    # Color Theme
+    Branding_Primary_Color = models.CharField(max_length=20, default='#6A00FF', null=True, blank=True)
+    Branding_Secondary_Color = models.CharField(max_length=20, default='#00B4FF', null=True, blank=True)
+    Branding_Accent_Color = models.CharField(max_length=20, default='#FF4D8D', null=True, blank=True)
+    Branding_Background_Color = models.CharField(max_length=20, default='#F8FAFC', null=True, blank=True)
+    # Application Theme
+    Branding_Application_Theme = models.CharField(max_length=20, default='Light', null=True, blank=True)    # Light / Dark / System
+    # Typography
+    Branding_Font_Family = models.CharField(max_length=100, default='Inter', null=True, blank=True)
+    # Layout & UI Options
+    Branding_Show_Platform_Tagline_On_Login = models.BooleanField(default=True, null=True, blank=True)
+    Branding_Compact_Sidebar = models.BooleanField(default=False, null=True, blank=True)
+    Branding_Rounded_Corners = models.BooleanField(default=True, null=True, blank=True)
+    Branding_Enable_Animations_And_Transitions = models.BooleanField(default=True, null=True, blank=True)
+    # Custom Styling (Advanced)
+    Branding_Custom_CSS = models.TextField(null=True, blank=True)
+    # ===========================================================
+    # Email Branding
+    # ===========================================================
+    Email_Enable_Branded_Emails = models.BooleanField(default=True, null=True, blank=True)
+    # Sender Details
+    Email_From_Name = models.CharField(max_length=150, null=True, blank=True)
+    Email_From_Email = models.CharField(max_length=255, null=True, blank=True)
+    Email_Reply_To_Email = models.CharField(max_length=255, null=True, blank=True)
+    Email_Enable_Delivery_And_Open_Tracking = models.BooleanField(default=True, null=True, blank=True)
+    # Email Header & Footer
+    Email_Header_Logo = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Email_Header_Logo_+')          # 300 x 80 px
+    Email_Header_Color = models.CharField(max_length=20, default='#6A00FF', null=True, blank=True)
+    Email_Background_Color = models.CharField(max_length=20, default='#F8FAFC', null=True, blank=True)
+    Email_Footer_Content = models.TextField(null=True, blank=True)
+    Email_Show_Company_Address = models.BooleanField(default=True, null=True, blank=True)
+    Email_Show_Social_Media_Links = models.BooleanField(default=True, null=True, blank=True)
+    Email_LinkedIn_URL = models.CharField(max_length=255, null=True, blank=True)
+    Email_Facebook_URL = models.CharField(max_length=255, null=True, blank=True)
+    Email_Instagram_URL = models.CharField(max_length=255, null=True, blank=True)
+    Email_YouTube_URL = models.CharField(max_length=255, null=True, blank=True)
+    # Email Template Styling
+    Email_Font_Family = models.CharField(max_length=100, default='Inter', null=True, blank=True)
+    Email_Font_Size = models.CharField(max_length=10, default='14px', null=True, blank=True)
+    Email_Primary_Button_Color = models.CharField(max_length=20, default='#6A00FF', null=True, blank=True)
+    Email_Button_Text_Color = models.CharField(max_length=20, default='#FFFFFF', null=True, blank=True)
+    Email_Button_Style = models.CharField(max_length=30, default='Rounded', null=True, blank=True)          # Rounded / Square / Pill
+    # (Email Templates list on this screen -> use your Notification Templates table)
+    # ===========================================================
+    # Login & Portal Branding
+    # ===========================================================
+    # Portal Branding
+    Login_Portal_Enable_Custom_Branding = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Title = models.CharField(max_length=150, null=True, blank=True)
+    Login_Portal_Tagline = models.CharField(max_length=255, null=True, blank=True)
+    Login_Portal_URL_Subdomain = models.CharField(max_length=255, null=True, blank=True)                   # login.pegatto.in
+    # Logo & Favicon
+    Login_Portal_Logo = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Login_Portal_Logo_+')          # 300 x 100 px
+    Login_Portal_Favicon = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Login_Portal_Favicon_+')       # 32 x 32 px
+    # Login Page Design
+    Login_Portal_Layout_Style = models.CharField(max_length=50, default='Split', null=True, blank=True)        # Split (Image + Login Form) / Centered
+    Login_Portal_Background_Type = models.CharField(max_length=30, default='Image', null=True, blank=True)     # Image / Color / Gradient
+    Login_Portal_Background_Image = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Login_Portal_Background_Image_+')
+    Login_Portal_Overlay_Opacity_Percent = models.IntegerField(default=40, null=True, blank=True)              # 0 - 100
+    Login_Portal_Show_Tagline_On_Login = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Show_Product_Icons = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Card_Style = models.CharField(max_length=50, default='Rounded with Shadow', null=True, blank=True)
+    # Portal Access & Links
+    Login_Portal_Show_Forgot_Password = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Show_Sign_Up_Trial = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Show_Help_Support = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Display_Social_Login_SSO = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_SSO_Microsoft = models.BooleanField(default=False, null=True, blank=True)
+    Login_Portal_SSO_Google = models.BooleanField(default=False, null=True, blank=True)
+    Login_Portal_SSO_LinkedIn = models.BooleanField(default=False, null=True, blank=True)
+    # Portal Theme Colors
+    Login_Portal_Primary_Color = models.CharField(max_length=20, default='#6A00FF', null=True, blank=True)
+    Login_Portal_Secondary_Color = models.CharField(max_length=20, default='#00B4FF', null=True, blank=True)
+    Login_Portal_Accent_Color = models.CharField(max_length=20, default='#FF4D8D', null=True, blank=True)
+    # ===========================================================
+    # White Labeling
+    # ===========================================================
+    White_Label_Enable = models.BooleanField(default=False, null=True, blank=True)
+    # Brand Information
+    White_Label_Brand_Name = models.CharField(max_length=150, null=True, blank=True)
+    White_Label_Brand_Tagline = models.CharField(max_length=255, null=True, blank=True)
+    White_Label_Support_Email = models.CharField(max_length=255, null=True, blank=True)
+    White_Label_Support_Phone = models.CharField(max_length=20, null=True, blank=True)
+    White_Label_Website_URL = models.CharField(max_length=255, null=True, blank=True)
+    # Brand Assets
+    White_Label_Logo_Light = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='White_Label_Logo_Light_+')     # 300 x 80 px
+    White_Label_Logo_Dark = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='White_Label_Logo_Dark_+')
+    White_Label_Favicon = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='White_Label_Favicon_+')        # 32 x 32 px
+    # Product & Platform Branding
+    White_Label_Platform_Name = models.CharField(max_length=150, null=True, blank=True)        # instead of Pegatto
+    White_Label_Product_Name = models.CharField(max_length=150, null=True, blank=True)         # e.g. Academy
+    White_Label_Hide_Pegatto_References = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Help_And_Docs_URL = models.CharField(max_length=255, null=True, blank=True)
+    White_Label_Custom_Footer_Text = models.CharField(max_length=255, null=True, blank=True)
+    # Portal Branding Scope (where white labeling applies)
+    White_Label_Apply_To_Login_Page = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Apply_To_Admin_Portal = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Apply_To_Emails_And_Notifications = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Apply_To_User_Portals = models.BooleanField(default=True, null=True, blank=True)        # Customer / Tenant
+    White_Label_Apply_To_Partner_Portal = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Apply_To_Help_Center = models.BooleanField(default=True, null=True, blank=True)
+    # Advanced Settings
+    White_Label_Use_Custom_Domain = models.BooleanField(default=False, null=True, blank=True)           # CNAME
+    White_Label_Custom_Domain_Name = models.CharField(max_length=255, null=True, blank=True)            # app.yourcompany.com
+    White_Label_Hide_Powered_By_Text = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Use_Custom_Terms_And_Privacy_Links = models.BooleanField(default=False, null=True, blank=True)
+    White_Label_Terms_URL = models.CharField(max_length=255, null=True, blank=True)
+    White_Label_Privacy_URL = models.CharField(max_length=255, null=True, blank=True)
+    # ===========================================================
+    # Audit
+    # ===========================================================
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='brandingsetting_created_by')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='brandingsetting_updated_by')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+
+    class Meta:
+        db_table = 'BrandingSetting'
+        ordering = ['-id']
+
+
+# ---------------------------------------------------------------
+# Authentication Setting  (Security Configuration -> Authentication)
+# Setup screen - usually only 1 row.
+# Each section's fields start with the section name.
+# ---------------------------------------------------------------
+class AuthenticationSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, unique=True)
+    # ================= Login Policy =================
+    Login_Policy_Authentication_Mode = models.CharField(max_length=100, default='Username & Password', null=True, blank=True)    # Username & Password / Email & Password / SSO Only
+    Login_Policy_Password_Policy_Profile = models.CharField(max_length=100, default='Strong', null=True, blank=True)             # Strong / Medium / Basic
+    Login_Policy_Enforce_Strong_Passwords = models.BooleanField(default=True, null=True, blank=True)
+    Login_Policy_Allow_Only_Registered_Users = models.BooleanField(default=True, null=True, blank=True)
+    Login_Policy_Allow_Self_Registration_With_Approval = models.BooleanField(default=False, null=True, blank=True)
+    Login_Policy_Block_Login_After_Failed_Attempts = models.BooleanField(default=False, null=True, blank=True)
+    Login_Policy_Max_Failed_Attempts = models.IntegerField(default=5, null=True, blank=True)
+    # ================= Multi-Factor Authentication (MFA) =================
+    MFA_Enable = models.BooleanField(default=True, null=True, blank=True)
+    # MFA Methods (select one or more)
+    MFA_Method_OTP_Via_Email = models.BooleanField(default=True, null=True, blank=True)
+    MFA_Method_OTP_Via_SMS = models.BooleanField(default=True, null=True, blank=True)
+    MFA_Method_Authenticator_App_TOTP = models.BooleanField(default=False, null=True, blank=True)
+    MFA_Method_Hardware_Security_Key_FIDO2 = models.BooleanField(default=False, null=True, blank=True)
+    # MFA Enforcement
+    MFA_Enforcement = models.CharField(max_length=50, default='All Users', null=True, blank=True)        # All Users / Admin & Internal Users Only / By Role / User Group / Optional (User Choice)
+    MFA_Enforcement_Roles_Or_Groups = models.TextField(null=True, blank=True)                            # only when "By Role / User Group" -> comma separated role / group ids
+    # ================= Single Sign-On (SSO) =================
+    SSO_Enable = models.BooleanField(default=False, null=True, blank=True)
+    SSO_Identity_Provider = models.CharField(max_length=100, null=True, blank=True)                      # Microsoft Entra (Azure AD) / Google / Okta
+    SSO_Protocol = models.CharField(max_length=50, default='SAML 2.0', null=True, blank=True)            # SAML 2.0 / OAuth 2.0 / OpenID Connect
+    # Configure SSO popup
+    SSO_Client_ID = models.CharField(max_length=255, null=True, blank=True)
+    SSO_Client_Secret = models.CharField(max_length=500, null=True, blank=True)
+    SSO_Tenant_ID = models.CharField(max_length=255, null=True, blank=True)
+    SSO_Metadata_URL = models.CharField(max_length=500, null=True, blank=True)
+    SSO_Redirect_URL = models.CharField(max_length=500, null=True, blank=True)
+    # ================= Two-Factor Authentication (2FA) =================
+    Two_FA_Enable = models.BooleanField(default=True, null=True, blank=True)
+    Two_FA_Method_TOTP_Authenticator_App = models.BooleanField(default=True, null=True, blank=True)
+    Two_FA_Method_OTP_Via_Email = models.BooleanField(default=True, null=True, blank=True)
+    Two_FA_Method_OTP_Via_SMS = models.BooleanField(default=True, null=True, blank=True)
+    # ================= Account Verification =================
+    Account_Verification_Email_For_New_Accounts = models.BooleanField(default=True, null=True, blank=True)
+    Account_Verification_Phone_OTP = models.BooleanField(default=True, null=True, blank=True)
+    Account_Verification_Require_Admin_Approval_For_New_Users = models.BooleanField(default=False, null=True, blank=True)
+    Account_Verification_On_Sensitive_Actions = models.BooleanField(default=True, null=True, blank=True)     # password reset, email change
+    # ================= Login Security Options =================
+    Login_Security_Session_Timeout_Inactivity = models.CharField(max_length=50, default='30 Minutes', null=True, blank=True)
+    Login_Security_Remember_Me_Persistent_Login = models.BooleanField(default=True, null=True, blank=True)
+    Login_Security_Restrict_Login_From_Untrusted_Devices_IPs = models.BooleanField(default=True, null=True, blank=True)
+    Login_Security_Allow_Concurrent_Sessions = models.CharField(max_length=50, default='1 (Single Session)', null=True, blank=True)
+    # ================= Audit =================
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='authenticationsetting_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='authenticationsetting_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+
+    class Meta:
+        db_table = 'AuthenticationSetting'
+        ordering = ['-id']
+
+
+
+
+class SystemParameter(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, unique=True)   # change to FK of your Tenant model
+    # Master Data / Numbering / Templates
+    Master_Data = models.JSONField(null=True, blank=True)
+    Numbering_Rules = models.JSONField(null=True, blank=True)
+    Email_Templates = models.JSONField(null=True, blank=True)
+    # System Preferences
+    Enable_Multi_Tenant_Mode = models.BooleanField(default=True)
+    Enable_Audit_Logging = models.BooleanField(default=True)
+    Enable_Notifications = models.BooleanField(default=True)
+    Enable_Data_Masking = models.BooleanField(default=True)
+    Allow_Self_Tenant_Registration = models.BooleanField(default=False)
+    Show_Partner_Option_To_Tenants = models.BooleanField(default=True)
+    # Date, Time & Localization
+    Default_Time_Zone = models.CharField(max_length=100, default="Asia/Kolkata",null=True, blank=True)
+    Date_Format = models.CharField(max_length=20, default="DD MMM YYYY",null=True, blank=True)
+    Time_Format = models.CharField(max_length=20, default="12 Hour",null=True, blank=True)
+    Default_Language = models.CharField(max_length=20, default="en-IN",null=True, blank=True)
+    # Email & Notification
+    SMTP_Provider = models.CharField(max_length=50, default="GoDaddy",null=True, blank=True)
+    From_Email = models.EmailField(default="noreply@pegatto.in",null=True, blank=True)
+    From_Name = models.CharField(max_length=150, default="Pegatto Platform",null=True, blank=True)
+    # File & Storage
+    Storage_Type = models.CharField(max_length=50, default="Cloud",null=True, blank=True)
+    Max_File_Size_MB = models.PositiveIntegerField(default=100,null=True, blank=True)
+    Allowed_File_Types = models.CharField(max_length=255, default="pdf,doc,docx,xls,xlsx,ppt,jpg,png",null=True, blank=True)
+    File_Retention_Years = models.PositiveIntegerField(default=3,null=True, blank=True)
+    # API & System Limits
+    API_Rate_Limit_Per_Minute = models.PositiveIntegerField(default=1000,null=True, blank=True)
+    Max_API_Keys_Per_Tenant = models.PositiveIntegerField(default=10,null=True, blank=True)
+    Session_Timeout_Minutes = models.PositiveIntegerField(default=30,null=True, blank=True)
+    Max_Concurrent_Logins = models.PositiveIntegerField(default=3,null=True, blank=True)
+    # Other Parameters
+    Enable_Product_Trial_By_Default = models.BooleanField(default=True)
+    Allow_Addon_Purchase_Online = models.BooleanField(default=True)
+    Auto_Provision_Modules_On_Plan_Change = models.BooleanField(default=False)
+    Enable_System_Announcements = models.BooleanField(default=True)
+    Enable_Usage_Quota_Monitoring = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(auto_now_add=True,null=True, blank=True)
+    Updated_Date = models.DateTimeField(auto_now=True,null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='systemparameter_created')
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='systemparameter_updated')
+
+    class Meta:
+        db_table = 'SystemParameter'
+        ordering = ['-id']
+
+
+# ---------------------------------------------------------------
+# Job Queue Config  (Platform Configuration -> Job Queues)
+# ---------------------------------------------------------------
+class JobQueueConfig(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Queue_Name = models.CharField(max_length=100)
+    Description = models.CharField(max_length=255, null=True, blank=True)
+    Priority = models.CharField(max_length=20, default='Normal', null=True, blank=True)  # Normal / High / Low
+    Concurrency = models.PositiveIntegerField(default=4, null=True, blank=True)
+    Retry_Attempts = models.PositiveIntegerField(default=3, null=True, blank=True)
+    Retry_Delay_Minutes = models.PositiveIntegerField(default=5, null=True, blank=True)
+    Job_Timeout_Minutes = models.PositiveIntegerField(default=30, null=True, blank=True)
+    Dead_Letter_On_Max_Retry = models.BooleanField(default=True, null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Running', null=True, blank=True)  # Running / Paused / Idle
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='jobqueue_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='jobqueue_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'JobQueueConfig'
+        ordering = ['id']
+
+
+# ---------------------------------------------------------------
+# Background Worker Config  (Platform Configuration -> Background Workers)
+# ---------------------------------------------------------------
+class BackgroundWorkerConfig(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Worker_Name = models.CharField(max_length=120)
+    Host_Node = models.CharField(max_length=120, default='app-01', null=True, blank=True)
+    Worker_Type = models.CharField(max_length=50, default='Celery Worker', null=True, blank=True)
+    Concurrency = models.PositiveIntegerField(default=4, null=True, blank=True)
+    Queues = models.JSONField(default=list, null=True, blank=True)
+    Auto_Restart = models.BooleanField(default=True, null=True, blank=True)
+    Instances = models.PositiveIntegerField(default=1, null=True, blank=True)
+    Max_Memory_MB = models.PositiveIntegerField(default=2048, null=True, blank=True)
+    Max_Tasks_Per_Child = models.PositiveIntegerField(default=1000, null=True, blank=True)
+    Enable_Autoscaling = models.BooleanField(default=True, null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Running', null=True, blank=True)  # Running / Paused / Stopped
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='bgworker_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='bgworker_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'BackgroundWorkerConfig'
+        ordering = ['id']
+
+
+# ---------------------------------------------------------------
+# Access Control  (Security Configuration -> Access Control)
+# ---------------------------------------------------------------
+class PermissionSet(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Name = models.CharField(max_length=120)
+    Description = models.CharField(max_length=255, null=True, blank=True)
+    Modules_Count = models.CharField(max_length=30, default='0', null=True, blank=True)
+    Modules = models.JSONField(default=list, null=True, blank=True)
+    Permissions = models.JSONField(default=dict, null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Active', null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='permset_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='permset_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'PermissionSet'
+        ordering = ['id']
+
+
+class DataAccessRestriction(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Role_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Data_Access_Scope = models.CharField(max_length=60, default='Tenant Level', null=True, blank=True)
+    Record_Restriction = models.CharField(max_length=60, default='Own & Assigned', null=True, blank=True)
+    Data_Masking = models.BooleanField(default=True, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='dataaccess_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='dataaccess_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'DataAccessRestriction'
+        ordering = ['-id']
+
+
+# ---------------------------------------------------------------
+# Access Profile  (User Access & Setup -> Access Profile)
+# ---------------------------------------------------------------
+class AccessProfile(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Profile_Name = models.CharField(max_length=150)
+    Description = models.TextField(null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Active', null=True, blank=True)
+    Is_Draft = models.BooleanField(default=False, null=True, blank=True)
+    Module_Feature_Access = models.JSONField(default=list, null=True, blank=True)
+    Data_Access = models.JSONField(default=dict, null=True, blank=True)
+    Other_Settings = models.JSONField(default=dict, null=True, blank=True)
+    Assigned_Users = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name='access_profiles')
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='accessprofile_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='accessprofile_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'AccessProfile'
+        ordering = ['id']
+
+
+# ---------------------------------------------------------------
+# Feature Configuration  (Platform Configuration -> Feature Configuration)
+# ---------------------------------------------------------------
+class FeatureConfiguration(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Module = models.ForeignKey('ModuleMaster', on_delete=models.SET_NULL, null=True, blank=True, related_name='feature_configs')
+    Feature = models.ForeignKey('ProductFeature', on_delete=models.SET_NULL, null=True, blank=True, related_name='feature_configs')
+    Module_Name = models.CharField(max_length=150, null=True, blank=True)
+    Feature_Name = models.CharField(max_length=150, null=True, blank=True)
+    Is_Enabled = models.BooleanField(default=True)
+    Is_Draft = models.BooleanField(default=False)
+
+    # Advanced Rules
+    Feature_Dependency_Enabled = models.BooleanField(default=False)
+    Feature_Dependency_Value = models.CharField(max_length=255, null=True, blank=True)
+    Conditional_Visibility_Enabled = models.BooleanField(default=False)
+    Conditional_Visibility_Value = models.CharField(max_length=255, null=True, blank=True)
+    Field_Level_Access_Enabled = models.BooleanField(default=False)
+    Field_Level_Access_Config = models.JSONField(default=dict, null=True, blank=True)
+    Data_Scoping_Enabled = models.BooleanField(default=False)
+    Data_Scoping_Value = models.CharField(max_length=100, default='Own / Team / All Data', null=True, blank=True)
+    Automation_Workflow_Enabled = models.BooleanField(default=False)
+    Automation_Workflow_Value = models.CharField(max_length=255, null=True, blank=True)
+
+    # Access & Permissions (Role Access / User Access / Data Access Ownership)
+    Role_Access = models.JSONField(default=list, null=True, blank=True)
+    User_Access = models.JSONField(default=list, null=True, blank=True)
+    Data_Access_Ownership = models.JSONField(default=dict, null=True, blank=True)
+
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='featureconfig_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='featureconfig_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'FeatureConfiguration'
+        ordering = ['-id']
+
+
+class FeatureBusinessRule(models.Model):
+    Feature_Config = models.ForeignKey(FeatureConfiguration, on_delete=models.CASCADE, related_name='business_rules')
+    Rule_Name = models.CharField(max_length=150)
+    Condition_Logic = models.CharField(max_length=255, null=True, blank=True)
+    Action = models.CharField(max_length=255, null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Active', null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='featurerule_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='featurerule_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'FeatureBusinessRule'
+        ordering = ['id']
+
+# ---------------------------------------------------------------
+# Security Event Alert  (Security Configuration -> Audit & Monitoring)
+# ---------------------------------------------------------------
+class SecurityEventAlert(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Title = models.CharField(max_length=255)
+    Event_Type = models.CharField(max_length=100, null=True, blank=True)
+    Severity = models.CharField(max_length=20, default='Medium', null=True, blank=True)
+    Status = models.CharField(max_length=30, default='Open', null=True, blank=True)
+    Details = models.TextField(null=True, blank=True)
+    User_Email = models.CharField(max_length=255, null=True, blank=True)
+    IP_Address = models.CharField(max_length=64, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='secalert_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='secalert_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'SecurityEventAlert'
+        ordering = ['-id']
+
+
+# ---------------------------------------------------------------
+# Platform Configuration Models (General Settings, Security, System Parameters, Scheduler)
+# ---------------------------------------------------------------
+class GeneralSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Platform_Name = models.CharField(max_length=150, default='Pegatto')
+    Platform_URL = models.CharField(max_length=255, default='https://app.pegatto.in')
+    Default_Language = models.CharField(max_length=100, default='English (India)')
+    Default_Time_Zone = models.CharField(max_length=100, default='Asia/Kolkata (IST)')
+    Date_Format = models.CharField(max_length=100, default='DD MMM YYYY (02 Dec 2026)')
+    Time_Format = models.CharField(max_length=50, default='12 Hour (AM/PM)')
+    Currency = models.CharField(max_length=50, default='INR (₹)')
+    Week_Start_Day = models.CharField(max_length=30, default='Monday')
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='gensetting_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='gensetting_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'GeneralSetting'
+        ordering = ['-id']
+
+
+class GeneralSecuritySetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Security_Level = models.CharField(max_length=50, default='Standard')
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='gensec_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='gensec_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'GeneralSecuritySetting'
+        ordering = ['-id']
+
+
+class SessionAccessSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Active_Sessions = models.JSONField(default=list, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sessaccess_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sessaccess_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'SessionAccessSetting'
+        ordering = ['-id']
+
+
+class DataProtectionSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='dataprot_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='dataprot_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'DataProtectionSetting'
+        ordering = ['-id']
+
+
+class ComplianceSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='compliance_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='compliance_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'ComplianceSetting'
+        ordering = ['-id']
+
+
+class SystemParameterSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sysparam_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sysparam_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'SystemParameterSetting'
+        ordering = ['-id']
+
+
+class ScheduledJob(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Job_Name = models.CharField(max_length=150)
+    Job_Type = models.CharField(max_length=50, default='System')
+    Schedule = models.CharField(max_length=150, default='Every 15 Minutes')
+    Time_Zone = models.CharField(max_length=100, default='UTC')
+    Job_Action = models.CharField(max_length=255, null=True, blank=True)
+    Next_Run = models.CharField(max_length=100, null=True, blank=True)
+    Status = models.CharField(max_length=30, default='Enabled')
+    Enable_Job = models.BooleanField(default=True)
+    Run_As_Background = models.BooleanField(default=True)
+    Retain_History = models.BooleanField(default=True)
+    Max_Retries = models.IntegerField(default=3)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='schedjob_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='schedjob_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'ScheduledJob'
+        ordering = ['id']
+
+
+class JobExecutionHistory(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Executed_On = models.CharField(max_length=100)
+    Job_Name = models.CharField(max_length=150)
+    Job_Type = models.CharField(max_length=50, default='System')
+    Queue = models.CharField(max_length=100, default='default')
+    Duration = models.CharField(max_length=50, default='1.2s')
+    Status = models.CharField(max_length=30, default='Succeeded')
+    Records = models.IntegerField(default=0)
+    Retry_Count = models.CharField(max_length=30, default='0 / 3')
+    Error_Message = models.TextField(null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'JobExecutionHistory'
+        ordering = ['-id']
+
+
+class JobAlert(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Alert_Time = models.CharField(max_length=100)
+    Job_Name = models.CharField(max_length=150)
+    Alert_Type = models.CharField(max_length=100, default='Failure')
+    Severity = models.CharField(max_length=30, default='High')
+    Message = models.TextField()
+    Status = models.CharField(max_length=30, default='Open')
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'JobAlert'
+        ordering = ['-id']
 
 
 

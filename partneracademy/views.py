@@ -3557,30 +3557,66 @@ def _document_upload_response(key, content_type):
     }
 
 
+_DOC_SELECT_RELATED = (
+    "Product_Id",
+    "Created_By",
+    "Updated_By",
+    "Partner_Id",
+    "Customer_Id",
+    "PartnerTeamMember_Id",
+    "User_Id",
+)
+_DOC_URL_CACHE = {}  # key -> (url, expires_at_monotonic)
+_DOC_URL_CACHE_TTL = 1800  # 30 min (R2 presigned URLs expire in 4 hours)
+
+
+def _get_cached_doc_url(file_key, storage=None):
+    if not file_key:
+        return None
+    import time
+    now = time.monotonic()
+    cached = _DOC_URL_CACHE.get(file_key)
+    if cached and cached[1] > now:
+        return cached[0]
+    try:
+        storage = storage or _storage()
+        url = storage.url(file_key)
+        if len(_DOC_URL_CACHE) > 2000:
+            _DOC_URL_CACHE.clear()
+        _DOC_URL_CACHE[file_key] = (url, now + _DOC_URL_CACHE_TTL)
+        return url
+    except Exception:
+        return None
+
+
 def _get_document(document_id):
     if not document_id:
         return None
 
-    return TechnicalDocumentation.objects.filter(
+    return TechnicalDocumentation.objects.select_related(*_DOC_SELECT_RELATED).filter(
         id=document_id,
         Is_Deleted=False
     ).first()
 
 
-def _document_response(document):
+def _document_response(document, storage=None):
     """Return document data with a temporary R2 download URL."""
 
     data = TechnicalDocumentationSerializers(document).data
-
-    if document.Document_File:
-        try:
-            data["Document_URL"] = _storage().url(document.Document_File)
-        except Exception:
-            data["Document_URL"] = None
-    else:
-        data["Document_URL"] = None
-
+    data["Document_URL"] = _get_cached_doc_url(document.Document_File, storage=storage)
     return data
+
+
+def _document_list_response(queryset):
+    """Bulk-serialize TechnicalDocumentation queryset with cached R2 URLs."""
+    docs = list(queryset)
+    if not docs:
+        return []
+    storage = _storage()
+    serialized = TechnicalDocumentationSerializers(docs, many=True).data
+    for doc, item in zip(docs, serialized):
+        item["Document_URL"] = _get_cached_doc_url(doc.Document_File, storage=storage)
+    return serialized
 
 
 # ==========================================================
@@ -3688,7 +3724,9 @@ class TechnicalDocumentationGet(APIView):
 
                 return _reply(_document_response(document))
 
-            queryset = TechnicalDocumentation.objects.filter(
+            queryset = TechnicalDocumentation.objects.select_related(
+                *_DOC_SELECT_RELATED
+            ).filter(
                 Is_Deleted=False
             ).order_by("-id")
 
@@ -3735,10 +3773,7 @@ class TechnicalDocumentationGet(APIView):
                     Q(Original_Filename__icontains=search)
                 )
 
-            result = [
-                _document_response(document)
-                for document in queryset
-            ]
+            result = _document_list_response(queryset)
 
             return _reply({
                 "Count": len(result),
@@ -4060,7 +4095,9 @@ class TechnicalDocumentationProductModuleView(APIView):
         try:
             params = request.query_params
 
-            queryset = TechnicalDocumentation.objects.filter(
+            queryset = TechnicalDocumentation.objects.select_related(
+                *_DOC_SELECT_RELATED
+            ).filter(
                 Is_Deleted=False,
                 Status="Published"
             ).order_by("Product_Name", "Module_Name", "-id")
@@ -4079,12 +4116,13 @@ class TechnicalDocumentationProductModuleView(APIView):
 
             # Group documents product-wise and module-wise
             products = {}
+            serialized_docs = _document_list_response(queryset)
 
-            for document in queryset:
-
-                product_id = document.Product_Id_id
-                product_name = document.Product_Name or "Unknown Product"
-                module_name = document.Module_Name or "General"
+            for doc_data in serialized_docs:
+                raw_prod = doc_data.get("Product_Id")
+                product_id = raw_prod.get("id") if isinstance(raw_prod, dict) else raw_prod
+                product_name = doc_data.get("Product_Name") or "Unknown Product"
+                module_name = doc_data.get("Module_Name") or "General"
 
                 if product_id not in products:
                     products[product_id] = {
@@ -4099,9 +4137,7 @@ class TechnicalDocumentationProductModuleView(APIView):
                         "Documents": []
                     }
 
-                products[product_id]["Modules"][module_name]["Documents"].append(
-                    _document_response(document)
-                )
+                products[product_id]["Modules"][module_name]["Documents"].append(doc_data)
 
             result = []
 
