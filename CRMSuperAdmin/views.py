@@ -45148,6 +45148,7 @@ class AccessReviewDashboard(APIView):
 # Admin Log Activity :-
 
 from django.http import StreamingHttpResponse
+
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
@@ -45727,7 +45728,9 @@ class AdminActivityLogExport(APIView):
 
         response['Cache-Control'] = 'no-store'
 
-        return responseclass CSVBuffer:
+        return response
+        
+class CSVBuffer:
 
     def write(self, value):
 
