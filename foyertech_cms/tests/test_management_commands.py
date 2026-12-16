@@ -37,14 +37,24 @@ class SeedCommandTests(TestCase):
     def test_seed_command_is_idempotent_and_preserves_existing_content(self):
         call_command("seed_foyertech_cms")
 
-        self.assertEqual(FoyertechPage.objects.count(), 9)
+        self.assertEqual(FoyertechPage.objects.count(), 11)
         self.assertEqual(FoyertechService.objects.count(), 6)
         self.assertEqual(FoyertechIndustry.objects.count(), 6)
+
+        from foyertech_cms.legal_defaults import LEGAL_PAGE_DEFAULTS
 
         for slug in PAGE_SLUGS:
             page = FoyertechPage.objects.get(slug=slug)
             self.assertEqual(page.title, PAGE_TITLES[slug])
-            self.assertEqual(page.content, {})
+            if slug in LEGAL_PAGE_DEFAULTS:
+                self.assertEqual(page.content, LEGAL_PAGE_DEFAULTS[slug])
+                self.assertEqual(validate_content(get_page_schema(slug), page.content), {})
+            else:
+                self.assertEqual(page.content, {})
+
+        privacy_json = json.dumps(LEGAL_PAGE_DEFAULTS["privacy-policy-page"])
+        self.assertNotIn("G-Z34RBEZWMM", privacy_json)
+        self.assertNotIn("generate_lead", privacy_json)
 
         for idx, slug in enumerate(SERVICE_SLUGS, start=1):
             service = FoyertechService.objects.get(slug=slug)
@@ -71,7 +81,7 @@ class SeedCommandTests(TestCase):
 
         call_command("seed_foyertech_cms")
 
-        self.assertEqual(FoyertechPage.objects.count(), 9)
+        self.assertEqual(FoyertechPage.objects.count(), 11)
         self.assertEqual(FoyertechService.objects.count(), 6)
         self.assertEqual(FoyertechIndustry.objects.count(), 6)
 
@@ -299,7 +309,11 @@ class ImportPayloadCommandTests(TestCase):
 
 
 class UpdateFoyertechSeoBatch1CommandTests(TestCase):
-    CONTENT_PAGE_SLUGS = tuple(slug for slug in PAGE_SLUGS if slug != "site-settings")
+    CONTENT_PAGE_SLUGS = tuple(
+        slug
+        for slug in PAGE_SLUGS
+        if slug not in {"site-settings", "privacy-policy-page", "terms-of-service-page"}
+    )
 
     def _seed_custom_content(self) -> None:
         call_command("seed_foyertech_cms")

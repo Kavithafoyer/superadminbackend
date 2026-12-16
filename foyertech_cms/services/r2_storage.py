@@ -14,6 +14,7 @@ from PIL import Image
 from foyertech_cms.constants import MAX_UPLOAD_BYTES
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+R2_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 
 def _build_unique_filename(original_filename: str) -> str:
@@ -99,6 +100,7 @@ def upload_media_file(file_obj, original_filename: str, content_type: str) -> di
             Key=r2_key,
             Body=data,
             ContentType=mime_type,
+            CacheControl=R2_IMMUTABLE_CACHE_CONTROL,
         )
         public_url = (os.getenv("FOYERTECH_R2_PUBLIC_URL") or "").strip().rstrip("/")
         url = f"{public_url}/{r2_key}" if public_url else f"/{r2_key}"

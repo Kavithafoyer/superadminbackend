@@ -128,6 +128,7 @@ class R2StorageServiceTest(SimpleTestCase):
             self.assertEqual(put_kwargs["Bucket"], "foyertech-bucket")
             self.assertTrue(put_kwargs["Key"].startswith("cms/media/"))
             self.assertEqual(put_kwargs["ContentType"], "image/png")
+            self.assertEqual(put_kwargs["CacheControl"], "public, max-age=31536000, immutable")
             self.assertEqual(put_kwargs["Body"], png_bytes)
 
             self.assertEqual(result["r2_key"], put_kwargs["Key"])
