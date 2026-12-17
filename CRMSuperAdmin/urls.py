@@ -375,6 +375,11 @@ path('CEO_RecentCriticalBugs_TKM/', CEO_RecentCriticalBugs_TKM.as_view()),
 
 path('CEO_TicketSourceCount_TKM/', CEO_TicketSourceCount_TKM.as_view()),
 
+# Support Performance
+path('SupportPerformanceDashboardAPI/', SupportPerformanceDashboardAPI.as_view(), name='support-performance-dashboard'),
+path('SupportPerformanceFiltersAPI/', SupportPerformanceFiltersAPI.as_view(), name='support-performance-filters'),
+path('SupportPerformanceExportAPI/', SupportPerformanceExportAPI.as_view(), name='support-performance-export'),
+
 # Customer Support Dashboard
 path('CustomerSupportDashboard/', CustomerSupportDashboard.as_view(), name='customer-support-dashboard'),
 path('CustomerSupportTicketList/', CustomerSupportTicketList.as_view(), name='customer-support-ticket-list'),
@@ -426,6 +431,7 @@ path('CreatePegattoSubdomainAPIView/',CreatePegattoSubdomainAPIView.as_view()),
 
 # Product Master
 path('ProductMasterCRUD/', ProductMasterCRUD.as_view()),
+path('ProductMasterListWithoutPagination/', ProductMasterListWithoutPagination.as_view()),
 path('ProductMasterList/', ProductMasterListAPI.as_view()),
 path('ProductMasterLookups/', ProductMasterLookupsAPIView.as_view()),
 path('StatusLookup/', StatusLookupAPIView.as_view(), name='status-lookup'),
@@ -826,6 +832,69 @@ path('ExtensionMediaUpload/', ExtensionMediaUploadAPI.as_view(), name='Extension
 path('ExtensionReviewCRUD/', ExtensionReviewCRUD.as_view(), name='ExtensionReviewCRUD'),
 path('ExtensionReviewHelpful/', ExtensionReviewHelpful.as_view(), name='ExtensionReviewHelpful'),
 
+path('CustomAssetCRUD/', CustomAssetCRUD.as_view()),
+path('CustomAssetSearch/', CustomAssetSearch.as_view()),
+path('CustomAssetFilter/', CustomAssetFilter.as_view()),
+path('CustomAssetList/', CustomAssetList.as_view()),
+path('CustomAssetwithoutpagination/', CustomAssetwithoutpagination.as_view()),
+path('CustomAssetCategoryCount/', CustomAssetCategoryCount.as_view()),
+path('CustomAssetBulkAction/', CustomAssetBulkAction.as_view()),
+
+path('BrandingSettingCRUD/', BrandingSettingCRUD.as_view()),
+path('BrandingSettingReset/', BrandingSettingReset.as_view()),
+
+path('AuthenticationSettingCRUD/', AuthenticationSettingCRUD.as_view()),
+path('AuthenticationSettingReset/', AuthenticationSettingReset.as_view()),
+path('AuthenticationSettingSearch/', AuthenticationSettingSearch.as_view()),
+path('AuthenticationSettingList/', AuthenticationSettingList.as_view()),
+path('AuthenticationSettingwithoutpagination/', AuthenticationSettingwithoutpagination.as_view()),
+
+path('JobQueueCRUD/', JobQueueCRUD.as_view()),
+path('JobQueueList/', JobQueueList.as_view()),
+path('JobQueueAction/', JobQueueAction.as_view()),
+path('JobQueueMetrics/', JobQueueMetrics.as_view()),
+
+path('BackgroundWorkerCRUD/', BackgroundWorkerCRUD.as_view()),
+path('BackgroundWorkerList/', BackgroundWorkerList.as_view()),
+path('BackgroundWorkerAction/', BackgroundWorkerAction.as_view()),
+path('BackgroundWorkerMetrics/', BackgroundWorkerMetrics.as_view()),
+
+path('PermissionSetCRUD/', PermissionSetCRUD.as_view()),
+path('DataAccessRestrictionCRUD/', DataAccessRestrictionCRUD.as_view()),
+path('AccessControlOverview/', AccessControlOverview.as_view()),
+path('AccessControlMatrix/', AccessControlMatrix.as_view()),
+
+path('AccessProfileCRUD/', AccessProfileCRUD.as_view()),
+path('AccessProfileList/', AccessProfileList.as_view()),
+path('AccessProfileKPI/', AccessProfileKPI.as_view()),
+
+path('FeatureConfigurationCRUD/', FeatureConfigurationCRUD.as_view()),
+path('FeatureBusinessRuleCRUD/', FeatureBusinessRuleCRUD.as_view()),
+path('FeatureConfigurationSummary/', FeatureConfigurationSummary.as_view()),
+
+path('PlatformTenantCRUD/', PlatformTenantCRUD.as_view()),
+path('PlatformTenantList/', PlatformTenantList.as_view()),
+path('PlatformTenantDomainCheck/', PlatformTenantDomainCheck.as_view()),
+
+path('AuditMonitoringOverview/', AuditMonitoringOverview.as_view()),
+path('AuditLogExport/', AuditLogExport.as_view()),
+path('SecurityEventAlertCRUD/', SecurityEventAlertCRUD.as_view()),
+path('SecurityEventAlertAction/', SecurityEventAlertAction.as_view()),
+
+path('GeneralSettingCRUD/', GeneralSettingCRUD.as_view()),
+path('GeneralSecuritySettingCRUD/', GeneralSecuritySettingCRUD.as_view()),
+path('SessionAccessSettingCRUD/', SessionAccessSettingCRUD.as_view()),
+path('DataProtectionSettingCRUD/', DataProtectionSettingCRUD.as_view()),
+path('ComplianceSettingCRUD/', ComplianceSettingCRUD.as_view()),
+path('SystemParameterCRUD/', SystemParameterCRUD.as_view()),
+path('ScheduledJobCRUD/', ScheduledJobCRUD.as_view()),
+path('ScheduledJobAction/', ScheduledJobAction.as_view()),
+path('JobHistoryCRUD/', JobHistoryCRUD.as_view()),
+path('JobHistoryAction/', JobHistoryAction.as_view()),
+path('JobAlertCRUD/', JobAlertCRUD.as_view()),
+path('JobAlertAction/', JobAlertAction.as_view()),
+path('TenantRuntimeConfig/', TenantRuntimeConfig.as_view()),
+
 # Demo Requests
 path('DemoRequestCRUD/', DemoRequestCRUD.as_view(), name='demo-request-crud'),
 path('DemoRequestListwithPagination/', DemoRequestListwithPagination.as_view(), name='demo-request-list-paginated'),
@@ -1006,6 +1075,8 @@ path('CountryCurrencyLookups/', CountryCurrencyLookupsAPI.as_view(), name='count
 
 
 # Incident Management :-
+path('IncidentManagementFiltersAPI/', IncidentManagementFiltersAPI.as_view(), name='incident-management-filters'),
+path('IncidentManagementExportAPI/', IncidentManagementExportAPI.as_view(), name='incident-management-export'),
 
 path('IncidentConfigurationCRUD/',IncidentConfigurationCRUD.as_view()),
 path('IncidentConfigurationListwithPagination/',IncidentConfigurationListwithPagination.as_view()),
@@ -1184,6 +1255,69 @@ path('AccessGroupWithUserCount/',AccessGroupWithUserCount.as_view()),
 path('TicketManagementDashboard/',TicketManagementDashboard.as_view()),
 path('TicketManagementExport/',TicketManagementExport.as_view()),
 
+path('LoginPolicyCRUD/',LoginPolicyCRUD.as_view()),
+path('SecuritySettingsCRUD/',SecuritySettingsCRUD.as_view()),
+path('LoginSecurityDashboard/',LoginSecurityDashboard.as_view()),
+
+path('RecentLoginActivity/', RecentLoginActivity.as_view()),
+path('LoginActivityList/', LoginActivityList.as_view()),
+path('LoginActivitySearch/', LoginActivitySearch.as_view()),
+path('LoginActivityFilter/', LoginActivityFilter.as_view()),
+path('LoginSecuritySummary/',LoginSecuritySummary.as_view()),
+
+path('MFASettingsCRUD/',MFASettingsCRUD.as_view()),
+path('SSOProviderCRUD/',SSOProviderCRUD.as_view()),
+path('SSOProviderListwithPagination/',SSOProviderListwithPagination.as_view()),
+path('SSOProviderSearch/',SSOProviderSearch.as_view()),
+path('SSOProviderlistwithoutpaginaton/',SSOProviderlistwithoutpaginaton.as_view()),
+path('SSOProviderFilter/',SSOProviderFilter.as_view()),
+
+path('AccessReviewCRUD/',AccessReviewCRUD.as_view()),
+path('AccessReviewListwithPagination/',AccessReviewListwithPagination.as_view()),
+path('AccessReviewSearch/',AccessReviewSearch.as_view()),
+path('AccessReviewlistwithoutpaginaton/',AccessReviewlistwithoutpaginaton.as_view()),
+path('AccessReviewFilter/',AccessReviewFilter.as_view()),
+
+path('AccessReviewDetailRetrieve/<int:pk>/', AccessReviewDetailRetrieve.as_view(), name='AccessReviewDetailRetrieve'),
+path('AccessReviewDetailList/', AccessReviewDetailList.as_view(), name='AccessReviewDetailList'),
+path('AccessReviewDetailSearch/', AccessReviewDetailSearch.as_view(), name='AccessReviewDetailSearch'),
+path('AccessReviewDetailFilter/', AccessReviewDetailFilter.as_view(), name='AccessReviewDetailFilter'),
+
+# Access Review Functional APIs
+path('StartAccessReview/', StartAccessReview.as_view(), name='StartAccessReview'),
+path('AccessReviewAction/', AccessReviewAction.as_view(), name='AccessReviewAction'),
+path('CompleteAccessReview/', CompleteAccessReview.as_view(), name='CompleteAccessReview'),
+path('AccessReviewHistory/', AccessReviewHistory.as_view(), name='AccessReviewHistory'),
+path('AccessReviewDashboard/', AccessReviewDashboard.as_view(), name='AccessReviewDashboard'),
+
+
+# Admin Activity Log APIs
+path('AdminActivityLogRetrieve/<int:pk>/', AdminActivityLogRetrieve.as_view(), name='AdminActivityLogRetrieve'),
+path('AdminActivityLogList/', AdminActivityLogList.as_view(), name='AdminActivityLogList'),
+path('AdminActivityLogSearch/', AdminActivityLogSearch.as_view(), name='AdminActivityLogSearch'),
+path('AdminActivityLogFilter/', AdminActivityLogFilter.as_view(), name='AdminActivityLogFilter'),
+
+# Dashboard and Analytics APIs
+path('AdminActivityLogDashboard/', AdminActivityLogDashboard.as_view(), name='AdminActivityLogDashboard'),
+path('AdminActivityTrend/', AdminActivityTrend.as_view(), name='AdminActivityTrend'),
+path('AdminActivityByModule/', AdminActivityByModule.as_view(), name='AdminActivityByModule'),
+path('RecentCriticalActions/', RecentCriticalActions.as_view(), name='RecentCriticalActions'),
+
+# Export API
+path('AdminActivityLogExport/', AdminActivityLogExport.as_view(), name='AdminActivityLogExport'),
+
 
 
 ]
+
+# Register the same three operations for each supported report.
+from .usage_reports import REPORTS as _analytics_reports
+
+for _report in _analytics_reports:
+    urlpatterns.extend([
+        path(f'reports/{_report}/', AnalyticsReportAPI.as_view(), {'report': _report}, name=f'report-{_report}'),
+        path(f'reports/{_report}/filters/', AnalyticsReportFiltersAPI.as_view(),
+             {'report': _report}, name=f'report-{_report}-filters'),
+        path(f'reports/{_report}/export/', AnalyticsReportAPI.as_view(export=True),
+             {'report': _report}, name=f'report-{_report}-export'),
+    ])

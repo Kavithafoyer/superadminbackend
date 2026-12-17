@@ -20,6 +20,7 @@ urlpatterns = [
     path('PartnerMyTicketManagementList/', PartnerMyTicketManagementList.as_view(), name='partner-my-ticket-list'),
     path('PartnerAllTeamTicketManagementList/', PartnerAllTeamTicketManagementList.as_view(), name='partner-team-ticket-list'),
     path('PartnerTeamMemberTicketManagementList/', PartnerTeamMemberTicketManagementList.as_view(), name='partner-team-member-ticket-list'),
+    path('SubUserTicketManagementList/',SubUserTicketManagementList.as_view()),
 
 
     path('PartnerTeamMemberProfile/',PartnerTeamMemberProfile.as_view()),
@@ -195,7 +196,7 @@ urlpatterns = [
     path('PartnerTeamMemberDailyWorkUpdateList/',PartnerTeamMemberDailyWorkUpdateList.as_view()),
     path('PartnerMyDailyWorkUpdateList/',PartnerMyDailyWorkUpdateList.as_view()),
     path('PartnerAllteamDailyWorkUpdateList/',PartnerAllteamDailyWorkUpdateList.as_view()),
-
+    path('SubUserDailyWorkUpdateList/',SubUserDailyWorkUpdateList.as_view()),
 
     #for tenant provisioning job
     path('TenantProvisioningJobCRUD/',TenantProvisioningJobCRUD.as_view()),
