@@ -15436,15 +15436,23 @@ class AddonCategorySearch(ListAPIView):
         except Exception as e:
             raise Exception(f"Error while fetching Expense: {str(e)}")
 
-
 class AddonCategorylistwithoutpaginaton(APIView):
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = AddonCategory.objects.filter(Is_Deleted=False)
-        serialize = AddonCategorySerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+    def get(self, request, *args, **kwargs):
+        data = request.query_params
 
+        module = AddonCategory.objects.filter(
+            Is_Deleted=False,
+            Show_In_Marketplace=True
+        )
+
+        serialize = AddonCategorySerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+
+        return HttpResponse(
+            output,
+            content_type='application/json',
+            status=status.HTTP_200_OK
+        )
 
 class AddonCategoryFilter(ListAPIView):
     queryset=AddonCategory.objects.all()
@@ -27517,16 +27525,18 @@ class ProductUsageOverview(APIView):
 
                     continue
 
-                if subscription.status == "active":
+                sub_status = (subscription.status or "").strip().lower()
+
+                if sub_status == "active":
                     product_data["Active_Subscriptions"] += 1
 
-                elif subscription.status == "trial":
+                elif sub_status == "trial":
                     product_data["Trial_Subscriptions"] += 1
 
-                elif subscription.status == "expired":
+                elif sub_status == "expired":
                     product_data["Expired_Subscriptions"] += 1
 
-                elif subscription.status == "cancelled":
+                elif sub_status in ("cancelled", "canceled"):
                     product_data["Cancelled_Subscriptions"] += 1
 
                 allocated_users = (
@@ -27553,30 +27563,85 @@ class ProductUsageOverview(APIView):
             try:
                 api_metrics = PrometheusService.get_api_usage_metrics(
                     duration=prom_duration,
-                    product_code=product_id,
+                    product_code=None,
                     include_p95=True,
                     include_routes=False,
                     eval_time=eval_time,
                 )
                 prom_by_code = {
-                    k.lower(): v for k, v in api_metrics.get("products", {}).items()
+                    k.strip().lower(): v for k, v in api_metrics.get("products", {}).items()
                 }
                 reporting_products = 0
                 for item in product_details:
                     code = (item.get("Product_Id") or "").strip().lower()
-                    matched = prom_by_code.get(code)
-                    if not matched or matched["Total_API_Requests"] is None:
+                    name = (item.get("Product_Name") or "").strip().lower()
+                    candidate_keys = []
+                    for base in (code, name):
+                        if not base:
+                            continue
+                        for alias in (base, f"crm {base}", f"crm_{base}", f"crm-{base}"):
+                            if alias not in candidate_keys:
+                                candidate_keys.append(alias)
+
+                    matched_entries = [
+                        prom_by_code[k]
+                        for k in candidate_keys
+                        if k in prom_by_code and prom_by_code[k].get("Total_API_Requests") is not None
+                    ]
+                    if not matched_entries:
                         item["Monitoring_Status"] = "No_Data"
                         continue
+
                     reporting_products += 1
-                    item["Total_API_Requests"] = matched["Total_API_Requests"]
-                    item["Successful_API_Requests"] = matched["Successful_API_Requests"]
-                    item["Failed_API_Requests"] = matched["Failed_API_Requests"]
-                    item["Success_Rate"] = matched["Success_Rate"]
-                    item["Failure_Rate"] = matched["Failure_Rate"]
-                    item["Error_Rate"] = matched["Error_Rate"]
-                    item["Average_Response_Time_ms"] = matched["Average_Response_Time_ms"]
-                    item["P95_Response_Time_ms"] = matched["P95_Response_Time_ms"]
+                    if len(matched_entries) == 1:
+                        matched = matched_entries[0]
+                        item["Total_API_Requests"] = matched["Total_API_Requests"]
+                        item["Successful_API_Requests"] = matched["Successful_API_Requests"]
+                        item["Failed_API_Requests"] = matched["Failed_API_Requests"]
+                        item["Success_Rate"] = matched["Success_Rate"]
+                        item["Failure_Rate"] = matched["Failure_Rate"]
+                        item["Error_Rate"] = matched["Error_Rate"]
+                        item["Average_Response_Time_ms"] = matched["Average_Response_Time_ms"]
+                        item["P95_Response_Time_ms"] = matched["P95_Response_Time_ms"]
+                    else:
+                        total_req = sum(m["Total_API_Requests"] or 0 for m in matched_entries)
+                        succ_req = sum(m["Successful_API_Requests"] or 0 for m in matched_entries)
+                        fail_req = sum(m["Failed_API_Requests"] or 0 for m in matched_entries)
+                        item["Total_API_Requests"] = total_req
+                        item["Successful_API_Requests"] = succ_req
+                        item["Failed_API_Requests"] = fail_req
+                        if total_req > 0:
+                            item["Success_Rate"] = min(100.0, max(0.0, round((succ_req / total_req) * 100, 2)))
+                            fail_rate = min(100.0, max(0.0, round((fail_req / total_req) * 100, 2)))
+                            item["Failure_Rate"] = fail_rate
+                            item["Error_Rate"] = fail_rate
+                        else:
+                            item["Success_Rate"] = None
+                            item["Failure_Rate"] = None
+                            item["Error_Rate"] = None
+
+                        avg_pairs = [
+                            (m["Average_Response_Time_ms"], m["Total_API_Requests"] or 0)
+                            for m in matched_entries
+                            if m.get("Average_Response_Time_ms") is not None
+                        ]
+                        if avg_pairs:
+                            weight_sum = sum(w for _, w in avg_pairs)
+                            if weight_sum > 0:
+                                item["Average_Response_Time_ms"] = round(
+                                    sum(avg * w for avg, w in avg_pairs) / weight_sum, 2
+                                )
+                            else:
+                                item["Average_Response_Time_ms"] = round(
+                                    sum(avg for avg, _ in avg_pairs) / len(avg_pairs), 2
+                                )
+                        p95_vals = [
+                            m["P95_Response_Time_ms"]
+                            for m in matched_entries
+                            if m.get("P95_Response_Time_ms") is not None
+                        ]
+                        item["P95_Response_Time_ms"] = max(p95_vals) if p95_vals else None
+
                     item["Monitoring_Status"] = "Available"
                 if reporting_products == 0:
                     telemetry_status = "No_Data"
