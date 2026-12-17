@@ -6576,8 +6576,53 @@ class TicketEscalationRuleSerializers(serializers.ModelSerializer):
         depth = 1
 
 
+class TicketAssignmentRulePreviewSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
 
 
+class TicketAssignSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+    WorkflowStep_Id = serializers.IntegerField(min_value=1)
+
+    Remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default=''
+    )
+
+
+class TicketAllocateSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+    Assigned_To = serializers.IntegerField(min_value=1)
+
+    Remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default=''
+    )
+
+
+class TicketEscalateSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(
+        min_value=1
+    )
+
+    EscalationRule_Id = serializers.IntegerField(
+        min_value=1
+    )
+
+    Remarks = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        max_length=2000,
+        trim_whitespace=True
+    )
 
 
 

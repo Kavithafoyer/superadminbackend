@@ -49635,5 +49635,1353 @@ class TicketEscalationRuleFilter(ListAPIView):
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
 
+TICKET_ASSIGNMENT_APP = TicketManagement._meta.app_label
+
+TICKET_ASSIGN_PERMISSION = (
+    f'{TICKET_ASSIGNMENT_APP}.assign_support_ticket'
+)
+
+TICKET_ALLOCATE_PERMISSION = (
+    f'{TICKET_ASSIGNMENT_APP}.allocate_support_ticket'
+)
+
+TICKET_ASSIGNMENT_BLOCKED_STATUS = (
+    'Fixed',
+    'Closed'
+)
+
+
+def CheckTicketAssignmentPermission(request):
+
+    if not request.user.has_perm(TICKET_ASSIGN_PERMISSION):
+        raise PermissionDenied(
+            'You do not have permission to assign tickets.'
+        )
+
+
+def CheckTicketAllocationPermission(request):
+
+    if not request.user.has_perm(TICKET_ALLOCATE_PERMISSION):
+        raise PermissionDenied(
+            'You do not have permission to allocate tickets.'
+        )
+
+
+def GetTicketForAssignment(Ticket_Id, lock=False):
+
+    queryset = TicketManagementModel.objects.filter(
+        Is_Deleted=False
+    )
+
+    if lock:
+        queryset = queryset.select_for_update()
+
+    ticket = get_object_or_404(
+        queryset,
+        id=Ticket_Id
+    )
+
+    if not ticket.Product_Id_id:
+        raise ValidationError({
+            'Product_Id': 'Product is not configured for this ticket.'
+        })
+
+    return ticket
+
+
+def CheckTicketAssignmentStatus(ticket):
+
+    if ticket.Ticket_Status in TICKET_ASSIGNMENT_BLOCKED_STATUS:
+        raise ValidationError({
+            'Ticket_Status':
+                'Resolved or closed tickets cannot be assigned.'
+        })
+
+
+def GetEligibleWorkflowSteps(ticket):
+
+    return TicketAssignmentWorkflowStep.objects.filter(
+
+        # Workflow Validation
+        Workflow_Id__Organization_Id_id=ticket.Organization_Id_id,
+        Workflow_Id__Product_Id_id=ticket.Product_Id_id,
+        Workflow_Id__is_active=True,
+        Workflow_Id__Is_Deleted=False,
+
+        # Support Team Validation
+        Team_Id__Organization_Id_id=ticket.Organization_Id_id,
+        Team_Id__Product_Id_id=ticket.Product_Id_id,
+        Team_Id__is_active=True,
+        Team_Id__Is_Deleted=False,
+
+        # Team Lead Validation
+        Team_Id__Team_Lead__is_active=True
+
+    ).select_related(
+        'Workflow_Id',
+        'Team_Id',
+        'Team_Id__Team_Lead'
+    ).order_by(
+        'Workflow_Id_id',
+        'Step_Order'
+    )
+
+
+def GetTicketUserName(user):
+
+    if not user:
+        return None
+
+    return user.get_full_name().strip() or user.get_username()
+
+
+def GetWorkflowStepDetails(step):
+
+    team = step.Team_Id
+    team_lead = team.Team_Lead
+
+    return {
+        'WorkflowStep_Id': step.id,
+        'Workflow_Id': step.Workflow_Id_id,
+        'Workflow_Name': step.Workflow_Id.Workflow_Name,
+        'Step_Order': step.Step_Order,
+        'Team_Id': team.id,
+        'Team_Name': team.Team_Name,
+        'Ticket_Level': team.Ticket_Level,
+        'Team_Lead': {
+            'id': team_lead.id,
+            'Name': GetTicketUserName(team_lead)
+        }
+    }
+
+
+def GetCurrentTicketTeam(ticket):
+
+    if not ticket.Current_WorkflowStep_id:
+        raise ValidationError({
+            'Current_WorkflowStep':
+                'Ticket is not assigned to a support team.'
+        })
+
+    step = GetEligibleWorkflowSteps(ticket).filter(
+        id=ticket.Current_WorkflowStep_id
+    ).first()
+
+    if not step:
+        raise ValidationError({
+            'Current_WorkflowStep':
+                'Current workflow or support team is inactive or invalid.'
+        })
+
+    return step.Team_Id
+
+
+def CheckCurrentTeamLead(request, team):
+
+    CheckTicketAllocationPermission(request)
+
+    if team.Team_Lead_id != request.user.id:
+        raise PermissionDenied(
+            'Only the current Team Lead can allocate this ticket.'
+        )
+
+
+def AppendTicketAssignmentHistory(ticket, event):
+
+    history = ticket.Assigned_History
+
+    if history is None:
+        history = {}
+
+    if not isinstance(history, dict):
+        raise ValidationError({
+            'Assigned_History':
+                'Existing assignment history format is invalid.'
+        })
+
+    events = history.get('History', [])
+
+    if not isinstance(events, list):
+        raise ValidationError({
+            'Assigned_History':
+                'Existing history must contain a valid History list.'
+        })
+
+    history['History'] = events + [event]
+
+    ticket.Assigned_History = history
+
+
+def GetTicketAssignmentResponse(ticket):
+
+    step = ticket.Current_WorkflowStep
+
+    return {
+        'id': ticket.id,
+        'TicketManagement_Id': ticket.TicketManagement_Id,
+        'Ticket_Status': ticket.Ticket_Status,
+        'Product_Id': ticket.Product_Id_id,
+        'Current_WorkflowStep': ticket.Current_WorkflowStep_id,
+
+        'Workflow_Id': (
+            step.Workflow_Id_id if step else None
+        ),
+
+        'Workflow_Name': (
+            step.Workflow_Id.Workflow_Name if step else None
+        ),
+
+        'Team_Id': (
+            step.Team_Id_id if step else None
+        ),
+
+        'Team': ticket.Team,
+        'Ticket_Level': ticket.Ticket_Level,
+
+        'Team_Lead': (
+            step.Team_Id.Team_Lead_id if step else None
+        ),
+
+        'Assigned_To': ticket.Assigned_To_id,
+        'Assigned_Person': ticket.Assigned_Person,
+        'Allocated_Date': ticket.Allocated_Date,
+        'WorkflowStep_Entered_Date':
+            ticket.WorkflowStep_Entered_Date,
+        'Last_Activity_Date': ticket.Last_Activity_Date,
+        'SLA_Due_Date': ticket.SLA_Due_Date
+    }
+
+
+class TicketAssignmentRulePreview(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+
+        CheckTicketAssignmentPermission(request)
+
+        serializer = TicketAssignmentRulePreviewSerializer(
+            data=request.data
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        Ticket_Id = serializer.validated_data['Ticket_Id']
+
+        ticket = GetTicketForAssignment(Ticket_Id)
+
+        CheckTicketAssignmentStatus(ticket)
+
+        eligible_steps = GetEligibleWorkflowSteps(ticket)
+
+        queryset = TicketAssignmentRule.objects.filter(
+            Organization_Id_id=ticket.Organization_Id_id,
+            Product_Id_id=ticket.Product_Id_id,
+            WorkflowStep_Id__in=eligible_steps,
+            is_active=True,
+            Is_Deleted=False
+        )
+
+        # Ticket Type Condition
+        queryset = queryset.filter(
+            Q(Type_Name__isnull=True) |
+            Q(Type_Name='') |
+            Q(Type_Name__iexact=ticket.Type_Name or '')
+        )
+
+        # Category Condition
+        queryset = queryset.filter(
+            Q(Category__isnull=True) |
+            Q(Category='') |
+            Q(Category__iexact=ticket.Category or '')
+        )
+
+        # Priority Condition
+        queryset = queryset.filter(
+            Q(Priority__isnull=True) |
+            Q(Priority='') |
+            Q(Priority__iexact=ticket.Priority or '')
+        )
+
+        queryset = queryset.select_related(
+            'WorkflowStep_Id__Workflow_Id',
+            'WorkflowStep_Id__Team_Id',
+            'WorkflowStep_Id__Team_Id__Team_Lead'
+        ).order_by('-id')
+
+        results = []
+
+        for rule in queryset:
+
+            match_score = sum(
+                bool(value)
+                for value in [
+                    rule.Type_Name,
+                    rule.Category,
+                    rule.Priority
+                ]
+            )
+
+            results.append({
+                'Rule_Id': rule.id,
+                'Rule_Name': rule.Rule_Name,
+                'Product_Id': rule.Product_Id_id,
+                'Type_Name': rule.Type_Name,
+                'Category': rule.Category,
+                'Priority': rule.Priority,
+                'Match_Score': match_score,
+
+                **GetWorkflowStepDetails(
+                    rule.WorkflowStep_Id
+                )
+            })
+
+        results.sort(
+            key=lambda item: item['Match_Score'],
+            reverse=True
+        )
+
+        return Response({
+            'Status': 'Success',
+            'Ticket_Id': ticket.id,
+            'TicketManagement_Id': ticket.TicketManagement_Id,
+            'Product_Id': ticket.Product_Id_id,
+            'Type_Name': ticket.Type_Name,
+            'Category': ticket.Category,
+            'Priority': ticket.Priority,
+            'Matching_Rules_Count': len(results),
+            'results': results
+        }, status=status.HTTP_200_OK)
+
+
+class TicketEligibleTeams(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+
+        CheckTicketAssignmentPermission(request)
+
+        serializer = TicketAssignmentRulePreviewSerializer(
+            data=request.query_params
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        Ticket_Id = serializer.validated_data['Ticket_Id']
+
+        ticket = GetTicketForAssignment(Ticket_Id)
+
+        CheckTicketAssignmentStatus(ticket)
+
+        queryset = GetEligibleWorkflowSteps(ticket)
+
+        Workflow_Id = request.query_params.get(
+            'Workflow_Id'
+        )
+
+        if Workflow_Id:
+
+            if not Workflow_Id.isdigit():
+                raise ValidationError({
+                    'Workflow_Id': 'Invalid workflow ID.'
+                })
+
+            queryset = queryset.filter(
+                Workflow_Id_id=int(Workflow_Id)
+            )
+
+        results = [
+            GetWorkflowStepDetails(step)
+            for step in queryset
+        ]
+
+        return Response({
+            'Status': 'Success',
+            'Ticket_Id': ticket.id,
+            'TicketManagement_Id': ticket.TicketManagement_Id,
+            'Product_Id': ticket.Product_Id_id,
+            'count': len(results),
+            'results': results
+        }, status=status.HTTP_200_OK)
+
+
+class TicketEligibleTeamMembers(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+
+        CheckTicketAllocationPermission(request)
+
+        serializer = TicketAssignmentRulePreviewSerializer(
+            data=request.query_params
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        Ticket_Id = serializer.validated_data['Ticket_Id']
+
+        ticket = GetTicketForAssignment(Ticket_Id)
+
+        CheckTicketAssignmentStatus(ticket)
+
+        team = GetCurrentTicketTeam(ticket)
+
+        CheckCurrentTeamLead(request, team)
+
+        queryset = team.Team_Members.filter(
+            is_active=True
+        ).exclude(
+            id=team.Team_Lead_id
+        ).order_by('id')
+
+        results = []
+
+        for member in queryset:
+
+            results.append({
+                'id': member.id,
+                'Name': GetTicketUserName(member),
+                'Email': member.email,
+                'is_active': member.is_active,
+                'Is_Current_Assignee': (
+                    ticket.Assigned_To_id == member.id
+                )
+            })
+
+        return Response({
+            'Status': 'Success',
+            'Ticket_Id': ticket.id,
+            'TicketManagement_Id': ticket.TicketManagement_Id,
+            'Team_Id': team.id,
+            'Team_Name': team.Team_Name,
+            'Ticket_Level': team.Ticket_Level,
+
+            'Team_Lead': {
+                'id': team.Team_Lead_id,
+                'Name': GetTicketUserName(team.Team_Lead)
+            },
+
+            'Current_Assignee': ticket.Assigned_To_id,
+            'count': len(results),
+            'results': results
+
+        }, status=status.HTTP_200_OK)
+
+
+
+class TicketAssign(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+
+        CheckTicketAssignmentPermission(request)
+
+        serializer = TicketAssignSerializer(
+            data=request.data
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        data = serializer.validated_data
+
+        Ticket_Id = data['Ticket_Id']
+
+        WorkflowStep_Id = data['WorkflowStep_Id']
+
+        Remarks = data['Remarks']
+
+        # Lock ticket to prevent duplicate assignment
+        ticket = GetTicketForAssignment(
+            Ticket_Id,
+            lock=True
+        )
+
+        CheckTicketAssignmentStatus(ticket)
+
+        # Initial assignment only
+        if (
+            ticket.Current_WorkflowStep_id or
+            ticket.Assigned_To_id
+        ):
+            raise ValidationError({
+                'Ticket_Id':
+                    'Ticket is already assigned. '
+                    'Use allocation or escalation functionality.'
+            })
+
+        # Validate selected workflow step
+        workflow_step = GetEligibleWorkflowSteps(
+            ticket
+        ).filter(
+            id=WorkflowStep_Id
+        ).first()
+
+        if not workflow_step:
+            raise ValidationError({
+                'WorkflowStep_Id':
+                    'Selected workflow step is not eligible '
+                    'for this ticket.'
+            })
+
+        team = workflow_step.Team_Id
+
+        team_lead = team.Team_Lead
+
+        if not team_lead.has_perm(TICKET_ALLOCATE_PERMISSION):
+            raise ValidationError({
+                'Team_Lead':
+                    'Selected Team Lead does not have '
+                    'ticket allocation permission.'
+            })
+
+        current_time = timezone.now()
+
+        previous_assignee = ticket.Assigned_To_id
+
+        previous_step = ticket.Current_WorkflowStep_id
+
+        # Update Ticket Ownership
+        ticket.Current_WorkflowStep = workflow_step
+
+        ticket.Team = team.Team_Name
+
+        ticket.Ticket_Level = team.Ticket_Level
+
+        ticket.Assigned_To = team_lead
+
+        ticket.Assigned_Person = GetTicketUserName(
+            team_lead
+        )
+
+        ticket.Backup_Assigned_To = None
+
+        ticket.Ticket_Status = 'Open'
+
+        # Assignment and Escalation Timers
+        ticket.Allocated_Date = current_time
+
+        ticket.WorkflowStep_Entered_Date = current_time
+
+        ticket.Last_Activity_Date = current_time
+
+        # Audit Details
+        ticket.Updated_By = request.user
+
+        ticket.Updated_Date = current_time
+
+        # Assignment History
+        AppendTicketAssignmentHistory(
+            ticket,
+            {
+                'Action': 'Assigned',
+                'From_User': previous_assignee,
+                'To_User': team_lead.id,
+                'From_WorkflowStep': previous_step,
+                'To_WorkflowStep': workflow_step.id,
+                'Team_Id': team.id,
+                'Team_Name': team.Team_Name,
+                'Ticket_Level': team.Ticket_Level,
+                'Action_By': request.user.id,
+                'Action_Source': 'Manual',
+                'Action_Date': current_time.isoformat(),
+                'Remarks': Remarks
+            }
+        )
+
+        ticket.save(
+            update_fields=[
+                'Current_WorkflowStep',
+                'Team',
+                'Ticket_Level',
+                'Assigned_To',
+                'Assigned_Person',
+                'Backup_Assigned_To',
+                'Ticket_Status',
+                'Allocated_Date',
+                'WorkflowStep_Entered_Date',
+                'Last_Activity_Date',
+                'Updated_By',
+                'Updated_Date',
+                'Assigned_History'
+            ]
+        )
+
+        return Response({
+            'Status': 'Success',
+            'Message':
+                'Ticket assigned to Team Lead successfully.',
+            'Data': GetTicketAssignmentResponse(ticket)
+
+        }, status=status.HTTP_200_OK)
+
+
+class TicketAllocate(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+
+        CheckTicketAllocationPermission(request)
+
+        serializer = TicketAllocateSerializer(
+            data=request.data
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        data = serializer.validated_data
+
+        Ticket_Id = data['Ticket_Id']
+
+        Assigned_To = data['Assigned_To']
+
+        Remarks = data['Remarks']
+
+        # Lock Ticket
+        ticket = GetTicketForAssignment(
+            Ticket_Id,
+            lock=True
+        )
+
+        CheckTicketAssignmentStatus(ticket)
+
+        # Retrieve Current Support Team
+        team = GetCurrentTicketTeam(ticket)
+
+        # Only Current Team Lead Can Allocate
+        CheckCurrentTeamLead(request, team)
+
+        # Validate Team Member
+        team_member = team.Team_Members.filter(
+            id=Assigned_To,
+            is_active=True
+        ).exclude(
+            id=team.Team_Lead_id
+        ).first()
+
+        if not team_member:
+            raise ValidationError({
+                'Assigned_To':
+                    'Selected employee is not an eligible '
+                    'member of the current support team.'
+            })
+
+        # Prevent Duplicate Allocation
+        if ticket.Assigned_To_id == team_member.id:
+            raise ValidationError({
+                'Assigned_To':
+                    'Ticket is already assigned to this employee.'
+            })
+
+        previous_assignee = ticket.Assigned_To_id
+
+        current_time = timezone.now()
+
+        # Identify Allocation or Reassignment
+        if previous_assignee in [
+            None,
+            team.Team_Lead_id
+        ]:
+            action = 'Allocated'
+        else:
+            action = 'Reassigned'
+
+        # Update Ticket Ownership
+        ticket.Assigned_To = team_member
+
+        ticket.Assigned_Person = GetTicketUserName(
+            team_member
+        )
+
+        ticket.Backup_Assigned_To = None
+
+        # Preserve Existing Work Status
+        if ticket.Ticket_Status in [
+            'New',
+            'Escalated',
+            'Reopen'
+        ]:
+            ticket.Ticket_Status = 'Open'
+
+        # Assignment Timers
+        ticket.Allocated_Date = current_time
+
+        ticket.Last_Activity_Date = current_time
+
+        # Audit Details
+        ticket.Updated_By = request.user
+
+        ticket.Updated_Date = current_time
+
+        # Assignment History
+        AppendTicketAssignmentHistory(
+            ticket,
+            {
+                'Action': action,
+                'From_User': previous_assignee,
+                'To_User': team_member.id,
+
+                'From_WorkflowStep':
+                    ticket.Current_WorkflowStep_id,
+
+                'To_WorkflowStep':
+                    ticket.Current_WorkflowStep_id,
+
+                'Team_Id': team.id,
+                'Team_Name': team.Team_Name,
+                'Ticket_Level': team.Ticket_Level,
+                'Action_By': request.user.id,
+                'Action_Source': 'Manual',
+                'Action_Date': current_time.isoformat(),
+                'Remarks': Remarks
+            }
+        )
+
+        ticket.save(
+            update_fields=[
+                'Assigned_To',
+                'Assigned_Person',
+                'Backup_Assigned_To',
+                'Ticket_Status',
+                'Allocated_Date',
+                'Last_Activity_Date',
+                'Updated_By',
+                'Updated_Date',
+                'Assigned_History'
+            ]
+        )
+
+        return Response({
+            'Status': 'Success',
+            'Message': (
+                'Ticket allocated successfully.'
+                if action == 'Allocated'
+                else 'Ticket reassigned successfully.'
+            ),
+            'Action': action,
+            'Data': GetTicketAssignmentResponse(ticket)
+
+        }, status=status.HTTP_200_OK)
+
+
+def CheckTicketEscalationPermission(request, ticket):
+
+    # Authorized Central SuperAdmin
+    if request.user.has_perm(TICKET_ASSIGN_PERMISSION):
+        return
+
+    # Ticket must have a current workflow step
+    if not ticket.Current_WorkflowStep_id:
+        raise ValidationError({
+            'Current_WorkflowStep':
+                'Ticket is not assigned to a workflow.'
+        })
+
+    team = GetCurrentTicketTeam(ticket)
+
+    # Authorized Current Team Lead
+    if (
+        request.user.has_perm(TICKET_ALLOCATE_PERMISSION)
+        and team.Team_Lead_id == request.user.id
+    ):
+        return
+
+    raise PermissionDenied(
+        'Only an authorized SuperAdmin or current '
+        'Team Lead can escalate this ticket.'
+    )
+
+
+class TicketEscalate(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+
+        serializer = TicketEscalateSerializer(
+            data=request.data
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        data = serializer.validated_data
+
+        Ticket_Id = data['Ticket_Id']
+
+        EscalationRule_Id = data['EscalationRule_Id']
+
+        Remarks = data['Remarks']
+
+        # Lock Ticket
+        ticket = GetTicketForAssignment(
+            Ticket_Id,
+            lock=True
+        )
+
+        # Validate User Permission
+        CheckTicketEscalationPermission(
+            request,
+            ticket
+        )
+
+        # Validate Ticket Status
+        CheckTicketAssignmentStatus(ticket)
+
+        # Validate Current Workflow Step
+        if not ticket.Current_WorkflowStep_id:
+            raise ValidationError({
+                'Current_WorkflowStep':
+                    'Ticket must be assigned before escalation.'
+            })
+
+        current_step = GetEligibleWorkflowSteps(
+            ticket
+        ).filter(
+            id=ticket.Current_WorkflowStep_id
+        ).first()
+
+        if not current_step:
+            raise ValidationError({
+                'Current_WorkflowStep':
+                    'Current workflow or support team is invalid.'
+            })
+
+        # Validate Selected Manual Escalation Rule
+        escalation_rule = TicketEscalationRule.objects.filter(
+            id=EscalationRule_Id,
+            Organization_Id_id=ticket.Organization_Id_id,
+            WorkflowStep_Id_id=current_step.id,
+            Escalation_Mode='Manual',
+            Escalation_Type='Manual_Request',
+            is_active=True,
+            Is_Deleted=False
+        ).first()
+
+        if not escalation_rule:
+            raise ValidationError({
+                'EscalationRule_Id':
+                    'Selected manual escalation rule is invalid '
+                    'for the current workflow step.'
+            })
+
+        # Validate Priority Condition
+        if escalation_rule.Priority:
+
+            if escalation_rule.Priority != ticket.Priority:
+                raise ValidationError({
+                    'Priority':
+                        'Ticket priority does not match '
+                        'the selected escalation rule.'
+                })
+
+        # Identify Next Workflow Step
+        next_step = TicketAssignmentWorkflowStep.objects.filter(
+            Workflow_Id_id=current_step.Workflow_Id_id,
+            Step_Order__gt=current_step.Step_Order
+        ).order_by(
+            'Step_Order'
+        ).first()
+
+        # Final Workflow Level Validation
+        if not next_step:
+            raise ValidationError({
+                'Current_WorkflowStep':
+                    'Ticket has already reached the final '
+                    'escalation level.'
+            })
+
+        # Validate Next Workflow Step
+        next_step = GetEligibleWorkflowSteps(
+            ticket
+        ).filter(
+            id=next_step.id
+        ).first()
+
+        if not next_step:
+            raise ValidationError({
+                'Next_WorkflowStep':
+                    'Next workflow team or Team Lead '
+                    'is inactive or invalid.'
+            })
+
+        next_team = next_step.Team_Id
+
+        next_team_lead = next_team.Team_Lead
+
+        # Validate Next Team Lead Permission
+        if not next_team_lead.has_perm(
+            TICKET_ALLOCATE_PERMISSION
+        ):
+            raise ValidationError({
+                'Team_Lead':
+                    'Next Team Lead does not have '
+                    'ticket allocation permission.'
+            })
+
+        # Store Previous Ownership Details
+        previous_assignee = ticket.Assigned_To_id
+
+        previous_assignee_name = ticket.Assigned_Person
+
+        previous_team = current_step.Team_Id
+
+        previous_level = ticket.Ticket_Level
+
+        previous_status = ticket.Ticket_Status
+
+        current_time = timezone.now()
+
+        # Update Current Workflow Step
+        ticket.Current_WorkflowStep = next_step
+
+        # Update Team Details
+        ticket.Team = next_team.Team_Name
+
+        ticket.Ticket_Level = next_team.Ticket_Level
+
+        # Transfer Ticket Ownership
+        ticket.Assigned_To = next_team_lead
+
+        ticket.Assigned_Person = GetTicketUserName(
+            next_team_lead
+        )
+
+        ticket.Backup_Assigned_To = None
+
+        # Update Ticket Status
+        ticket.Ticket_Status = 'Escalated'
+
+        # Update Escalation Timers
+        ticket.Allocated_Date = current_time
+
+        ticket.WorkflowStep_Entered_Date = current_time
+
+        ticket.Last_Activity_Date = current_time
+
+        # Update Audit Details
+        ticket.Updated_By = request.user
+
+        ticket.Updated_Date = current_time
+
+        # Maintain Escalation History
+        AppendTicketAssignmentHistory(
+            ticket,
+            {
+                'Action': 'Escalated',
+
+                'Escalation_Mode': 'Manual',
+
+                'EscalationRule_Id':
+                    escalation_rule.id,
+
+                'EscalationRule_Name':
+                    escalation_rule.Rule_Name,
+
+                'From_User':
+                    previous_assignee,
+
+                'From_User_Name':
+                    previous_assignee_name,
+
+                'To_User':
+                    next_team_lead.id,
+
+                'To_User_Name':
+                    GetTicketUserName(next_team_lead),
+
+                'From_WorkflowStep':
+                    current_step.id,
+
+                'To_WorkflowStep':
+                    next_step.id,
+
+                'From_Team_Id':
+                    previous_team.id,
+
+                'From_Team_Name':
+                    previous_team.Team_Name,
+
+                'To_Team_Id':
+                    next_team.id,
+
+                'To_Team_Name':
+                    next_team.Team_Name,
+
+                'From_Ticket_Level':
+                    previous_level,
+
+                'To_Ticket_Level':
+                    next_team.Ticket_Level,
+
+                'Previous_Status':
+                    previous_status,
+
+                'Current_Status':
+                    'Escalated',
+
+                'Action_By':
+                    request.user.id,
+
+                'Action_By_Name':
+                    GetTicketUserName(request.user),
+
+                'Action_Source':
+                    'Manual',
+
+                'Action_Date':
+                    current_time.isoformat(),
+
+                'Remarks':
+                    Remarks
+            }
+        )
+
+        # Save Ticket Details
+        ticket.save(
+            update_fields=[
+                'Current_WorkflowStep',
+                'Team',
+                'Ticket_Level',
+                'Assigned_To',
+                'Assigned_Person',
+                'Backup_Assigned_To',
+                'Ticket_Status',
+                'Allocated_Date',
+                'WorkflowStep_Entered_Date',
+                'Last_Activity_Date',
+                'Updated_By',
+                'Updated_Date',
+                'Assigned_History'
+            ]
+        )
+
+        return Response({
+            'Status': 'Success',
+
+            'Message':
+                'Ticket escalated successfully.',
+
+            'Escalation_Details': {
+                'EscalationRule_Id':
+                    escalation_rule.id,
+
+                'EscalationRule_Name':
+                    escalation_rule.Rule_Name,
+
+                'Escalation_Mode':
+                    'Manual',
+
+                'From_Team':
+                    previous_team.Team_Name,
+
+                'To_Team':
+                    next_team.Team_Name,
+
+                'From_Level':
+                    previous_level,
+
+                'To_Level':
+                    next_team.Ticket_Level,
+
+                'Previous_Assignee':
+                    previous_assignee,
+
+                'New_Assignee':
+                    next_team_lead.id,
+
+                'Escalated_By':
+                    request.user.id,
+
+                'Escalated_Date':
+                    current_time,
+
+                'Remarks':
+                    Remarks
+            },
+
+            'Data': GetTicketAssignmentResponse(
+                ticket
+            )
+
+        }, status=status.HTTP_200_OK)
+
+from .models import (TicketManagement as TicketManagementModel)
+
+class TicketAssignmentHistory(APIView):
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+
+        serializer = TicketAssignmentRulePreviewSerializer(
+            data=request.query_params
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        Ticket_Id = serializer.validated_data['Ticket_Id']
+
+        # Retrieve Ticket
+        ticket = get_object_or_404(
+            TicketManagementModel.objects.filter(
+                Is_Deleted=False
+            ),
+            id=Ticket_Id
+        )
+
+        # Validate History Access
+        is_superadmin = request.user.has_perm(
+            TICKET_ASSIGN_PERMISSION
+        )
+
+        is_current_assignee = (
+            ticket.Assigned_To_id == request.user.id
+        )
+
+        is_current_team_lead = False
+
+        if ticket.Current_WorkflowStep_id:
+
+            current_team = (
+                ticket.Current_WorkflowStep.Team_Id
+            )
+
+            is_current_team_lead = (
+                current_team.Team_Lead_id == request.user.id
+                and request.user.has_perm(
+                    TICKET_ALLOCATE_PERMISSION
+                )
+            )
+
+        if not (
+            is_superadmin
+            or is_current_assignee
+            or is_current_team_lead
+        ):
+            raise PermissionDenied(
+                'You do not have permission to view '
+                'this ticket assignment history.'
+            )
+
+        # Retrieve Existing History
+        assigned_history = ticket.Assigned_History
+
+        if assigned_history is None:
+            assigned_history = {}
+
+        if not isinstance(assigned_history, dict):
+            raise ValidationError({
+                'Assigned_History':
+                    'Existing assignment history format is invalid.'
+            })
+
+        history = assigned_history.get(
+            'History',
+            []
+        )
+
+        if not isinstance(history, list):
+            raise ValidationError({
+                'Assigned_History':
+                    'History must contain a valid list.'
+            })
+
+        if any(
+            not isinstance(item, dict)
+            for item in history
+        ):
+            raise ValidationError({
+                'Assigned_History':
+                    'History contains invalid event records.'
+            })
+
+        # Collect User IDs
+        user_ids = set()
+
+        for item in history:
+
+            for field in [
+                'From_User',
+                'To_User',
+                'Action_By'
+            ]:
+
+                user_id = item.get(field)
+
+                if (
+                    isinstance(user_id, int)
+                    and not isinstance(user_id, bool)
+                ):
+                    user_ids.add(user_id)
+
+        # Retrieve User Model from Ticket FK
+        UserModel = (
+            TicketManagementModel
+            ._meta
+            .get_field('Assigned_To')
+            .remote_field
+            .model
+        )
+
+        # Fetch All Required Users
+        users = UserModel.objects.filter(
+            id__in=user_ids
+        )
+
+        user_mapping = {
+            user.id: GetTicketUserName(user)
+            for user in users
+        }
+
+        # Collect Workflow Step IDs
+        step_ids = set()
+
+        for item in history:
+
+            for field in [
+                'From_WorkflowStep',
+                'To_WorkflowStep'
+            ]:
+
+                step_id = item.get(field)
+
+                if (
+                    isinstance(step_id, int)
+                    and not isinstance(step_id, bool)
+                ):
+                    step_ids.add(step_id)
+
+        # Retrieve Workflow Step Details
+        workflow_steps = (
+            TicketAssignmentWorkflowStep.objects.filter(
+                id__in=step_ids,
+                Workflow_Id__Organization_Id_id=(
+                    ticket.Organization_Id_id
+                )
+            ).select_related(
+                'Workflow_Id',
+                'Team_Id'
+            )
+        )
+
+        step_mapping = {
+            step.id: {
+                'WorkflowStep_Id': step.id,
+                'Workflow_Name':
+                    step.Workflow_Id.Workflow_Name,
+                'Team_Id':
+                    step.Team_Id_id,
+                'Team_Name':
+                    step.Team_Id.Team_Name,
+                'Ticket_Level':
+                    step.Team_Id.Ticket_Level
+            }
+            for step in workflow_steps
+        }
+
+        results = []
+
+        # Latest History First
+        for item in reversed(history):
+
+            history_item = item.copy()
+
+            # Previous Assignee Name
+            history_item['From_User_Name'] = (
+                item.get('From_User_Name')
+                or user_mapping.get(
+                    item.get('From_User')
+                )
+            )
+
+            # New Assignee Name
+            history_item['To_User_Name'] = (
+                item.get('To_User_Name')
+                or user_mapping.get(
+                    item.get('To_User')
+                )
+            )
+
+            # Action Performed By
+            history_item['Action_By_Name'] = (
+                item.get('Action_By_Name')
+                or user_mapping.get(
+                    item.get('Action_By')
+                )
+            )
+
+            # Previous Workflow Step Details
+            history_item['From_WorkflowStep_Details'] = (
+                step_mapping.get(
+                    item.get('From_WorkflowStep')
+                )
+            )
+
+            # New Workflow Step Details
+            history_item['To_WorkflowStep_Details'] = (
+                step_mapping.get(
+                    item.get('To_WorkflowStep')
+                )
+            )
+
+            results.append(history_item)
+
+        # History Summary
+        assigned_count = sum(
+            item.get('Action') == 'Assigned'
+            for item in history
+        )
+
+        allocated_count = sum(
+            item.get('Action') == 'Allocated'
+            for item in history
+        )
+
+        reassigned_count = sum(
+            item.get('Action') == 'Reassigned'
+            for item in history
+        )
+
+        escalated_count = sum(
+            item.get('Action') == 'Escalated'
+            for item in history
+        )
+
+        return Response({
+            'Status': 'Success',
+
+            'Ticket_Id': ticket.id,
+
+            'TicketManagement_Id':
+                ticket.TicketManagement_Id,
+
+            'Ticket_Status':
+                ticket.Ticket_Status,
+
+            'Current_Assignment':
+                GetTicketAssignmentResponse(ticket),
+
+            'Summary': {
+                'Total_Actions': len(results),
+                'Assigned_Count': assigned_count,
+                'Allocated_Count': allocated_count,
+                'Reassigned_Count': reassigned_count,
+                'Escalated_Count': escalated_count
+            },
+
+            'count': len(results),
+
+            'results': results
+
+        }, status=status.HTTP_200_OK)
+
+
+
 
 

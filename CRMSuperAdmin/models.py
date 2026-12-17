@@ -7313,6 +7313,7 @@ class TicketAssignmentWorkflow(models.Model):
     Created_Date = models.DateTimeField(default=timezone.now)
     Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Updated_Ticket_Workflows', blank=True, null=True)
     Updated_Date = models.DateTimeField(auto_now=True)
+    
 
     class Meta:
         db_table = 'TicketAssignmentWorkflow'
@@ -7334,7 +7335,7 @@ class TicketAssignmentWorkflowStep(models.Model):
     Workflow_Id = models.ForeignKey(TicketAssignmentWorkflow, on_delete=models.PROTECT, related_name='Workflow_Steps')
     Team_Id = models.ForeignKey(SupportTeam, on_delete=models.PROTECT, related_name='Ticket_Workflow_Steps')
     Step_Order = models.PositiveIntegerField(validators=[MinValueValidator(1)])
-
+    Is_Deleted = models.BooleanField(default=False)
     class Meta:
         db_table = 'TicketAssignmentWorkflowStep'
         ordering = ['Step_Order']

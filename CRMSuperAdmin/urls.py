@@ -1335,6 +1335,17 @@ path('TicketEscalationRulelistwithoutpaginaton/',TicketEscalationRulelistwithout
 path('TicketEscalationRuleFilter/',TicketEscalationRuleFilter.as_view()),
 
 
+# Ticket Assignment and Allocation
+path('TicketAssignmentRulePreview/', TicketAssignmentRulePreview.as_view(), name='TicketAssignmentRulePreview'),
+path('TicketEligibleTeams/', TicketEligibleTeams.as_view(), name='TicketEligibleTeams'),
+path('TicketEligibleTeamMembers/', TicketEligibleTeamMembers.as_view(), name='TicketEligibleTeamMembers'),
+path('TicketAssign/', TicketAssign.as_view(), name='TicketAssign'),
+path('TicketAllocate/', TicketAllocate.as_view(), name='TicketAllocate'),
+
+# Ticket Escalation and Assignment History
+path('TicketEscalate/', TicketEscalate.as_view(), name='TicketEscalate'),
+path('TicketAssignmentHistory/', TicketAssignmentHistory.as_view(), name='TicketAssignmentHistory'),
+
 ]
 
 # Register the same three operations for each supported report.
