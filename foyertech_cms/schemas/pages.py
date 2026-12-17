@@ -1290,6 +1290,147 @@ SITE_SETTINGS_SCHEMA: dict[str, Any] = {
 }
 
 
+def _legal_section_fields() -> list[dict[str, Any]]:
+    return [
+        text_field("heading", "Section Heading", required=True, max_length=120),
+        array_field(
+            "paragraphs",
+            "Intro / Body Paragraphs",
+            [textarea_field("text", "Paragraph (supports **bold**, [label](href), {{legalName}}, {{address}}, {{email}}, {{phone}})", required=True, max_length=1200)],
+            min_rows=0,
+            max_rows=10,
+        ),
+        array_field(
+            "bullets",
+            "Bullet Points (Optional)",
+            [
+                text_field("lead", "Bold Lead-In (Optional)", max_length=120),
+                textarea_field("text", "Bullet Body", required=True, max_length=800),
+            ],
+            min_rows=0,
+            max_rows=15,
+        ),
+        array_field(
+            "postBulletParagraphs",
+            "Closing Paragraphs After Bullets (Optional)",
+            [textarea_field("text", "Paragraph", required=True, max_length=1200)],
+            min_rows=0,
+            max_rows=6,
+        ),
+        checkbox_field("isContactCard", "Render as Highlighted Contact Card (appends live company address, email, and phone)"),
+        textarea_field("closingNote", "Closing Note Below Contact Card (Optional)", max_length=600),
+    ]
+
+
+PRIVACY_POLICY_PAGE_SCHEMA: dict[str, Any] = {
+    "slug": "privacy-policy-page",
+    "title": PAGE_TITLES["privacy-policy-page"],
+    "tabs": [
+        tab_def(
+            "hero",
+            "Hero & Dates",
+            "Page header, effective date, and cross-link to Terms of Service.",
+            [
+                text_field("eyebrow", "Eyebrow Label", max_length=60),
+                text_field("headline", "Headline", max_length=60),
+                text_field("headlineHighlight", "Headline Highlight (Accent)", max_length=40),
+                textarea_field("subtitle", "Subtitle", max_length=320),
+                text_field("effectiveDateIso", "Effective Date (ISO YYYY-MM-DD)", max_length=20),
+                text_field("effectiveDateLabel", "Effective Date Label", max_length=40),
+                text_field("metaLabel", "Metadata Label (e.g. Data Fiduciary)", max_length=50),
+                text_field("metaValue", "Metadata Value (supports {{legalName}})", max_length=120),
+                text_field("crossLinkLabel", "Cross-Link Label", max_length=60),
+                text_field("crossLinkHref", "Cross-Link Path", max_length=120),
+            ],
+        ),
+        tab_def(
+            "summaryCard",
+            "Data Fiduciary Summary",
+            "2x2 summary card displayed above Section 1 using live Site Settings contact details.",
+            [
+                checkbox_field("enabled", "Show Data Fiduciary Summary Card"),
+                text_field("heading", "Card Heading", max_length=80),
+                text_field("entityLabel", "Legal Entity Label", max_length=60),
+                text_field("effectiveDateLabel", "Effective Date Label", max_length=60),
+                text_field("headquartersLabel", "Headquarters Label", max_length=60),
+                text_field("contactLabel", "Contact Label", max_length=60),
+            ],
+        ),
+        tab_def(
+            "sections",
+            "Policy Sections",
+            "Ordered Privacy Policy sections. Inline **bold**, [label](href), and {{legalName}}/{{address}}/{{email}}/{{phone}} tokens are supported.",
+            [
+                array_field(
+                    "sections",
+                    "Sections",
+                    _legal_section_fields(),
+                    min_rows=1,
+                    max_rows=20,
+                ),
+            ],
+        ),
+        tab_def(
+            "seo",
+            "SEO",
+            "Meta title and meta description for /privacy-policy.",
+            [
+                text_field("title", "Meta Title", max_length=70),
+                textarea_field("description", "Meta Description", max_length=180),
+            ],
+        ),
+    ],
+}
+
+
+TERMS_OF_SERVICE_PAGE_SCHEMA: dict[str, Any] = {
+    "slug": "terms-of-service-page",
+    "title": PAGE_TITLES["terms-of-service-page"],
+    "tabs": [
+        tab_def(
+            "hero",
+            "Hero & Dates",
+            "Page header, effective date, jurisdiction, and cross-link to Privacy Policy.",
+            [
+                text_field("eyebrow", "Eyebrow Label", max_length=60),
+                text_field("headline", "Headline", max_length=60),
+                text_field("headlineHighlight", "Headline Highlight (Accent)", max_length=40),
+                textarea_field("subtitle", "Subtitle", max_length=320),
+                text_field("effectiveDateIso", "Effective Date (ISO YYYY-MM-DD)", max_length=20),
+                text_field("effectiveDateLabel", "Effective Date Label", max_length=40),
+                text_field("metaLabel", "Metadata Label (e.g. Jurisdiction)", max_length=50),
+                text_field("metaValue", "Metadata Value", max_length=120),
+                text_field("crossLinkLabel", "Cross-Link Label", max_length=60),
+                text_field("crossLinkHref", "Cross-Link Path", max_length=120),
+            ],
+        ),
+        tab_def(
+            "sections",
+            "Terms Sections",
+            "Ordered Terms of Service sections. Inline **bold**, [label](href), and {{legalName}}/{{address}}/{{email}}/{{phone}} tokens are supported.",
+            [
+                array_field(
+                    "sections",
+                    "Sections",
+                    _legal_section_fields(),
+                    min_rows=1,
+                    max_rows=20,
+                ),
+            ],
+        ),
+        tab_def(
+            "seo",
+            "SEO",
+            "Meta title and meta description for /terms-of-service.",
+            [
+                text_field("title", "Meta Title", max_length=70),
+                textarea_field("description", "Meta Description", max_length=180),
+            ],
+        ),
+    ],
+}
+
+
 PAGE_SCHEMAS: dict[str, dict[str, Any]] = {
     "home-page": HOME_PAGE_SCHEMA,
     "about-page": ABOUT_PAGE_SCHEMA,
@@ -1299,5 +1440,7 @@ PAGE_SCHEMAS: dict[str, dict[str, Any]] = {
     "pegatto-page": PEGATTO_PAGE_SCHEMA,
     "qintra-page": QINTRA_PAGE_SCHEMA,
     "contact-page": CONTACT_PAGE_SCHEMA,
+    "privacy-policy-page": PRIVACY_POLICY_PAGE_SCHEMA,
+    "terms-of-service-page": TERMS_OF_SERVICE_PAGE_SCHEMA,
     "site-settings": SITE_SETTINGS_SCHEMA,
 }
