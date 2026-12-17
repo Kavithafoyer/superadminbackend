@@ -582,6 +582,12 @@ class ProductCategorySerializer(serializers.ModelSerializer):
         return None
 
 
+class ProductCategorySerializers(ProductCategorySerializer):
+    class Meta(ProductCategorySerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ProductFeatureSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -713,6 +719,12 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
         return None
 
 
+class ProductFeatureSerializers(ProductFeatureSerializer):
+    class Meta(ProductFeatureSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class PlanFeatureSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -833,6 +845,12 @@ class PlanFeatureSerializer(serializers.ModelSerializer):
         return None
 
 
+class PlanFeatureSerializers(PlanFeatureSerializer):
+    class Meta(PlanFeatureSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class PlanLimitSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -923,6 +941,12 @@ class PlanLimitSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+
+class PlanLimitSerializers(PlanLimitSerializer):
+    class Meta(PlanLimitSerializer.Meta):
+        fields = '__all__'
+        depth = 1
 
 
 class ProductConfigurationWriteSerializer(serializers.ModelSerializer):
@@ -1043,6 +1067,12 @@ class ProductConfigurationSerializer(serializers.ModelSerializer):
         return None
 
 
+class ProductConfigurationSerializers(ProductConfigurationSerializer):
+    class Meta(ProductConfigurationSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ProductEditionSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -1159,6 +1189,12 @@ class ProductEditionSerializer(serializers.ModelSerializer):
 
 
 
+class ProductEditionSerializers(ProductEditionSerializer):
+    class Meta(ProductEditionSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ProductMasterSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -1237,6 +1273,12 @@ class ProductMasterSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+
+class ProductMasterSerializers(ProductMasterSerializer):
+    class Meta(ProductMasterSerializer.Meta):
+        fields = '__all__'
+        depth = 1
 
 
 def resolve_product_id(data):
@@ -1799,12 +1841,31 @@ class Planserializers(serializers.ModelSerializer):
 
 #         return role_data
 
+class CustomerRelationMixin:
+    """Exclude credentials from DRF's automatically generated nested fields."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        self._remove_credentials(fields)
+        return fields
+
+    @classmethod
+    def _remove_credentials(cls, fields):
+        for field in fields.values():
+            nested = getattr(field, 'child', field)
+            if isinstance(nested, serializers.ModelSerializer):
+                for name in list(nested.fields):
+                    if any(key in name.lower() for key in ('password', 'secret', 'token')):
+                        nested.fields.pop(name)
+                cls._remove_credentials(nested.fields)
+
+
 class Subscriptionserializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Subscriptions
         fields = '__all__'
 
-class Subscriptionserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class Subscriptionserializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Subscriptions
         fields = '__all__'
@@ -2019,7 +2080,7 @@ class Invoiceserializerdepth(ProductMasterSerializerMixin, serializers.ModelSeri
         return ""
 
 
-class Invoiceserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class Invoiceserializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     items = InvoiceLineItemSerializer(many=True, read_only=True)
 
     class Meta:
@@ -2028,13 +2089,32 @@ class Invoiceserializers(ProductMasterSerializerMixin, serializers.ModelSerializ
         depth = 2
 
 
-class AddsubscriptionrequestSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class SubscriptionRequestMixin:
+    def get_fields(self):
+        fields = super().get_fields()
+        fields['Plan_Id'].required = False
+        return fields
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        sub = attrs.get('Subscription_Id')
+        if sub is not None:
+            if sub.Is_Deleted or sub.Is_Archived or not sub.Plan_Id_id:
+                raise serializers.ValidationError({'Subscription_Id': 'Select a current subscription with a plan.'})
+            attrs.update(Plan_Id=sub.Plan_Id, Customer_Id=sub.Customer_Id, Product_Id=sub.Product_Id)
+        return attrs
+
+
+class AddsubscriptionrequestSerializer(SubscriptionRequestMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Addsubscriptionrequest
         fields = '__all__'
 
 
-class AddsubscriptionrequestSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class AddsubscriptionrequestSerializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
+    Addonsubscriptionname = serializers.CharField(source='addonMasterid.Addon_Name', default='')
+    UnitPrice = serializers.IntegerField(source='addonPerAmount', read_only=True)
+    TotalAmount = serializers.IntegerField(source='addonTotalAmount', read_only=True)
     class Meta:
         model = Addsubscriptionrequest
         fields = '__all__'
@@ -2069,7 +2149,7 @@ class Renewalserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
         model = Renewal
         fields = '__all__'
 
-class Renewalserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class Renewalserializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     RenewalDate = serializers.SerializerMethodField()
     Plan_Name = serializers.SerializerMethodField()
     RenewalAmount = serializers.SerializerMethodField()
@@ -2080,9 +2160,12 @@ class Renewalserializers(ProductMasterSerializerMixin, serializers.ModelSerializ
         depth = 1
 
     def get_RenewalDate(self, obj):
-        if obj.Customer_Id and getattr(obj.Customer_Id, 'Next_Renewal', None):
-            return str(obj.Customer_Id.Next_Renewal)
-        return str(obj.Created_Date.date()) if obj.Created_Date else None
+        sub = obj.new_Subscription_id or obj.old_Subscription_id
+        if sub:
+            due = sub.Next_Renewal_Date or sub.Renewal_Date or sub.end_date
+            if due:
+                return due.isoformat()
+        return obj.Customer_Id.Next_Renewal if obj.Customer_Id else None
 
     def get_Plan_Name(self, obj):
         if obj.RequestedPlan_Id:
@@ -2119,13 +2202,13 @@ class WebsiteVistorsserializers(serializers.ModelSerializer):
 
 
 
-class AdditionallicenserequestSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class AdditionallicenserequestSerializer(SubscriptionRequestMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Additionallicenserequest
         fields = '__all__'
 
 
-class AdditionallicenserequestSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class AdditionallicenserequestSerializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Additionallicenserequest
         fields = '__all__'
@@ -2141,7 +2224,7 @@ class DocumentMasterSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 
-class DocumentMasterSerializers(serializers.ModelSerializer):
+class DocumentMasterSerializers(CustomerRelationMixin, serializers.ModelSerializer):
     class Meta:
         model = DocumentMaster
         fields = '__all__'
@@ -2157,10 +2240,10 @@ class AccountSerializer(ProductMasterSerializerMixin, serializers.ModelSerialize
         fields = '__all__'
 
     def get_Document_Id(self, obj):
-        return list(obj.documents.filter(Is_Deleted=False).values_list('Document_Id', flat=True))
+        return [doc.Document_Id for doc in obj.documents.all() if doc.Is_Deleted is False]
 
 
-class AccountSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class AccountSerializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     documents = serializers.SerializerMethodField()
     Document_Id = serializers.SerializerMethodField()
 
@@ -2184,7 +2267,7 @@ class AccountMailMasterSerializer(serializers.ModelSerializer):
         model =AccountMailMaster
         fields = '__all__'
 
-class AccountMailMasterSerializers(serializers.ModelSerializer):
+class AccountMailMasterSerializers(CustomerRelationMixin, serializers.ModelSerializer):
 
     class Meta:
         model =AccountMailMaster
@@ -2238,14 +2321,14 @@ class AccountMeetingSerializer(serializers.ModelSerializer):
         model =AccountMeeting
         fields = '__all__'
 
-class AccountMeetingSerializers(serializers.ModelSerializer):
+class AccountMeetingSerializers(CustomerRelationMixin, serializers.ModelSerializer):
 
     class Meta:
         model =AccountMeeting
         fields = '__all__'
         depth = 1
 
-class AccountMeetingSerializerss(serializers.ModelSerializer):
+class AccountMeetingSerializerss(CustomerRelationMixin, serializers.ModelSerializer):
 
     class Meta:
         model =AccountMeeting
@@ -2259,7 +2342,7 @@ class AccountNotesSerializer(serializers.ModelSerializer):
         model =AccountNotes
         fields = '__all__'
 
-class AccountNotesSerializers(serializers.ModelSerializer):
+class AccountNotesSerializers(CustomerRelationMixin, serializers.ModelSerializer):
 
     class Meta:
         model =AccountNotes
@@ -2420,7 +2503,8 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         if ret['ProductCategory_id'] is None or not ret.get('ProductCategory'):
             category = instance.ProductCategory_id or getattr(instance.Product_Id, 'Category_id', None)
             if category:
-                ret['ProductCategory_id'] = category.pk
+                if ret['ProductCategory_id'] is None:
+                    ret['ProductCategory_id'] = category.pk
                 ret['ProductCategory'] = ret.get('ProductCategory') or category.Category_Name
         return ret
 
@@ -2466,13 +2550,18 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         return []
 
 
+class ModuleMasterSerializers(ModuleMasterSerializer):
+    class Meta(ModuleMasterSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ModuleMasterserializer(ModuleMasterSerializer):
     pass
 
 
-class ModuleMasterserializers(ModuleMasterSerializer):
-    class Meta(ModuleMasterSerializer.Meta):
-        depth = 1
+class ModuleMasterserializers(ModuleMasterSerializers):
+    pass
 
 class AdditionalUserMasterSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
@@ -2515,7 +2604,7 @@ class AccountActivitiesSerializer(serializers.ModelSerializer):
         model = AccountActivities
         fields = '__all__'
 
-class AccountActivitiesSerializers(serializers.ModelSerializer):
+class AccountActivitiesSerializers(CustomerRelationMixin, serializers.ModelSerializer):
     class Meta:
         model = AccountActivities
         fields = '__all__'
@@ -2526,7 +2615,7 @@ class AccountHistorySerializer(serializers.ModelSerializer):
         model = AccountHistory
         fields = '__all__'
 
-class AccountHistorySerializers(serializers.ModelSerializer):
+class AccountHistorySerializers(CustomerRelationMixin, serializers.ModelSerializer):
     class Meta:
         model = AccountHistory
         fields = '__all__'
@@ -2564,12 +2653,12 @@ class TicketManagementSerializer(serializers.ModelSerializer):
         model = TicketManagement
         fields = '__all__'
 
-class TicketManagementSerializers(serializers.ModelSerializer):
+# class TicketManagementSerializers(serializers.ModelSerializer):
 
-    class Meta:
-        model = TicketManagement
-        fields = '__all__'
-        depth = 1
+#     class Meta:
+#         model = TicketManagement
+#         fields = '__all__'
+#         depth = 1
 
 class ProformaInvoiceSerializer(serializers.ModelSerializer):
     class Meta:
@@ -2585,13 +2674,30 @@ class ProformaInvoiceSerializers(serializers.ModelSerializer):
 
 
 # AuditHistory Serializers
+def _clean_audit_snapshot(value):
+    if isinstance(value, dict):
+        return {
+            name: _clean_audit_snapshot(item) for name, item in value.items()
+            if not any(key in name.lower() for key in ('password', 'secret', 'token'))
+        }
+    if isinstance(value, list):
+        return [_clean_audit_snapshot(item) for item in value]
+    return value
+
+
 class AuditHistorySerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field in ('Old_Data', 'New_Data'):
+            data[field] = _clean_audit_snapshot(data.get(field))
+        return data
+
     class Meta:
         model = AuditHistory
         fields = '__all__'
 
 
-class AuditHistorySerializers(serializers.ModelSerializer):
+class AuditHistorySerializers(CustomerRelationMixin, AuditHistorySerializer):
     class Meta:
         model = AuditHistory
         fields = '__all__'
@@ -3192,7 +3298,7 @@ class AccountSerializerpartner(serializers.ModelSerializer):
         return super().to_representation(instance)
 
 
-class AccountSerializerpartners(serializers.ModelSerializer):
+class AccountSerializerpartners(CustomerRelationMixin, serializers.ModelSerializer):
     Created_Date = SafeDateField(required=False, allow_null=True)
     Updated_Date = SafeDateField(required=False, allow_null=True)
     Date_Of_Birth = SafeDateField(required=False, allow_null=True)
@@ -6135,12 +6241,20 @@ class TicketManagementSerializer(serializers.ModelSerializer):
                 'Type_Name': 'Invalid ticket type'
             })
 
+        type_name_in_input = 'Type_Name' in attrs
         attrs['Type_Name'] = ticket_type
+
+        is_legacy_partial = instance is not None and self.partial
 
         # Customer Ticket Validation
         if ticket_type == 'Customer':
 
-            if not tenant:
+            if not tenant and not (
+                is_legacy_partial
+                and 'Tenant_Id' not in attrs
+                and not type_name_in_input
+                and getattr(instance, 'Tenant_Id_id', None) is None
+            ):
                 raise serializers.ValidationError({
                     'Tenant_Id': 'Tenant is required'
                 })
@@ -6217,7 +6331,13 @@ class TicketManagementSerializer(serializers.ModelSerializer):
 
         if ticket_type in ['Customer', 'Partner']:
 
-            if not product:
+            if not product and not (
+                is_legacy_partial
+                and 'Product_Id' not in attrs
+                and 'Tenant_Id' not in attrs
+                and not type_name_in_input
+                and getattr(instance, 'Product_Id_id', None) is None
+            ):
                 raise serializers.ValidationError({
                     'Product_Id': 'Product is required'
                 })
@@ -6488,6 +6608,129 @@ class AdminActivityLogListSerializer(serializers.ModelSerializer):
             'Is_Critical',
             'Created_Date'
         )
+
+
+class SupportTeamSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SupportTeam
+        fields = '__all__'
+
+class SupportTeamSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SupportTeam
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentWorkflowSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflow
+        fields = '__all__'
+
+class TicketAssignmentWorkflowSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflow
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentWorkflowStepSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflowStep
+        fields = '__all__'
+
+class TicketAssignmentWorkflowStepSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflowStep
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentRule
+        fields = '__all__'
+
+class TicketAssignmentRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentRule
+        fields = '__all__'
+        depth = 1
+
+
+
+
+class TicketEscalationRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketEscalationRule
+        fields = '__all__'
+
+class TicketEscalationRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketEscalationRule
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentRulePreviewSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+
+class TicketAssignSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+    WorkflowStep_Id = serializers.IntegerField(min_value=1)
+
+    Remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default=''
+    )
+
+
+class TicketAllocateSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+    Assigned_To = serializers.IntegerField(min_value=1)
+
+    Remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default=''
+    )
+
+
+class TicketEscalateSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(
+        min_value=1
+    )
+
+    EscalationRule_Id = serializers.IntegerField(
+        min_value=1
+    )
+
+    Remarks = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        max_length=2000,
+        trim_whitespace=True
+    )
+
+
 
 
 

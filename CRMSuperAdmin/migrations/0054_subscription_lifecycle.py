@@ -10,10 +10,10 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('CRMSuperAdmin', '0047_addonproductcompatibility_local_dates'),
+        ('CRMSuperAdmin', '0045_sync_existing_schema_state'),
         ('CRMUserAdmin', '0001_initial'),
         ('partner', '0001_initial'),
-        ('tenant_management', '0003_tenantlifecycleprofile_application_and_more'),
+        ('tenant_management', '0001_initial'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
