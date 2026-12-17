@@ -2653,12 +2653,12 @@ class TicketManagementSerializer(serializers.ModelSerializer):
         model = TicketManagement
         fields = '__all__'
 
-class TicketManagementSerializers(serializers.ModelSerializer):
+# class TicketManagementSerializers(serializers.ModelSerializer):
 
-    class Meta:
-        model = TicketManagement
-        fields = '__all__'
-        depth = 1
+#     class Meta:
+#         model = TicketManagement
+#         fields = '__all__'
+#         depth = 1
 
 class ProformaInvoiceSerializer(serializers.ModelSerializer):
     class Meta:
@@ -6241,12 +6241,20 @@ class TicketManagementSerializer(serializers.ModelSerializer):
                 'Type_Name': 'Invalid ticket type'
             })
 
+        type_name_in_input = 'Type_Name' in attrs
         attrs['Type_Name'] = ticket_type
+
+        is_legacy_partial = instance is not None and self.partial
 
         # Customer Ticket Validation
         if ticket_type == 'Customer':
 
-            if not tenant:
+            if not tenant and not (
+                is_legacy_partial
+                and 'Tenant_Id' not in attrs
+                and not type_name_in_input
+                and getattr(instance, 'Tenant_Id_id', None) is None
+            ):
                 raise serializers.ValidationError({
                     'Tenant_Id': 'Tenant is required'
                 })
@@ -6323,7 +6331,13 @@ class TicketManagementSerializer(serializers.ModelSerializer):
 
         if ticket_type in ['Customer', 'Partner']:
 
-            if not product:
+            if not product and not (
+                is_legacy_partial
+                and 'Product_Id' not in attrs
+                and 'Tenant_Id' not in attrs
+                and not type_name_in_input
+                and getattr(instance, 'Product_Id_id', None) is None
+            ):
                 raise serializers.ValidationError({
                     'Product_Id': 'Product is required'
                 })
@@ -6594,6 +6608,129 @@ class AdminActivityLogListSerializer(serializers.ModelSerializer):
             'Is_Critical',
             'Created_Date'
         )
+
+
+class SupportTeamSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SupportTeam
+        fields = '__all__'
+
+class SupportTeamSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SupportTeam
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentWorkflowSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflow
+        fields = '__all__'
+
+class TicketAssignmentWorkflowSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflow
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentWorkflowStepSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflowStep
+        fields = '__all__'
+
+class TicketAssignmentWorkflowStepSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflowStep
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentRule
+        fields = '__all__'
+
+class TicketAssignmentRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentRule
+        fields = '__all__'
+        depth = 1
+
+
+
+
+class TicketEscalationRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketEscalationRule
+        fields = '__all__'
+
+class TicketEscalationRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketEscalationRule
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentRulePreviewSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+
+class TicketAssignSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+    WorkflowStep_Id = serializers.IntegerField(min_value=1)
+
+    Remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default=''
+    )
+
+
+class TicketAllocateSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+    Assigned_To = serializers.IntegerField(min_value=1)
+
+    Remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default=''
+    )
+
+
+class TicketEscalateSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(
+        min_value=1
+    )
+
+    EscalationRule_Id = serializers.IntegerField(
+        min_value=1
+    )
+
+    Remarks = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        max_length=2000,
+        trim_whitespace=True
+    )
+
+
 
 
 

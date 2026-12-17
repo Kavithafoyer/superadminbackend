@@ -1310,7 +1310,45 @@ path('RecentCriticalActions/', RecentCriticalActions.as_view(), name='RecentCrit
 # Export API
 path('AdminActivityLogExport/', AdminActivityLogExport.as_view(), name='AdminActivityLogExport'),
 
+path('SupportTeamCRUD/',SupportTeamCRUD.as_view()),
+path('SupportTeamListwithPagination/',SupportTeamListwithPagination.as_view()),
+path('SupportTeamSearch/',SupportTeamSearch.as_view()),
+path('SupportTeamlistwithoutpaginaton/',SupportTeamlistwithoutpaginaton.as_view()),
+path('SupportTeamFilter/',SupportTeamFilter.as_view()),
 
+path('TicketAssignmentWorkflowCRUD/',TicketAssignmentWorkflowCRUD.as_view()),
+path('TicketAssignmentWorkflowListwithPagination/',TicketAssignmentWorkflowListwithPagination.as_view()),
+path('TicketAssignmentWorkflowSearch/',TicketAssignmentWorkflowSearch.as_view()),
+path('TicketAssignmentWorkflowlistwithoutpaginaton/',TicketAssignmentWorkflowlistwithoutpaginaton.as_view()),
+path('TicketAssignmentWorkflowFilter/',TicketAssignmentWorkflowFilter.as_view()),
+
+path('TicketAssignmentWorkflowStepCRUD/',TicketAssignmentWorkflowStepCRUD.as_view()),
+path('TicketAssignmentWorkflowStepListwithPagination/',TicketAssignmentWorkflowStepListwithPagination.as_view()),
+path('TicketAssignmentWorkflowSteplistwithoutpaginaton/',TicketAssignmentWorkflowSteplistwithoutpaginaton.as_view()),
+
+path('TicketAssignmentRuleCRUD/',TicketAssignmentRuleCRUD.as_view()),
+path('TicketAssignmentRuleListwithPagination/',TicketAssignmentRuleListwithPagination.as_view()),
+path('TicketAssignmentRuleSearch/',TicketAssignmentRuleSearch.as_view()),
+path('TicketAssignmentRulelistwithoutpaginaton/',TicketAssignmentRulelistwithoutpaginaton.as_view()),
+path('TicketAssignmentRuleFilter/',TicketAssignmentRuleFilter.as_view()),
+
+path('TicketEscalationRuleCRUD/',TicketEscalationRuleCRUD.as_view()),
+path('TicketEscalationRuleListwithPagination/',TicketEscalationRuleListwithPagination.as_view()),
+path('TicketEscalationRuleSearch/',TicketEscalationRuleSearch.as_view()),
+path('TicketEscalationRulelistwithoutpaginaton/',TicketEscalationRulelistwithoutpaginaton.as_view()),
+path('TicketEscalationRuleFilter/',TicketEscalationRuleFilter.as_view()),
+
+
+# Ticket Assignment and Allocation
+path('TicketAssignmentRulePreview/', TicketAssignmentRulePreview.as_view(), name='TicketAssignmentRulePreview'),
+path('TicketEligibleTeams/', TicketEligibleTeams.as_view(), name='TicketEligibleTeams'),
+path('TicketEligibleTeamMembers/', TicketEligibleTeamMembers.as_view(), name='TicketEligibleTeamMembers'),
+path('TicketAssign/', TicketAssign.as_view(), name='TicketAssign'),
+path('TicketAllocate/', TicketAllocate.as_view(), name='TicketAllocate'),
+
+# Ticket Escalation and Assignment History
+path('TicketEscalate/', TicketEscalate.as_view(), name='TicketEscalate'),
+path('TicketAssignmentHistory/', TicketAssignmentHistory.as_view(), name='TicketAssignmentHistory'),
 
 ]
 
