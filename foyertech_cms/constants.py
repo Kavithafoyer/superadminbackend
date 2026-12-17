@@ -11,6 +11,8 @@ PAGE_SLUGS = (
     "pegatto-page",
     "qintra-page",
     "contact-page",
+    "privacy-policy-page",
+    "terms-of-service-page",
     "site-settings",
 )
 
@@ -23,6 +25,8 @@ PAGE_TITLES = {
     "pegatto-page": "Pegatto",
     "qintra-page": "Qintra",
     "contact-page": "Contact Us",
+    "privacy-policy-page": "Privacy Policy",
+    "terms-of-service-page": "Terms of Service",
     "site-settings": "Site Settings",
 }
 
