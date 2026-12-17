@@ -582,6 +582,12 @@ class ProductCategorySerializer(serializers.ModelSerializer):
         return None
 
 
+class ProductCategorySerializers(ProductCategorySerializer):
+    class Meta(ProductCategorySerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ProductFeatureSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -713,6 +719,12 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
         return None
 
 
+class ProductFeatureSerializers(ProductFeatureSerializer):
+    class Meta(ProductFeatureSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class PlanFeatureSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -833,6 +845,12 @@ class PlanFeatureSerializer(serializers.ModelSerializer):
         return None
 
 
+class PlanFeatureSerializers(PlanFeatureSerializer):
+    class Meta(PlanFeatureSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class PlanLimitSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -923,6 +941,12 @@ class PlanLimitSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+
+class PlanLimitSerializers(PlanLimitSerializer):
+    class Meta(PlanLimitSerializer.Meta):
+        fields = '__all__'
+        depth = 1
 
 
 class ProductConfigurationWriteSerializer(serializers.ModelSerializer):
@@ -1043,6 +1067,12 @@ class ProductConfigurationSerializer(serializers.ModelSerializer):
         return None
 
 
+class ProductConfigurationSerializers(ProductConfigurationSerializer):
+    class Meta(ProductConfigurationSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ProductEditionSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -1159,6 +1189,12 @@ class ProductEditionSerializer(serializers.ModelSerializer):
 
 
 
+class ProductEditionSerializers(ProductEditionSerializer):
+    class Meta(ProductEditionSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ProductMasterSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -1237,6 +1273,12 @@ class ProductMasterSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+
+class ProductMasterSerializers(ProductMasterSerializer):
+    class Meta(ProductMasterSerializer.Meta):
+        fields = '__all__'
+        depth = 1
 
 
 def resolve_product_id(data):
@@ -2420,7 +2462,8 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         if ret['ProductCategory_id'] is None or not ret.get('ProductCategory'):
             category = instance.ProductCategory_id or getattr(instance.Product_Id, 'Category_id', None)
             if category:
-                ret['ProductCategory_id'] = category.pk
+                if ret['ProductCategory_id'] is None:
+                    ret['ProductCategory_id'] = category.pk
                 ret['ProductCategory'] = ret.get('ProductCategory') or category.Category_Name
         return ret
 
@@ -2466,13 +2509,18 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         return []
 
 
+class ModuleMasterSerializers(ModuleMasterSerializer):
+    class Meta(ModuleMasterSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ModuleMasterserializer(ModuleMasterSerializer):
     pass
 
 
-class ModuleMasterserializers(ModuleMasterSerializer):
-    class Meta(ModuleMasterSerializer.Meta):
-        depth = 1
+class ModuleMasterserializers(ModuleMasterSerializers):
+    pass
 
 class AdditionalUserMasterSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:

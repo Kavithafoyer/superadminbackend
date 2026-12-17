@@ -14,7 +14,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('CRMSuperAdmin', '0065_incident_management'),
-        ('CRMUserAdmin', '0003_alter_crmuserautoresponse_template_id_and_more'),
+        ('CRMUserAdmin', '0002_initial'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

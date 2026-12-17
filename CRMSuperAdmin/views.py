@@ -7534,7 +7534,7 @@ class ModuleMasterCRUD(APIView):
                 module = records.get(Module_key=data.get('Module_key'))
             else:
                 raise Exception("id or ModuleMasterId or Module_Code parameter is required")
-            serialize = ModuleMasterSerializer(module)
+            serialize = ModuleMasterSerializers(module)
             output = JSONRenderer().render(serialize.data)
             return HttpResponse(output, content_type="application/json", status=status.HTTP_200_OK)
         except ValidationError:
@@ -7629,7 +7629,7 @@ class ModuleMasterCRUD(APIView):
 
 class ModuleMasterListwithPagination(ListAPIView):
     queryset = ModuleMaster.objects.all()
-    serializer_class = ModuleMasterSerializer
+    serializer_class = ModuleMasterSerializers
 
     def get_queryset(self):
         return catalog_product_scope(
@@ -7640,7 +7640,7 @@ class ModuleMasterListwithPagination(ListAPIView):
 
 class ModuleMasterSearch(ListAPIView):
     queryset = ModuleMaster.objects.all()
-    serializer_class = ModuleMasterSerializer
+    serializer_class = ModuleMasterSerializers
 
     def get_queryset(self):
         try:
@@ -7697,7 +7697,7 @@ class ModuleMasterlistwithoutpaginaton(APIView):
                     owned_features__Is_Deleted=False, owned_features__Product_Id_id=F('Product_Id_id'),
                 ), distinct=True),
             ).order_by('-id')
-            serialize = ModuleMasterSerializer(module, many=True)
+            serialize = ModuleMasterSerializers(module, many=True)
             output = JSONRenderer().render(serialize.data)
             return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
         except ValidationError:
@@ -7709,7 +7709,7 @@ class ModuleMasterlistwithoutpaginaton(APIView):
 
 class ModuleMasterFilter(ListAPIView):
     queryset = ModuleMaster.objects.all()
-    serializer_class = ModuleMasterSerializer
+    serializer_class = ModuleMasterSerializers
 
     def post(self, request, *args, **kwargs):
         try:
@@ -7750,7 +7750,7 @@ class ModuleMasterFilter(ListAPIView):
             if data.get("fromdate") and data.get("todate"):
                 filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
 
-            return requestget(model=ModuleMaster, serializer=ModuleMasterSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=ModuleMaster, serializer=ModuleMasterSerializers, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
@@ -7761,7 +7761,7 @@ class MenuFeatures(APIView):
             data=request.query_params
             product = data['product']
             module=ModuleMaster.objects.filter(Q(Product__icontains=product) & Q(Is_Deleted__exact=False)).order_by('-id')
-            serialize=ModuleMasterSerializer(module,many=True)
+            serialize=ModuleMasterSerializers(module,many=True)
             output = JSONRenderer().render(serialize.data)
             return HttpResponse(output,content_type='application/json',status=status.HTTP_200_OK)
         except Exception as e:

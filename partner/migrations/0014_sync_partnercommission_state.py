@@ -6,7 +6,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('partner', '0002_partnercommission_partnercommissioninvoice_and_more'),
+        ('partner', '0001_initial'),
     ]
 
     operations = [

@@ -10,7 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('CRMUserAdmin', '0003_alter_crmuserautoresponse_template_id_and_more'),
+        ('CRMUserAdmin', '0002_initial'),
         ('sa_notifications', '0002_workflow_management'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
