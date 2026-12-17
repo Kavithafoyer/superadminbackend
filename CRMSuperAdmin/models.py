@@ -3,7 +3,7 @@ from uuid import uuid4
 # 1. Python Standard Library
 # =========================
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from secrets import choice
 from random import choices
 from enum import unique
@@ -234,7 +234,7 @@ def Account_ID_I():
 
 
 class Account(models.Model):
-    
+
     #for customer
     Account_Status=models.CharField(max_length=1000,blank=True,null=True)
     Account_Classification=models.CharField(max_length=1000,blank=True,null=True)
@@ -246,10 +246,10 @@ class Account(models.Model):
     SLA_Tier=models.CharField(max_length=1000,blank=True,null=True)
     Description=models.CharField(max_length=1000,blank=True,null=True)
     Cloudflare_File=models.JSONField(max_length=1000,blank=True,null=True)
-    
-    
-    
-    
+
+
+
+
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
     Account_Id = models.CharField(unique=True, max_length=20, default=Account_ID_I, blank=True, null=True)
     File = models.FileField(blank=True, null=True)
@@ -475,8 +475,8 @@ class DocumentMaster(models.Model):
     Is_Deleted = models.BooleanField(default=False)
     class Meta:
         db_table = 'DocumentMaster'
-        
-        
+
+
 class AddonMaster(models.Model):
     BILLING_CYCLE_CHOICES = BILLING_CYCLE_CHOICES
 
@@ -566,7 +566,7 @@ class AddonProductCompatibility(models.Model):
 # 4. PRICE TEMPLATES
 
 class AddonPriceTemplate(models.Model):
-    AddonPriceTemplate_Id = models.CharField(max_length=50,unique=True,default=AddonPriceTemplate_I)   
+    AddonPriceTemplate_Id = models.CharField(max_length=50,unique=True,default=AddonPriceTemplate_I)
     Template_Code = models.CharField(max_length=50, unique=True)
     Template_Name = models.CharField(max_length=150)
     Description = models.TextField(blank=True, default='')
@@ -593,7 +593,7 @@ class AddonPriceTemplate(models.Model):
 
 class AddonPricing(models.Model):
 
-    AddonPricing_Id = models.CharField(max_length=50,unique=True,default=AddonPricing_I)   
+    AddonPricing_Id = models.CharField(max_length=50,unique=True,default=AddonPricing_I)
     Addon = models.ForeignKey('AddonMaster', on_delete=models.CASCADE, related_name='PricingDetails')
     Price_Template = models.ForeignKey('AddonPriceTemplate', on_delete=models.CASCADE, related_name='AddonPrices')
     Addon_Name = models.CharField(max_length=250, blank=True, null=True)
@@ -617,7 +617,7 @@ class AddonPricing(models.Model):
 # 6. TIERED PRICING
 
 class AddonTieredPricing(models.Model):
-    AddonTieredPricing_Id = models.CharField(max_length=50,unique=True,default=AddonTieredPricing_I)   
+    AddonTieredPricing_Id = models.CharField(max_length=50,unique=True,default=AddonTieredPricing_I)
     Addon_Pricing = models.ForeignKey('AddonPricing', on_delete=models.CASCADE, related_name='Tiers')
     Name = models.CharField(max_length=100, blank=True, default='')
     Rate_Details = models.JSONField(default=dict, blank=True)
@@ -651,7 +651,7 @@ class AddonDiscountCoupon(models.Model):
     Applicable_Products = models.ManyToManyField('ProductMaster', blank=True, related_name='DiscountCoupons')
     Applicable_Plans = models.ManyToManyField('Plan', blank=True, related_name='DiscountCoupons')
     Per_Customer_Limit = models.PositiveIntegerField(blank=True, null=True)
-    AddonDiscountCoupon_Id = models.CharField(max_length=50,unique=True,default=AddonDiscountCoupon_I)   
+    AddonDiscountCoupon_Id = models.CharField(max_length=50,unique=True,default=AddonDiscountCoupon_I)
     Coupon_Code = models.CharField(max_length=50, unique=True)
     Discount_Type = models.CharField(max_length=100,blank=True,null=True)
     Discount_Value = models.DecimalField(max_digits=12, decimal_places=2)
@@ -674,7 +674,7 @@ class AddonDiscountCoupon(models.Model):
 # 8. PRICE HISTORY
 
 class AddonPriceHistory(models.Model):
-    AddonPriceHistory_Id = models.CharField(max_length=50,unique=True,default=AddonPriceHistory_I)   
+    AddonPriceHistory_Id = models.CharField(max_length=50,unique=True,default=AddonPriceHistory_I)
     Addon_Pricing = models.ForeignKey('AddonPricing', on_delete=models.PROTECT, related_name='PriceHistory')
     Old_Base_Price = models.DecimalField(max_digits=12, decimal_places=2)
     New_Base_Price = models.DecimalField(max_digits=12, decimal_places=2)
@@ -682,7 +682,7 @@ class AddonPriceHistory(models.Model):
     Changed_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='Created_PriceHistory', blank=True, null=True)
     Change_Date = models.DateTimeField(default=date.today, blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-   
+
     class Meta:
         db_table = 'AddonPriceHistory'
         ordering = ['-Change_Date']
@@ -692,7 +692,7 @@ class AddonPriceHistory(models.Model):
 
 
 
-##created by Kavitha 
+##created by Kavitha
 
 def ProductCategory_I():
     Task = ProductCategory.objects.all().order_by('id').last()
@@ -804,7 +804,7 @@ class ProductMaster(models.Model):
     Release_Date = models.DateField(blank=True, null=True)
     Product_Logo = models.CharField(max_length=500,blank=True,null=True)
     Product_Icon = models.CharField(max_length=500,blank=True,null=True)
-    Lifecycle_stage = models.CharField(max_length=100,blank=True , null=True) 
+    Lifecycle_stage = models.CharField(max_length=100,blank=True , null=True)
     Is_Active = models.BooleanField(default=True, blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
     Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_product_master_set', blank=True, null=True)
@@ -978,7 +978,7 @@ class Plan(models.Model):
     Is_Archived = models.BooleanField(default=False,blank=True,null=True)
     ##updated fields
     Max_Leads = models.IntegerField(null=True, blank=True)
-    ProductEdition_id = models.ForeignKey(ProductEdition,on_delete=models.CASCADE,related_name='created_productedition')
+    ProductEdition_id = models.ForeignKey(ProductEdition,on_delete=models.CASCADE,related_name='created_productedition',blank=True,null=True)
     ProductEdition_Name = models.CharField(max_length=100,blank=True,null=True)
     Max_account = models.IntegerField(null=True, blank=True)
     Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='created_Plan_SA1i',blank=True,null=True)
@@ -2678,7 +2678,8 @@ class TicketManagement(models.Model):
     Ticket_Description=models.CharField(max_length=100000)    #ITCRM
     Instance=models.CharField(max_length=1000,blank=True,null=True)
     # Type = models.ForeignKey(TicketTypeSupportConfiguration,on_delete=models.CASCADE, null=True, blank=True) # payment ,account,lead
-    Type_Name = models.CharField(max_length=100, blank=True, null=True)    #ITCRM
+    Type_Name = models.CharField(max_length=100, blank=True, null=True)  # To identify it (customer,Partner ,Internal)
+    Type_Name = models.CharField(max_length=100, blank=True, null=True)  # To identify it (customer,Partner ,Internal)
     Category = models.CharField(max_length=250, blank=True, null=True)   #ITCRM
     Ticket_Level = models.CharField(max_length=100, blank=True, null=True)
     Allocated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
@@ -2706,7 +2707,12 @@ class TicketManagement(models.Model):
     SLA = models.CharField(max_length=1000, blank=True, null=True)
     Backup_Assigned_To = models.ForeignKey(User,on_delete=models.CASCADE,null=True,blank=True, related_name="backup_ticket_assignments")
    
-
+    # New Fields :-
+    Tenant_Id = models.ForeignKey(TenantLifecycleProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='tenant_tickets')
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, null=True, blank=True, related_name='product_tickets')
+    # New Fields :-
+    Tenant_Id = models.ForeignKey(TenantLifecycleProfile, on_delete=models.PROTECT, null=True, blank=True, related_name='tenant_tickets')
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, null=True, blank=True, related_name='product_tickets')
 
     class Meta:
         db_table ='TicketManagement'
@@ -3743,7 +3749,7 @@ class PurchaseInvoice(models.Model):
 
     def save(self, *args, **kwargs):
         from datetime import timedelta as td
-        from decimal import Decimal, ROUND_HALF_UP
+        from decimal import Decimal, ROUND_HALF_UP, ROUND_HALF_UP
         if not self.Invoice_No:
             self.Invoice_No = PurchaseInvoice_I()
         if not self.Invoice_Code:
@@ -3802,7 +3808,1973 @@ class PurchaseInvoice(models.Model):
         return self.Invoice_No or ''
 
 
-# ========================================== Demo Requests & Campaign Management =========================================== #
+
+
+
+
+       
+
+def ProjectExtensionComponent_I():
+    Task = ProjectExtensionComponent.objects.all().order_by('id').last()
+    if not Task or not Task.Extension_Id:
+        return "EXT" + "000000001"
+    Tasking = Task.Extension_Id
+    try:
+        Tas = int(Tasking[3:]) + 1
+        return "EXT" + str(Tas).zfill(9)
+    except Exception:
+        import re
+        digits = re.findall(r'\d+', str(Tasking))
+        if digits:
+            return "EXT" + str(int(digits[-1]) + 1).zfill(9)
+        return "EXT" + "000000001"
+
+
+class ProjectExtensionComponent(models.Model):
+    OFFER_TYPE_CHOICES = [
+        ('NONE', 'None'),
+        ('PERCENTAGE', 'Percentage'),
+        ('FLAT', 'Flat'),
+        ('FREE_MONTHS', 'Free Months'),
+    ]
+
+    Extension_Id = models.CharField(max_length=50, unique=True, default=ProjectExtensionComponent_I)
+    Product_Id = models.ForeignKey(
+        ProductMaster,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_components',
+    )
+    Project_Code = models.CharField(max_length=100, help_text="e.g. IT_CRM, EDUCATION_CRM, REALESTATE_CRM")
+    Component_Key = models.CharField(max_length=120, help_text="e.g. call-management, chat, ai-research, whatsapp")
+    Component_Name = models.CharField(max_length=250)
+    Category = models.CharField(max_length=100, blank=True, null=True)
+    Route_Path = models.CharField(max_length=250, blank=True, null=True, help_text="e.g. /call-management/call-lists, /chats")
+    Description = models.TextField(blank=True, null=True)
+
+    # Play Store Overview Content & Media
+    Publisher_Name = models.CharField(max_length=150, default='Foyer CRM Core', blank=True, null=True)
+    Icon_Url = models.TextField(blank=True, null=True)
+    Hero_Banner_Url = models.TextField(blank=True, null=True)
+    Tagline = models.CharField(max_length=300, blank=True, null=True)
+    Overview_Content = models.TextField(blank=True, null=True)
+    Whats_New = models.JSONField(default=list, blank=True)
+    Feature_Tags = models.JSONField(default=list, blank=True)
+    Screenshots = models.JSONField(default=list, blank=True)
+    Version = models.CharField(max_length=50, default='v1.0.0', blank=True, null=True)
+    Verified_Badge_Text = models.CharField(max_length=150, default='Verified for CRM', blank=True, null=True)
+    Support_Email = models.CharField(max_length=200, default='support@foyertech.com', blank=True, null=True)
+    Support_Url = models.CharField(max_length=300, blank=True, null=True)
+    Module_Requirements = models.JSONField(default=list, blank=True)
+    Data_Safety_Items = models.JSONField(default=list, blank=True)
+
+    # Pricing & Annual Free Months
+    Monthly_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Annual_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Annual_Free_Months = models.PositiveIntegerField(default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+
+    # Offer Configuration
+    Has_Offer = models.BooleanField(default=False)
+    Offer_Title = models.CharField(max_length=150, blank=True, null=True)
+    Offer_Type = models.CharField(max_length=30, choices=OFFER_TYPE_CHOICES, default='NONE')
+    Offer_Discount_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    Offer_Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Offer_Valid_From = models.DateField(blank=True, null=True)
+    Offer_Valid_Until = models.DateField(blank=True, null=True)
+
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='created_project_extensions',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='updated_project_extensions',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ProjectExtensionComponent'
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['Project_Code', 'Component_Key'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_active_project_component_key',
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.Extension_Id:
+            self.Extension_Id = ProjectExtensionComponent_I()
+        if self.Project_Code:
+            self.Project_Code = self.Project_Code.strip().upper()
+        if self.Component_Key:
+            self.Component_Key = self.Component_Key.strip().lower()
+
+        monthly = Decimal(str(self.Monthly_Price or 0))
+        annual = Decimal(str(self.Annual_Price or 0))
+        free_months = int(self.Annual_Free_Months or 0)
+        if monthly > 0 and annual == 0:
+            billable_months = max(1, 12 - min(free_months, 11))
+            self.Annual_Price = (monthly * Decimal(str(billable_months))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        self.Updated_Date = timezone.now()
+        super().save(*args, **kwargs)
+
+    def get_pricing_summary(self):
+        monthly = Decimal(str(self.Monthly_Price or 0))
+        annual = Decimal(str(self.Annual_Price or 0))
+        free_months = int(self.Annual_Free_Months or 0)
+        tax_pct = Decimal(str(self.Tax_Percentage if self.Tax_Percentage is not None else 18))
+
+        today = timezone.localdate()
+        offer_active = bool(self.Has_Offer)
+        if offer_active and self.Offer_Valid_From and today < self.Offer_Valid_From:
+            offer_active = False
+        if offer_active and self.Offer_Valid_Until and today > self.Offer_Valid_Until:
+            offer_active = False
+
+        eff_monthly = monthly
+        eff_annual = annual
+        if offer_active:
+            if self.Offer_Type == 'PERCENTAGE' and self.Offer_Discount_Percentage:
+                pct = Decimal(str(self.Offer_Discount_Percentage)) / Decimal('100')
+                eff_monthly = max(Decimal('0'), (monthly * (Decimal('1') - pct)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+                eff_annual = max(Decimal('0'), (annual * (Decimal('1') - pct)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+            elif self.Offer_Type == 'FLAT' and self.Offer_Discount_Amount:
+                flat = Decimal(str(self.Offer_Discount_Amount))
+                eff_monthly = max(Decimal('0'), (monthly - flat).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+                eff_annual = max(Decimal('0'), (annual - flat).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+        monthly_tax = (eff_monthly * (tax_pct / Decimal('100'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        annual_tax = (eff_annual * (tax_pct / Decimal('100'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        annual_list_price = (monthly * Decimal('12')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        annual_savings = max(Decimal('0'), (annual_list_price - eff_annual).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+        return {
+            'Currency_Code': self.Currency_Code,
+            'Monthly_Price': float(monthly),
+            'Annual_Price': float(annual),
+            'Annual_Free_Months': free_months,
+            'Offer_Active_Now': offer_active,
+            'Effective_Monthly_Price': float(eff_monthly),
+            'Effective_Annual_Price': float(eff_annual),
+            'Annual_List_Price': float(annual_list_price),
+            'Annual_Savings': float(annual_savings),
+            'Tax_Percentage': float(tax_pct),
+            'Monthly_Tax_Amount': float(monthly_tax),
+            'Monthly_Total_With_Tax': float(eff_monthly + monthly_tax),
+            'Annual_Tax_Amount': float(annual_tax),
+            'Annual_Total_With_Tax': float(eff_annual + annual_tax),
+        }
+
+    def __str__(self):
+        return f"{self.Project_Code} :: {self.Component_Key}"
+
+
+def ExtensionPurchaseRequest_I():
+    Task = ExtensionPurchaseRequest.objects.all().order_by('id').last()
+    if not Task or not Task.Purchase_Request_Id:
+        return "EXTPUR000000001"
+    Tasking = Task.Purchase_Request_Id
+    try:
+        Tas = int(Tasking[6:]) + 1
+        return "EXTPUR" + str(Tas).zfill(9)
+    except Exception:
+        import re
+        digits = re.findall(r'\d+', str(Tasking))
+        if digits:
+            return "EXTPUR" + str(int(digits[-1]) + 1).zfill(9)
+        return "EXTPUR000000001"
+
+
+class ExtensionPurchaseRequest(models.Model):
+    BILLING_CYCLE_CHOICES = [
+        ('MONTHLY', 'Monthly'),
+        ('ANNUAL', 'Annual'),
+    ]
+    REQUEST_STATUS_CHOICES = [
+        ('REQUESTED', 'Requested'),
+        ('INVOICE_GENERATED', 'Invoice Generated'),
+        ('PAID', 'Paid'),
+        ('ACTIVATED', 'Activated'),
+        ('REJECTED', 'Rejected'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+    PAYMENT_STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('PAID', 'Paid'),
+        ('FAILED', 'Failed'),
+    ]
+    ACTIVATION_STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('ACTIVATED', 'Activated'),
+        ('SUSPENDED', 'Suspended'),
+    ]
+
+    Purchase_Request_Id = models.CharField(max_length=50, unique=True, default=ExtensionPurchaseRequest_I)
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_purchase_requests',
+    )
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='purchase_requests',
+    )
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+
+    # Tenant & Admin Requester Info (from IT CRM / Education CRM)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_User_Id = models.CharField(max_length=100, blank=True, null=True)
+    Admin_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_Email = models.EmailField(blank=True, null=True)
+    Admin_Username = models.CharField(max_length=150, blank=True, null=True)
+
+    # Plan & Pricing Snapshot
+    Billing_Cycle = models.CharField(max_length=20, choices=BILLING_CYCLE_CHOICES, default='MONTHLY')
+    Base_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Offer_Title = models.CharField(max_length=150, blank=True, null=True)
+
+    # Workflow Statuses
+    Request_Status = models.CharField(max_length=30, choices=REQUEST_STATUS_CHOICES, default='REQUESTED')
+    Payment_Status = models.CharField(max_length=20, choices=PAYMENT_STATUS_CHOICES, default='PENDING')
+    Activation_Status = models.CharField(max_length=20, choices=ACTIVATION_STATUS_CHOICES, default='PENDING')
+
+    # Invoice Details
+    Invoice_No = models.CharField(max_length=60, blank=True, null=True)
+    Invoice_Generated_Date = models.DateTimeField(blank=True, null=True)
+    Invoice_Due_Date = models.DateField(blank=True, null=True)
+    Invoice_Notes = models.TextField(blank=True, null=True)
+
+    # Payment Details
+    Payment_Method = models.CharField(max_length=100, blank=True, null=True)
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Payment_Date = models.DateTimeField(blank=True, null=True)
+
+    # Activation Details
+    Plan_Start_Date = models.DateField(blank=True, null=True)
+    Plan_End_Date = models.DateField(blank=True, null=True)
+    Activated_Date = models.DateTimeField(blank=True, null=True)
+    Activated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='activated_extension_requests',
+        blank=True,
+        null=True,
+    )
+    Timeline = models.JSONField(default=list, blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionPurchaseRequest'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Purchase_Request_Id} :: {self.Project_Code} :: {self.Component_Key}"
+
+
+def ExtensionInvoice_I():
+    last = ExtensionInvoice.objects.all().order_by('id').last()
+    if not last or not last.Invoice_No:
+        return "EXTINV000000001"
+    digits = __import__('re').findall(r'\d+', str(last.Invoice_No))
+    if digits:
+        return "EXTINV" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTINV000000001"
+
+
+class ExtensionInvoice(models.Model):
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('PAID', 'Paid'),
+        ('OVERDUE', 'Overdue'),
+        ('CANCELLED', 'Cancelled'),
+    ]
+
+    Invoice_No = models.CharField(max_length=60, unique=True, default=ExtensionInvoice_I)
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='extension_invoices',
+    )
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_invoices',
+    )
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_invoices',
+    )
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Organization_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_Name = models.CharField(max_length=250, blank=True, null=True)
+    Admin_Email = models.EmailField(blank=True, null=True)
+    Billing_Cycle = models.CharField(max_length=20, default='MONTHLY')
+    Invoice_Date = models.DateField(default=timezone.localdate)
+    Due_Date = models.DateField(blank=True, null=True)
+    Base_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    Payment_Link = models.URLField(max_length=500, blank=True, null=True)
+    Sent_Date = models.DateTimeField(blank=True, null=True)
+    Sent_To = models.EmailField(blank=True, null=True)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionInvoice'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Invoice_No} ({self.Status})"
+
+
+def ExtensionPaymentTransaction_I():
+    last = ExtensionPaymentTransaction.objects.all().order_by('id').last()
+    if not last or not last.Transaction_Id:
+        return "EXTPAY000000001"
+    digits = __import__('re').findall(r'\d+', str(last.Transaction_Id))
+    if digits:
+        return "EXTPAY" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTPAY000000001"
+
+
+class ExtensionPaymentTransaction(models.Model):
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('PAID', 'Paid'),
+        ('FAILED', 'Failed'),
+    ]
+
+    Transaction_Id = models.CharField(max_length=60, unique=True, default=ExtensionPaymentTransaction_I)
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='extension_payments',
+    )
+    Invoice_Id = models.ForeignKey(
+        ExtensionInvoice,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_payments',
+    )
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_payments',
+    )
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Payment_Method = models.CharField(max_length=100, default='UPI')
+    Payment_Ref_No = models.CharField(max_length=150, blank=True, null=True)
+    Payment_Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PAID')
+    Payment_Date = models.DateTimeField(default=timezone.now)
+    Notes = models.TextField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionPaymentTransaction'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Transaction_Id} ({self.Payment_Status})"
+
+
+def ExtensionActivation_I():
+    last = ExtensionActivation.objects.all().order_by('id').last()
+    if not last or not last.Activation_Id:
+        return "EXTACT000000001"
+    digits = __import__('re').findall(r'\d+', str(last.Activation_Id))
+    if digits:
+        return "EXTACT" + str(int(digits[-1]) + 1).zfill(9)
+    return "EXTACT000000001"
+
+
+class ExtensionActivation(models.Model):
+    STATUS_CHOICES = [
+        ('ACTIVATED', 'Activated'),
+        ('SUSPENDED', 'Suspended'),
+        ('EXPIRED', 'Expired'),
+    ]
+
+    Activation_Id = models.CharField(max_length=60, unique=True, default=ExtensionActivation_I)
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='extension_activations',
+    )
+    Invoice_Id = models.ForeignKey(
+        ExtensionInvoice,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Payment_Id = models.ForeignKey(
+        ExtensionPaymentTransaction,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Customer_Id = models.ForeignKey(
+        Account,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='extension_activations',
+    )
+    Customer_Name = models.CharField(max_length=250, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+    Tenant_Slug = models.CharField(max_length=150, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Billing_Cycle = models.CharField(max_length=20, default='MONTHLY')
+    Plan_Start_Date = models.DateField(default=timezone.localdate)
+    Plan_End_Date = models.DateField(blank=True, null=True)
+    Activation_Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVATED')
+    Activated_Date = models.DateTimeField(default=timezone.now)
+    Activated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        related_name='extension_activations_by_user',
+        blank=True,
+        null=True,
+    )
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionActivation'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Activation_Id} :: {self.Project_Code} :: {self.Component_Key} ({self.Activation_Status})"
+
+
+class ExtensionPurchaseRequestItem(models.Model):
+    Purchase_Request_Id = models.ForeignKey(
+        ExtensionPurchaseRequest,
+        on_delete=models.CASCADE,
+        related_name='items',
+    )
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='purchase_request_items',
+    )
+    Extension_Id = models.CharField(max_length=50, blank=True, null=True)
+    Project_Code = models.CharField(max_length=100)
+    Component_Key = models.CharField(max_length=120)
+    Component_Name = models.CharField(max_length=250)
+    Billing_Cycle = models.CharField(max_length=20, default='MONTHLY')
+    Base_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Tax_Percentage = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    Tax_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Currency_Code = models.CharField(max_length=10, default='INR')
+    Offer_Title = models.CharField(max_length=150, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionPurchaseRequestItem'
+        ordering = ['id']
+
+    def __str__(self):
+        return f"{self.Purchase_Request_Id_id} :: {self.Component_Key} ({self.Billing_Cycle})"
+
+
+def ExtensionReview_I():
+    last = ExtensionReview.objects.all().order_by('id').last()
+    if not last or not last.Review_Id:
+        return "EXTREV" + "000000001"
+    try:
+        num = int(str(last.Review_Id)[6:]) + 1
+        return "EXTREV" + str(num).zfill(9)
+    except Exception:
+        return "EXTREV" + str(last.id + 1).zfill(9)
+
+
+class ExtensionReview(models.Model):
+    DEVICE_CHOICES = [
+        ('desktop', 'Desktop'),
+        ('tablet', 'Tablet'),
+        ('phone', 'Phone'),
+    ]
+
+    Review_Id = models.CharField(max_length=50, unique=True, default=ExtensionReview_I)
+    Component_Id = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.CASCADE,
+        related_name='extension_reviews',
+        blank=True,
+        null=True,
+    )
+    Project_Code = models.CharField(max_length=100, default='EDUCATION_CRM')
+    Component_Key = models.CharField(max_length=120)
+    Tenant_Slug = models.CharField(max_length=120, blank=True, null=True)
+    Organization_Id = models.CharField(max_length=100, blank=True, null=True)
+    Reviewer_Name = models.CharField(max_length=200)
+    Reviewer_Email = models.CharField(max_length=200, blank=True, null=True)
+    Rating = models.PositiveSmallIntegerField(default=5, validators=[MinValueValidator(1), MaxValueValidator(5)])
+    Review_Text = models.TextField(blank=True, null=True)
+    Device_Type = models.CharField(max_length=20, choices=DEVICE_CHOICES, default='desktop')
+    Helpful_Yes = models.PositiveIntegerField(default=0)
+    Helpful_No = models.PositiveIntegerField(default=0)
+    Is_Verified_Purchase = models.BooleanField(default=True)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'ExtensionReview'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Review_Id} :: {self.Component_Key} ({self.Rating}★)"
+
+
+
+
+
+
+
+
+
+
+from django.contrib.auth import get_user_model
+User = get_user_model()
+
+# ===============================================================
+# Branding & UI Module
+# ===============================================================
+
+# -----------------------------------------------------------------------
+# Custom Assets  (Screen 5 - all uploaded files are saved here)
+# -----------------------------------------------------------------------
+
+class CustomAsset(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Asset_Category = models.CharField(max_length=50, default='Other Assets', null=True, blank=True)     # Logos, Favicons / App Icons, Banners / Sliders, Login Backgrounds ...
+    Asset_Name = models.CharField(max_length=255, null=True, blank=True)                               # logo-light.png
+    Asset_File = models.FileField(null=True, blank=True)
+    Asset_File_Type = models.CharField(max_length=20, null=True, blank=True)                           # PNG, JPG, ICO, SVG, PDF
+    Asset_Mime_Type = models.CharField(max_length=100, null=True, blank=True)                          # image/png
+    Asset_File_Size_In_Bytes = models.BigIntegerField(null=True, blank=True)                           # 24580
+    Asset_Width_In_Px = models.IntegerField(null=True, blank=True)                                     # 300
+    Asset_Height_In_Px = models.IntegerField(null=True, blank=True)                                    # 80
+    Asset_Usage = models.CharField(max_length=50, default='Other', null=True, blank=True)              # Logo, Favicon, Banner, Login Background, Email Asset, UI Icon
+    Asset_Tags = models.TextField(null=True, blank=True)                                               # comma separated: "dark,header,education"
+    Asset_Alt_Text = models.CharField(max_length=255, null=True, blank=True)
+    Asset_Description = models.TextField(null=True, blank=True)
+    Asset_Status = models.CharField(max_length=20, default='Active', null=True, blank=True)            # Active / Inactive
+    Is_Default_Asset = models.BooleanField(default=False, null=True, blank=True)
+    Asset_Version = models.IntegerField(default=1, null=True, blank=True)                              # +1 when file is replaced
+
+    Uploaded_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='customasset_uploaded')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='customasset_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+
+    class Meta:
+        db_table = 'CustomAsset'
+        ordering = ['-id']
+
+
+# -------------------------------------------------------------------
+# Table 2 : Branding Setting  (only 1 row - setup for screens 1 to 4)
+# Each screen's fields start with that screen's name.
+# Each screen's Save Changes sends only its own fields (PATCH).
+# All images are FK to CustomAsset.
+# -------------------------------------------------------------------
+
+class BrandingSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, unique=True)
+    # ===========================================================
+    # Branding & Appearance
+    # ===========================================================
+    # Brand Identity
+    Branding_Platform_Name = models.CharField(max_length=150, default='Pegatto', null=True, blank=True)
+    Branding_Tagline = models.CharField(max_length=255, null=True, blank=True)
+    Branding_Company_Name = models.CharField(max_length=200, null=True, blank=True)
+    Branding_Support_Email = models.CharField(max_length=255, null=True, blank=True)
+    # Logo & Favicon
+    Branding_Platform_Logo = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Branding_Platform_Logo_+')     # 300 x 80 px
+    Branding_Favicon = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Branding_Favicon_+')           # 32 x 32 px
+    # Color Theme
+    Branding_Primary_Color = models.CharField(max_length=20, default='#6A00FF', null=True, blank=True)
+    Branding_Secondary_Color = models.CharField(max_length=20, default='#00B4FF', null=True, blank=True)
+    Branding_Accent_Color = models.CharField(max_length=20, default='#FF4D8D', null=True, blank=True)
+    Branding_Background_Color = models.CharField(max_length=20, default='#F8FAFC', null=True, blank=True)
+    # Application Theme
+    Branding_Application_Theme = models.CharField(max_length=20, default='Light', null=True, blank=True)    # Light / Dark / System
+    # Typography
+    Branding_Font_Family = models.CharField(max_length=100, default='Inter', null=True, blank=True)
+    # Layout & UI Options
+    Branding_Show_Platform_Tagline_On_Login = models.BooleanField(default=True, null=True, blank=True)
+    Branding_Compact_Sidebar = models.BooleanField(default=False, null=True, blank=True)
+    Branding_Rounded_Corners = models.BooleanField(default=True, null=True, blank=True)
+    Branding_Enable_Animations_And_Transitions = models.BooleanField(default=True, null=True, blank=True)
+    # Custom Styling (Advanced)
+    Branding_Custom_CSS = models.TextField(null=True, blank=True)
+    # ===========================================================
+    # Email Branding
+    # ===========================================================
+    Email_Enable_Branded_Emails = models.BooleanField(default=True, null=True, blank=True)
+    # Sender Details
+    Email_From_Name = models.CharField(max_length=150, null=True, blank=True)
+    Email_From_Email = models.CharField(max_length=255, null=True, blank=True)
+    Email_Reply_To_Email = models.CharField(max_length=255, null=True, blank=True)
+    Email_Enable_Delivery_And_Open_Tracking = models.BooleanField(default=True, null=True, blank=True)
+    # Email Header & Footer
+    Email_Header_Logo = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Email_Header_Logo_+')          # 300 x 80 px
+    Email_Header_Color = models.CharField(max_length=20, default='#6A00FF', null=True, blank=True)
+    Email_Background_Color = models.CharField(max_length=20, default='#F8FAFC', null=True, blank=True)
+    Email_Footer_Content = models.TextField(null=True, blank=True)
+    Email_Show_Company_Address = models.BooleanField(default=True, null=True, blank=True)
+    Email_Show_Social_Media_Links = models.BooleanField(default=True, null=True, blank=True)
+    Email_LinkedIn_URL = models.CharField(max_length=255, null=True, blank=True)
+    Email_Facebook_URL = models.CharField(max_length=255, null=True, blank=True)
+    Email_Instagram_URL = models.CharField(max_length=255, null=True, blank=True)
+    Email_YouTube_URL = models.CharField(max_length=255, null=True, blank=True)
+    # Email Template Styling
+    Email_Font_Family = models.CharField(max_length=100, default='Inter', null=True, blank=True)
+    Email_Font_Size = models.CharField(max_length=10, default='14px', null=True, blank=True)
+    Email_Primary_Button_Color = models.CharField(max_length=20, default='#6A00FF', null=True, blank=True)
+    Email_Button_Text_Color = models.CharField(max_length=20, default='#FFFFFF', null=True, blank=True)
+    Email_Button_Style = models.CharField(max_length=30, default='Rounded', null=True, blank=True)          # Rounded / Square / Pill
+    # (Email Templates list on this screen -> use your Notification Templates table)
+    # ===========================================================
+    # Login & Portal Branding
+    # ===========================================================
+    # Portal Branding
+    Login_Portal_Enable_Custom_Branding = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Title = models.CharField(max_length=150, null=True, blank=True)
+    Login_Portal_Tagline = models.CharField(max_length=255, null=True, blank=True)
+    Login_Portal_URL_Subdomain = models.CharField(max_length=255, null=True, blank=True)                   # login.pegatto.in
+    # Logo & Favicon
+    Login_Portal_Logo = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Login_Portal_Logo_+')          # 300 x 100 px
+    Login_Portal_Favicon = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Login_Portal_Favicon_+')       # 32 x 32 px
+    # Login Page Design
+    Login_Portal_Layout_Style = models.CharField(max_length=50, default='Split', null=True, blank=True)        # Split (Image + Login Form) / Centered
+    Login_Portal_Background_Type = models.CharField(max_length=30, default='Image', null=True, blank=True)     # Image / Color / Gradient
+    Login_Portal_Background_Image = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='Login_Portal_Background_Image_+')
+    Login_Portal_Overlay_Opacity_Percent = models.IntegerField(default=40, null=True, blank=True)              # 0 - 100
+    Login_Portal_Show_Tagline_On_Login = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Show_Product_Icons = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Card_Style = models.CharField(max_length=50, default='Rounded with Shadow', null=True, blank=True)
+    # Portal Access & Links
+    Login_Portal_Show_Forgot_Password = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Show_Sign_Up_Trial = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Show_Help_Support = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_Display_Social_Login_SSO = models.BooleanField(default=True, null=True, blank=True)
+    Login_Portal_SSO_Microsoft = models.BooleanField(default=False, null=True, blank=True)
+    Login_Portal_SSO_Google = models.BooleanField(default=False, null=True, blank=True)
+    Login_Portal_SSO_LinkedIn = models.BooleanField(default=False, null=True, blank=True)
+    # Portal Theme Colors
+    Login_Portal_Primary_Color = models.CharField(max_length=20, default='#6A00FF', null=True, blank=True)
+    Login_Portal_Secondary_Color = models.CharField(max_length=20, default='#00B4FF', null=True, blank=True)
+    Login_Portal_Accent_Color = models.CharField(max_length=20, default='#FF4D8D', null=True, blank=True)
+    # ===========================================================
+    # White Labeling
+    # ===========================================================
+    White_Label_Enable = models.BooleanField(default=False, null=True, blank=True)
+    # Brand Information
+    White_Label_Brand_Name = models.CharField(max_length=150, null=True, blank=True)
+    White_Label_Brand_Tagline = models.CharField(max_length=255, null=True, blank=True)
+    White_Label_Support_Email = models.CharField(max_length=255, null=True, blank=True)
+    White_Label_Support_Phone = models.CharField(max_length=20, null=True, blank=True)
+    White_Label_Website_URL = models.CharField(max_length=255, null=True, blank=True)
+    # Brand Assets
+    White_Label_Logo_Light = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='White_Label_Logo_Light_+')     # 300 x 80 px
+    White_Label_Logo_Dark = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='White_Label_Logo_Dark_+')
+    White_Label_Favicon = models.ForeignKey(CustomAsset, on_delete=models.SET_NULL, null=True, blank=True, related_name='White_Label_Favicon_+')        # 32 x 32 px
+    # Product & Platform Branding
+    White_Label_Platform_Name = models.CharField(max_length=150, null=True, blank=True)        # instead of Pegatto
+    White_Label_Product_Name = models.CharField(max_length=150, null=True, blank=True)         # e.g. Academy
+    White_Label_Hide_Pegatto_References = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Help_And_Docs_URL = models.CharField(max_length=255, null=True, blank=True)
+    White_Label_Custom_Footer_Text = models.CharField(max_length=255, null=True, blank=True)
+    # Portal Branding Scope (where white labeling applies)
+    White_Label_Apply_To_Login_Page = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Apply_To_Admin_Portal = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Apply_To_Emails_And_Notifications = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Apply_To_User_Portals = models.BooleanField(default=True, null=True, blank=True)        # Customer / Tenant
+    White_Label_Apply_To_Partner_Portal = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Apply_To_Help_Center = models.BooleanField(default=True, null=True, blank=True)
+    # Advanced Settings
+    White_Label_Use_Custom_Domain = models.BooleanField(default=False, null=True, blank=True)           # CNAME
+    White_Label_Custom_Domain_Name = models.CharField(max_length=255, null=True, blank=True)            # app.yourcompany.com
+    White_Label_Hide_Powered_By_Text = models.BooleanField(default=True, null=True, blank=True)
+    White_Label_Use_Custom_Terms_And_Privacy_Links = models.BooleanField(default=False, null=True, blank=True)
+    White_Label_Terms_URL = models.CharField(max_length=255, null=True, blank=True)
+    White_Label_Privacy_URL = models.CharField(max_length=255, null=True, blank=True)
+    # ===========================================================
+    # Audit
+    # ===========================================================
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='brandingsetting_created_by')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='brandingsetting_updated_by')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+
+    class Meta:
+        db_table = 'BrandingSetting'
+        ordering = ['-id']
+
+
+# ---------------------------------------------------------------
+# Authentication Setting  (Security Configuration -> Authentication)
+# Setup screen - usually only 1 row.
+# Each section's fields start with the section name.
+# ---------------------------------------------------------------
+class AuthenticationSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, unique=True)
+    # ================= Login Policy =================
+    Login_Policy_Authentication_Mode = models.CharField(max_length=100, default='Username & Password', null=True, blank=True)    # Username & Password / Email & Password / SSO Only
+    Login_Policy_Password_Policy_Profile = models.CharField(max_length=100, default='Strong', null=True, blank=True)             # Strong / Medium / Basic
+    Login_Policy_Enforce_Strong_Passwords = models.BooleanField(default=True, null=True, blank=True)
+    Login_Policy_Allow_Only_Registered_Users = models.BooleanField(default=True, null=True, blank=True)
+    Login_Policy_Allow_Self_Registration_With_Approval = models.BooleanField(default=False, null=True, blank=True)
+    Login_Policy_Block_Login_After_Failed_Attempts = models.BooleanField(default=False, null=True, blank=True)
+    Login_Policy_Max_Failed_Attempts = models.IntegerField(default=5, null=True, blank=True)
+    # ================= Multi-Factor Authentication (MFA) =================
+    MFA_Enable = models.BooleanField(default=True, null=True, blank=True)
+    # MFA Methods (select one or more)
+    MFA_Method_OTP_Via_Email = models.BooleanField(default=True, null=True, blank=True)
+    MFA_Method_OTP_Via_SMS = models.BooleanField(default=True, null=True, blank=True)
+    MFA_Method_Authenticator_App_TOTP = models.BooleanField(default=False, null=True, blank=True)
+    MFA_Method_Hardware_Security_Key_FIDO2 = models.BooleanField(default=False, null=True, blank=True)
+    # MFA Enforcement
+    MFA_Enforcement = models.CharField(max_length=50, default='All Users', null=True, blank=True)        # All Users / Admin & Internal Users Only / By Role / User Group / Optional (User Choice)
+    MFA_Enforcement_Roles_Or_Groups = models.TextField(null=True, blank=True)                            # only when "By Role / User Group" -> comma separated role / group ids
+    # ================= Single Sign-On (SSO) =================
+    SSO_Enable = models.BooleanField(default=False, null=True, blank=True)
+    SSO_Identity_Provider = models.CharField(max_length=100, null=True, blank=True)                      # Microsoft Entra (Azure AD) / Google / Okta
+    SSO_Protocol = models.CharField(max_length=50, default='SAML 2.0', null=True, blank=True)            # SAML 2.0 / OAuth 2.0 / OpenID Connect
+    # Configure SSO popup
+    SSO_Client_ID = models.CharField(max_length=255, null=True, blank=True)
+    SSO_Client_Secret = models.CharField(max_length=500, null=True, blank=True)
+    SSO_Tenant_ID = models.CharField(max_length=255, null=True, blank=True)
+    SSO_Metadata_URL = models.CharField(max_length=500, null=True, blank=True)
+    SSO_Redirect_URL = models.CharField(max_length=500, null=True, blank=True)
+    # ================= Two-Factor Authentication (2FA) =================
+    Two_FA_Enable = models.BooleanField(default=True, null=True, blank=True)
+    Two_FA_Method_TOTP_Authenticator_App = models.BooleanField(default=True, null=True, blank=True)
+    Two_FA_Method_OTP_Via_Email = models.BooleanField(default=True, null=True, blank=True)
+    Two_FA_Method_OTP_Via_SMS = models.BooleanField(default=True, null=True, blank=True)
+    # ================= Account Verification =================
+    Account_Verification_Email_For_New_Accounts = models.BooleanField(default=True, null=True, blank=True)
+    Account_Verification_Phone_OTP = models.BooleanField(default=True, null=True, blank=True)
+    Account_Verification_Require_Admin_Approval_For_New_Users = models.BooleanField(default=False, null=True, blank=True)
+    Account_Verification_On_Sensitive_Actions = models.BooleanField(default=True, null=True, blank=True)     # password reset, email change
+    # ================= Login Security Options =================
+    Login_Security_Session_Timeout_Inactivity = models.CharField(max_length=50, default='30 Minutes', null=True, blank=True)
+    Login_Security_Remember_Me_Persistent_Login = models.BooleanField(default=True, null=True, blank=True)
+    Login_Security_Restrict_Login_From_Untrusted_Devices_IPs = models.BooleanField(default=True, null=True, blank=True)
+    Login_Security_Allow_Concurrent_Sessions = models.CharField(max_length=50, default='1 (Single Session)', null=True, blank=True)
+    # ================= Audit =================
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='authenticationsetting_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='authenticationsetting_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+
+    class Meta:
+        db_table = 'AuthenticationSetting'
+        ordering = ['-id']
+
+
+
+
+class SystemParameter(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, unique=True)   # change to FK of your Tenant model
+    # Master Data / Numbering / Templates
+    Master_Data = models.JSONField(null=True, blank=True)
+    Numbering_Rules = models.JSONField(null=True, blank=True)
+    Email_Templates = models.JSONField(null=True, blank=True)
+    # System Preferences
+    Enable_Multi_Tenant_Mode = models.BooleanField(default=True)
+    Enable_Audit_Logging = models.BooleanField(default=True)
+    Enable_Notifications = models.BooleanField(default=True)
+    Enable_Data_Masking = models.BooleanField(default=True)
+    Allow_Self_Tenant_Registration = models.BooleanField(default=False)
+    Show_Partner_Option_To_Tenants = models.BooleanField(default=True)
+    # Date, Time & Localization
+    Default_Time_Zone = models.CharField(max_length=100, default="Asia/Kolkata",null=True, blank=True)
+    Date_Format = models.CharField(max_length=20, default="DD MMM YYYY",null=True, blank=True)
+    Time_Format = models.CharField(max_length=20, default="12 Hour",null=True, blank=True)
+    Default_Language = models.CharField(max_length=20, default="en-IN",null=True, blank=True)
+    # Email & Notification
+    SMTP_Provider = models.CharField(max_length=50, default="GoDaddy",null=True, blank=True)
+    From_Email = models.EmailField(default="noreply@pegatto.in",null=True, blank=True)
+    From_Name = models.CharField(max_length=150, default="Pegatto Platform",null=True, blank=True)
+    # File & Storage
+    Storage_Type = models.CharField(max_length=50, default="Cloud",null=True, blank=True)
+    Max_File_Size_MB = models.PositiveIntegerField(default=100,null=True, blank=True)
+    Allowed_File_Types = models.CharField(max_length=255, default="pdf,doc,docx,xls,xlsx,ppt,jpg,png",null=True, blank=True)
+    File_Retention_Years = models.PositiveIntegerField(default=3,null=True, blank=True)
+    # API & System Limits
+    API_Rate_Limit_Per_Minute = models.PositiveIntegerField(default=1000,null=True, blank=True)
+    Max_API_Keys_Per_Tenant = models.PositiveIntegerField(default=10,null=True, blank=True)
+    Session_Timeout_Minutes = models.PositiveIntegerField(default=30,null=True, blank=True)
+    Max_Concurrent_Logins = models.PositiveIntegerField(default=3,null=True, blank=True)
+    # Other Parameters
+    Enable_Product_Trial_By_Default = models.BooleanField(default=True)
+    Allow_Addon_Purchase_Online = models.BooleanField(default=True)
+    Auto_Provision_Modules_On_Plan_Change = models.BooleanField(default=False)
+    Enable_System_Announcements = models.BooleanField(default=True)
+    Enable_Usage_Quota_Monitoring = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_Date = models.DateTimeField(auto_now_add=True,null=True, blank=True)
+    Updated_Date = models.DateTimeField(auto_now=True,null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='systemparameter_created')
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='systemparameter_updated')
+
+    class Meta:
+        db_table = 'SystemParameter'
+        ordering = ['-id']
+
+
+# ---------------------------------------------------------------
+# Job Queue Config  (Platform Configuration -> Job Queues)
+# ---------------------------------------------------------------
+class JobQueueConfig(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Queue_Name = models.CharField(max_length=100)
+    Description = models.CharField(max_length=255, null=True, blank=True)
+    Priority = models.CharField(max_length=20, default='Normal', null=True, blank=True)  # Normal / High / Low
+    Concurrency = models.PositiveIntegerField(default=4, null=True, blank=True)
+    Retry_Attempts = models.PositiveIntegerField(default=3, null=True, blank=True)
+    Retry_Delay_Minutes = models.PositiveIntegerField(default=5, null=True, blank=True)
+    Job_Timeout_Minutes = models.PositiveIntegerField(default=30, null=True, blank=True)
+    Dead_Letter_On_Max_Retry = models.BooleanField(default=True, null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Running', null=True, blank=True)  # Running / Paused / Idle
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='jobqueue_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='jobqueue_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'JobQueueConfig'
+        ordering = ['id']
+
+
+# ---------------------------------------------------------------
+# Background Worker Config  (Platform Configuration -> Background Workers)
+# ---------------------------------------------------------------
+class BackgroundWorkerConfig(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Worker_Name = models.CharField(max_length=120)
+    Host_Node = models.CharField(max_length=120, default='app-01', null=True, blank=True)
+    Worker_Type = models.CharField(max_length=50, default='Celery Worker', null=True, blank=True)
+    Concurrency = models.PositiveIntegerField(default=4, null=True, blank=True)
+    Queues = models.JSONField(default=list, null=True, blank=True)
+    Auto_Restart = models.BooleanField(default=True, null=True, blank=True)
+    Instances = models.PositiveIntegerField(default=1, null=True, blank=True)
+    Max_Memory_MB = models.PositiveIntegerField(default=2048, null=True, blank=True)
+    Max_Tasks_Per_Child = models.PositiveIntegerField(default=1000, null=True, blank=True)
+    Enable_Autoscaling = models.BooleanField(default=True, null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Running', null=True, blank=True)  # Running / Paused / Stopped
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='bgworker_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='bgworker_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'BackgroundWorkerConfig'
+        ordering = ['id']
+
+
+# ---------------------------------------------------------------
+# Access Control  (Security Configuration -> Access Control)
+# ---------------------------------------------------------------
+class PermissionSet(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Name = models.CharField(max_length=120)
+    Description = models.CharField(max_length=255, null=True, blank=True)
+    Modules_Count = models.CharField(max_length=30, default='0', null=True, blank=True)
+    Modules = models.JSONField(default=list, null=True, blank=True)
+    Permissions = models.JSONField(default=dict, null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Active', null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='permset_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='permset_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'PermissionSet'
+        ordering = ['id']
+
+
+class DataAccessRestriction(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Role_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Data_Access_Scope = models.CharField(max_length=60, default='Tenant Level', null=True, blank=True)
+    Record_Restriction = models.CharField(max_length=60, default='Own & Assigned', null=True, blank=True)
+    Data_Masking = models.BooleanField(default=True, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='dataaccess_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='dataaccess_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'DataAccessRestriction'
+        ordering = ['-id']
+
+
+# ---------------------------------------------------------------
+# Access Profile  (User Access & Setup -> Access Profile)
+# ---------------------------------------------------------------
+class AccessProfile(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Profile_Name = models.CharField(max_length=150)
+    Description = models.TextField(null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Active', null=True, blank=True)
+    Is_Draft = models.BooleanField(default=False, null=True, blank=True)
+    Module_Feature_Access = models.JSONField(default=list, null=True, blank=True)
+    Data_Access = models.JSONField(default=dict, null=True, blank=True)
+    Other_Settings = models.JSONField(default=dict, null=True, blank=True)
+    Assigned_Users = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name='access_profiles')
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='accessprofile_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='accessprofile_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'AccessProfile'
+        ordering = ['id']
+
+
+# ---------------------------------------------------------------
+# Feature Configuration  (Platform Configuration -> Feature Configuration)
+# ---------------------------------------------------------------
+class FeatureConfiguration(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Module = models.ForeignKey('ModuleMaster', on_delete=models.SET_NULL, null=True, blank=True, related_name='feature_configs')
+    Feature = models.ForeignKey('ProductFeature', on_delete=models.SET_NULL, null=True, blank=True, related_name='feature_configs')
+    Module_Name = models.CharField(max_length=150, null=True, blank=True)
+    Feature_Name = models.CharField(max_length=150, null=True, blank=True)
+    Is_Enabled = models.BooleanField(default=True)
+    Is_Draft = models.BooleanField(default=False)
+
+    # Advanced Rules
+    Feature_Dependency_Enabled = models.BooleanField(default=False)
+    Feature_Dependency_Value = models.CharField(max_length=255, null=True, blank=True)
+    Conditional_Visibility_Enabled = models.BooleanField(default=False)
+    Conditional_Visibility_Value = models.CharField(max_length=255, null=True, blank=True)
+    Field_Level_Access_Enabled = models.BooleanField(default=False)
+    Field_Level_Access_Config = models.JSONField(default=dict, null=True, blank=True)
+    Data_Scoping_Enabled = models.BooleanField(default=False)
+    Data_Scoping_Value = models.CharField(max_length=100, default='Own / Team / All Data', null=True, blank=True)
+    Automation_Workflow_Enabled = models.BooleanField(default=False)
+    Automation_Workflow_Value = models.CharField(max_length=255, null=True, blank=True)
+
+    # Access & Permissions (Role Access / User Access / Data Access Ownership)
+    Role_Access = models.JSONField(default=list, null=True, blank=True)
+    User_Access = models.JSONField(default=list, null=True, blank=True)
+    Data_Access_Ownership = models.JSONField(default=dict, null=True, blank=True)
+
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='featureconfig_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='featureconfig_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'FeatureConfiguration'
+        ordering = ['-id']
+
+
+class FeatureBusinessRule(models.Model):
+    Feature_Config = models.ForeignKey(FeatureConfiguration, on_delete=models.CASCADE, related_name='business_rules')
+    Rule_Name = models.CharField(max_length=150)
+    Condition_Logic = models.CharField(max_length=255, null=True, blank=True)
+    Action = models.CharField(max_length=255, null=True, blank=True)
+    Status = models.CharField(max_length=20, default='Active', null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='featurerule_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='featurerule_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'FeatureBusinessRule'
+        ordering = ['id']
+
+# ---------------------------------------------------------------
+# Security Event Alert  (Security Configuration -> Audit & Monitoring)
+# ---------------------------------------------------------------
+class SecurityEventAlert(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Title = models.CharField(max_length=255)
+    Event_Type = models.CharField(max_length=100, null=True, blank=True)
+    Severity = models.CharField(max_length=20, default='Medium', null=True, blank=True)
+    Status = models.CharField(max_length=30, default='Open', null=True, blank=True)
+    Details = models.TextField(null=True, blank=True)
+    User_Email = models.CharField(max_length=255, null=True, blank=True)
+    IP_Address = models.CharField(max_length=64, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='secalert_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='secalert_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'SecurityEventAlert'
+        ordering = ['-id']
+
+
+# ---------------------------------------------------------------
+# Platform Configuration Models (General Settings, Security, System Parameters, Scheduler)
+# ---------------------------------------------------------------
+class GeneralSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Platform_Name = models.CharField(max_length=150, default='Pegatto')
+    Platform_URL = models.CharField(max_length=255, default='https://app.pegatto.in')
+    Default_Language = models.CharField(max_length=100, default='English (India)')
+    Default_Time_Zone = models.CharField(max_length=100, default='Asia/Kolkata (IST)')
+    Date_Format = models.CharField(max_length=100, default='DD MMM YYYY (02 Dec 2026)')
+    Time_Format = models.CharField(max_length=50, default='12 Hour (AM/PM)')
+    Currency = models.CharField(max_length=50, default='INR (₹)')
+    Week_Start_Day = models.CharField(max_length=30, default='Monday')
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='gensetting_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='gensetting_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'GeneralSetting'
+        ordering = ['-id']
+
+
+class GeneralSecuritySetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Security_Level = models.CharField(max_length=50, default='Standard')
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='gensec_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='gensec_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'GeneralSecuritySetting'
+        ordering = ['-id']
+
+
+class SessionAccessSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Active_Sessions = models.JSONField(default=list, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sessaccess_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sessaccess_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'SessionAccessSetting'
+        ordering = ['-id']
+
+
+class DataProtectionSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='dataprot_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='dataprot_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'DataProtectionSetting'
+        ordering = ['-id']
+
+
+class ComplianceSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='compliance_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='compliance_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'ComplianceSetting'
+        ordering = ['-id']
+
+
+class SystemParameterSetting(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Config_JSON = models.JSONField(default=dict, null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sysparam_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='sysparam_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'SystemParameterSetting'
+        ordering = ['-id']
+
+
+class ScheduledJob(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Job_Name = models.CharField(max_length=150)
+    Job_Type = models.CharField(max_length=50, default='System')
+    Schedule = models.CharField(max_length=150, default='Every 15 Minutes')
+    Time_Zone = models.CharField(max_length=100, default='UTC')
+    Job_Action = models.CharField(max_length=255, null=True, blank=True)
+    Next_Run = models.CharField(max_length=100, null=True, blank=True)
+    Status = models.CharField(max_length=30, default='Enabled')
+    Enable_Job = models.BooleanField(default=True)
+    Run_As_Background = models.BooleanField(default=True)
+    Retain_History = models.BooleanField(default=True)
+    Max_Retries = models.IntegerField(default=3)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='schedjob_created')
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='schedjob_updated')
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'ScheduledJob'
+        ordering = ['id']
+
+
+class JobExecutionHistory(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Executed_On = models.CharField(max_length=100)
+    Job_Name = models.CharField(max_length=150)
+    Job_Type = models.CharField(max_length=50, default='System')
+    Queue = models.CharField(max_length=100, default='default')
+    Duration = models.CharField(max_length=50, default='1.2s')
+    Status = models.CharField(max_length=30, default='Succeeded')
+    Records = models.IntegerField(default=0)
+    Retry_Count = models.CharField(max_length=30, default='0 / 3')
+    Error_Message = models.TextField(null=True, blank=True)
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'JobExecutionHistory'
+        ordering = ['-id']
+
+
+class JobAlert(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Alert_Time = models.CharField(max_length=100)
+    Job_Name = models.CharField(max_length=150)
+    Alert_Type = models.CharField(max_length=100, default='Failure')
+    Severity = models.CharField(max_length=30, default='High')
+    Message = models.TextField()
+    Status = models.CharField(max_length=30, default='Open')
+    Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
+    Created_Date = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    Updated_Date = models.DateTimeField(auto_now=True, null=True, blank=True)
+
+    class Meta:
+        db_table = 'JobAlert'
+        ordering = ['-id']
+
+
+
+
+def KnowledgeBaseSettings_I():
+    Task= KnowledgeBaseSettings.objects.all().order_by('id').last()
+    if not Task:
+        return "KBS" + "000000001"
+    Tasking = Task.Settings_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBS" + str(Tas).zfill(9)
+    return Configur
+
+
+class KnowledgeBaseSettings(models.Model):
+    Settings_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseSettings_I )
+    Is_Enabled = models.BooleanField(default=True)
+    Article_Approval_Required = models.BooleanField(default=True)
+    FAQ_Approval_Required = models.BooleanField(default=True)
+    Auto_Publish_After_Approval = models.BooleanField(default=False)
+    Default_Visibility = models.CharField(max_length=30, blank=True,null=True)
+    Allow_Attachments = models.BooleanField(default=True)
+    Max_Attachment_Size_MB = models.PositiveIntegerField(default=10)
+    Enable_Related_Articles = models.BooleanField(default=True)
+    Enable_Customer_Search = models.BooleanField(default=True)
+    Enable_Approval_Notifications = models.BooleanField(default=True)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_settings_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_settings_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseSettings'
+
+
+
+def KnowledgeBaseCategory_I():
+    Task= KnowledgeBaseCategory.objects.all().order_by('id').last()
+    if not Task:
+        return "KBC" + "000000001"
+    Tasking = Task.Category_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBC" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseCategory(models.Model):
+    Category_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseCategory_I)
+    Category_Code = models.CharField(max_length=50, unique=True)
+    Category_Name = models.CharField(max_length=250)
+    Parent_Category = models.ForeignKey('self', on_delete=models.PROTECT, blank=True, null=True, related_name='sub_categories')
+    Description = models.TextField(blank=True, null=True)
+    Products = models.ManyToManyField(ProductMaster, blank=True, related_name='kb_categories')
+    Category_Icon = models.CharField(max_length=100, blank=True, null=True)
+    Display_Order = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=20,  blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_categories_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_categories_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseCategory'
+
+
+
+def KnowledgeBaseContentType_I():
+    Task= KnowledgeBaseContentType.objects.all().order_by('id').last()
+    if not Task:
+        return "KBT" + "000000001"
+    Tasking = Task.ContentType_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBT" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseContentType(models.Model):
+    ContentType_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseContentType_I)
+    ContentType_Code = models.CharField(max_length=50, unique=True)
+    ContentType_Name = models.CharField(max_length=150,  blank=True, null=True)
+    Description = models.TextField(blank=True, null=True)
+    Content_Kind = models.CharField(max_length=20,  blank=True, null=True)
+    ContentType_Icon = models.CharField(max_length=100, blank=True, null=True)
+    Display_Order = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=20,  blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_content_types_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_content_types_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseContentType'
+    
+
+
+
+
+def KnowledgeBaseArticle_I():
+    Task= KnowledgeBaseArticle.objects.all().order_by('id').last()
+    if not Task:
+        return "KBA" + "000000001"
+    Tasking = Task.Article_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBA" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseArticle(models.Model):
+    Article_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseArticle_I)
+    Article_Code = models.CharField(max_length=50, unique=True)
+    Article_Title = models.CharField(max_length=250, blank=True, null=True)
+    Slug = models.CharField(max_length=250, blank=True, null=True)
+    Content_Kind = models.CharField(max_length=20, blank=True, null=True)
+    Category = models.ForeignKey(KnowledgeBaseCategory, on_delete=models.PROTECT, related_name='articles',blank=True,null=True)
+    Content_Type = models.ForeignKey(KnowledgeBaseContentType, on_delete=models.PROTECT, related_name='articles',blank=True,null=True)
+    Products = models.ManyToManyField(ProductMaster, blank=True, related_name='kb_articles')
+    Tenants = models.ManyToManyField(Userorganizationmaster, blank=True, related_name='kb_articles')
+    Summary = models.TextField(blank=True, null=True)
+    Article_Content = models.TextField()
+    Tags = models.JSONField(default=list, blank=True,null=True)
+    Attachments = models.JSONField(default=list, blank=True,null=True)
+    Related_Articles = models.ManyToManyField('self', symmetrical=False, blank=True, related_name='referenced_articles')
+    Visibility = models.CharField(max_length=30,  blank=True, null=True)
+    Current_Version = models.ForeignKey('KnowledgeBaseVersion', on_delete=models.SET_NULL, blank=True, null=True, related_name='current_articles')
+    Published_Version = models.ForeignKey('KnowledgeBaseVersion', on_delete=models.SET_NULL, blank=True, null=True, related_name='published_articles')
+    Published_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_published')
+    Published_Date = models.DateTimeField(blank=True, null=True)
+    Display_Order = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=30, blank=True, null=True)
+    Version = models.CharField(max_length=50, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+    Version = models.CharField(max_length=50, blank=True, null=True)
+    class Meta:
+        db_table = 'KnowledgeBaseArticle'
+
+
+
+def KnowledgeBaseVersion_I():
+    Task= KnowledgeBaseVersion.objects.all().order_by('id').last()
+    if not Task:
+        return "KBV" + "000000001"
+    Tasking = Task.Version_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBV" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseVersion(models.Model):
+    Version_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseVersion_I)
+    Article = models.ForeignKey(KnowledgeBaseArticle, on_delete=models.PROTECT, related_name='versions')
+    Version_Number = models.CharField(max_length=20)
+    Version_Sequence = models.PositiveIntegerField(default=1)
+    Article_Title = models.CharField(max_length=250, blank=True, null=True)
+    Summary = models.TextField(blank=True, null=True)
+    Article_Content = models.TextField()
+    Content_Snapshot = models.JSONField(default=dict, blank=True)
+    Change_Description = models.TextField(blank=True, null=True)
+    Restored_From = models.ForeignKey('self', on_delete=models.SET_NULL, blank=True, null=True, related_name='restored_versions')
+    Status = models.CharField(max_length=30,  blank=True, null=True)
+    Published_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_versions_published')
+    Published_Date = models.DateTimeField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_versions_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_versions_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseVersion'
+
+
+
+
+def KnowledgeBaseApproval_I():
+    Task= KnowledgeBaseApproval.objects.all().order_by('id').last()
+    if not Task:
+        return "KBA" + "000000001"
+    Tasking = Task.Approval_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "KBA" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class KnowledgeBaseApproval(models.Model):
+    Approval_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseApproval_I)
+    Version = models.ForeignKey(KnowledgeBaseVersion, on_delete=models.PROTECT, related_name='approvals')
+    Submitted_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_submitted')
+    Submitted_Date = models.DateTimeField(default=timezone.now)
+    Reviewer = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_assigned')
+    Reviewed_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_reviewed')
+    Reviewed_Date = models.DateTimeField(blank=True, null=True)
+    Submission_Remarks = models.TextField(blank=True, null=True)
+    Review_Remarks = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20,  blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_created')
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_updated')
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'KnowledgeBaseApproval'
+
+
+# ==========================================
+# Country & Currency Masters (5 Tabs)
+# ==========================================
+
+def _generate_country_currency_code(model_cls, field_name, prefix, width=9):
+    values = model_cls.objects.filter(**{f'{field_name}__startswith': prefix}).values_list(field_name, flat=True)
+    max_num = 0
+    prefix_len = len(prefix)
+    for raw_val in values:
+        suffix = str(raw_val or '')[prefix_len:]
+        if suffix.isdigit():
+            num = int(suffix)
+            if num > max_num:
+                max_num = num
+    next_num = max_num + 1
+    candidate = f"{prefix}{str(next_num).zfill(width)}"
+    while model_cls.objects.filter(**{field_name: candidate}).exists():
+        next_num += 1
+        candidate = f"{prefix}{str(next_num).zfill(width)}"
+    return candidate
+
+
+def Country_I():
+    return _generate_country_currency_code(Country, 'Country_Id', 'CNT')
+
+
+def Currency_I():
+    return _generate_country_currency_code(Currency, 'Currency_Id', 'CUR')
+
+
+def ExchangeRate_I():
+    return _generate_country_currency_code(ExchangeRate, 'ExchangeRate_Id', 'EXR')
+
+
+def CountryCurrencyMapping_I():
+    return _generate_country_currency_code(CountryCurrencyMapping, 'Mapping_Id', 'CCM')
+
+
+def CountryCurrencySettings_I():
+    return _generate_country_currency_code(CountryCurrencySettings, 'Settings_Id', 'CCS')
+
+
+class Country(models.Model):
+    Country_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=Country_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Country_Name = models.CharField(max_length=150)
+    ISO_Code = models.CharField(max_length=10)
+    ISO3_Code = models.CharField(max_length=10, blank=True, null=True)
+    Phone_Code = models.CharField(max_length=20, blank=True, null=True)
+    Region = models.CharField(max_length=100, blank=True, null=True)
+    Default_Currency_Code = models.CharField(max_length=10, blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_country_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_country_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Country'
+        ordering = ['-id']
+
+
+class Currency(models.Model):
+    Currency_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=Currency_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Currency_Name = models.CharField(max_length=150)
+    Currency_Code = models.CharField(max_length=10)
+    Symbol = models.CharField(max_length=20, blank=True, null=True)
+    Decimal_Places = models.PositiveIntegerField(default=2, blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_currency_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_currency_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'Currency'
+        ordering = ['-id']
+
+
+class ExchangeRate(models.Model):
+    ExchangeRate_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=ExchangeRate_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    From_Currency_Id = models.ForeignKey(
+        Currency,
+        on_delete=models.CASCADE,
+        related_name='outgoing_exchange_rates',
+    )
+    To_Currency_Id = models.ForeignKey(
+        Currency,
+        on_delete=models.CASCADE,
+        related_name='incoming_exchange_rates',
+    )
+    Rate = models.DecimalField(max_digits=18, decimal_places=6)
+    Effective_Date = models.DateField(blank=True, null=True)
+    Source = models.CharField(max_length=100, blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_exchange_rate_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_exchange_rate_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'ExchangeRate'
+        ordering = ['-id']
+
+
+class CountryCurrencyMapping(models.Model):
+    Mapping_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=CountryCurrencyMapping_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Country_Id = models.ForeignKey(
+        Country,
+        on_delete=models.CASCADE,
+        related_name='currency_mappings',
+    )
+    Currency_Id = models.ForeignKey(
+        Currency,
+        on_delete=models.CASCADE,
+        related_name='country_mappings',
+    )
+    Is_Default = models.BooleanField(default=True, blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_country_currency_mapping_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_country_currency_mapping_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CountryCurrencyMapping'
+        ordering = ['-id']
+
+
+class CountryCurrencySettings(models.Model):
+    Settings_Id = models.CharField(
+        max_length=50,
+        unique=True,
+        default=CountryCurrencySettings_I,
+    )
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
+    Default_Country_Id = models.ForeignKey(
+        Country,
+        on_delete=models.SET_NULL,
+        related_name='default_settings',
+        blank=True,
+        null=True,
+    )
+    Default_Currency_Id = models.ForeignKey(
+        Currency,
+        on_delete=models.SET_NULL,
+        related_name='default_settings',
+        blank=True,
+        null=True,
+    )
+    Exchange_Rate_Source = models.CharField(max_length=100, default='Manual', blank=True, null=True)
+    Auto_Update_Rates = models.BooleanField(default=False, blank=True, null=True)
+    Date_Format = models.CharField(max_length=50, default='DD-MM-YYYY', blank=True, null=True)
+    Number_Format = models.CharField(max_length=50, default='1,00,000.00', blank=True, null=True)
+    Status = models.CharField(max_length=20, default='Published', blank=True, null=True)
+    Is_Active = models.BooleanField(default=True, blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
+    Created_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='created_country_currency_settings_set',
+        blank=True,
+        null=True,
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.CASCADE,
+        related_name='updated_country_currency_settings_set',
+        blank=True,
+        null=True,
+    )
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'CountryCurrencySettings'
+        ordering = ['-id']
+
+    
+
+# Incident Management :--
+
+
+def IncidentConfiguration_I():
+    Task= IncidentConfiguration.objects.all().order_by('id').last()
+    if not Task:
+        return "ICA" + "000000001"
+    Tasking = Task.Configuration_Code
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "ICA" + str(Tas).zfill(9)
+    return Configur
+
+
+
+class IncidentConfiguration(models.Model):
+
+    # Configuration Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT, blank=True, null=True)
+    Configuration_Code = models.CharField(max_length=50, unique=True)
+    Configuration_Name = models.CharField(max_length=150)
+    Configuration_Type = models.CharField(max_length=100, blank=True ,null=True)
+    Description = models.TextField(blank=True, null=True)
+
+    # Team Details
+    Team_Lead = models.ForeignKey(UserAdmin, on_delete=models.PROTECT, related_name='incident_team_lead', blank=True, null=True)
+    Team_Members = models.ManyToManyField(UserAdmin, related_name='incident_team_members', blank=True)
+
+    # Review Policies
+    RCA_Required = models.BooleanField(default=False)
+    Post_Incident_Required = models.BooleanField(default=False)
+
+    # Configuration Status
+    Display_Order = models.PositiveIntegerField(default=0)
+    Status = models.CharField(max_length=20, blank=True ,null=True)
+
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident_configuration', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_incident_configuration', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IncidentConfiguration'
+    
+
+class IncidentSLAPolicy(models.Model):
+    # SLA Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    SLA_Code = models.CharField(max_length=50, unique=True)
+    SLA_Name = models.CharField(max_length=150)
+    Priority_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_sla_priority')
+
+    # SLA Timings (Minutes)
+    Response_Time = models.PositiveIntegerField()
+    Resolution_Time = models.PositiveIntegerField()
+
+    # SLA Status
+    Description = models.TextField(blank=True, null=True)
+    Status = models.CharField(max_length=20, blank=True ,null=True)
+
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident_sla', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_incident_sla', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IncidentSLAPolicy'
+
+
+
+
+
+def IncidentMaster_I():
+    Task= IncidentMaster.objects.all().order_by('id').last()
+    if not Task:
+        return "IMA" + "000000001"
+    Tasking = Task.Incident_Id
+    Taski=int(Tasking[3:])
+    Tas= Taski + 1
+    Configur = "IMA" + str(Tas).zfill(9)
+    return Configur
+
+
+
+
+class IncidentMaster(models.Model):
+
+    # Incident Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
+    Incident_Id = models.CharField(max_length=50, default=IncidentMaster_I,unique=True)
+    Incident_Title = models.CharField(max_length=250)
+    Description = models.TextField()
+
+    # Product and Tenant Details
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.CASCADE, related_name='product_incidents')
+    Affected_Tenants = models.ManyToManyField(Userorganizationmaster, related_name='affected_incidents', blank=True)
+    Affected_Profiles = models.ManyToManyField(
+        'tenant_management.TenantLifecycleProfile', related_name='affected_incidents',
+        db_table='incident_affected_profiles', blank=True,
+    )
+    All_Tenants_Affected = models.BooleanField(default=False)
+
+    # Incident Classification
+    Category_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_category')
+    Priority_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_priority')
+    Source_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_source')
+
+    # Manual Team Assignment
+    Assigned_Team = models.ForeignKey(IncidentConfiguration,on_delete=models.PROTECT,related_name='assigned_incidents',blank=True,null=True)
+    Assigned_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='incident_assigned_by', blank=True, null=True)
+    Assigned_Date = models.DateTimeField(blank=True, null=True)
+
+    # Manual Developer Allocation
+    Allocated_To = models.ForeignKey(UserAdmin, on_delete=models.PROTECT, related_name='allocated_incidents', blank=True, null=True)
+    Allocated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='incident_allocated_by', blank=True, null=True)
+    Allocated_Date = models.DateTimeField(blank=True, null=True)
+
+    # SLA Details
+    SLA_Policy_Id = models.ForeignKey(IncidentSLAPolicy, on_delete=models.PROTECT, related_name='sla_incidents')
+    Response_Due_Date = models.DateTimeField()
+    Resolution_Due_Date = models.DateTimeField()
+    Acknowledged_Date = models.DateTimeField(blank=True, null=True)
+
+    # Review Requirements
+    RCA_Required = models.BooleanField(default=False)
+    Post_Incident_Required = models.BooleanField(default=False)
+
+    # Incident Lifecycle
+    Status = models.CharField(max_length=100, blank=True ,null=True)
+    Incident_Start_Date = models.DateTimeField(blank=True, null=True)
+    Investigation_Start_Date = models.DateTimeField(blank=True, null=True)
+
+    # Escalation Details
+    Is_Escalated = models.BooleanField(default=False)
+
+    # Resolution Details
+    Resolution_Notes = models.TextField(blank=True, null=True)
+    Resolved_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='resolved_incidents', blank=True, null=True)
+    Resolved_Date = models.DateTimeField(blank=True, null=True)
+
+    # Closure Details
+    Closure_Notes = models.TextField(blank=True, null=True)
+    Closed_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='closed_incidents', blank=True, null=True)
+    Closed_Date = models.DateTimeField(blank=True, null=True)
+
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_incident', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IncidentMaster'
+
+
+class IncidentHistory(models.Model):
+
+
+    # Incident Details
+    Incident_Id = models.ForeignKey(IncidentMaster, on_delete=models.PROTECT, related_name='Incident_History')
+    Action = models.CharField(max_length=100, blank=True ,null=True)
+
+    # Activity Details
+    Old_Data = models.JSONField(default=dict, blank=True)
+    New_Data = models.JSONField(default=dict, blank=True)
+    Remarks = models.TextField(blank=True, null=True)
+
+    # Activity Audit Details
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident_history', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'IncidentHistory'
+      
+
+class IncidentReview(models.Model):
+    # Review Details
+    Incident_Id = models.ForeignKey(IncidentMaster, on_delete=models.CASCADE, related_name='Incident_Reviews')
+    Review_Type = models.CharField(max_length=100, blank=True ,null=True)
+    Review_Title = models.CharField(max_length=250, blank=True ,null=True)
+
+    # Root Cause Details
+    Root_Cause = models.TextField(blank=True, null=True)
+    Impact_Analysis = models.TextField(blank=True, null=True)
+    Corrective_Action = models.TextField(blank=True, null=True)
+
+    # Post Incident Details
+    Lessons_Learned = models.TextField(blank=True, null=True)
+    Preventive_Action = models.TextField(blank=True, null=True)
+
+    # Preventive Action Tracking
+    Action_Owner = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='incident_review_action_owner', blank=True, null=True)
+    Action_Due_Date = models.DateField(blank=True, null=True)
+    Action_Status = models.CharField(max_length=30, blank=True, null=True)
+
+    # Review Completion
+    Status = models.CharField(max_length=30, blank=True ,null=True)
+    Completed_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='completed_incident_review', blank=True, null=True)
+    Completed_Date = models.DateTimeField(blank=True, null=True)
+
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_incident_review', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_incident_review', blank=True, null=True)
+    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+
+    class Meta:
+        db_table = 'IncidentReview'
+
+
+
 
 
 def Demo_Request_ID_I():
@@ -4407,682 +6379,6 @@ class InvoiceTaxDetail(models.Model):
 
 
 
-def KnowledgeBaseSettings_I():
-    Task= KnowledgeBaseSettings.objects.all().order_by('id').last()
-    if not Task:
-        return "KBS" + "000000001"
-    Tasking = Task.Settings_Id
-    Taski=int(Tasking[3:])
-    Tas= Taski + 1
-    Configur = "KBS" + str(Tas).zfill(9)
-    return Configur
-
-
-class KnowledgeBaseSettings(models.Model):
-    Settings_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseSettings_I )
-    Is_Enabled = models.BooleanField(default=True)
-    Article_Approval_Required = models.BooleanField(default=True)
-    FAQ_Approval_Required = models.BooleanField(default=True)
-    Auto_Publish_After_Approval = models.BooleanField(default=False)
-    Default_Visibility = models.CharField(max_length=30, blank=True,null=True)
-    Allow_Attachments = models.BooleanField(default=True)
-    Max_Attachment_Size_MB = models.PositiveIntegerField(default=10)
-    Enable_Related_Articles = models.BooleanField(default=True)
-    Enable_Customer_Search = models.BooleanField(default=True)
-    Enable_Approval_Notifications = models.BooleanField(default=True)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_settings_created')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_settings_updated')
-    Updated_Date = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'KnowledgeBaseSettings'
-
-
-
-def KnowledgeBaseCategory_I():
-    Task= KnowledgeBaseCategory.objects.all().order_by('id').last()
-    if not Task:
-        return "KBC" + "000000001"
-    Tasking = Task.Category_Id
-    Taski=int(Tasking[3:])
-    Tas= Taski + 1
-    Configur = "KBC" + str(Tas).zfill(9)
-    return Configur
-
-
-
-class KnowledgeBaseCategory(models.Model):
-    Category_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseCategory_I)
-    Category_Code = models.CharField(max_length=50, unique=True)
-    Category_Name = models.CharField(max_length=250)
-    Parent_Category = models.ForeignKey('self', on_delete=models.PROTECT, blank=True, null=True, related_name='sub_categories')
-    Description = models.TextField(blank=True, null=True)
-    Products = models.ManyToManyField(ProductMaster, blank=True, related_name='kb_categories')
-    Category_Icon = models.CharField(max_length=100, blank=True, null=True)
-    Display_Order = models.PositiveIntegerField(default=0)
-    Status = models.CharField(max_length=20,  blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_categories_created')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_categories_updated')
-    Updated_Date = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'KnowledgeBaseCategory'
-
-
-
-def KnowledgeBaseContentType_I():
-    Task= KnowledgeBaseContentType.objects.all().order_by('id').last()
-    if not Task:
-        return "KBT" + "000000001"
-    Tasking = Task.ContentType_Id
-    Taski=int(Tasking[3:])
-    Tas= Taski + 1
-    Configur = "KBT" + str(Tas).zfill(9)
-    return Configur
-
-
-
-class KnowledgeBaseContentType(models.Model):
-    ContentType_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseContentType_I)
-    ContentType_Code = models.CharField(max_length=50, unique=True)
-    ContentType_Name = models.CharField(max_length=150,  blank=True, null=True)
-    Description = models.TextField(blank=True, null=True)
-    Content_Kind = models.CharField(max_length=20,  blank=True, null=True)
-    ContentType_Icon = models.CharField(max_length=100, blank=True, null=True)
-    Display_Order = models.PositiveIntegerField(default=0)
-    Status = models.CharField(max_length=20,  blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_content_types_created')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_content_types_updated')
-    Updated_Date = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'KnowledgeBaseContentType'
-    
-
-
-
-
-def KnowledgeBaseArticle_I():
-    Task= KnowledgeBaseArticle.objects.all().order_by('id').last()
-    if not Task:
-        return "KBA" + "000000001"
-    Tasking = Task.Article_Id
-    Taski=int(Tasking[3:])
-    Tas= Taski + 1
-    Configur = "KBA" + str(Tas).zfill(9)
-    return Configur
-
-
-
-class KnowledgeBaseArticle(models.Model):
-    Article_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseArticle_I)
-    Article_Code = models.CharField(max_length=50, unique=True)
-    Article_Title = models.CharField(max_length=250, blank=True, null=True)
-    Slug = models.CharField(max_length=250, blank=True, null=True)
-    Content_Kind = models.CharField(max_length=20, blank=True, null=True)
-    Category = models.ForeignKey(KnowledgeBaseCategory, on_delete=models.PROTECT, related_name='articles',blank=True,null=True)
-    Content_Type = models.ForeignKey(KnowledgeBaseContentType, on_delete=models.PROTECT, related_name='articles',blank=True,null=True)
-    Products = models.ManyToManyField(ProductMaster, blank=True, related_name='kb_articles')
-    Tenants = models.ManyToManyField(Userorganizationmaster, blank=True, related_name='kb_articles')
-    Summary = models.TextField(blank=True, null=True)
-    Article_Content = models.TextField()
-    Tags = models.JSONField(default=list, blank=True,null=True)
-    Attachments = models.JSONField(default=list, blank=True,null=True)
-    Related_Articles = models.ManyToManyField('self', symmetrical=False, blank=True, related_name='referenced_articles')
-    Visibility = models.CharField(max_length=30,  blank=True, null=True)
-    Current_Version = models.ForeignKey('KnowledgeBaseVersion', on_delete=models.SET_NULL, blank=True, null=True, related_name='current_articles')
-    Published_Version = models.ForeignKey('KnowledgeBaseVersion', on_delete=models.SET_NULL, blank=True, null=True, related_name='published_articles')
-    Published_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_published')
-    Published_Date = models.DateTimeField(blank=True, null=True)
-    Display_Order = models.PositiveIntegerField(default=0)
-    Status = models.CharField(max_length=30, blank=True, null=True)
-    Version = models.CharField(max_length=50, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_created')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_articles_updated')
-    Updated_Date = models.DateTimeField(auto_now=True)
-    Version = models.CharField(max_length=50, blank=True, null=True)
-    class Meta:
-        db_table = 'KnowledgeBaseArticle'
-
-
-
-def KnowledgeBaseVersion_I():
-    Task= KnowledgeBaseVersion.objects.all().order_by('id').last()
-    if not Task:
-        return "KBV" + "000000001"
-    Tasking = Task.Version_Id
-    Taski=int(Tasking[3:])
-    Tas= Taski + 1
-    Configur = "KBV" + str(Tas).zfill(9)
-    return Configur
-
-
-
-class KnowledgeBaseVersion(models.Model):
-    Version_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseVersion_I)
-    Article = models.ForeignKey(KnowledgeBaseArticle, on_delete=models.PROTECT, related_name='versions')
-    Version_Number = models.CharField(max_length=20)
-    Version_Sequence = models.PositiveIntegerField(default=1)
-    Article_Title = models.CharField(max_length=250, blank=True, null=True)
-    Summary = models.TextField(blank=True, null=True)
-    Article_Content = models.TextField()
-    Content_Snapshot = models.JSONField(default=dict, blank=True)
-    Change_Description = models.TextField(blank=True, null=True)
-    Restored_From = models.ForeignKey('self', on_delete=models.SET_NULL, blank=True, null=True, related_name='restored_versions')
-    Status = models.CharField(max_length=30,  blank=True, null=True)
-    Published_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_versions_published')
-    Published_Date = models.DateTimeField(blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_versions_created')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_versions_updated')
-    Updated_Date = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'KnowledgeBaseVersion'
-
-
-
-
-def KnowledgeBaseApproval_I():
-    Task= KnowledgeBaseApproval.objects.all().order_by('id').last()
-    if not Task:
-        return "KBA" + "000000001"
-    Tasking = Task.Approval_Id
-    Taski=int(Tasking[3:])
-    Tas= Taski + 1
-    Configur = "KBA" + str(Tas).zfill(9)
-    return Configur
-
-
-
-class KnowledgeBaseApproval(models.Model):
-    Approval_Id = models.CharField(max_length=50, unique=True,default=KnowledgeBaseApproval_I)
-    Version = models.ForeignKey(KnowledgeBaseVersion, on_delete=models.PROTECT, related_name='approvals')
-    Submitted_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_submitted')
-    Submitted_Date = models.DateTimeField(default=timezone.now)
-    Reviewer = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_assigned')
-    Reviewed_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_reviewed')
-    Reviewed_Date = models.DateTimeField(blank=True, null=True)
-    Submission_Remarks = models.TextField(blank=True, null=True)
-    Review_Remarks = models.TextField(blank=True, null=True)
-    Status = models.CharField(max_length=20,  blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_created')
-    Created_Date = models.DateTimeField(default=timezone.now)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, blank=True, null=True, related_name='kb_approvals_updated')
-    Updated_Date = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'KnowledgeBaseApproval'
-
-
-# ==========================================
-# Country & Currency Masters (5 Tabs)
-# ==========================================
-
-def _generate_country_currency_code(model_cls, field_name, prefix, width=9):
-    values = model_cls.objects.filter(**{f'{field_name}__startswith': prefix}).values_list(field_name, flat=True)
-    max_num = 0
-    prefix_len = len(prefix)
-    for raw_val in values:
-        suffix = str(raw_val or '')[prefix_len:]
-        if suffix.isdigit():
-            num = int(suffix)
-            if num > max_num:
-                max_num = num
-    next_num = max_num + 1
-    candidate = f"{prefix}{str(next_num).zfill(width)}"
-    while model_cls.objects.filter(**{field_name: candidate}).exists():
-        next_num += 1
-        candidate = f"{prefix}{str(next_num).zfill(width)}"
-    return candidate
-
-
-def Country_I():
-    return _generate_country_currency_code(Country, 'Country_Id', 'CNT')
-
-
-def Currency_I():
-    return _generate_country_currency_code(Currency, 'Currency_Id', 'CUR')
-
-
-def ExchangeRate_I():
-    return _generate_country_currency_code(ExchangeRate, 'ExchangeRate_Id', 'EXR')
-
-
-def CountryCurrencyMapping_I():
-    return _generate_country_currency_code(CountryCurrencyMapping, 'Mapping_Id', 'CCM')
-
-
-def CountryCurrencySettings_I():
-    return _generate_country_currency_code(CountryCurrencySettings, 'Settings_Id', 'CCS')
-
-
-class Country(models.Model):
-    Country_Id = models.CharField(
-        max_length=50,
-        unique=True,
-        default=Country_I,
-    )
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-    )
-    Country_Name = models.CharField(max_length=150)
-    ISO_Code = models.CharField(max_length=10)
-    ISO3_Code = models.CharField(max_length=10, blank=True, null=True)
-    Phone_Code = models.CharField(max_length=20, blank=True, null=True)
-    Region = models.CharField(max_length=100, blank=True, null=True)
-    Default_Currency_Code = models.CharField(max_length=10, blank=True, null=True)
-    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_country_set',
-        blank=True,
-        null=True,
-    )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_country_set',
-        blank=True,
-        null=True,
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'Country'
-        ordering = ['-id']
-
-
-class Currency(models.Model):
-    Currency_Id = models.CharField(
-        max_length=50,
-        unique=True,
-        default=Currency_I,
-    )
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-    )
-    Currency_Name = models.CharField(max_length=150)
-    Currency_Code = models.CharField(max_length=10)
-    Symbol = models.CharField(max_length=20, blank=True, null=True)
-    Decimal_Places = models.PositiveIntegerField(default=2, blank=True, null=True)
-    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_currency_set',
-        blank=True,
-        null=True,
-    )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_currency_set',
-        blank=True,
-        null=True,
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'Currency'
-        ordering = ['-id']
-
-
-class ExchangeRate(models.Model):
-    ExchangeRate_Id = models.CharField(
-        max_length=50,
-        unique=True,
-        default=ExchangeRate_I,
-    )
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-    )
-    From_Currency_Id = models.ForeignKey(
-        Currency,
-        on_delete=models.CASCADE,
-        related_name='outgoing_exchange_rates',
-    )
-    To_Currency_Id = models.ForeignKey(
-        Currency,
-        on_delete=models.CASCADE,
-        related_name='incoming_exchange_rates',
-    )
-    Rate = models.DecimalField(max_digits=18, decimal_places=6)
-    Effective_Date = models.DateField(blank=True, null=True)
-    Source = models.CharField(max_length=100, blank=True, null=True)
-    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_exchange_rate_set',
-        blank=True,
-        null=True,
-    )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_exchange_rate_set',
-        blank=True,
-        null=True,
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'ExchangeRate'
-        ordering = ['-id']
-
-
-class CountryCurrencyMapping(models.Model):
-    Mapping_Id = models.CharField(
-        max_length=50,
-        unique=True,
-        default=CountryCurrencyMapping_I,
-    )
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-    )
-    Country_Id = models.ForeignKey(
-        Country,
-        on_delete=models.CASCADE,
-        related_name='currency_mappings',
-    )
-    Currency_Id = models.ForeignKey(
-        Currency,
-        on_delete=models.CASCADE,
-        related_name='country_mappings',
-    )
-    Is_Default = models.BooleanField(default=True, blank=True, null=True)
-    Status = models.CharField(max_length=20, default='Active', blank=True, null=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_country_currency_mapping_set',
-        blank=True,
-        null=True,
-    )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_country_currency_mapping_set',
-        blank=True,
-        null=True,
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'CountryCurrencyMapping'
-        ordering = ['-id']
-
-
-class CountryCurrencySettings(models.Model):
-    Settings_Id = models.CharField(
-        max_length=50,
-        unique=True,
-        default=CountryCurrencySettings_I,
-    )
-    Organization_Id = models.ForeignKey(
-        Userorganizationmaster,
-        on_delete=models.CASCADE,
-        blank=True,
-        null=True,
-    )
-    Default_Country_Id = models.ForeignKey(
-        Country,
-        on_delete=models.SET_NULL,
-        related_name='default_settings',
-        blank=True,
-        null=True,
-    )
-    Default_Currency_Id = models.ForeignKey(
-        Currency,
-        on_delete=models.SET_NULL,
-        related_name='default_settings',
-        blank=True,
-        null=True,
-    )
-    Exchange_Rate_Source = models.CharField(max_length=100, default='Manual', blank=True, null=True)
-    Auto_Update_Rates = models.BooleanField(default=False, blank=True, null=True)
-    Date_Format = models.CharField(max_length=50, default='DD-MM-YYYY', blank=True, null=True)
-    Number_Format = models.CharField(max_length=50, default='1,00,000.00', blank=True, null=True)
-    Status = models.CharField(max_length=20, default='Published', blank=True, null=True)
-    Is_Active = models.BooleanField(default=True, blank=True, null=True)
-    Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
-    Created_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='created_country_currency_settings_set',
-        blank=True,
-        null=True,
-    )
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(
-        UserAdmin,
-        on_delete=models.CASCADE,
-        related_name='updated_country_currency_settings_set',
-        blank=True,
-        null=True,
-    )
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'CountryCurrencySettings'
-        ordering = ['-id']
-
-    
-
-# Incident Management :--
-
-class IncidentConfiguration(models.Model):
-
-    # Configuration Details
-    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT, blank=True, null=True)
-    Configuration_Code = models.CharField(max_length=50, unique=True)
-    Configuration_Name = models.CharField(max_length=150)
-    Configuration_Type = models.CharField(max_length=100, blank=True ,null=True)
-    Description = models.TextField(blank=True, null=True)
-
-    # Team Details
-    Team_Lead = models.ForeignKey(UserAdmin, on_delete=models.PROTECT, related_name='incident_team_lead', blank=True, null=True)
-    Team_Members = models.ManyToManyField(UserAdmin, related_name='incident_team_members', blank=True)
-
-    # Review Policies
-    RCA_Required = models.BooleanField(default=False)
-    Post_Incident_Required = models.BooleanField(default=False)
-
-    # Configuration Status
-    Display_Order = models.PositiveIntegerField(default=0)
-    Status = models.CharField(max_length=20, blank=True ,null=True)
-
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident_configuration', blank=True, null=True)
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_incident_configuration', blank=True, null=True)
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'IncidentConfiguration'
-    
-
-class IncidentSLAPolicy(models.Model):
-    # SLA Details
-    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
-    SLA_Code = models.CharField(max_length=50, unique=True)
-    SLA_Name = models.CharField(max_length=150)
-    Priority_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_sla_priority')
-
-    # SLA Timings (Minutes)
-    Response_Time = models.PositiveIntegerField()
-    Resolution_Time = models.PositiveIntegerField()
-
-    # SLA Status
-    Description = models.TextField(blank=True, null=True)
-    Status = models.CharField(max_length=20, blank=True ,null=True)
-
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident_sla', blank=True, null=True)
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_incident_sla', blank=True, null=True)
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'IncidentSLAPolicy'
-    
-
-class IncidentMaster(models.Model):
-
-    # Incident Details
-    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
-    Incident_Id = models.CharField(max_length=50, unique=True)
-    Incident_Title = models.CharField(max_length=250)
-    Description = models.TextField()
-
-    # Product and Tenant Details
-    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.CASCADE, related_name='product_incidents')
-    Affected_Tenants = models.ManyToManyField(Userorganizationmaster, related_name='affected_incidents', blank=True)
-    All_Tenants_Affected = models.BooleanField(default=False)
-
-    # Incident Classification
-    Category_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_category')
-    Priority_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_priority')
-    Source_Id = models.ForeignKey(IncidentConfiguration,on_delete=models.CASCADE,related_name='incident_source')
-
-    # Manual Team Assignment
-    Assigned_Team = models.ForeignKey(IncidentConfiguration,on_delete=models.PROTECT,related_name='assigned_incidents',blank=True,null=True)
-    Assigned_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='incident_assigned_by', blank=True, null=True)
-    Assigned_Date = models.DateTimeField(blank=True, null=True)
-
-    # Manual Developer Allocation
-    Allocated_To = models.ForeignKey(UserAdmin, on_delete=models.PROTECT, related_name='allocated_incidents', blank=True, null=True)
-    Allocated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='incident_allocated_by', blank=True, null=True)
-    Allocated_Date = models.DateTimeField(blank=True, null=True)
-
-    # SLA Details
-    SLA_Policy_Id = models.ForeignKey(IncidentSLAPolicy, on_delete=models.PROTECT, related_name='sla_incidents')
-    Response_Due_Date = models.DateTimeField()
-    Resolution_Due_Date = models.DateTimeField()
-    Acknowledged_Date = models.DateTimeField(blank=True, null=True)
-
-    # Review Requirements
-    RCA_Required = models.BooleanField(default=False)
-    Post_Incident_Required = models.BooleanField(default=False)
-
-    # Incident Lifecycle
-    Status = models.CharField(max_length=100, blank=True ,null=True)
-    Incident_Start_Date = models.DateTimeField(blank=True, null=True)
-    Investigation_Start_Date = models.DateTimeField(blank=True, null=True)
-
-    # Escalation Details
-    Is_Escalated = models.BooleanField(default=False)
-
-    # Resolution Details
-    Resolution_Notes = models.TextField(blank=True, null=True)
-    Resolved_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='resolved_incidents', blank=True, null=True)
-    Resolved_Date = models.DateTimeField(blank=True, null=True)
-
-    # Closure Details
-    Closure_Notes = models.TextField(blank=True, null=True)
-    Closed_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='closed_incidents', blank=True, null=True)
-    Closed_Date = models.DateTimeField(blank=True, null=True)
-
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident', blank=True, null=True)
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_incident', blank=True, null=True)
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'IncidentMaster'
-
-
-class IncidentHistory(models.Model):
-
-
-    # Incident Details
-    Incident_Id = models.ForeignKey(IncidentMaster, on_delete=models.PROTECT, related_name='Incident_History')
-    Action = models.CharField(max_length=100, blank=True ,null=True)
-
-    # Activity Details
-    Old_Data = models.JSONField(default=dict, blank=True)
-    New_Data = models.JSONField(default=dict, blank=True)
-    Remarks = models.TextField(blank=True, null=True)
-
-    # Activity Audit Details
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_incident_history', blank=True, null=True)
-    Created_Date = models.DateTimeField(default=timezone.now)
-
-    class Meta:
-        db_table = 'IncidentHistory'
-      
-
-class IncidentReview(models.Model):
-    # Review Details
-    Incident_Id = models.ForeignKey(IncidentMaster, on_delete=models.CASCADE, related_name='Incident_Reviews')
-    Review_Type = models.CharField(max_length=100, blank=True ,null=True)
-    Review_Title = models.CharField(max_length=250, blank=True ,null=True)
-
-    # Root Cause Details
-    Root_Cause = models.TextField(blank=True, null=True)
-    Impact_Analysis = models.TextField(blank=True, null=True)
-    Corrective_Action = models.TextField(blank=True, null=True)
-
-    # Post Incident Details
-    Lessons_Learned = models.TextField(blank=True, null=True)
-    Preventive_Action = models.TextField(blank=True, null=True)
-
-    # Preventive Action Tracking
-    Action_Owner = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='incident_review_action_owner', blank=True, null=True)
-    Action_Due_Date = models.DateField(blank=True, null=True)
-    Action_Status = models.CharField(max_length=30, blank=True, null=True)
-
-    # Review Completion
-    Status = models.CharField(max_length=30, blank=True ,null=True)
-    Completed_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='completed_incident_review', blank=True, null=True)
-    Completed_Date = models.DateTimeField(blank=True, null=True)
-
-    Is_Deleted = models.BooleanField(default=False)
-    Created_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='created_incident_review', blank=True, null=True)
-    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.CASCADE, related_name='updated_incident_review', blank=True, null=True)
-    Updated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-
-    class Meta:
-        db_table = 'IncidentReview'
-
-
 def IntegrationCategory_I():
     return _generate_prefixed_code(IntegrationCategory, 'Category_Id', 'ICT', 9)
 
@@ -5643,65 +6939,317 @@ class WebhookDelivery(models.Model):
         return self.Delivery_Id
 
 
-# Pegatto Models :-
 
 
-# class TicketManagementPegatto(models.Model):
+# Product Admin Access :-
 
-#     # Organization_Id = models.ForeignKey(Organizationmaster, on_delete=models.CASCADE)
-#     Email_UID = models.CharField(max_length=255, blank=True, null=True, unique=True)
-#     TicketManagement_Id=models.CharField(unique=True,max_length=100)
-#     Related_Module=models.CharField(max_length=1000,blank=True,null=True)
-#     Mail_Id=models.EmailField(blank=True,null=True)
-#     STATUS_CHOICES = [('New', 'New'),('Open', 'Open'),('In Progress', 'In Progress'), ('Pending', 'Pending'), ('Testing', 'Testing'),('Fixed', 'Fixed'),('Reopen', 'Reopen')]
-#     Ticket_Status = models.CharField(max_length=255, choices=STATUS_CHOICES, default='New')
-#     Assigned_Person=models.CharField(max_length=1000,blank=True,null=True)
-#     PRIORITY_STATUS_CHOICES= [('P0-Critical', 'P0-Critical'), ('P1-High', 'P1-High'), ('P2-Medium', 'P2-Medium'), ('P3-Low', 'P3-Low')]
-#     Priority=models.CharField(max_length=1000,choices=PRIORITY_STATUS_CHOICES)
-#     Name=models.CharField(max_length=1000,blank=True,null=True)
-#     Order_Number=models.CharField(max_length=1000,blank=True,null=True)
-#     Remarks=models.CharField(max_length=1000,blank=True,null=True)
-#     Due_Date=models.DateField(default=date.today(),blank=True,null=True)
-#     File=models.FileField(blank=True,null=True)
-#     Ticket_Description=models.CharField(max_length=100000)
-#     Completion_Date = models.DateTimeField(default=timezone.now, blank=True,null=True) #added 03-04
-#     Start_Date= models.DateTimeField(default=timezone.now, blank=True,null=True)  #added 03-04
-#     Estimation_Hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)  #added 03-04
-#     Completion_Hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)  #added 03-04
-#     Closed_Hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)  #added 03-04
-#     Attachment= models.ManyToManyField(UserFilesandUrls,blank=True,null=True, related_name='ticketmanagement_files_attachments')  #added 03-04
-#     Instance=models.CharField(max_length=1000,blank=True,null=True)
-#     # Type = models.ForeignKey(TicketTypeSupportConfiguration,on_delete=models.CASCADE, null=True, blank=True) # payment ,account,lead
-#     Type_Name = models.CharField(max_length=100, blank=True, null=True)
-#     # Ticket_Id=models.ManyToManyField(Ticket,blank=True,null=True)
-#     Category = models.CharField(max_length=250, blank=True, null=True)
-#     Ticket_Level = models.CharField(max_length=100, blank=True, null=True)
-#     Allocated_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
-#     Closed_Date = models.DateTimeField(blank=True, null=True)
-#     Assigned_History= models.JSONField(default=dict, blank=True, null= True)
-#     Assigned_To=models.ForeignKey(User, on_delete=models.CASCADE,related_name="updatedTicketManagement",blank=True,null=True )
-#     Is_Deleted = models.BooleanField(default=False)
-#     Subject = models.CharField(max_length=1000, blank=True, null=True)
-#     Sub_Category = models.CharField(max_length=1000, blank=True, null=True)
-#     Impact = models.CharField(max_length=1000, blank=True, null=True)
-#     Urgency = models.CharField(max_length=1000, blank=True, null=True)
-#     Source = models.CharField(max_length=1000,  default='Portal', blank=True, null=True)
-#     Requester_Phone = models.CharField(max_length=1000, blank=True, null=True)
-#     Requester_Department = models.CharField(max_length=1000, blank=True, null=True)
-#     Requester_Location = models.CharField(max_length=1000, blank=True, null=True)
-#     Team = models.CharField(max_length=1000, blank=True, null=True)
-#     SLA = models.CharField(max_length=1000, blank=True, null=True)
-#     Backup_Assigned_To = models.ForeignKey(User,on_delete=models.CASCADE,null=True,blank=True, related_name="backup_ticket_assignments")
-#     Created_By = models.ForeignKey(User, on_delete=models.CASCADE,blank=True,null=True)
-#     Created_Date = models.DateTimeField(default=timezone.now)
-#     Updated_By = models.ForeignKey(User, on_delete=models.CASCADE,related_name="updatedUserTicketManagement",blank=True,null=True)
-#     Updated_Date = models.DateTimeField(default=timezone.now)
-#     Project_Id = models.ForeignKey(Project,on_delete=models.CASCADE,related_name="ticketproject",blank=True,null=True)
-#     Project_Name = models.CharField(max_length=255, blank=True, null=True)
+class ProductAdminAccess(models.Model):
 
-#     class Meta:
-#         db_table ='TicketManagement'
+    # Organization and User Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    User_Id = models.ForeignKey(User, on_delete=models.PROTECT)
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT)
+    Role_Id = models.ForeignKey(Group, on_delete=models.PROTECT)
+
+    # Access Configuration
+    Access_Scope = models.CharField(max_length=20,blank=True,null=True)
+    Status = models.CharField(max_length=20,blank=True,null=True)
+    Assigned_Tenants = models.ManyToManyField('tenant_management.TenantLifecycleProfile', blank=True)
+    Modules = models.ManyToManyField('ModuleMaster', blank=True)
+    Permissions = models.ManyToManyField(Permission, blank=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='product_admin_created', null=True, blank=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='product_admin_updated', null=True, blank=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'ProductAdminAccess'
+
+# Partner Admin Access :-
+
+class PartnerAdminAccess(models.Model):
+    # Organization and Partner Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Partner_Id = models.ForeignKey('partner.Partner', on_delete=models.PROTECT)
+    User_Id = models.ForeignKey(User, on_delete=models.PROTECT)
+    Role_Id = models.ForeignKey(Group, on_delete=models.PROTECT)
+
+    # Access Configuration
+    Products = models.ManyToManyField(ProductMaster, blank=True)
+    Permissions = models.ManyToManyField(Permission, blank=True)
+    Portal_Privileges = models.JSONField(default=list, blank=True)
+
+    # Status Management
+    Status = models.CharField(max_length=20,blank=True,null=True)
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='partner_admin_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='partner_admin_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'PartnerAdminAccess'
+
+
+class AccessGroup(models.Model):
+    # Organization and Group Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Group_Name = models.CharField(max_length=150)
+    Description = models.TextField(blank=True, null=True)
+
+    # Access Configuration
+    Users = models.ManyToManyField(User, related_name='access_groups', blank=True)
+    Roles = models.ManyToManyField(Group, related_name='access_group_roles', blank=True)
+    Products = models.ManyToManyField(ProductMaster, related_name='access_group_products', blank=True)
+    Permissions = models.ManyToManyField(Permission, related_name='access_group_permissions', blank=True)
+
+    # Status Management
+    Status = models.CharField(max_length=20,blank=True,null=True)
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_group_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_group_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'AccessGroup'
+
+
+from partner.models import *
 
 
 
-       
+class LoginPolicy(models.Model):
+    # Organization Details
+    Organization_Id = models.OneToOneField(Userorganizationmaster, on_delete=models.PROTECT, related_name='login_policy')
+
+    # Password Policy
+    Min_Password_Length = models.PositiveIntegerField(default=10, validators=[MinValueValidator(8)])
+    Require_Uppercase = models.BooleanField(default=True)
+    Require_Lowercase = models.BooleanField(default=True)
+    Require_Number = models.BooleanField(default=True)
+    Require_Special_Character = models.BooleanField(default=True)
+    Password_Expiry_Days = models.PositiveIntegerField(default=0)
+
+    # Login and Account Lockout Policy
+    Max_Login_Attempts = models.PositiveIntegerField(default=5, validators=[MinValueValidator(1)])
+    Account_Lockout_Minutes = models.PositiveIntegerField(default=30, validators=[MinValueValidator(1)])
+
+    # Session Management
+    Idle_Timeout_Minutes = models.PositiveIntegerField(default=30, validators=[MinValueValidator(1)])
+    Max_Concurrent_Sessions = models.PositiveIntegerField(default=2, validators=[MinValueValidator(1)])
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='login_policy_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='login_policy_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'LoginPolicy'
+
+
+class SecuritySettings(models.Model):
+    # Organization Details
+    Organization_Id = models.OneToOneField(Userorganizationmaster, on_delete=models.PROTECT, related_name='security_settings')
+
+    # Security Settings
+    Enforce_HTTPS = models.BooleanField(default=True)
+    Remember_Me = models.BooleanField(default=True)
+    Device_Tracking = models.BooleanField(default=True)
+    Login_Notifications = models.BooleanField(default=True)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='security_settings_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='security_settings_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'SecuritySettings'
+
+
+
+
+# Login Activity :-
+
+class LoginActivity(models.Model):
+   
+    # Organization and User Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT, blank=True, null=True)
+    User_Id = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='login_activities', blank=True, null=True)
+
+    # Login Details
+    Login_Identifier = models.CharField(max_length=255, blank=True, null=True)
+    IP_Address = models.GenericIPAddressField(blank=True, null=True)
+    Location = models.CharField(max_length=255, blank=True, null=True)
+    Device = models.CharField(max_length=100, blank=True, null=True)
+    Browser = models.CharField(max_length=100, blank=True, null=True)
+
+    # Login Status
+    Login_Status = models.CharField(max_length=20, blank=True,null=True)
+    Failure_Reason = models.CharField(max_length=255, blank=True, null=True)
+    Login_Date = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'LoginActivity'
+
+
+class MFASettings(models.Model):
+    # Organization Details
+    Organization_Id = models.OneToOneField(Userorganizationmaster, on_delete=models.PROTECT, related_name='mfa_settings')
+
+    # MFA Configuration
+    MFA_Enabled = models.BooleanField(default=False)
+    Email_OTP = models.BooleanField(default=False)
+    SMS_OTP = models.BooleanField(default=False)
+    Authenticator_App = models.BooleanField(default=False)
+    Security_Key = models.BooleanField(default=False)
+
+    # MFA Enforcement
+    MFA_Required_Roles = models.ManyToManyField(Group, related_name='mfa_required_roles', blank=True)
+
+    # SSO Configuration
+    SSO_Enabled = models.BooleanField(default=False)
+    SSO_Required_Roles = models.ManyToManyField(Group, related_name='sso_required_roles', blank=True)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='mfa_settings_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='mfa_settings_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'MFASettings'
+
+
+
+
+class SSOProvider(models.Model):
+
+    # Organization and Provider Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT, related_name='sso_providers')
+    Provider_Name = models.CharField(max_length=150)
+    Provider_Type = models.CharField(max_length=50,blank=True,null=True)
+
+    # SSO Configuration
+    Client_Id = models.CharField(max_length=500)
+    Client_Secret_Reference = models.CharField(max_length=500, blank=True, null=True)
+    Tenant_Id = models.CharField(max_length=255, blank=True, null=True)
+    Issuer_URL = models.URLField(max_length=500)
+    Redirect_URL = models.URLField(max_length=500)
+    Allowed_Domains = models.JSONField(default=list, blank=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=False)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='sso_provider_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='sso_provider_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'SSOProvider'
+
+
+class AccessReview(models.Model):
+
+    # Organization and Review Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Review_Name = models.CharField(max_length=200)
+    Description = models.TextField(blank=True, null=True)
+
+    # Review Configuration
+    Scope = models.CharField(max_length=50, null=True,blank=True)
+    Frequency = models.CharField(max_length=50, null=True,blank=True)
+    Due_Date = models.DateField()
+    Reviewer = models.ForeignKey(User, on_delete=models.PROTECT, related_name='assigned_access_reviews')
+
+    # Status Management
+    Status = models.CharField(max_length=30,null=True,blank=True )
+    Completed_Date = models.DateTimeField(blank=True, null=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_review_created', blank=True, null=True)
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_By = models.ForeignKey(User, on_delete=models.PROTECT, related_name='access_review_updated', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'AccessReview'
+
+
+
+class AccessReviewDetail(models.Model):
+    
+    # Review and User Details
+    AccessReview_Id = models.ForeignKey(AccessReview, on_delete=models.PROTECT, related_name='review_details')
+    User_Id = models.ForeignKey(User, on_delete=models.PROTECT, related_name='user_access_reviews')
+    Reviewer = models.ForeignKey(User, on_delete=models.PROTECT, related_name='assigned_user_access_reviews')
+
+    # Access Snapshot
+    Current_Access = models.JSONField(default=dict, blank=True)
+    Updated_Access = models.JSONField(default=dict, blank=True)
+
+    # Review Status
+    Review_Status = models.CharField(max_length=30, blank=True,null=True)
+    Remarks = models.TextField(blank=True, null=True)
+    Reviewed_Date = models.DateTimeField(blank=True, null=True)
+
+    # Audit Fields
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'AccessReviewDetail'
+
+
+
+class AdminActivityLog(models.Model):
+    # Organization and User Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    User_Id = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='admin_activity_logs', blank=True, null=True)
+    User_Name = models.CharField(max_length=255, blank=True, null=True)
+
+    # Activity Details
+    Activity = models.CharField(max_length=150)
+    Module = models.CharField(max_length=150)
+    Details = models.TextField(blank=True, null=True)
+    Record_Id = models.CharField(max_length=100, blank=True, null=True)
+
+    # Data Change History
+    Old_Data = models.JSONField(default=dict, blank=True)
+    New_Data = models.JSONField(default=dict, blank=True)
+
+    # Request Details
+    IP_Address = models.GenericIPAddressField(blank=True, null=True)
+
+    # Status Management
+    Status = models.CharField(max_length=20, )
+    Is_Critical = models.BooleanField(default=False)
+
+    # Activity Timestamp
+    Created_Date = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'AdminActivityLog'
+
+
+
+

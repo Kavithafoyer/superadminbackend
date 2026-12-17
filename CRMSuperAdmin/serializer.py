@@ -582,6 +582,12 @@ class ProductCategorySerializer(serializers.ModelSerializer):
         return None
 
 
+class ProductCategorySerializers(ProductCategorySerializer):
+    class Meta(ProductCategorySerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ProductFeatureSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -713,6 +719,12 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
         return None
 
 
+class ProductFeatureSerializers(ProductFeatureSerializer):
+    class Meta(ProductFeatureSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class PlanFeatureSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -833,6 +845,12 @@ class PlanFeatureSerializer(serializers.ModelSerializer):
         return None
 
 
+class PlanFeatureSerializers(PlanFeatureSerializer):
+    class Meta(PlanFeatureSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class PlanLimitSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -923,6 +941,12 @@ class PlanLimitSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+
+class PlanLimitSerializers(PlanLimitSerializer):
+    class Meta(PlanLimitSerializer.Meta):
+        fields = '__all__'
+        depth = 1
 
 
 class ProductConfigurationWriteSerializer(serializers.ModelSerializer):
@@ -1043,6 +1067,12 @@ class ProductConfigurationSerializer(serializers.ModelSerializer):
         return None
 
 
+class ProductConfigurationSerializers(ProductConfigurationSerializer):
+    class Meta(ProductConfigurationSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ProductEditionSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -1159,6 +1189,12 @@ class ProductEditionSerializer(serializers.ModelSerializer):
 
 
 
+class ProductEditionSerializers(ProductEditionSerializer):
+    class Meta(ProductEditionSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ProductMasterSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
@@ -1237,6 +1273,12 @@ class ProductMasterSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+
+class ProductMasterSerializers(ProductMasterSerializer):
+    class Meta(ProductMasterSerializer.Meta):
+        fields = '__all__'
+        depth = 1
 
 
 def resolve_product_id(data):
@@ -1886,7 +1928,7 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
                 line_tax = round(line_base * (tax_pct / 100.0), 2)
                 calc_inv_amt += line_base
                 calc_tax_amt += line_tax
-            
+
             if 'InvoiceAmount' not in data or data.get('InvoiceAmount') is None or data.get('InvoiceAmount') == '':
                 data['InvoiceAmount'] = round(calc_inv_amt, 2)
             if 'TaxAmount' not in data or data.get('TaxAmount') is None or data.get('TaxAmount') == '':
@@ -1914,7 +1956,7 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
                 line_tax = round(line_base * (tax_pct / 100.0), 2)
                 calc_inv_amt += line_base
                 calc_tax_amt += line_tax
-            
+
             if 'InvoiceAmount' not in validated_data or not validated_data.get('InvoiceAmount'):
                 validated_data['InvoiceAmount'] = round(calc_inv_amt, 2)
             if 'TaxAmount' not in validated_data or not validated_data.get('TaxAmount'):
@@ -1932,7 +1974,7 @@ class Invoiceserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
                 prod_id = item.get('Product_Id') or item.get('product_id')
                 if isinstance(prod_id, dict):
                     prod_id = prod_id.get('id')
-                
+
                 sub_id = item.get('Subscription_Id') or item.get('subscription_id')
                 if isinstance(sub_id, dict):
                     sub_id = sub_id.get('id')
@@ -2420,7 +2462,8 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         if ret['ProductCategory_id'] is None or not ret.get('ProductCategory'):
             category = instance.ProductCategory_id or getattr(instance.Product_Id, 'Category_id', None)
             if category:
-                ret['ProductCategory_id'] = category.pk
+                if ret['ProductCategory_id'] is None:
+                    ret['ProductCategory_id'] = category.pk
                 ret['ProductCategory'] = ret.get('ProductCategory') or category.Category_Name
         return ret
 
@@ -2466,13 +2509,18 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         return []
 
 
+class ModuleMasterSerializers(ModuleMasterSerializer):
+    class Meta(ModuleMasterSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+
 class ModuleMasterserializer(ModuleMasterSerializer):
     pass
 
 
-class ModuleMasterserializers(ModuleMasterSerializer):
-    class Meta(ModuleMasterSerializer.Meta):
-        depth = 1
+class ModuleMasterserializers(ModuleMasterSerializers):
+    pass
 
 class AdditionalUserMasterSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
@@ -2600,7 +2648,7 @@ class AuditHistorySerializers(serializers.ModelSerializer):
 
 
 
-# add -ons serialize 
+# add -ons serialize
 
 class AddonCategorySerializer(serializers.ModelSerializer):
     class Meta:
@@ -4886,101 +4934,339 @@ class SubscriptionHistorySerializers(serializers.ModelSerializer):
         depth = 1
 
 
-# ==========================================
-# Tax Masters Serializers
-# ==========================================
+from rest_framework import serializers
+from .models import (
+    CustomAsset, BrandingSetting, AuthenticationSetting,
+    JobQueueConfig, BackgroundWorkerConfig,
+    PermissionSet, DataAccessRestriction, AccessProfile,
+    FeatureConfiguration, FeatureBusinessRule,
+    SecurityEventAlert,
+)
 
-class TaxMasterSerializer(serializers.ModelSerializer):
+
+class CustomAssetSerializer(serializers.ModelSerializer):
 
     class Meta:
-        model = TaxMaster
+        model = CustomAsset
         fields = '__all__'
 
-
-class TaxMasterSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxMaster
-        fields = '__all__'
-        depth = 1
-
-
-class TaxRateSerializer(serializers.ModelSerializer):
+class CustomAssetSerializers(serializers.ModelSerializer):
 
     class Meta:
-        model = TaxRate
-        fields = '__all__'
-
-
-class TaxRateSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxRate
+        model = CustomAsset
         fields = '__all__'
         depth = 1
 
 
-class TaxRuleSerializer(serializers.ModelSerializer):
+class BrandingSettingSerializer(serializers.ModelSerializer):
 
     class Meta:
-        model = TaxRule
+        model = BrandingSetting
         fields = '__all__'
 
-
-class TaxRuleSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxRule
-        fields = '__all__'
-        depth = 1
-
-
-class TaxMappingSerializer(serializers.ModelSerializer):
+class BrandingSettingSerializers(serializers.ModelSerializer):
 
     class Meta:
-        model = TaxMapping
-        fields = '__all__'
-
-
-class TaxMappingSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxMapping
+        model = BrandingSetting
         fields = '__all__'
         depth = 1
 
 
-class TaxExemptionSerializer(serializers.ModelSerializer):
+class AuthenticationSettingSerializer(serializers.ModelSerializer):
 
     class Meta:
-        model = TaxExemption
+        model = AuthenticationSetting
         fields = '__all__'
 
-
-class TaxExemptionSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = TaxExemption
-        fields = '__all__'
-        depth = 1
-
-
-class InvoiceTaxDetailSerializer(serializers.ModelSerializer):
+class AuthenticationSettingSerializers(serializers.ModelSerializer):
 
     class Meta:
-        model = InvoiceTaxDetail
-        fields = '__all__'
-
-
-class InvoiceTaxDetailSerializers(serializers.ModelSerializer):
-
-    class Meta:
-        model = InvoiceTaxDetail
+        model = AuthenticationSetting
         fields = '__all__'
         depth = 1
 
 
-# Knowledge base :-
+class JobQueueConfigSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = JobQueueConfig
+        fields = '__all__'
+
+
+class JobQueueConfigSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = JobQueueConfig
+        fields = '__all__'
+        depth = 1
+
+
+class BackgroundWorkerConfigSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = BackgroundWorkerConfig
+        fields = '__all__'
+
+
+class BackgroundWorkerConfigSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = BackgroundWorkerConfig
+        fields = '__all__'
+        depth = 1
+
+
+class PermissionSetSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = PermissionSet
+        fields = '__all__'
+
+
+class DataAccessRestrictionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = DataAccessRestriction
+        fields = '__all__'
+
+
+class AccessProfileSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessProfile
+        fields = '__all__'
+
+
+class AccessProfileSerializers(serializers.ModelSerializer):
+    Users_Count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AccessProfile
+        fields = '__all__'
+        depth = 1
+
+    def get_Users_Count(self, obj):
+        return obj.Assigned_Users.count()
+
+
+class FeatureBusinessRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = FeatureBusinessRule
+        fields = '__all__'
+
+
+class FeatureConfigurationSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = FeatureConfiguration
+        fields = '__all__'
+
+
+class FeatureConfigurationSerializers(serializers.ModelSerializer):
+    Business_Rules = serializers.SerializerMethodField()
+
+    class Meta:
+        model = FeatureConfiguration
+        fields = '__all__'
+        depth = 1
+
+    def get_Business_Rules(self, obj):
+        rules = obj.business_rules.filter(Is_Deleted=False)
+        return FeatureBusinessRuleSerializer(rules, many=True).data
+
+
+class SecurityEventAlertSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SecurityEventAlert
+        fields = '__all__'
+
+
+class GeneralSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = GeneralSetting
+        fields = '__all__'
+
+
+class GeneralSecuritySettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = GeneralSecuritySetting
+        fields = '__all__'
+
+
+class SessionAccessSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SessionAccessSetting
+        fields = '__all__'
+
+
+class DataProtectionSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DataProtectionSetting
+        fields = '__all__'
+
+
+class ComplianceSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ComplianceSetting
+        fields = '__all__'
+
+
+class SystemParameterSettingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SystemParameterSetting
+        fields = '__all__'
+
+
+class ScheduledJobSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ScheduledJob
+        fields = '__all__'
+
+
+class JobExecutionHistorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JobExecutionHistory
+        fields = '__all__'
+
+
+class JobAlertSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = JobAlert
+        fields = '__all__'
+
+
+
+
+class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
+    Product_Name = serializers.SerializerMethodField()
+    Pricing_Summary = serializers.SerializerMethodField()
+    Average_Rating = serializers.SerializerMethodField()
+    Total_Reviews = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProjectExtensionComponent
+        fields = '__all__'
+        validators = []
+
+    def get_Product_Name(self, obj):
+        return obj.Product_Id.Product_Name if obj.Product_Id else None
+
+    def get_Pricing_Summary(self, obj):
+        return obj.get_pricing_summary()
+
+    def get_Average_Rating(self, obj):
+        qs = obj.extension_reviews.filter(Is_Deleted=False, Is_Active=True)
+        count = qs.count()
+        if not count:
+            return 0.0
+        total = sum(int(r.Rating or 0) for r in qs)
+        return round(total / count, 1)
+
+    def get_Total_Reviews(self, obj):
+        return obj.extension_reviews.filter(Is_Deleted=False, Is_Active=True).count()
+
+
+class ExtensionReviewSerializer(serializers.ModelSerializer):
+    Component_Name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionReview
+        fields = '__all__'
+        validators = []
+
+    def get_Component_Name(self, obj):
+        return obj.Component_Id.Component_Name if obj.Component_Id else obj.Component_Key
+
+
+class ExtensionPurchaseRequestItemSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExtensionPurchaseRequestItem
+        fields = '__all__'
+        validators = []
+
+
+class ExtensionInvoiceSerializer(serializers.ModelSerializer):
+    Items = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionInvoice
+        fields = '__all__'
+        validators = []
+
+    def get_Items(self, obj):
+        if not obj.Purchase_Request_Id:
+            return []
+        qs = obj.Purchase_Request_Id.items.filter(Is_Deleted=False)
+        return ExtensionPurchaseRequestItemSerializer(qs, many=True).data
+
+
+class ExtensionPaymentTransactionSerializer(serializers.ModelSerializer):
+    Invoice_No = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionPaymentTransaction
+        fields = '__all__'
+        validators = []
+
+    def get_Invoice_No(self, obj):
+        return obj.Invoice_Id.Invoice_No if obj.Invoice_Id else None
+
+
+class ExtensionActivationSerializer(serializers.ModelSerializer):
+    Invoice_No = serializers.SerializerMethodField()
+    Transaction_Id = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionActivation
+        fields = '__all__'
+        validators = []
+
+    def get_Invoice_No(self, obj):
+        return obj.Invoice_Id.Invoice_No if obj.Invoice_Id else None
+
+    def get_Transaction_Id(self, obj):
+        return obj.Payment_Id.Transaction_Id if obj.Payment_Id else None
+
+
+class ExtensionPurchaseRequestSerializer(serializers.ModelSerializer):
+    Extension_Id = serializers.SerializerMethodField()
+    Items = serializers.SerializerMethodField()
+    Invoice_Details = serializers.SerializerMethodField()
+    Payment_Details = serializers.SerializerMethodField()
+    Activation_Details = serializers.SerializerMethodField()
+    Activations_List = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExtensionPurchaseRequest
+        fields = '__all__'
+        validators = []
+
+    def get_Extension_Id(self, obj):
+        return obj.Component_Id.Extension_Id if obj.Component_Id else None
+
+    def get_Items(self, obj):
+        qs = obj.items.filter(Is_Deleted=False)
+        return ExtensionPurchaseRequestItemSerializer(qs, many=True).data
+
+    def get_Invoice_Details(self, obj):
+        inv = obj.extension_invoices.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionInvoiceSerializer(inv).data if inv else None
+
+    def get_Payment_Details(self, obj):
+        pay = obj.extension_payments.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionPaymentTransactionSerializer(pay).data if pay else None
+
+    def get_Activation_Details(self, obj):
+        act = obj.extension_activations.filter(Is_Deleted=False).order_by('-id').first()
+        return ExtensionActivationSerializer(act).data if act else None
+
+    def get_Activations_List(self, obj):
+        acts = obj.extension_activations.filter(Is_Deleted=False).order_by('-id')
+        return ExtensionActivationSerializer(acts, many=True).data
+
+
 
 
 class KnowledgeBaseSettingsSerializer(serializers.ModelSerializer):
@@ -5307,6 +5593,8 @@ class IncidentReviewSerializers(serializers.ModelSerializer):
         depth = 1
 
 
+
+
 class IntegrationCategorySerializer(serializers.ModelSerializer):
 
     class Meta:
@@ -5579,3 +5867,675 @@ class WebhookDeliverySerializers(serializers.ModelSerializer):
         model = WebhookDelivery
         fields = '__all__'
         depth = 1
+
+
+class TaxMasterSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMaster
+        fields = '__all__'
+
+
+class TaxMasterSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMaster
+        fields = '__all__'
+        depth = 1
+
+
+class TaxRateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRate
+        fields = '__all__'
+
+
+class TaxRateSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRate
+        fields = '__all__'
+        depth = 1
+
+
+class TaxRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRule
+        fields = '__all__'
+
+
+class TaxRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxRule
+        fields = '__all__'
+        depth = 1
+
+
+class TaxMappingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMapping
+        fields = '__all__'
+
+
+class TaxMappingSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxMapping
+        fields = '__all__'
+        depth = 1
+
+
+class TaxExemptionSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxExemption
+        fields = '__all__'
+
+
+class TaxExemptionSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TaxExemption
+        fields = '__all__'
+        depth = 1
+
+
+class InvoiceTaxDetailSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = InvoiceTaxDetail
+        fields = '__all__'
+
+
+class InvoiceTaxDetailSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = InvoiceTaxDetail
+        fields = '__all__'
+        depth = 1
+
+
+# Knowledge base :-
+
+
+
+
+
+
+class ProductAdminAccessSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ProductAdminAccess
+        fields = '__all__'
+
+class ProductAdminAccessSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = ProductAdminAccess
+        fields = '__all__'
+        depth = 1
+
+
+
+
+class PartnerAdminAccessSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = PartnerAdminAccess
+        fields = '__all__'
+
+class PartnerAdminAccessSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = PartnerAdminAccess
+        fields = '__all__'
+        depth = 1
+
+
+
+class AccessGroupSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessGroup
+        fields = '__all__'
+
+class AccessGroupSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessGroup
+        fields = '__all__'
+        depth = 1
+
+
+class TicketPartnerSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Partner
+
+        fields = [
+            'id',
+            'Partner_Id',
+            'Partner_Code',
+            'Legal_Name',
+            'Trade_Name'
+        ]
+
+
+class TicketOrganizationSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Userorganizationmaster
+
+        fields = [
+            'id',
+            'Organization_Id',
+            'Organization_Name'
+        ]
+
+
+class TicketUserSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = User
+
+        fields = [
+            'id',
+            'first_name',
+            'last_name'
+        ]
+
+
+# class TicketManagementSerializers(serializers.ModelSerializer):
+
+#     Partner_Id = TicketPartnerSerializer(
+#         read_only=True
+#     )
+
+#     Organization_Id = TicketOrganizationSerializer(
+#         read_only=True
+#     )
+
+#     Assigned_To = TicketUserSerializer(
+#         read_only=True
+#     )
+
+#     Created_By = TicketUserSerializer(
+#         read_only=True
+#     )
+
+#     Updated_By = TicketUserSerializer(
+#         read_only=True
+#     )
+
+#     Backup_Assigned_To = TicketUserSerializer(
+#         read_only=True
+#     )
+
+#     PartnerTeamMember_Id = serializers.PrimaryKeyRelatedField(
+#         read_only=True
+#     )
+
+#     Attachment = serializers.PrimaryKeyRelatedField(
+#         many=True,
+#         read_only=True
+#     )
+
+#     class Meta:
+#         model = TicketManagement
+#         fields = '__all__'
+
+
+class TicketTenantSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TenantLifecycleProfile
+        fields = [
+            'id',
+            'tenant_code',
+            'tenant_name',
+            'subdomain',
+            'product_name'
+        ]
+
+class TicketProductSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ProductMaster
+        fields = [
+            'id',
+            'Product_Id',
+            'Product_Code',
+            'Product_Name'
+        ]
+
+class TicketPartnerMemberSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = PartnerTeamMember
+        fields = [
+            'id',
+            'First_Name',
+            'Last_Name',
+            'Email',
+            'Role',
+            'Designation'
+        ]
+
+class TicketAttachmentSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = UserFilesandUrls
+        fields = [
+            'id',
+            'FileID',
+            'FileName',
+            'File',
+            'Urls',
+            'Description'
+        ]
+
+class TicketManagementSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketManagement
+        fields = '__all__'
+
+        read_only_fields = [
+            'Created_By',
+            'Created_Date',
+            'Updated_By',
+            'Updated_Date'
+        ]
+
+    def validate(self, attrs):
+
+        instance = self.instance
+
+        def get_value(field):
+
+            if field in attrs:
+                return attrs[field]
+
+            return getattr(instance, field, None)
+
+        ticket_type = str(
+            get_value('Type_Name') or ''
+        ).strip().title()
+
+        tenant = get_value('Tenant_Id')
+        product = get_value('Product_Id')
+        partner = get_value('Partner_Id')
+        partner_member = get_value('PartnerTeamMember_Id')
+        organization = get_value('Organization_Id')
+        attachments = get_value('Attachment') or []
+
+        # Ticket Type Validation
+        if ticket_type not in [
+            'Customer',
+            'Partner',
+            'Internal'
+        ]:
+            raise serializers.ValidationError({
+                'Type_Name': 'Invalid ticket type'
+            })
+
+        attrs['Type_Name'] = ticket_type
+
+        # Customer Ticket Validation
+        if ticket_type == 'Customer':
+
+            if not tenant:
+                raise serializers.ValidationError({
+                    'Tenant_Id': 'Tenant is required'
+                })
+
+            if partner or partner_member:
+                raise serializers.ValidationError({
+                    'Partner_Id': (
+                        'Partner is not applicable '
+                        'for customer tickets'
+                    )
+                })
+
+        # Partner Ticket Validation
+        elif ticket_type == 'Partner':
+
+            if not partner:
+                raise serializers.ValidationError({
+                    'Partner_Id': 'Partner is required'
+                })
+
+            if partner.Is_Deleted:
+                raise serializers.ValidationError({
+                    'Partner_Id': 'Invalid partner'
+                })
+
+            if partner.Organization_Id_id != organization.pk:
+                raise serializers.ValidationError({
+                    'Partner_Id': 'Invalid partner organization'
+                })
+
+            if partner_member:
+
+                if partner_member.Partner_Id_id != partner.pk:
+                    raise serializers.ValidationError({
+                        'PartnerTeamMember_Id': (
+                            'Member does not belong '
+                            'to the selected partner'
+                        )
+                    })
+
+                if (
+                    partner_member.Is_Deleted or
+                    not partner_member.Is_Active
+                ):
+                    raise serializers.ValidationError({
+                        'PartnerTeamMember_Id': (
+                            'Partner member is inactive'
+                        )
+                    })
+
+        elif partner or partner_member:
+
+            raise serializers.ValidationError({
+                'Partner_Id': (
+                    'Partner is not applicable '
+                    'for internal tickets'
+                )
+            })
+
+        # Automatically Identify Product from Tenant
+        if tenant and tenant.product_id:
+
+            if product and product.pk != tenant.product_id:
+                raise serializers.ValidationError({
+                    'Product_Id': (
+                        'Product does not match '
+                        'the selected tenant'
+                    )
+                })
+
+            product = tenant.product
+
+            attrs['Product_Id'] = product
+
+        if ticket_type in ['Customer', 'Partner']:
+
+            if not product:
+                raise serializers.ValidationError({
+                    'Product_Id': 'Product is required'
+                })
+
+        if product and product.Is_Deleted:
+
+            raise serializers.ValidationError({
+                'Product_Id': 'Invalid product'
+            })
+
+        # Multiple Attachment Validation
+        if 'Attachment' in attrs:
+
+            for attachment in attachments:
+
+                if attachment.Is_Deleted:
+                    raise serializers.ValidationError({
+                        'Attachment': 'Invalid attachment'
+                    })
+
+                if attachment.Organization_Id_id != organization.pk:
+                    raise serializers.ValidationError({
+                        'Attachment': (
+                            'Attachment does not belong '
+                            'to the selected organization'
+                        )
+                    })
+
+        return attrs
+
+
+class TicketManagementSerializers(serializers.ModelSerializer):
+
+    Organization_Id = TicketOrganizationSerializer(
+        read_only=True
+    )
+
+    Tenant_Id = TicketTenantSerializer(
+        read_only=True
+    )
+
+    Product_Id = TicketProductSerializer(
+        read_only=True
+    )
+
+    Partner_Id = TicketPartnerSerializer(
+        read_only=True
+    )
+
+    PartnerTeamMember_Id = TicketPartnerMemberSerializer(
+        read_only=True
+    )
+
+    Assigned_To = TicketUserSerializer(
+        read_only=True
+    )
+
+    Backup_Assigned_To = TicketUserSerializer(
+        read_only=True
+    )
+
+    Created_By = TicketUserSerializer(
+        read_only=True
+    )
+
+    Updated_By = TicketUserSerializer(
+        read_only=True
+    )
+
+    Attachment = TicketAttachmentSerializer(
+        many=True,
+        read_only=True
+    )
+
+    Customer_Name = serializers.SerializerMethodField()
+
+    Product_Name = serializers.SerializerMethodField()
+
+    Partner_Name = serializers.SerializerMethodField()
+
+    def get_Customer_Name(self, obj):
+
+        if obj.Tenant_Id:
+            return obj.Tenant_Id.tenant_name
+
+        return None
+
+    def get_Product_Name(self, obj):
+
+        if obj.Product_Id:
+            return obj.Product_Id.Product_Name
+
+        return None
+
+    def get_Partner_Name(self, obj):
+
+        if obj.Partner_Id:
+
+            return (
+                obj.Partner_Id.Trade_Name or
+                obj.Partner_Id.Legal_Name
+            )
+
+        return None
+
+    class Meta:
+        model = TicketManagement
+        fields = '__all__'
+
+
+class LoginPolicySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = LoginPolicy
+        fields = '__all__'
+
+class LoginPolicySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = LoginPolicy
+        fields = '__all__'
+        depth = 1
+
+
+class SecuritySettingsSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SecuritySettings
+        fields = '__all__'
+
+class SecuritySettingsSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SecuritySettings
+        fields = '__all__'
+        depth = 1
+
+
+
+class LoginActivitySerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = LoginActivity
+        fields = '__all__'
+
+class LoginActivitySerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = LoginActivity
+        fields = '__all__'
+        depth = 1
+
+
+
+class MFASettingsSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = MFASettings
+        fields = '__all__'
+
+class MFASettingsSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = MFASettings
+        fields = '__all__'
+        depth = 1
+
+
+
+class SSOProviderSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SSOProvider
+        fields = '__all__'
+
+class SSOProviderSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SSOProvider
+        fields = '__all__'
+        depth = 1
+
+
+
+class AccessReviewSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessReview
+        fields = '__all__'
+
+class AccessReviewSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = AccessReview
+        fields = '__all__'
+        depth = 1
+
+
+class AccessReviewDetailSerializer(serializers.ModelSerializer):
+
+    User_Name = serializers.CharField(
+        source='User_Id.username',
+        read_only=True
+    )
+
+    Reviewer_Name = serializers.CharField(
+        source='Reviewer.username',
+        read_only=True
+    )
+
+    Review_Name = serializers.CharField(
+        source='AccessReview_Id.Review_Name',
+        read_only=True
+    )
+
+    class Meta:
+        model = AccessReviewDetail
+        fields = '__all__'
+        read_only_fields = (
+            'AccessReview_Id',
+            'User_Id',
+            'Reviewer',
+            'Current_Access',
+            'Updated_Access',
+            'Review_Status',
+            'Remarks',
+            'Reviewed_Date',
+            'Created_Date',
+            'Updated_Date'
+        )
+
+
+class AdminActivityLogSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AdminActivityLog
+        fields = '__all__'
+        read_only_fields = (
+            'Organization_Id',
+            'User_Id',
+            'User_Name',
+            'Activity',
+            'Module',
+            'Details',
+            'Record_Id',
+            'Old_Data',
+            'New_Data',
+            'IP_Address',
+            'Status',
+            'Is_Critical',
+            'Created_Date'
+        )
+
+
+class AdminActivityLogListSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = AdminActivityLog
+        fields = (
+            'id',
+            'User_Id',
+            'User_Name',
+            'Activity',
+            'Module',
+            'Details',
+            'IP_Address',
+            'Status',
+            'Is_Critical',
+            'Created_Date'
+        )
+
+
+
