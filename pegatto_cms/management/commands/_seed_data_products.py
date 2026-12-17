@@ -1892,8 +1892,7 @@ PRODUCT_RAW_DATA: dict[str, dict[str, Any]] = {'education': {'name': 'Pegatto Ed
                                               'verified workforce records.',
                                       'bg': 'bg-zinc-950',
                                       'accent': 'text-[#c9a7fc]',
-                                      'iconImage': '/images/people/1. Recruit, Onboard & '
-                                                   'Assign.png',
+                                      'iconImage': '/images/people/1-recruit-onboard-assign.png',
                                       'fallbackIcon': 'https://cdn3d.iconscout.com/3d/premium/thumb/clipboard-4993527-4160509.png',
                                       'items': ['Offer and appointment letters',
                                                 'Pre-joining information and document verification',
@@ -1906,7 +1905,7 @@ PRODUCT_RAW_DATA: dict[str, dict[str, Any]] = {'education': {'name': 'Pegatto Ed
                                               'simple, and payroll calculations precise.',
                                       'bg': 'bg-zinc-900',
                                       'accent': 'text-[#c9a7fc]',
-                                      'iconImage': '/images/people/2. Track, Pay & Comply.png',
+                                      'iconImage': '/images/people/2-track-pay-comply.png',
                                       'fallbackIcon': 'https://cdn3d.iconscout.com/3d/premium/thumb/book-4993516-4160498.png',
                                       'items': ['Biometric-device, web and mobile attendance '
                                                 'tracking',
@@ -1922,7 +1921,7 @@ PRODUCT_RAW_DATA: dict[str, dict[str, Any]] = {'education': {'name': 'Pegatto Ed
                                               'financial and legal accuracy.',
                                       'bg': 'bg-[#09090b]',
                                       'accent': 'text-rose-500',
-                                      'iconImage': '/images/people/3. Appraise, Retain & Exit.png',
+                                      'iconImage': '/images/people/3-appraise-retain-exit.png',
                                       'fallbackIcon': 'https://cdn3d.iconscout.com/3d/premium/thumb/trophy-4993498-4160480.png',
                                       'items': ['Goal and KPI setting, reviews and continuous '
                                                 'feedback',
@@ -2091,7 +2090,7 @@ PRODUCT_RAW_DATA: dict[str, dict[str, Any]] = {'education': {'name': 'Pegatto Ed
                                         'title': 'Leave Management',
                                         'subtitle': 'Make Leave Requests Simple and Transparent',
                                         'badge': 'LEAVE & ABSENCE',
-                                        'imageSrc': 'https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?q=80&w=2000&auto=format&fit=crop',
+                                        'imageSrc': '/images/people/leave-management.png',
                                         'imageAlt': 'Leave Balance and Multi-Level Approvals '
                                                     'Dashboard',
                                         'items': ['Configurable leave types',
@@ -2109,7 +2108,7 @@ PRODUCT_RAW_DATA: dict[str, dict[str, Any]] = {'education': {'name': 'Pegatto Ed
                                         'title': 'Payroll Management',
                                         'subtitle': 'Process Payroll with Speed and Accuracy',
                                         'badge': 'PAYROLL PROCESSING',
-                                        'imageSrc': 'https://images.unsplash.com/photo-1554224155-6726b3ff858f?q=80&w=2000&auto=format&fit=crop',
+                                        'imageSrc': '/images/people/payroll-management.png',
                                         'imageAlt': 'Automated Payroll Calculation and Salary '
                                                     'Slips Ledger',
                                         'items': ['Monthly payroll processing',
@@ -2184,8 +2183,8 @@ PRODUCT_RAW_DATA: dict[str, dict[str, Any]] = {'education': {'name': 'Pegatto Ed
                                               'icon': 'UserCheck'},
                                              {'text': 'Appraisal performance & exit metrics',
                                               'icon': 'Award'}],
-                          'commImageSrc': 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?q=80&w=2000&auto=format&fit=crop',
-                          'analyticsImageSrc': 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?q=80&w=2000&auto=format&fit=crop'},
+                          'commImageSrc': '/images/people/payroll-elements.png',
+                          'analyticsImageSrc': '/images/people/hr-dashboards-analytics.png'},
             'showcase': {'badge': 'STATUTORY COMPLIANCE AND REPORTS',
                          'title': 'Simplify Payroll Compliance',
                          'description': 'Generate statutory calculations, statements and reports '
@@ -2214,31 +2213,31 @@ PRODUCT_RAW_DATA: dict[str, dict[str, Any]] = {'education': {'name': 'Pegatto Ed
                            'features': [{'title': 'Connected',
                                          'desc': 'Bring employee records, attendance, leave, '
                                                  'payroll, performance and exits together.',
-                                         'imageSrc': 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?q=80&w=1000&auto=format&fit=crop'},
+                                         'imageSrc': '/images/people/why-connected.png'},
                                         {'title': 'Automated',
                                          'desc': 'Reduce repetitive HR work through workflows, '
                                                  'calculations, alerts and document generation.',
-                                         'imageSrc': 'https://images.unsplash.com/photo-1518770660439-4636190af475?q=80&w=1000&auto=format&fit=crop'},
+                                         'imageSrc': '/images/people/why-automated.png'},
                                         {'title': 'Accurate',
                                          'desc': 'Improve payroll accuracy using approved '
                                                  'attendance, leave and compensation data.',
-                                         'imageSrc': 'https://images.unsplash.com/photo-1554224155-6726b3ff858f?q=80&w=1000&auto=format&fit=crop'},
+                                         'imageSrc': '/images/people/why-accurate.png'},
                                         {'title': 'Employee-Friendly',
                                          'desc': 'Give employees self-service access to '
                                                  'information, requests and documents.',
-                                         'imageSrc': 'https://images.unsplash.com/photo-1522202176988-66273c2fd55f?q=80&w=1000&auto=format&fit=crop'},
+                                         'imageSrc': '/images/people/why-employee-friendly.png'},
                                         {'title': 'Compliant',
                                          'desc': 'Support statutory calculations, reports and '
                                                  'payroll records.',
-                                         'imageSrc': 'https://images.unsplash.com/photo-1450101499163-c8848c66ca85?q=80&w=1000&auto=format&fit=crop'},
+                                         'imageSrc': '/images/people/why-compliant.png'},
                                         {'title': 'Flexible',
                                          'desc': 'Configure policies, salary structures, workflows '
                                                  'and approvals around your organisation.',
-                                         'imageSrc': 'https://images.unsplash.com/photo-1497366216548-37526070297c?q=80&w=1000&auto=format&fit=crop'},
+                                         'imageSrc': '/images/people/why-flexible.png'},
                                         {'title': 'Scalable',
                                          'desc': 'Manage employees across multiple companies, '
                                                  'branches and locations.',
-                                         'imageSrc': 'https://images.unsplash.com/photo-1504384308090-c894fdcc538d?q=80&w=1000&auto=format&fit=crop'}]},
+                                         'imageSrc': '/images/people/why-scalable.png'}]},
             'implementation': {'badge': 'IMPLEMENTATION AND SUPPORT',
                                'title': 'We Help You Move from Software Setup to Confident HR '
                                         'Operations',
