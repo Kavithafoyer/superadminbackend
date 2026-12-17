@@ -198,9 +198,6 @@ class SeedPegattoPagesCommandTests(TestCase):
         self.addCleanup(self.env_patcher.stop)
 
     def _mock_urlopen_ok(self, request, timeout=20):
-        url = request.full_url if hasattr(request, "full_url") else str(request)
-        if "unsplash.com" in url:
-            return _FakeHTTPResponse(self.png_bytes, content_type="image/jpeg")
         return _FakeHTTPResponse(self.png_bytes, content_type="image/png")
 
     def test_seed_creates_all_11_documents_validates_schemas_and_is_idempotent(self):
@@ -287,12 +284,20 @@ class SeedPegattoPagesCommandTests(TestCase):
         )
         self.assertEqual(logo_media.notes, "seed-source:local:images/pegatto-logo.png")
 
-        # Verify remote media deterministic key and people remote URLs resolved
+        # Verify People analytics commImage uses local PNG and lifecycle fallbackIcon resolves remotely
         people_page = PegattoProductPage.objects.get(slug="people")
         self.assertIsNotNone(people_page.content["analytics"]["commImage"])
-        remote_media = PegattoMedia.objects.get(
+        comm_media = PegattoMedia.objects.get(
             id=people_page.content["analytics"]["commImage"]
         )
+        self.assertTrue(
+            comm_media.r2_key.endswith("pegatto-static/local/images/people/payroll-elements.png")
+        )
+        self.assertEqual(comm_media.notes, "seed-source:local:images/people/payroll-elements.png")
+
+        fallback_id = people_page.content["lifecycle"]["stages"][0]["fallbackImage"]
+        self.assertIsNotNone(fallback_id)
+        remote_media = PegattoMedia.objects.get(id=fallback_id)
         self.assertIn("pegatto-static/remote/", remote_media.r2_key)
         self.assertTrue(remote_media.notes.startswith("seed-source:remote:https://"))
 
@@ -485,7 +490,9 @@ class SeedPegattoPagesCommandTests(TestCase):
             item for item in products_page.content["catalog"] if item["id"] == "people"
         )
         self.assertIsNotNone(edu_item["image"])
-        self.assertIsNone(people_item["image"])
+        self.assertIsNotNone(people_item["image"])
+        people_page = PegattoProductPage.objects.get(slug="people")
+        self.assertIsNone(people_page.content["lifecycle"]["stages"][0]["fallbackImage"])
 
     def test_enforce_size_limit_false_fallback_poster_and_invalid_remote_mime_warning(self):
         # Remove /videos/demo/education_demo_thumbnail.png and place /media/education_demo_thumbnail.png
@@ -536,7 +543,9 @@ class SeedPegattoPagesCommandTests(TestCase):
         qintra = next(
             item for item in products_page.content["catalog"] if item["id"] == "qintra"
         )
-        self.assertIsNone(qintra["image"])
+        self.assertIsNotNone(qintra["image"])
+        people_page = PegattoProductPage.objects.get(slug="people")
+        self.assertIsNone(people_page.content["lifecycle"]["stages"][0]["fallbackImage"])
 
     def test_remote_soft_404_html_on_png_url_is_skipped_with_warning_and_zero_media(self):
         from django.core.management.color import no_style
