@@ -17,8 +17,8 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('CRMSuperAdmin', '0057_demorequest_campaign'),
-        ('CRMUserAdmin', '0003_alter_crmuserautoresponse_template_id_and_more'),
-        ('tenant_management', '0003_tenantlifecycleprofile_application_and_more'),
+        ('CRMUserAdmin', '0002_initial'),
+        ('tenant_management', '0001_initial'),
     ]
 
     operations = [
