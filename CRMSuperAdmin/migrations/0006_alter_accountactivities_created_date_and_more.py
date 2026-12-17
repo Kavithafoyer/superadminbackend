@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('CRMSuperAdmin', '0005_brandingsetting_tenant_id_customasset_tenant_id_and_more'),
+        ('CRMSuperAdmin', '0005_alter_accounthistory_updated_time_and_more'),
     ]
 
     operations = [

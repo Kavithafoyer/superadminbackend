@@ -71,13 +71,7 @@ def _get_customer_scope(account, product_pk=None):
         subs_qs = subs_qs.filter(Product_Id_id=product_pk)
         inst_qs = inst_qs.filter(product_id=product_pk)
 
-    active_subs = list(
-        subs_qs.filter(Q(status__icontains="active") | Q(status__icontains="trial")).exclude(
-            status__icontains="inactive"
-        )
-    )
-    if not active_subs:
-        active_subs = list(subs_qs)
+    active_subs = list(subs_qs.filter(Q(status__iexact="active") | Q(status__iexact="trial")))
 
     instances = list(inst_qs)
 
@@ -93,6 +87,12 @@ def _get_customer_scope(account, product_pk=None):
             if not item.Is_Deleted
         )
         licensed_seats += base_users + additional_users + addon_pack_users
+
+    if product_pk is None and not active_subs and not subs_qs.exists():
+        try:
+            licensed_seats = max(0, int(account.Licensed_User_Seats or 0))
+        except (TypeError, ValueError):
+            licensed_seats = 0
 
     return {
         "all_subscriptions": subs_qs,
@@ -253,7 +253,7 @@ def _compute_usage_and_adoption(account, subscriptions, instances, licensed_seat
 
 
 def _count_open_critical_tickets(account, instances):
-    """Count open P0-Critical tickets tied to the customer's organization or instances."""
+    """Count open critical tickets for this account's selected tenants."""
     instance_refs = set()
     for inst in instances:
         for val in (
@@ -265,14 +265,12 @@ def _count_open_critical_tickets(account, instances):
             if val:
                 instance_refs.add(str(val))
 
-    scope_filter = Q()
-    if account.Organization_Id_id:
-        scope_filter |= Q(Organization_Id_id=account.Organization_Id_id)
-    for ref in instance_refs:
-        scope_filter |= Q(Instance__icontains=ref)
-
-    if not scope_filter:
+    if not instances:
         return 0
+    scope_filter = Q(Tenant_Id__in=instances)
+    if account.Organization_Id_id:
+        scope_filter |= Q(Tenant_Id__isnull=True, Organization_Id_id=account.Organization_Id_id,
+                          Instance__in=instance_refs)
 
     tickets = TicketManagement.objects.filter(
         scope_filter,
