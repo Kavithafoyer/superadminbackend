@@ -1450,6 +1450,8 @@ def generate_renewal_quote(subscription_identifier, user, payload=None):
 
 def send_renewal_reminder(subscription_identifier, user=None, *, reminder_type="manual", channel="both", custom_subject=None, custom_body=None):
     """Send an email and/or in-app renewal reminder and persist RenewalReminderLog."""
+    if channel not in ("both", "email", "in_app"):
+        raise ValidationError({"Channel": "Choose email, in_app or both."})
     sub = resolve_subscription(subscription_identifier, lock=False)
     eff_date = resolve_effective_renewal_date(sub)
     recipient = (getattr(sub.Customer_Id, "Mail", None) or "").strip()
@@ -1481,8 +1483,10 @@ def send_renewal_reminder(subscription_identifier, user=None, *, reminder_type="
             status_val = "failed" if channel == "email" else "partial"
             err_msg = str(exc)
 
-    if channel in ("in_app", "both") and sub.Organization_Id_id and user and getattr(user, "id", None):
+    if channel in ("in_app", "both"):
         try:
+            if not sub.Organization_Id_id or not getattr(user, "id", None):
+                raise ValueError("An organization and a sender are required for in-app delivery.")
             UserNotification.objects.create(
                 Organization_Id=sub.Organization_Id,
                 Notification_Id=_next_prefixed_id(UserNotification, "Notification_Id", "NOT", 9),
@@ -1494,6 +1498,8 @@ def send_renewal_reminder(subscription_identifier, user=None, *, reminder_type="
             )
         except Exception as exc:
             logger.warning("Failed creating in-app renewal notification: %s", exc)
+            status_val = "partial" if channel == "both" and status_val == "sent" else "failed"
+            err_msg = "; ".join(filter(None, [err_msg, str(exc)]))
 
     log_entry = RenewalReminderLog.objects.create(
         Subscription_Id=sub,
