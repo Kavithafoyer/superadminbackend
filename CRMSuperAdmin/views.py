@@ -40877,6 +40877,12 @@ class TenantRuntimeConfig(APIView):
             data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, tenant_id)
             compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, tenant_id)
             system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, tenant_id)
+            from CRMUserAdmin.models import Userorganizationmaster
+            from CRMUserAdmin.views import CRMorganizationCRUD
+            org_view = CRMorganizationCRUD()
+            org_base = Userorganizationmaster.objects.filter(Is_Deleted=False, Tenant_Id__isnull=True).order_by('id').first()
+            org_over = Userorganizationmaster.objects.filter(Is_Deleted=False, Tenant_Id=tenant_id).order_by('id').first() if tenant_id is not None else None
+            organization = org_view._serialize_org(org_over or org_base) if (org_over or org_base) else {}
 
             feat_qs = FeatureConfiguration.objects.filter(Is_Deleted=False)
             if tenant_id is not None:
@@ -40902,6 +40908,7 @@ class TenantRuntimeConfig(APIView):
                 'data_protection': data_protection,
                 'compliance': compliance,
                 'system_parameters': system_parameters,
+                'organization': organization,
                 'features': FeatureConfigurationSerializers(feat_qs, many=True).data,
                 'custom_assets': CustomAssetSerializer(asset_qs, many=True).data,
             }
