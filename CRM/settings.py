@@ -288,9 +288,22 @@ DATABASES = {
 #         "PASSWORD":"1213",
 #         "HOST":"localhost",
 #         "PORT":"5432"
-
 #         }
 # }
+
+
+# Abdul Local DB
+# DATABASES = {
+#         'default': {
+#         'NAME': 'SUPERADMIN_DB',
+#         'ENGINE': 'django.db.backends.postgresql_psycopg2',
+#         'USER': 'postgres',
+#         'PASSWORD': 'Foyer@123#',
+#         'HOST': '127.0.0.1',
+#         'PORT': '5432'
+#     }
+# }
+
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
     {
