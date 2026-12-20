@@ -2774,6 +2774,293 @@ def sync_minimal(subscription, payload):
         print("âŒ Sync error:", str(e))
 
 
+def _evaluate_subscription_coupon(
+    coupon,
+    *,
+    product_id=None,
+    plan_id=None,
+    plan_name="",
+    product_name="",
+    organization_id=None,
+    check_date=None,
+    subtotal=0.0,
+):
+    """Validate a SubscriptionCoupon against status, validity dates, product/plan scope & limits."""
+    from datetime import date as _date
+
+    check_dt = check_date or timezone.localdate()
+    if isinstance(check_dt, str):
+        try:
+            check_dt = _date.fromisoformat(check_dt.strip()[:10])
+        except ValueError:
+            check_dt = timezone.localdate()
+
+    if not coupon or coupon.Is_Deleted:
+        return {"valid": False, "reason": "Coupon not found.", "computed_discount": 0.0, "specificity": -1}
+
+    status_low = str(coupon.Status or "Active").strip().lower()
+    if status_low not in ("active", "published"):
+        return {
+            "valid": False,
+            "reason": f"Coupon '{coupon.Coupon_Code}' is not active (status: {coupon.Status or 'Inactive'}).",
+            "computed_discount": 0.0,
+            "specificity": -1,
+        }
+
+    if coupon.Valid_From and check_dt < coupon.Valid_From:
+        return {
+            "valid": False,
+            "reason": f"Coupon '{coupon.Coupon_Code}' is not valid until {coupon.Valid_From.isoformat()}.",
+            "computed_discount": 0.0,
+            "specificity": -1,
+        }
+
+    if coupon.Valid_To and check_dt > coupon.Valid_To:
+        return {
+            "valid": False,
+            "reason": f"Coupon '{coupon.Coupon_Code}' expired on {coupon.Valid_To.isoformat()}.",
+            "computed_discount": 0.0,
+            "specificity": -1,
+        }
+
+    prod_ids = list(coupon.Applicable_Products.values_list("id", flat=True))
+    plan_ids = list(coupon.Applicable_Plans.values_list("id", flat=True))
+    app_type_raw = str(coupon.Applicable_Type or "").strip()
+    app_type_low = app_type_raw.lower()
+
+    specificity = 0
+    if prod_ids:
+        if not product_id or int(product_id) not in prod_ids:
+            return {
+                "valid": False,
+                "reason": f"Coupon '{coupon.Coupon_Code}' is not applicable for this product.",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+        specificity += 1
+
+    if plan_ids:
+        if not plan_id or int(plan_id) not in plan_ids:
+            return {
+                "valid": False,
+                "reason": f"Coupon '{coupon.Coupon_Code}' is not applicable for this plan.",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+        specificity += 2
+    elif not prod_ids and app_type_raw and app_type_low not in ("all", "all plans", "all products", "global"):
+        p_name_low = str(plan_name or "").strip().lower()
+        pr_name_low = str(product_name or "").strip().lower()
+        if p_name_low and app_type_low == p_name_low:
+            specificity += 2
+        elif pr_name_low and app_type_low == pr_name_low:
+            specificity += 1
+        elif p_name_low and p_name_low in app_type_low:
+            specificity += 2
+        elif pr_name_low and pr_name_low in app_type_low:
+            specificity += 1
+        else:
+            return {
+                "valid": False,
+                "reason": f"Coupon '{coupon.Coupon_Code}' is restricted to '{app_type_raw}'.",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+
+    used_global = SubscriptionCouponRedemption.objects.filter(
+        Coupon_Id=coupon, Is_Deleted=False
+    ).count()
+    remaining_global = None
+    if coupon.Maximum_Redemptions is not None:
+        remaining_global = max(0, int(coupon.Maximum_Redemptions) - used_global)
+        if used_global >= int(coupon.Maximum_Redemptions):
+            return {
+                "valid": False,
+                "reason": f"Coupon '{coupon.Coupon_Code}' has reached its maximum redemption limit ({coupon.Maximum_Redemptions}).",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+
+    used_tenant = 0
+    remaining_tenant = None
+    if organization_id and coupon.Redemptions_Per_Tenant:
+        used_tenant = SubscriptionCouponRedemption.objects.filter(
+            Coupon_Id=coupon,
+            Organization_Id_id=int(organization_id),
+            Is_Deleted=False,
+        ).count()
+        remaining_tenant = max(0, int(coupon.Redemptions_Per_Tenant) - used_tenant)
+        if used_tenant >= int(coupon.Redemptions_Per_Tenant):
+            return {
+                "valid": False,
+                "reason": f"Tenant has already reached the redemption limit ({coupon.Redemptions_Per_Tenant}) for coupon '{coupon.Coupon_Code}'.",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+
+    dtype = str(coupon.Discount_Type or "Percentage").strip().lower()
+    dval = max(0.0, float(coupon.Discount_Value or 0))
+    sub_amt = max(0.0, float(subtotal or 0))
+    if "percent" in dtype or dtype == "%":
+        computed_discount = round(min(sub_amt, sub_amt * dval / 100.0), 2)
+    elif "trial" in dtype:
+        computed_discount = 0.0
+    else:
+        computed_discount = round(min(sub_amt, dval), 2)
+
+    return {
+        "valid": True,
+        "reason": None,
+        "specificity": specificity,
+        "computed_discount": computed_discount,
+        "data": {
+            "id": coupon.id,
+            "Coupon_Code": coupon.Coupon_Code,
+            "Coupon_Name": coupon.Coupon_Name,
+            "Discount_Type": coupon.Discount_Type or "Percentage",
+            "Discount_Value": dval,
+            "Currency_Code": coupon.Currency_Code or "INR",
+            "Applicable_Type": coupon.Applicable_Type or "All Plans",
+            "Applicable_Product_Ids": prod_ids,
+            "Applicable_Plan_Ids": plan_ids,
+            "Valid_From": coupon.Valid_From.isoformat() if coupon.Valid_From else None,
+            "Valid_To": coupon.Valid_To.isoformat() if coupon.Valid_To else None,
+            "Maximum_Redemptions": coupon.Maximum_Redemptions,
+            "Redemptions_Per_Tenant": coupon.Redemptions_Per_Tenant,
+            "Redemptions_Used": used_global,
+            "Remaining_Global": remaining_global,
+            "Remaining_Tenant": remaining_tenant,
+            "Specificity": specificity,
+            "Computed_Discount": computed_discount,
+            "Status": coupon.Status or "Active",
+        },
+    }
+
+
+class SubscriptionCouponApplicableAPI(APIView):
+    """Fetch and validate applicable active discount coupons for a Product / Plan / Date."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _handle(self, params):
+        from datetime import date as _date
+
+        plan_id = params.get("Plan_Id")
+        product_id = params.get("Product_Id")
+        org_id = params.get("Organization_Id")
+        raw_date = params.get("Start_Date") or params.get("start_date")
+        coupon_code = str(params.get("Coupon_Code") or "").strip()
+        try:
+            subtotal = max(0.0, float(params.get("Subtotal") or 0))
+        except (TypeError, ValueError):
+            subtotal = 0.0
+
+        check_dt = timezone.localdate()
+        if raw_date:
+            try:
+                check_dt = _date.fromisoformat(str(raw_date).strip()[:10])
+            except ValueError:
+                pass
+
+        plan_name = ""
+        product_name = ""
+        if plan_id not in (None, ""):
+            try:
+                plan_obj = Plan.objects.select_related("Product").filter(id=int(plan_id)).first()
+                if plan_obj:
+                    plan_name = plan_obj.Plan_Name or ""
+                    if not product_id and plan_obj.Product_id:
+                        product_id = plan_obj.Product_id
+                    if plan_obj.Product:
+                        product_name = plan_obj.Product.Product_Name or ""
+            except (TypeError, ValueError):
+                pass
+        if product_id not in (None, "") and not product_name:
+            try:
+                prod_obj = ProductMaster.objects.filter(id=int(product_id)).first()
+                if prod_obj:
+                    product_name = prod_obj.Product_Name or ""
+            except (TypeError, ValueError):
+                pass
+
+        org_int = None
+        if org_id not in (None, ""):
+            try:
+                org_int = int(org_id)
+            except (TypeError, ValueError):
+                org_int = None
+
+        qs = (
+            SubscriptionCoupon.objects.filter(Is_Deleted=False)
+            .prefetch_related("Applicable_Products", "Applicable_Plans")
+            .order_by("-id")
+        )
+
+        applicable = []
+        for c in qs:
+            ev = _evaluate_subscription_coupon(
+                c,
+                product_id=product_id,
+                plan_id=plan_id,
+                plan_name=plan_name,
+                product_name=product_name,
+                organization_id=org_int,
+                check_date=check_dt,
+                subtotal=subtotal,
+            )
+            if ev["valid"]:
+                applicable.append(ev["data"])
+
+        applicable.sort(
+            key=lambda x: (x["Specificity"], x["Computed_Discount"], x["id"]),
+            reverse=True,
+        )
+
+        selected_validation = None
+        if coupon_code:
+            target = (
+                SubscriptionCoupon.objects.filter(
+                    Coupon_Code__iexact=coupon_code, Is_Deleted=False
+                )
+                .prefetch_related("Applicable_Products", "Applicable_Plans")
+                .first()
+            )
+            ev = _evaluate_subscription_coupon(
+                target,
+                product_id=product_id,
+                plan_id=plan_id,
+                plan_name=plan_name,
+                product_name=product_name,
+                organization_id=org_int,
+                check_date=check_dt,
+                subtotal=subtotal,
+            )
+            selected_validation = {
+                "valid": ev["valid"],
+                "reason": ev["reason"],
+                "coupon": ev.get("data"),
+            }
+
+        payload = {
+            "status": True,
+            "check_date": check_dt.isoformat(),
+            "applicable_coupons": applicable,
+            "best_coupon": applicable[0] if applicable else None,
+            "selected_validation": selected_validation,
+        }
+        return HttpResponse(
+            JSONRenderer().render(payload),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        return self._handle(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._handle(request.data or {})
+
+
 class subscriptionCRUD(APIView):
     permission_classes = [IsAuthenticated]
     queryset = Subscriptions.objects.all()
@@ -2781,19 +3068,172 @@ class subscriptionCRUD(APIView):
     # permission_classes = [DjangoModelPermissions]
     def post(self, request, *args, **kwargs):
         try:
+            from datetime import date as _date, timedelta as _timedelta
+            from .services.subscription_renewal_service import calculate_renewal_period_dates, normalize_billing_cycle
+
             data = request.data.copy()
             data['Created_By'] = request.user.pk
             data['Updated_By'] = request.user.pk
             data.setdefault('Organization_Id', request.user.Organization_Id)
             data.setdefault('SubscriptionDate', timezone.now().date())
-            for field in ('start_date', 'end_date'):
+            for field in ('start_date', 'end_date', 'Next_Renewal_Date', 'Trial_Start_Date', 'Trial_End_Date'):
                 if data.get(field) == '':
                     data[field] = None
+
+            selected_plan = None
+            plan_id = data.get('Plan_Id')
+            if plan_id not in (None, ''):
+                try:
+                    selected_plan = Plan.objects.filter(id=int(plan_id)).first()
+                except (TypeError, ValueError):
+                    selected_plan = None
+
+            if selected_plan:
+                if not data.get('Plan_Name'):
+                    data['Plan_Name'] = selected_plan.Plan_Name or ''
+                if not data.get('Product_Id') and selected_plan.Product_id:
+                    data['Product_Id'] = selected_plan.Product_id
+                if data.get('Base_Users') in (None, '') and selected_plan.No_Of_Users is not None:
+                    data['Base_Users'] = selected_plan.No_Of_Users
+                if data.get('Basestorage_Size') in (None, '') and selected_plan.AllocatedStorage is not None:
+                    data['Basestorage_Size'] = selected_plan.AllocatedStorage
+                if data.get('SubscriptionPeriod') in (None, '') and selected_plan.billing_cycle:
+                    data['SubscriptionPeriod'] = selected_plan.billing_cycle
+                if data.get('TaxPercentage') in (None, '') and selected_plan.TaxPercentage:
+                    data['TaxPercentage'] = selected_plan.TaxPercentage
+
+            status_val = str(data.get('status') or 'active').strip().lower().replace(' ', '_')
+            data['status'] = status_val
+            is_trial = bool(data.get('is_trial')) or status_val == 'trial'
+            data['is_trial'] = is_trial
+
+            raw_period = data.get('SubscriptionPeriod') or 'Monthly'
+            try:
+                _, canonical_period = normalize_billing_cycle(raw_period)
+                data['SubscriptionPeriod'] = canonical_period
+            except Exception:
+                canonical_period = str(raw_period)
+
+            raw_start = data.get('start_date')
+            start_dt = None
+            if raw_start:
+                try:
+                    start_dt = _date.fromisoformat(str(raw_start).strip()[:10])
+                except ValueError:
+                    start_dt = None
+
+            if start_dt:
+                if is_trial:
+                    trial_days = int((selected_plan.Trialperiod if selected_plan else None) or 14)
+                    calc_end = start_dt + _timedelta(days=max(trial_days - 1, 0))
+                    calc_renewal = calc_end + _timedelta(days=1)
+                    if not data.get('end_date'):
+                        data['end_date'] = calc_end.isoformat()
+                    if not data.get('Trial_Start_Date'):
+                        data['Trial_Start_Date'] = start_dt.isoformat()
+                    if not data.get('Trial_End_Date'):
+                        data['Trial_End_Date'] = data['end_date']
+                    if not data.get('Next_Renewal_Date'):
+                        data['Next_Renewal_Date'] = calc_renewal.isoformat()
+                else:
+                    try:
+                        calc_end, calc_renewal, _ = calculate_renewal_period_dates(start_dt, canonical_period)
+                        if not data.get('end_date'):
+                            data['end_date'] = calc_end.isoformat()
+                        if not data.get('Next_Renewal_Date'):
+                            data['Next_Renewal_Date'] = calc_renewal.isoformat()
+                    except Exception:
+                        pass
+
+            def _to_float(val):
+                try:
+                    return float(val) if val not in (None, '') else 0.0
+                except (TypeError, ValueError):
+                    return 0.0
+
+            unit_price = max(0.0, _to_float(data.get('UnitPrice')))
+            server_cost = max(0.0, _to_float(data.get('Server_cost')))
+            operation_cost = max(0.0, _to_float(data.get('Operation_cost')))
+            discount_val = max(0.0, _to_float(data.get('discount')))
+            tax_pct = max(0.0, _to_float(data.get('TaxPercentage')))
+            has_tax_amount = data.get('TaxAmount') not in (None, '')
+            tax_amount = max(0.0, _to_float(data.get('TaxAmount'))) if has_tax_amount else 0.0
+
+            applied_coupon = None
+            applied_coupon_discount = 0.0
+            coupon_code_in = str(data.get('Coupon_Code') or '').strip()
+            coupon_id_in = data.get('Coupon_Id')
+            if coupon_code_in or coupon_id_in not in (None, ''):
+                if coupon_id_in not in (None, ''):
+                    try:
+                        applied_coupon = (
+                            SubscriptionCoupon.objects.filter(id=int(coupon_id_in), Is_Deleted=False)
+                            .prefetch_related('Applicable_Products', 'Applicable_Plans')
+                            .first()
+                        )
+                    except (TypeError, ValueError):
+                        applied_coupon = None
+                if not applied_coupon and coupon_code_in:
+                    applied_coupon = (
+                        SubscriptionCoupon.objects.filter(Coupon_Code__iexact=coupon_code_in, Is_Deleted=False)
+                        .prefetch_related('Applicable_Products', 'Applicable_Plans')
+                        .first()
+                    )
+
+                org_val = data.get('Organization_Id')
+                org_id_int = org_val.id if hasattr(org_val, 'id') else (int(org_val) if str(org_val or '').isdigit() else None)
+                gross_subtotal = max(0.0, unit_price + server_cost + operation_cost)
+                prod_name_check = selected_plan.Product.Product_Name if (selected_plan and selected_plan.Product) else ''
+                ev = _evaluate_subscription_coupon(
+                    applied_coupon,
+                    product_id=data.get('Product_Id'),
+                    plan_id=data.get('Plan_Id'),
+                    plan_name=(selected_plan.Plan_Name if selected_plan else data.get('Plan_Name') or ''),
+                    product_name=prod_name_check,
+                    organization_id=org_id_int,
+                    check_date=start_dt or timezone.localdate(),
+                    subtotal=gross_subtotal,
+                )
+                if not ev['valid']:
+                    err_msg = ev['reason'] or 'Invalid or expired discount coupon.'
+                    return HttpResponse(
+                        JSONRenderer().render({'Error': err_msg, 'Coupon_Code': err_msg}),
+                        content_type='application/json',
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                applied_coupon_discount = float(ev['computed_discount'])
+                discount_val = applied_coupon_discount
+                data['discount'] = discount_val
+
+            if any(v > 0 for v in (unit_price, server_cost, operation_cost, tax_amount, discount_val)):
+                taxable_subtotal = max(0.0, unit_price + server_cost + operation_cost - discount_val)
+                if not has_tax_amount and tax_pct > 0:
+                    tax_amount = round(taxable_subtotal * tax_pct / 100.0, 2)
+                    data['TaxAmount'] = tax_amount
+                data['SuscriptionAmount'] = round(max(0.0, taxable_subtotal + tax_amount), 2)
+
             data['Subscription_Id'] = 'SUB' + str(ID(Subscriptions,Subscriptionserializer,"Subscription_Id"))
             # data['Subscription_Id']=Transaction_Series(data['Organization_Id'],Subscriptions,"Subscriptions","Subscription_Id",data['Subscription_Id'])
             serializer = Subscriptionserializer(data=data)
             if serializer.is_valid():
-                serializer.save()
+                with transaction.atomic():
+                    sub_obj = serializer.save()
+                    if applied_coupon:
+                        orig_amt = round(max(0.0, unit_price + server_cost + operation_cost), 2)
+                        fin_amt = round(max(0.0, float(sub_obj.SuscriptionAmount or 0)), 2)
+                        SubscriptionCouponRedemption.objects.create(
+                            Coupon_Id=applied_coupon,
+                            Subscription_Id=sub_obj,
+                            Organization_Id=sub_obj.Organization_Id,
+                            Original_Amount=orig_amt,
+                            Discount_Amount=applied_coupon_discount,
+                            Final_Amount=fin_amt,
+                            Currency_Code=sub_obj.Currency_Code or 'INR',
+                            Billing_Reference=f"RED-{sub_obj.Subscription_Id}-{applied_coupon.id}",
+                            Redeemed_Date=timezone.now(),
+                            Created_By=request.user,
+                            Updated_By=request.user,
+                        )
                 output = JSONRenderer().render(serializer.data)
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
             output = JSONRenderer().render(serializer.errors)
@@ -26931,8 +27371,14 @@ class RenewalQuoteGenerateAPI(APIView):
             "Message": "Renewal quote generated successfully.",
             "Data": {
                 "Quote_Id": proforma.id,
-                "Quote_No": f"QT-{proforma.id:06d}",
+                "Quote_No": res.get("quote_no") or f"QT-{proforma.id:06d}",
+                "Date": proforma.ProformaInvoice_Date.isoformat() if proforma.ProformaInvoice_Date else None,
+                "Valid_Until": res.get("valid_until"),
+                "Subtotal": proforma.ProformaInvoiceAmount,
+                "TaxAmount": proforma.TaxAmount,
                 "NetAmount": proforma.NetAmount,
+                "Status": proforma.ProformaInvoice_Status,
+                "Payment_Status": proforma.Payment_Status,
                 "Email_Sent": res["email_sent"],
                 "Email_Error": res["email_error"],
                 "calculation": calc_json,
@@ -26964,6 +27410,7 @@ class RenewalReminderSendAPI(APIView):
             channel=channel,
             custom_subject=data.get("Subject"),
             custom_body=data.get("Message"),
+            recipient_email=data.get("Recipient_Email"),
         )
         return Response({
             "status": True,

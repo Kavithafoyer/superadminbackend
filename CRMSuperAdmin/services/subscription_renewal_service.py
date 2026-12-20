@@ -272,8 +272,14 @@ def _base_renewal_queryset():
         .filter(Q(Is_Archived=False) | Q(Is_Archived__isnull=True))
         .exclude(status__iexact="cancelled")
         .exclude(id__in=superseded_ids)
-        .select_related("Product_Id", "Plan_Id", "Scheduled_Plan_Id", "Customer_Id", "Organization_Id")
-        .prefetch_related("AllocatedAddons", "Storage_Id", "Addtionaluser_Id")
+        .select_related(
+            "Product_Id",
+            "Plan_Id",
+            "Scheduled_Plan_Id",
+            "Customer_Id",
+            "Organization_Id",
+            "previous_subscription",
+        )
     )
 
 
@@ -383,6 +389,12 @@ def serialize_renewal_row(sub, paid_sub_ids=None, today=None):
     days_remaining = (eff_date - today).days if eff_date else None
     ren_code, ren_label = normalize_renewal_status(sub, today=today)
 
+    prev_sub_no = None
+    if getattr(sub, "previous_subscription_id", None):
+        prev_obj = getattr(sub, "previous_subscription", None)
+        prev_sub_no = (getattr(prev_obj, "Subscription_Id", None) if prev_obj else None) or f"SUB-{sub.previous_subscription_id}"
+    cust_email = (getattr(sub.Customer_Id, "Mail", None) or "").strip() if getattr(sub, "Customer_Id_id", None) and sub.Customer_Id else ""
+
     base.update({
         "Effective_Renewal_Date": _to_iso(eff_date),
         "Days_Remaining": days_remaining,
@@ -395,6 +407,8 @@ def serialize_renewal_row(sub, paid_sub_ids=None, today=None):
         ),
         "Renewal_Remarks": getattr(sub, "Renewal_Remarks", None) or "",
         "previous_subscription_id": getattr(sub, "previous_subscription_id", None),
+        "previous_subscription_no": prev_sub_no,
+        "Customer_Email": cust_email,
     })
     return base
 
@@ -725,6 +739,26 @@ def calculate_renewal_amount(subscription, payload=None):
                 "Amount": float(sp_amt),
             })
 
+    # 4b. Server & Operation costs (match Create Subscription total formula)
+    server_cost = max(ZERO, _to_decimal(payload.get("Server_cost"), _to_decimal(subscription.Server_cost)))
+    operation_cost = max(ZERO, _to_decimal(payload.get("Operation_cost"), _to_decimal(subscription.Operation_cost)))
+    if server_cost > ZERO:
+        line_items.append({
+            "Item_Type": "server_cost",
+            "Description": "Server Cost",
+            "Quantity": 1,
+            "UnitPrice": float(server_cost),
+            "Amount": float(server_cost),
+        })
+    if operation_cost > ZERO:
+        line_items.append({
+            "Item_Type": "operation_cost",
+            "Description": "Operation Cost",
+            "Quantity": 1,
+            "UnitPrice": float(operation_cost),
+            "Amount": float(operation_cost),
+        })
+
     # 5. Tax percentage & lump-sum legacy fallback
     if payload.get("Tax_Percentage") is not None:
         tax_pct = _to_decimal(payload.get("Tax_Percentage"))
@@ -733,7 +767,9 @@ def calculate_renewal_amount(subscription, payload=None):
     else:
         tax_pct = _to_decimal(subscription.TaxPercentage)
 
-    subtotal = (plan_base_amount + addons_amount + users_amount + storage_amount).quantize(Decimal("0.01"))
+    subtotal = (
+        plan_base_amount + addons_amount + users_amount + storage_amount + server_cost + operation_cost
+    ).quantize(Decimal("0.01"))
     is_free_plan = bool(target_plan and str(target_plan.Plantype or "").strip().lower() == "free")
     if subtotal == ZERO and not is_free_plan and not plan_changed and _to_decimal(subscription.SuscriptionAmount) > ZERO:
         gross = _to_decimal(subscription.SuscriptionAmount)
@@ -757,7 +793,13 @@ def calculate_renewal_amount(subscription, payload=None):
         discount_amount = min(subtotal, _to_decimal(subscription.discount))
 
     taxable_amount = max(ZERO, (subtotal - discount_amount).quantize(Decimal("0.01")))
-    tax_amount = (taxable_amount * tax_pct / HUNDRED).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    explicit_tax_amt = payload.get("Tax_Amount")
+    if explicit_tax_amt is not None and str(explicit_tax_amt).strip() != "":
+        tax_amount = max(ZERO, _to_decimal(explicit_tax_amt)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if taxable_amount > ZERO:
+            tax_pct = ((tax_amount * HUNDRED) / taxable_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    else:
+        tax_amount = (taxable_amount * tax_pct / HUNDRED).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     net_amount = (taxable_amount + tax_amount).quantize(Decimal("0.01"))
 
     # 7. Proposed validity dates for Step 6
@@ -777,6 +819,8 @@ def calculate_renewal_amount(subscription, payload=None):
         "addons_amount": float(addons_amount),
         "users_amount": float(users_amount),
         "storage_amount": float(storage_amount),
+        "server_cost": float(server_cost),
+        "operation_cost": float(operation_cost),
         "subtotal": float(subtotal),
         "discount_amount": float(discount_amount),
         "taxable_amount": float(taxable_amount),
@@ -1383,6 +1427,12 @@ def generate_renewal_quote(subscription_identifier, user, payload=None):
     payload = payload or {}
     sub = resolve_subscription(subscription_identifier, lock=True)
     calc = calculate_renewal_amount(sub, payload)
+    try:
+        valid_days = max(1, int(payload.get("Valid_Days") or 15))
+    except (TypeError, ValueError):
+        valid_days = 15
+    valid_until = (timezone.localdate() + timedelta(days=valid_days)).isoformat()
+    remarks = str(payload.get("Remarks") or "").strip()
 
     proforma = ProformaInvoice.objects.create(
         Organization_Id=sub.Organization_Id,
@@ -1399,27 +1449,34 @@ def generate_renewal_quote(subscription_identifier, user, payload=None):
         Updated_By=user,
     )
 
+    quote_no = f"QT-{proforma.id:06d}"
     email_sent = False
     email_error = None
     if bool(payload.get("Send_Email")):
         recipient = (payload.get("Recipient_Email") or getattr(sub.Customer_Id, "Mail", None) or "").strip()
         try:
+            if not recipient:
+                raise ValueError("Recipient email address is missing.")
             validate_email(recipient)
-            subject = payload.get("Subject") or f"Renewal Quote for {sub.Subscription_Id} ({sub.Plan_Name})"
+            subject = payload.get("Subject") or f"Renewal Quote {quote_no} for {sub.Subscription_Id} ({sub.Plan_Name})"
             body = payload.get("Message") or (
                 f"Hello {sub.Customer_Name or 'Customer'},\n\n"
-                f"Please find your renewal quote for subscription {sub.Subscription_Id}.\n"
+                f"Please find your renewal quote ({quote_no}) for subscription {sub.Subscription_Id}.\n"
                 f"Plan: {calc['target_plan'].Plan_Name if calc['target_plan'] else sub.Plan_Name} ({calc['billing_cycle']})\n"
-                f"Period: {calc['proposed_start_date']} to {calc['proposed_end_date']}\n"
+                f"Proposed Period: {calc['proposed_start_date']} to {calc['proposed_end_date']}\n"
                 f"Subtotal: {calc['currency_code']} {calc['subtotal']}\n"
                 f"Discount: {calc['currency_code']} {calc['discount_amount']}\n"
                 f"Tax ({calc['tax_percentage']}%): {calc['currency_code']} {calc['tax_amount']}\n"
                 f"Total Renewal Amount: {calc['currency_code']} {calc['net_amount']}\n"
+                f"Valid Until: {valid_until}\n"
+                + (f"\nNotes: {remarks}\n" if remarks else "")
             )
             msg = EmailMultiAlternatives(
                 subject=subject,
                 body=body,
-                from_email=getattr(settings, "EMAIL_HOST_USER", None) or "noreply@pegatto.local",
+                from_email=getattr(settings, "DEFAULT_FROM_EMAIL", None)
+                or getattr(settings, "EMAIL_HOST_USER", None)
+                or "noreply@pegatto.local",
                 to=[recipient],
             )
             msg.send(fail_silently=False)
@@ -1437,24 +1494,40 @@ def generate_renewal_quote(subscription_identifier, user, payload=None):
         "renewal_quote_generated",
         snap,
         snap,
-        f"Renewal quote #{proforma.id} generated for {calc['currency_code']} {calc['net_amount']}.",
+        f"Renewal quote {quote_no} generated for {calc['currency_code']} {calc['net_amount']} (valid until {valid_until})."
+        + (f" Notes: {remarks}" if remarks else ""),
         user,
     )
     return {
         "proforma_invoice": proforma,
+        "quote_no": quote_no,
+        "valid_until": valid_until,
+        "remarks": remarks,
         "calculation": calc,
         "email_sent": email_sent,
         "email_error": email_error,
     }
 
 
-def send_renewal_reminder(subscription_identifier, user=None, *, reminder_type="manual", channel="both", custom_subject=None, custom_body=None):
+def send_renewal_reminder(
+    subscription_identifier,
+    user=None,
+    *,
+    reminder_type="manual",
+    channel="both",
+    custom_subject=None,
+    custom_body=None,
+    recipient_email=None,
+):
     """Send an email and/or in-app renewal reminder and persist RenewalReminderLog."""
     if channel not in ("both", "email", "in_app"):
         raise ValidationError({"Channel": "Choose email, in_app or both."})
     sub = resolve_subscription(subscription_identifier, lock=False)
     eff_date = resolve_effective_renewal_date(sub)
-    recipient = (getattr(sub.Customer_Id, "Mail", None) or "").strip()
+    recipient = (
+        str(recipient_email or "").strip()
+        or (getattr(sub.Customer_Id, "Mail", None) or "").strip()
+    )
 
     subject = custom_subject or f"Subscription Renewal Reminder: {sub.Subscription_Id}"
     body = custom_body or (
@@ -1475,7 +1548,9 @@ def send_renewal_reminder(subscription_identifier, user=None, *, reminder_type="
             msg = EmailMultiAlternatives(
                 subject=subject,
                 body=body,
-                from_email=getattr(settings, "EMAIL_HOST_USER", None) or "noreply@pegatto.local",
+                from_email=getattr(settings, "DEFAULT_FROM_EMAIL", None)
+                or getattr(settings, "EMAIL_HOST_USER", None)
+                or "noreply@pegatto.local",
                 to=[recipient],
             )
             msg.send(fail_silently=False)
@@ -1542,6 +1617,7 @@ def build_renewal_detail_payload(subscription):
             "id": q.id,
             "Quote_No": f"QT-{q.id:06d}",
             "Date": _to_iso(q.ProformaInvoice_Date),
+            "Valid_Until": _to_iso((q.ProformaInvoice_Date + timedelta(days=15)).date()) if q.ProformaInvoice_Date else None,
             "Subtotal": float(_to_decimal(q.ProformaInvoiceAmount)),
             "TaxAmount": float(_to_decimal(q.TaxAmount)),
             "NetAmount": float(_to_decimal(q.NetAmount)),
@@ -1645,6 +1721,7 @@ def build_renewal_detail_payload(subscription):
             "renewals": renewals_out,
         },
         "reminders": {
+            "billing_email": (getattr(subscription.Customer_Id, "Mail", None) or "").strip() if subscription.Customer_Id_id and subscription.Customer_Id else "",
             "logs": reminders_out,
             "schedule_milestones": [30, 15, 7, 3, 1],
         },

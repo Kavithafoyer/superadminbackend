@@ -764,6 +764,7 @@ path('SubscriptionCouponlistwithoutpaginaton/',SubscriptionCouponlistwithoutpagi
 path('SubscriptionCouponFilter/',SubscriptionCouponFilter.as_view()),
 path('SubscriptionCouponKPI/',SubscriptionCouponKPIAPI.as_view(), name='subscription-coupon-kpi'),
 path('SubscriptionCouponExport/',SubscriptionCouponExportAPI.as_view(), name='subscription-coupon-export'),
+path('SubscriptionCouponApplicable/',SubscriptionCouponApplicableAPI.as_view(), name='subscription-coupon-applicable'),
 
 path('SubscriptionCouponRedemptionCRUD/',SubscriptionCouponRedemptionCRUD.as_view()),
 path('SubscriptionCouponRedemptionListwithPagination/',SubscriptionCouponRedemptionListwithPagination.as_view()),
