@@ -501,6 +501,10 @@ class UserActiveList(ListAPIView):
 class UsersList(ListAPIView):
 
     def get(self, request, *args, **kwargs):
+        if request.query_params.get("purpose") == "referral":
+            from CRMSuperAdmin.serializer import referral_list_options
+            from rest_framework.response import Response
+            return Response(referral_list_options("Employee", request.user))
         try:
             data = request.query_params
             module=User.objects.filter(Q(is_active=True))

@@ -96,4 +96,11 @@ prometheus/local/
 !CRMSuperAdmin/migrations/0067_invoice_tax_masters.py
 !CRMSuperAdmin/migrations/0069_incident_affected_profiles.py
 !CRMSuperAdmin/migrations/0070_merge_incident_profiles_and_invoice_tax.py
+!CRMSuperAdmin/migrations/0071_account_sla_policy_id.py
+!CRMSuperAdmin/migrations/0072_partner_recruitment_campaign.py
 !tenant_management/migrations/0004_sync_existing_schema_state.py
+
+!CRMSuperAdmin/migrations/0073_referral_referrers.py
+!CRMSuperAdmin/migrations/0074_partner_campaign_leads.py
+!CRMSuperAdmin/migrations/0075_campaign_leads.py
+!CRMSuperAdmin/migrations/0076_campaign_templates.py
