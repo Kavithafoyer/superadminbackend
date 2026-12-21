@@ -3235,7 +3235,7 @@ class AddonTieredPricingSerializer(serializers.ModelSerializer):
                     ret['Billing_Cycle'] = instance.Addon_Pricing.Price_Template.Billing_Cycle or 'Monthly'
                     ret['Currency'] = instance.Addon_Pricing.Price_Template.Currency or 'INR'
                     ret['Template_Code'] = instance.Addon_Pricing.Price_Template.Template_Code or ''
-            ret['Tier_Price_Display'] = f"₹{float(instance.Tier_Price):,.2f}" if instance.Tier_Price else '₹0.00'
+            ret['Tier_Price_Display'] = f"â‚¹{float(instance.Tier_Price):,.2f}" if instance.Tier_Price else 'â‚¹0.00'
             ret['Status'] = 'Active' if instance.Is_Active else 'Inactive'
         except Exception:
             pass
@@ -3332,7 +3332,7 @@ class AddonDiscountCouponSerializer(serializers.ModelSerializer):
             if instance.Discount_Type == 'Percentage' or '%' in str(instance.Discount_Type or ''):
                 ret['Formatted_Value'] = f"{int(val_num) if val_num.is_integer() else val_num}%"
             else:
-                ret['Formatted_Value'] = f"₹{int(val_num) if val_num.is_integer() else val_num:,.2f}"
+                ret['Formatted_Value'] = f"â‚¹{int(val_num) if val_num.is_integer() else val_num:,.2f}"
             ret['Applicable_Addon_Names'] = [a.Addon_Name for a in instance.Applicable_Addons.all()]
             ret['Addon_Count'] = instance.Applicable_Addons.count()
         except Exception:
@@ -3407,6 +3407,18 @@ class AddonPriceHistorySerializers(serializers.ModelSerializer):
 
 
 class LeadsSerializer(serializers.ModelSerializer):
+    def validate_EmailId(self, value):
+        if value:
+            serializers.EmailField().run_validation(value)
+        return value
+
+    def validate(self, attrs):
+        company = attrs.get("CompanyName", getattr(self.instance, "CompanyName", None))
+        first_name = attrs.get("LeadFirstName", getattr(self.instance, "LeadFirstName", None))
+        if not (company or first_name):
+            raise serializers.ValidationError("Company or first name is required.")
+        return attrs
+
     class Meta:
         model = Leads
         fields = '__all__'
@@ -4229,8 +4241,8 @@ class ProductMasterdropdownlistSerializer(ProductMasterSerializerMixin, serializ
 # Purchase & Activation Serializer
 # ==========================================
 
-def _format_inr_amount(value, symbol='₹'):
-    """Format decimal/numeric value using Indian comma grouping (e.g. ₹4,86,400)."""
+def _format_inr_amount(value, symbol='â‚¹'):
+    """Format decimal/numeric value using Indian comma grouping (e.g. â‚¹4,86,400)."""
     try:
         num = Decimal(str(value or 0))
     except Exception:
@@ -4479,7 +4491,7 @@ class PurchaseActivationSerializer(_LicenseAuditSerializerMixin):
         return getattr(inv, 'Invoice_Code', None) or getattr(inv, 'Invoice_No', None)
 
     def get_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or 'â‚¹')
 
     def get_license_validity_label(self, obj):
         if obj.License_Valid_From and obj.License_Valid_To:
@@ -4946,7 +4958,7 @@ class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
     def get_product_plan_display(self, obj):
         prod = self.get_product_name(obj) or ''
         pe = self.get_plan_edition_display(obj)
-        return f"{prod} – {pe}" if prod and pe else (prod or pe)
+        return f"{prod} â€“ {pe}" if prod and pe else (prod or pe)
 
     def get_purchase_code(self, obj):
         return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
@@ -4958,10 +4970,10 @@ class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
         return pur_inv.Invoice_No if pur_inv else None
 
     def get_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or 'â‚¹')
 
     def get_refunded_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Refunded_Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Refunded_Amount, obj.Currency_Symbol or 'â‚¹')
 
 
 class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
@@ -5193,7 +5205,7 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
     def get_product_plan_display(self, obj):
         prod = self.get_product_name(obj) or ''
         pe = self.get_plan_edition_display(obj)
-        return f"{prod} – {pe}" if prod and pe else (prod or pe)
+        return f"{prod} â€“ {pe}" if prod and pe else (prod or pe)
 
     def get_purchase_code(self, obj):
         return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
@@ -5215,13 +5227,13 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
         return getattr(txn, 'Payment_Ref_No', None) if txn else None
 
     def get_amount_excl_tax_formatted(self, obj):
-        return _format_inr_amount(obj.Amount_Excl_Tax, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Amount_Excl_Tax, obj.Currency_Symbol or 'â‚¹')
 
     def get_tax_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Tax_Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Tax_Amount, obj.Currency_Symbol or 'â‚¹')
 
     def get_total_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Total_Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Total_Amount, obj.Currency_Symbol or 'â‚¹')
 
 
 
@@ -5713,6 +5725,7 @@ class CampaignSerializer(serializers.ModelSerializer):
     class Meta:
         model = Campaign
         fields = '__all__'
+        read_only_fields = ('Channel_Templates',)
 
 class CampaignSerializers(serializers.ModelSerializer):
 
@@ -5722,9 +5735,160 @@ class CampaignSerializers(serializers.ModelSerializer):
         depth = 1
 
 
-class ReferralTrackingSerializer(serializers.ModelSerializer):
+class PartnerRecruitmentCampaignSerializer(serializers.ModelSerializer):
+    def validate(self, attrs):
+        start = attrs.get('Start_Date', getattr(self.instance, 'Start_Date', None))
+        end = attrs.get('End_Date', getattr(self.instance, 'End_Date', None))
+        if start and end and end < start:
+            raise serializers.ValidationError({'End_Date': 'Must be on or after Start_Date.'})
+        mode = attrs.get('Tracking_Mode', getattr(self.instance, 'Tracking_Mode', 'Live'))
+        if self.instance and mode != self.instance.Tracking_Mode:
+            raise serializers.ValidationError({'Tracking_Mode': 'Tracking mode cannot change after creation.'})
+        metrics = ('Signups', 'Qualified', 'Onboarded', 'Certified')
+        if mode == 'Live' and any(key in attrs for key in metrics):
+            raise serializers.ValidationError({'Tracking_Mode': 'Live campaign counts come from applications.'})
+        counts = [attrs.get(key, getattr(self.instance, key, 0)) for key in metrics]
+        reach = attrs.get('Reach', getattr(self.instance, 'Reach', 0))
+        if counts != sorted(counts, reverse=True) or (reach and counts[0] > reach):
+            raise serializers.ValidationError('Counts must decrease or stay equal through the recruitment funnel.')
+        return attrs
+
+    class Meta:
+        model = PartnerRecruitmentCampaign
+        fields = '__all__'
+        read_only_fields = ('Channel_Templates', 'Recruitment_Campaign_ID', 'Organization_Id', 'Created_By', 'Updated_By', 'Created_Date', 'Updated_Date', 'Is_Active', 'Is_Deleted')
+
+
+class PartnerRecruitmentCampaignSerializers(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for key in ('Signups', 'Qualified', 'Onboarded', 'Certified'):
+            if instance.Tracking_Mode == 'Live':
+                data[key] = getattr(instance, 'live_' + key, 0)
+        data['Conversion'] = round(data['Onboarded'] * 100 / data['Signups'], 1) if data['Signups'] else 0.0
+        return data
+
+    class Meta:
+        model = PartnerRecruitmentCampaign
+        fields = '__all__'
+        depth = 1
+
+
+class PartnerRecruitmentCampaignFilterSerializer(serializers.Serializer):
+    page = serializers.IntegerField(default=1, min_value=1, max_value=2147483647)
+    page_size = serializers.IntegerField(default=10, min_value=1, max_value=100)
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(required=False)
+    status = serializers.CharField(required=False, allow_blank=True, max_length=30)
+    region = serializers.CharField(required=False, allow_blank=True, max_length=250)
+    search = serializers.CharField(required=False, allow_blank=True, max_length=250)
+    q = serializers.CharField(required=False, allow_blank=True, max_length=250)
 
     def validate(self, attrs):
+        if attrs.get('start_date') and attrs.get('end_date') and attrs['start_date'] > attrs['end_date']:
+            raise serializers.ValidationError({'end_date': 'Must be on or after start_date.'})
+        return attrs
+
+
+REFERRER_LINKS = {
+    "Partner": "referrer_partner",
+    "Customer": "referrer_customer",
+    "Employee": "referrer_employee",
+}
+
+
+def referral_choices(source, organization):
+    """Use the same eligible records for option lists and submitted IDs."""
+    from django.contrib.auth import get_user_model
+    from partner.models import Partner
+
+    if source == "Employee":
+        return get_user_model().objects.filter(
+            Organization_Id=organization, is_active=True, Partner_Id__isnull=True,
+            UserType__in=("SuperAdmin", "Admin", "User"),
+        ).only("id", "first_name", "last_name", "username")
+    if source == "Product":
+        return ProductMaster.objects.filter(
+            Q(Organization_Id_id=organization) | Q(Organization_Id__isnull=True),
+            Q(Status__iexact="Active") | Q(Status__isnull=True) | Q(Status=""),
+            Is_Deleted=False, Is_Active=True,
+        ).only("id", "Product_Name")
+    if source == "Partner":
+        return Partner.objects.filter(
+            Q(Organization_Id_id=organization) | Q(Organization_Id__isnull=True), Is_Deleted=False
+        ).only("id", "Trade_Name", "Legal_Name")
+    if source == "Customer":
+        return Account.objects.filter(
+            Q(Organization_Id_id=organization) | Q(Organization_Id__isnull=True), Is_Deleted=False
+        ).only("id", "Organization_Name", "Contact_Name")
+    raise serializers.ValidationError({"source": "Invalid referral source."})
+
+
+def referral_label(source, row):
+    if source == "Employee":
+        name = row.get_full_name() or row.username
+    elif source == "Partner":
+        name = row.Trade_Name or row.Legal_Name
+    elif source == "Customer":
+        name = row.Organization_Name or row.Contact_Name
+    else:
+        name = row.Product_Name
+    return (name or "").strip()
+
+
+def referral_list_options(source, user):
+    """Return the minimal unpaginated lookup using the same scope as referral writes."""
+    from rest_framework.exceptions import PermissionDenied
+
+    if not user.is_authenticated or not user.is_active or not user.Organization_Id:
+        raise PermissionDenied()
+    records = referral_choices(source, user.Organization_Id).order_by("pk")
+    options = [{"id": item.pk, "label": referral_label(source, item)} for item in records]
+    return sorted((o for o in options if o["label"]), key=lambda o: o["label"].casefold())
+
+
+class ReferralTrackingSerializer(serializers.ModelSerializer):
+
+    Referrer_Id = serializers.IntegerField(write_only=True, required=False, allow_null=True, min_value=1)
+
+    def validate(self, attrs):
+        # PATCH must validate the resulting record, including unchanged fields.
+        def value(field):
+            return attrs.get(field, getattr(self.instance, field, None))
+
+        organization = self.context["request"].user.Organization_Id
+        source = value("Referrer_Type")
+        link = REFERRER_LINKS.get(source)
+        master_id = attrs.pop("Referrer_Id", None)
+        changed = not self.instance or source != self.instance.Referrer_Type
+        if changed or master_id is not None:
+            for field in REFERRER_LINKS.values():
+                attrs[field] = None
+            if link:
+                row = referral_choices(source, organization).filter(pk=master_id).first()
+                if not row or not referral_label(source, row):
+                    raise serializers.ValidationError({"Referrer_Id": "Select a valid referrer for this source."})
+                attrs[link] = row
+                attrs["Referrer_Name"] = referral_label(source, row)
+            elif not attrs.get("Referrer_Name", "").strip():
+                raise serializers.ValidationError({"Referrer_Name": "Enter the referrer name."})
+        elif link and value("Referrer_Name") != self.instance.Referrer_Name:
+            raise serializers.ValidationError({"Referrer_Id": "Select a referrer from the list."})
+
+        if "Product_Id" in attrs:
+            product = referral_choices("Product", organization).filter(pk=attrs["Product_Id"].pk).first()
+            if not product or not referral_label("Product", product):
+                raise serializers.ValidationError({"Product_Id": "Select an active product."})
+            attrs["Product"] = product.Product_Name
+
+        errors = {}
+        for field in self.Meta.extra_kwargs:
+            current = value(field)
+            if current is None or (isinstance(current, str) and not current.strip()):
+                errors[field] = "This field is required."
+        if errors:
+            raise serializers.ValidationError(errors)
+
         payout_date = attrs.get("Payout_Date", getattr(self.instance, "Payout_Date", None))
         if payout_date:
             status_value = attrs.get("Status", getattr(self.instance, "Status", "Submitted"))
@@ -5736,13 +5900,30 @@ class ReferralTrackingSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReferralTracking
         fields = '__all__'
+        read_only_fields = ("Referral_ID", "Organization_Id", "Created_By", "Updated_By", "Created_Date",
+                            "Updated_Date", "Is_Deleted", "Is_Active", "Product", *REFERRER_LINKS.values())
+        extra_kwargs = {
+            field: {"required": True, "allow_null": False, "allow_blank": False}
+            for field in ("Referred_Company", "Referred_Name", "Referred_Email", "Referred_Phone",
+                          "Referrer_Type", "Status")
+        }
+        extra_kwargs.update({
+            "Referrer_Name": {"required": False, "allow_blank": False, "allow_null": False},
+            "Product_Id": {"required": True, "allow_null": False},
+            "Referred_Date": {"required": True, "allow_null": False},
+        })
 
 class ReferralTrackingSerializers(serializers.ModelSerializer):
 
+    Referrer_Id = serializers.SerializerMethodField()
+
+    def get_Referrer_Id(self, obj):
+        link = REFERRER_LINKS.get(obj.Referrer_Type)
+        return getattr(obj, link + "_id") if link else None
+
     class Meta:
         model = ReferralTracking
-        fields = '__all__'
-        depth = 1
+        exclude = tuple(REFERRER_LINKS.values())
 
 
 # ==========================================
@@ -6008,6 +6189,21 @@ class IntegrationLogSerializers(serializers.ModelSerializer):
 
 
 class CommunicationTemplateSerializer(serializers.ModelSerializer):
+    def validate(self, attrs):
+        from .campaign_templates import email_files
+        module = attrs.get('Module', getattr(self.instance, 'Module', 'communication'))
+        if self.instance and module != self.instance.Module:
+            raise serializers.ValidationError({'Module': 'Cannot move templates between modules.'})
+        if module == 'communication':
+            return attrs
+        if attrs.get('Channel', getattr(self.instance, 'Channel', 'Email')) == 'Email':
+            if not attrs.get('Subject', getattr(self.instance, 'Subject', None)):
+                raise serializers.ValidationError({'Subject': 'Email subject is required.'})
+        try:
+            email_files(attrs.get('Media_Attachments', []))
+        except ValueError as exc:
+            raise serializers.ValidationError({'Media_Attachments': str(exc)})
+        return attrs
 
     class Meta:
         model = CommunicationTemplate

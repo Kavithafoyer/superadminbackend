@@ -917,8 +917,29 @@ path('CampaignSearch/', CampaignSearch.as_view(), name='campaign-search'),
 path('CampaignFilter/', CampaignFilter.as_view(), name='campaign-filter'),
 path('CampaignKPI/', CampaignKPIAPI.as_view(), name='campaign-kpi'),
 path('CampaignExport/', CampaignExportAPI.as_view(), name='campaign-export'),
+path('CampaignSendMail/', CampaignSendMailAPI.as_view(), name='campaign-send-mail'),
+path('CampaignPublicInfo/', CampaignPublicInfoAPI.as_view(), name='campaign-public-info'),
+path('CampaignRegister/', CampaignRegisterAPI.as_view(), name='campaign-register'),
+path('CampaignDirectory/', CampaignDirectoryAPI.as_view(), name='campaign-directory'),
+path('CampaignRegistrations/', CampaignRegistrationsAPI.as_view(), name='campaign-registrations'),
+
+# Partner Recruitment
+path('PartnerRecruitmentCampaignLeads/', PartnerCampaignLeadsAPI.as_view()),
+path('PartnerRecruitmentCampaignSendMail/', PartnerRecruitmentSendMail.as_view()),
+path('PartnerRecruitmentRegister/', PartnerRecruitmentRegister.as_view()),
+path('PartnerRecruitmentCampaignCRUD/', PartnerRecruitmentCampaignCRUD.as_view(), name='partner-recruitment-campaign-crud'),
+path('PartnerRecruitmentCampaignListwithPagination/', PartnerRecruitmentCampaignListwithPagination.as_view(), name='partner-recruitment-campaign-list-paginated'),
+path('PartnerRecruitmentCampaignListWithoutPagination/', PartnerRecruitmentCampaignListWithoutPagination.as_view(), name='partner-recruitment-campaign-list-without-pagination'),
+path('PartnerRecruitmentCampaignSearch/', PartnerRecruitmentCampaignSearch.as_view(), name='partner-recruitment-campaign-search'),
+path('PartnerRecruitmentCampaignFilter/', PartnerRecruitmentCampaignFilter.as_view(), name='partner-recruitment-campaign-filter'),
+path('PartnerRecruitmentCampaignApplicants/', PartnerRecruitmentCampaignApplicants.as_view(), name='partner-recruitment-campaign-applicants'),
+path('PartnerRecruitmentCampaignKPI/', PartnerRecruitmentCampaignKPIAPI.as_view(), name='partner-recruitment-campaign-kpi'),
+path('PartnerRecruitmentCampaignKPIAPI/', PartnerRecruitmentCampaignKPIAPI.as_view(), name='PartnerRecruitmentCampaignKPIAPI'),
+path('PartnerRecruitmentCampaignExport/', PartnerRecruitmentCampaignExportAPI.as_view(), name='partner-recruitment-campaign-export'),
+path('PartnerRecruitmentCampaignExportAPI/', PartnerRecruitmentCampaignExportAPI.as_view(), name='PartnerRecruitmentCampaignExportAPI'),
 
 # Referral Tracking
+path('ReferralOptions/', ReferralOptionsAPI.as_view(), name='referral-options'),
 path('ReferralTrackingCRUD/', ReferralTrackingCRUD.as_view(), name='referral-tracking-crud'),
 path('ReferralTrackingListwithPagination/', ReferralTrackingListwithPagination.as_view(), name='referral-tracking-list-paginated'),
 path('ReferralTrackingListWithoutPagination/', ReferralTrackingListWithoutPagination.as_view(), name='referral-tracking-list-without-pagination'),
@@ -1184,6 +1205,7 @@ path('CommunicationMessageFilter/', CommunicationMessageFilter.as_view(), name='
 path('CommunicationMessageExport/', CommunicationMessageExportAPI.as_view(), name='comm-message-export'),
 path('CommunicationSend/', CommunicationSendAPI.as_view(), name='comm-send'),
 path('CommunicationWebhookCallback/', CommunicationWebhookCallbackAPI.as_view(), name='comm-webhook-callback'),
+
 
 path('CommunicationCampaignCRUD/', CommunicationCampaignCRUD.as_view(), name='comm-campaign-crud'),
 path('CommunicationCampaignListwithPagination/', CommunicationCampaignListwithPagination.as_view(), name='comm-campaign-list-paginated'),
