@@ -70,6 +70,19 @@ def setup():
         return application(environ, start_response)
 
     def inbox(recruitment=False):
+        if recruitment == 'save-only':
+            assert len(mail.outbox) == 8
+            return
+        if isinstance(recruitment, str):
+            previous = 5 if recruitment == 'partner@example.org' else 0
+            assert [m.to for m in mail.outbox[previous:]] == [[recruitment]], [m.to for m in mail.outbox]
+            message = mail.outbox.pop()
+            body = message.alternatives[0][0]
+            greeting = 'Hello Partner Admin,' if previous else 'Hello QA Lead,'
+            assert greeting in body and '/campaign-register?' in body and '{{' not in body, body
+            assert message.subject.startswith('Invitation to QA ') and len(message.attachments) == 1
+            print('PASS: Create & Send', recruitment)
+            return
         batch = mail.outbox[5:] if recruitment else mail.outbox
         imported = next(m for m in batch if m.to[0].lower() == 'import@example.org')
         content = imported.alternatives[0][0]
@@ -223,7 +236,14 @@ def main():
         def choose_email(name):
             select = page.locator('select').filter(has=page.locator('option', has_text='Select Email Template'))
             select.locator('option', has_text=name).wait_for(state='attached')
+            send = form.get_by_role('button', name='Create & Send')
+            assert send.is_disabled()
+            assert select.locator('option').count() == 2
             select.select_option(index=1)
+            select.locator('..').get_by_role('button', name='Preview').click()
+            page.get_by_text('Hello Aarav Sharma', exact=False).first.wait_for()
+            click('Close template panel')
+            assert select.input_value()
 
         try:
             page.goto(SITE + '/growth/campaign-management', wait_until='domcontentloaded')
@@ -249,7 +269,9 @@ def main():
             click('Save Template')
             form.wait_for()
             assert form.locator('input').first.input_value() == 'QA Campaign'
-            form.get_by_role('button',name='Create Campaign').click()
+            form.get_by_role('button',name='Create & Send').click()
+            form.wait_for(state='hidden')
+            call(inbox, 'lead@example.org')
             click('Edit campaign')
             assert audience.input_value() == 'Leads'
             assert form.locator('option:checked', has_text='Sales invite').count() == 1
@@ -297,12 +319,13 @@ def main():
             print('PASS: 5 unique emails, matching preview and actual registration link')
             click('Done')
             guest = new_page()
-            def register():
-                guest.goto(link, wait_until='domcontentloaded')
+            def register(url=link, email='new@example.org'):
+                guest.goto(url, wait_until='domcontentloaded')
                 for placeholder, value in [('Enter your full name','Visitor'), ('Enter company name','QA Ltd'),
-                        ('name@company.com','new@example.org'), ('+91','1234567890'), ('City','Chennai'),
+                        ('name@company.com',email), ('+91','1234567890'), ('City','Chennai'),
                         ('Tell us','QA request')]:
-                    guest.get_by_placeholder(placeholder,exact=False).fill(value)
+                    if placeholder != 'Tell us' or url == link:
+                        guest.get_by_placeholder(placeholder,exact=False).fill(value)
                 guest.get_by_role('button',name='Complete Registration').click()
             register()
             guest.get_by_text('Registration submitted successfully.').wait_for()
@@ -337,7 +360,15 @@ def main():
             page.get_by_role('menuitemcheckbox', name='LinkedIn').click()
             page.keyboard.press('Escape')
             choose_email('Recruitment invite')
-            form.get_by_role('button', name='Create Campaign').click()
+            form.get_by_role('button', name='Create & Send').click()
+            form.wait_for(state='hidden')
+            call(inbox, 'partner@example.org')
+            click('Edit campaign')
+            form.wait_for()
+            assert form.locator('option:checked', has_text='Recruitment invite').count() == 1
+            assert not form.get_by_role('button', name='Create & Send').count()
+            click('Save Changes')
+            form.wait_for(state='hidden')
             click('Send campaign email')
             page.get_by_label('Select all partners with email').check()
             check_imports(page)
@@ -354,7 +385,43 @@ def main():
             assert partner_link.startswith(SITE + '/campaign-register?recruitment=')
             guest.goto(partner_link, wait_until='domcontentloaded')
             guest.get_by_text('QA Partner Drive', exact=True).wait_for()
+            register(partner_link, 'applicant@example.org')
+            guest.get_by_text('Partner application submitted successfully.').wait_for()
+            click('Done')
+            click('Campaign Applications')
+            page.get_by_text('applicant@example.org', exact=False).first.wait_for()
+            print('PASS: recruitment registration appears in Campaign Applications')
             print('PASS: partner-only form, channel dropdown, imported and directory recipients, partner link')
+            for sales in [False, True]:
+                path = 'campaign-management' if sales else 'partner-recruitment'
+                page.goto(SITE + '/growth/' + path, wait_until='domcontentloaded')
+                click('Create Campaign')
+                form = page.locator('form').filter(has_text='Target Audience' if sales else 'Target Region')
+                draft = 'Save only ' + path
+                if sales:
+                    for key, value in [('Campaign Name', draft), ('Start Date', date.today().isoformat()),
+                                       ('End Date', (date.today() + timedelta(days=5)).isoformat())]:
+                        form.locator('label').filter(has_text=key).locator('..').locator('input').fill(value)
+                    form.get_by_label('Target Audience', exact=False).select_option(label='All audiences')
+                    form.locator('select').last.select_option(label='Draft')
+                else:
+                    form.get_by_placeholder('e.g. Global Partner Drive').fill(draft)
+                form.get_by_label('Channels', exact=False).click()
+                names = ['Email', 'WhatsApp', 'LinkedIn', 'Instagram', 'Facebook', 'YouTube']
+                for name in names:
+                    label = 'Mail' if name == 'Email' and not sales else name
+                    page.get_by_role('menuitemcheckbox', name=label, exact=True).click()
+                page.keyboard.press('Escape')
+                for name in names:
+                    form.get_by_text(name + ' Template', exact=True).wait_for()
+                choose_email('Sales invite' if sales else 'Recruitment invite')
+                form.get_by_text('Immediate sending requires', exact=False).wait_for()
+                assert form.get_by_role('button', name='Create & Send').is_disabled()
+                form.get_by_role('button', name='Create Campaign').click()
+                form.wait_for(state='hidden')
+                page.get_by_text(draft, exact=True).first.wait_for()
+                call(inbox, 'save-only')
+                print('PASS: all six template selectors and save without sending', path)
         except Exception:
             print('Admin screen',page.locator('body').inner_text()[-900:].encode('ascii','replace'))
             if 'guest' in locals():

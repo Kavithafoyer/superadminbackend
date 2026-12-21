@@ -5457,6 +5457,11 @@ class CampaignSerializers(serializers.ModelSerializer):
 
 
 class PartnerRecruitmentCampaignSerializer(serializers.ModelSerializer):
+    def validate_Channels(self, value):
+        if not isinstance(value, list) or any(not isinstance(ch, str) or not ch.strip() for ch in value):
+            raise serializers.ValidationError('Select channels as a list of names.')
+        return value
+
     def validate(self, attrs):
         start = attrs.get('Start_Date', getattr(self.instance, 'Start_Date', None))
         end = attrs.get('End_Date', getattr(self.instance, 'End_Date', None))
