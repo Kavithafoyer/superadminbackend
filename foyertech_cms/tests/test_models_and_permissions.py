@@ -43,6 +43,8 @@ class FoyertechModelsTest(TestCase):
                 "pegatto-page",
                 "qintra-page",
                 "contact-page",
+                "privacy-policy-page",
+                "terms-of-service-page",
                 "site-settings",
             ),
         )

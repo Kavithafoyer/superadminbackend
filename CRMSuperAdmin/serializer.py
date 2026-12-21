@@ -581,6 +581,37 @@ class ProductCategorySerializer(serializers.ModelSerializer):
             pass
         return None
 
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
 
 class ProductCategorySerializers(ProductCategorySerializer):
     class Meta(ProductCategorySerializer.Meta):
@@ -713,6 +744,37 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
     def get_product_name(self, obj):
         try:
             if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
                 return getattr(obj.Product_Id, 'Product_Name', None) or str(obj.Product_Id)
         except Exception:
             pass
@@ -819,6 +881,37 @@ class PlanFeatureSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_plan_name(self, obj):
         try:
@@ -933,6 +1026,37 @@ class PlanLimitSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_plan_name(self, obj):
         try:
@@ -1053,6 +1177,37 @@ class ProductConfigurationSerializer(serializers.ModelSerializer):
     def get_product_name(self, obj):
         try:
             if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
                 return getattr(obj.Product_Id, 'Product_Name', None) or str(obj.Product_Id)
         except Exception:
             pass
@@ -1169,6 +1324,37 @@ class ProductEditionSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_product_name(self, obj):
         try:
@@ -1841,12 +2027,31 @@ class Planserializers(serializers.ModelSerializer):
 
 #         return role_data
 
+class CustomerRelationMixin:
+    """Exclude credentials from DRF's automatically generated nested fields."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        self._remove_credentials(fields)
+        return fields
+
+    @classmethod
+    def _remove_credentials(cls, fields):
+        for field in fields.values():
+            nested = getattr(field, 'child', field)
+            if isinstance(nested, serializers.ModelSerializer):
+                for name in list(nested.fields):
+                    if any(key in name.lower() for key in ('password', 'secret', 'token')):
+                        nested.fields.pop(name)
+                cls._remove_credentials(nested.fields)
+
+
 class Subscriptionserializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Subscriptions
         fields = '__all__'
 
-class Subscriptionserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class Subscriptionserializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Subscriptions
         fields = '__all__'
@@ -2061,7 +2266,7 @@ class Invoiceserializerdepth(ProductMasterSerializerMixin, serializers.ModelSeri
         return ""
 
 
-class Invoiceserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class Invoiceserializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     items = InvoiceLineItemSerializer(many=True, read_only=True)
 
     class Meta:
@@ -2070,13 +2275,32 @@ class Invoiceserializers(ProductMasterSerializerMixin, serializers.ModelSerializ
         depth = 2
 
 
-class AddsubscriptionrequestSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class SubscriptionRequestMixin:
+    def get_fields(self):
+        fields = super().get_fields()
+        fields['Plan_Id'].required = False
+        return fields
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        sub = attrs.get('Subscription_Id')
+        if sub is not None:
+            if sub.Is_Deleted or sub.Is_Archived or not sub.Plan_Id_id:
+                raise serializers.ValidationError({'Subscription_Id': 'Select a current subscription with a plan.'})
+            attrs.update(Plan_Id=sub.Plan_Id, Customer_Id=sub.Customer_Id, Product_Id=sub.Product_Id)
+        return attrs
+
+
+class AddsubscriptionrequestSerializer(SubscriptionRequestMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Addsubscriptionrequest
         fields = '__all__'
 
 
-class AddsubscriptionrequestSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class AddsubscriptionrequestSerializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
+    Addonsubscriptionname = serializers.CharField(source='addonMasterid.Addon_Name', default='')
+    UnitPrice = serializers.IntegerField(source='addonPerAmount', read_only=True)
+    TotalAmount = serializers.IntegerField(source='addonTotalAmount', read_only=True)
     class Meta:
         model = Addsubscriptionrequest
         fields = '__all__'
@@ -2111,7 +2335,7 @@ class Renewalserializer(ProductMasterSerializerMixin, serializers.ModelSerialize
         model = Renewal
         fields = '__all__'
 
-class Renewalserializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class Renewalserializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     RenewalDate = serializers.SerializerMethodField()
     Plan_Name = serializers.SerializerMethodField()
     RenewalAmount = serializers.SerializerMethodField()
@@ -2122,9 +2346,12 @@ class Renewalserializers(ProductMasterSerializerMixin, serializers.ModelSerializ
         depth = 1
 
     def get_RenewalDate(self, obj):
-        if obj.Customer_Id and getattr(obj.Customer_Id, 'Next_Renewal', None):
-            return str(obj.Customer_Id.Next_Renewal)
-        return str(obj.Created_Date.date()) if obj.Created_Date else None
+        sub = obj.new_Subscription_id or obj.old_Subscription_id
+        if sub:
+            due = sub.Next_Renewal_Date or sub.Renewal_Date or sub.end_date
+            if due:
+                return due.isoformat()
+        return obj.Customer_Id.Next_Renewal if obj.Customer_Id else None
 
     def get_Plan_Name(self, obj):
         if obj.RequestedPlan_Id:
@@ -2161,13 +2388,13 @@ class WebsiteVistorsserializers(serializers.ModelSerializer):
 
 
 
-class AdditionallicenserequestSerializer(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class AdditionallicenserequestSerializer(SubscriptionRequestMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Additionallicenserequest
         fields = '__all__'
 
 
-class AdditionallicenserequestSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class AdditionallicenserequestSerializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     class Meta:
         model = Additionallicenserequest
         fields = '__all__'
@@ -2183,7 +2410,7 @@ class DocumentMasterSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 
-class DocumentMasterSerializers(serializers.ModelSerializer):
+class DocumentMasterSerializers(CustomerRelationMixin, serializers.ModelSerializer):
     class Meta:
         model = DocumentMaster
         fields = '__all__'
@@ -2199,10 +2426,10 @@ class AccountSerializer(ProductMasterSerializerMixin, serializers.ModelSerialize
         fields = '__all__'
 
     def get_Document_Id(self, obj):
-        return list(obj.documents.filter(Is_Deleted=False).values_list('Document_Id', flat=True))
+        return [doc.Document_Id for doc in obj.documents.all() if doc.Is_Deleted is False]
 
 
-class AccountSerializers(ProductMasterSerializerMixin, serializers.ModelSerializer):
+class AccountSerializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
     documents = serializers.SerializerMethodField()
     Document_Id = serializers.SerializerMethodField()
 
@@ -2226,7 +2453,7 @@ class AccountMailMasterSerializer(serializers.ModelSerializer):
         model =AccountMailMaster
         fields = '__all__'
 
-class AccountMailMasterSerializers(serializers.ModelSerializer):
+class AccountMailMasterSerializers(CustomerRelationMixin, serializers.ModelSerializer):
 
     class Meta:
         model =AccountMailMaster
@@ -2280,14 +2507,14 @@ class AccountMeetingSerializer(serializers.ModelSerializer):
         model =AccountMeeting
         fields = '__all__'
 
-class AccountMeetingSerializers(serializers.ModelSerializer):
+class AccountMeetingSerializers(CustomerRelationMixin, serializers.ModelSerializer):
 
     class Meta:
         model =AccountMeeting
         fields = '__all__'
         depth = 1
 
-class AccountMeetingSerializerss(serializers.ModelSerializer):
+class AccountMeetingSerializerss(CustomerRelationMixin, serializers.ModelSerializer):
 
     class Meta:
         model =AccountMeeting
@@ -2301,7 +2528,7 @@ class AccountNotesSerializer(serializers.ModelSerializer):
         model =AccountNotes
         fields = '__all__'
 
-class AccountNotesSerializers(serializers.ModelSerializer):
+class AccountNotesSerializers(CustomerRelationMixin, serializers.ModelSerializer):
 
     class Meta:
         model =AccountNotes
@@ -2349,6 +2576,8 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
     organization_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    features = serializers.SerializerMethodField(read_only=True)
     submodules = serializers.SerializerMethodField(read_only=True)
 
     feature_count = serializers.SerializerMethodField()
@@ -2497,6 +2726,37 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
             pass
         return None
 
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
     def get_submodules(self, obj):
         try:
             if hasattr(obj, 'active_catalog_submodules'):
@@ -2563,7 +2823,7 @@ class AccountActivitiesSerializer(serializers.ModelSerializer):
         model = AccountActivities
         fields = '__all__'
 
-class AccountActivitiesSerializers(serializers.ModelSerializer):
+class AccountActivitiesSerializers(CustomerRelationMixin, serializers.ModelSerializer):
     class Meta:
         model = AccountActivities
         fields = '__all__'
@@ -2574,7 +2834,7 @@ class AccountHistorySerializer(serializers.ModelSerializer):
         model = AccountHistory
         fields = '__all__'
 
-class AccountHistorySerializers(serializers.ModelSerializer):
+class AccountHistorySerializers(CustomerRelationMixin, serializers.ModelSerializer):
     class Meta:
         model = AccountHistory
         fields = '__all__'
@@ -2612,12 +2872,12 @@ class TicketManagementSerializer(serializers.ModelSerializer):
         model = TicketManagement
         fields = '__all__'
 
-class TicketManagementSerializers(serializers.ModelSerializer):
+# class TicketManagementSerializers(serializers.ModelSerializer):
 
-    class Meta:
-        model = TicketManagement
-        fields = '__all__'
-        depth = 1
+#     class Meta:
+#         model = TicketManagement
+#         fields = '__all__'
+#         depth = 1
 
 class ProformaInvoiceSerializer(serializers.ModelSerializer):
     class Meta:
@@ -2633,13 +2893,30 @@ class ProformaInvoiceSerializers(serializers.ModelSerializer):
 
 
 # AuditHistory Serializers
+def _clean_audit_snapshot(value):
+    if isinstance(value, dict):
+        return {
+            name: _clean_audit_snapshot(item) for name, item in value.items()
+            if not any(key in name.lower() for key in ('password', 'secret', 'token'))
+        }
+    if isinstance(value, list):
+        return [_clean_audit_snapshot(item) for item in value]
+    return value
+
+
 class AuditHistorySerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field in ('Old_Data', 'New_Data'):
+            data[field] = _clean_audit_snapshot(data.get(field))
+        return data
+
     class Meta:
         model = AuditHistory
         fields = '__all__'
 
 
-class AuditHistorySerializers(serializers.ModelSerializer):
+class AuditHistorySerializers(CustomerRelationMixin, AuditHistorySerializer):
     class Meta:
         model = AuditHistory
         fields = '__all__'
@@ -2958,7 +3235,7 @@ class AddonTieredPricingSerializer(serializers.ModelSerializer):
                     ret['Billing_Cycle'] = instance.Addon_Pricing.Price_Template.Billing_Cycle or 'Monthly'
                     ret['Currency'] = instance.Addon_Pricing.Price_Template.Currency or 'INR'
                     ret['Template_Code'] = instance.Addon_Pricing.Price_Template.Template_Code or ''
-            ret['Tier_Price_Display'] = f"₹{float(instance.Tier_Price):,.2f}" if instance.Tier_Price else '₹0.00'
+            ret['Tier_Price_Display'] = f"â‚¹{float(instance.Tier_Price):,.2f}" if instance.Tier_Price else 'â‚¹0.00'
             ret['Status'] = 'Active' if instance.Is_Active else 'Inactive'
         except Exception:
             pass
@@ -3055,7 +3332,7 @@ class AddonDiscountCouponSerializer(serializers.ModelSerializer):
             if instance.Discount_Type == 'Percentage' or '%' in str(instance.Discount_Type or ''):
                 ret['Formatted_Value'] = f"{int(val_num) if val_num.is_integer() else val_num}%"
             else:
-                ret['Formatted_Value'] = f"₹{int(val_num) if val_num.is_integer() else val_num:,.2f}"
+                ret['Formatted_Value'] = f"â‚¹{int(val_num) if val_num.is_integer() else val_num:,.2f}"
             ret['Applicable_Addon_Names'] = [a.Addon_Name for a in instance.Applicable_Addons.all()]
             ret['Addon_Count'] = instance.Applicable_Addons.count()
         except Exception:
@@ -3130,6 +3407,18 @@ class AddonPriceHistorySerializers(serializers.ModelSerializer):
 
 
 class LeadsSerializer(serializers.ModelSerializer):
+    def validate_EmailId(self, value):
+        if value:
+            serializers.EmailField().run_validation(value)
+        return value
+
+    def validate(self, attrs):
+        company = attrs.get("CompanyName", getattr(self.instance, "CompanyName", None))
+        first_name = attrs.get("LeadFirstName", getattr(self.instance, "LeadFirstName", None))
+        if not (company or first_name):
+            raise serializers.ValidationError("Company or first name is required.")
+        return attrs
+
     class Meta:
         model = Leads
         fields = '__all__'
@@ -3240,7 +3529,7 @@ class AccountSerializerpartner(serializers.ModelSerializer):
         return super().to_representation(instance)
 
 
-class AccountSerializerpartners(serializers.ModelSerializer):
+class AccountSerializerpartners(CustomerRelationMixin, serializers.ModelSerializer):
     Created_Date = SafeDateField(required=False, allow_null=True)
     Updated_Date = SafeDateField(required=False, allow_null=True)
     Date_Of_Birth = SafeDateField(required=False, allow_null=True)
@@ -3586,7 +3875,22 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
 
     def to_internal_value(self, data):
         data = self._normalize_data(data)
-        self._initial_entitlements = data.pop('entitlements', None)
+        raw_entitlements = data.pop('entitlements', data.pop('license_entitlements', None))
+        if isinstance(raw_entitlements, str) and raw_entitlements.strip():
+            try:
+                raw_entitlements = json.loads(raw_entitlements)
+            except (TypeError, ValueError):
+                pass
+        self._initial_entitlements = raw_entitlements
+
+        raw_assignments = data.pop('assignments', data.pop('license_assignments', data.pop('seat_assignments', None)))
+        if isinstance(raw_assignments, str) and raw_assignments.strip():
+            try:
+                raw_assignments = json.loads(raw_assignments)
+            except (TypeError, ValueError):
+                pass
+        self._initial_assignments = raw_assignments
+        self._allow_seat_override = str(data.pop('allow_seat_override', False)).strip().lower() in ('true', '1', 'yes')
 
         alias_map = {
             'customer_id': 'Customer_Id',
@@ -3637,12 +3941,37 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
         valid_to = attrs.get('Valid_To', getattr(self.instance, 'Valid_To', None))
         if valid_from and valid_to and valid_to < valid_from:
             raise serializers.ValidationError({'Valid_To': 'Valid_To must be on or after Valid_From.'})
+
+        if self._initial_entitlements is not None:
+            if not isinstance(self._initial_entitlements, list) or any(
+                not isinstance(item, dict) for item in self._initial_entitlements
+            ):
+                raise serializers.ValidationError({'entitlements': 'Provide a list of entitlement objects.'})
+
+        if self._initial_assignments is not None:
+            if not isinstance(self._initial_assignments, list) or any(
+                not isinstance(item, dict) for item in self._initial_assignments
+            ):
+                raise serializers.ValidationError({'assignments': 'Provide a list of assignment objects.'})
+            entitled = int(attrs.get('Entitled_Users', getattr(self.instance, 'Entitled_Users', 0)) or 0)
+            if entitled > 0 and not self._allow_seat_override:
+                requested_seats = 0
+                for item in self._initial_assignments:
+                    item_status = str(item.get('Status') or 'Active').strip().lower()
+                    is_active = item.get('Is_Active', True)
+                    if is_active and item_status not in ('inactive', 'revoked', 'suspended'):
+                        requested_seats += int(item.get('Seats_Allocated') or 1)
+                if requested_seats > entitled:
+                    raise serializers.ValidationError({
+                        'assignments': f'Requested seats ({requested_seats}) exceed Entitled_Users ({entitled}).'
+                    })
         return attrs
 
     @transaction.atomic
     def create(self, validated_data):
         license_obj = super().create(validated_data)
         self._sync_initial_entitlements(license_obj)
+        self._sync_initial_assignments(license_obj)
         return license_obj
 
     def _sync_initial_entitlements(self, license_obj):
@@ -3650,8 +3979,6 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
         if not isinstance(items, list):
             return
         for item in items:
-            if not isinstance(item, dict):
-                continue
             payload = dict(item)
             payload['License_Id'] = license_obj.id
             if not payload.get('Organization_Id') and license_obj.Organization_Id_id:
@@ -3661,6 +3988,28 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
             ent_ser = LicenseEntitlementSerializer(data=payload)
             if ent_ser.is_valid(raise_exception=True):
                 ent_ser.save()
+
+    def _sync_initial_assignments(self, license_obj):
+        items = getattr(self, '_initial_assignments', None)
+        if not isinstance(items, list) or not items:
+            return
+        total_active_seats = 0
+        for item in items:
+            payload = dict(item)
+            payload['License_Id'] = license_obj.id
+            if not payload.get('Customer_Id') and license_obj.Customer_Id_id:
+                payload['Customer_Id'] = license_obj.Customer_Id_id
+            if not payload.get('Organization_Id') and license_obj.Organization_Id_id:
+                payload['Organization_Id'] = license_obj.Organization_Id_id
+            if not payload.get('Created_By') and license_obj.Created_By_id:
+                payload['Created_By'] = license_obj.Created_By_id
+            assign_ser = LicenseAssignmentSerializer(data=payload)
+            if assign_ser.is_valid(raise_exception=True):
+                assign_obj = assign_ser.save()
+                if assign_obj.Is_Active or 'active' in str(assign_obj.Status or '').lower():
+                    total_active_seats += int(assign_obj.Seats_Allocated or 1)
+        license_obj.Assigned_Users = total_active_seats
+        license_obj.save(update_fields=['Assigned_Users', 'Updated_Date'])
 
     def get_customer_name(self, obj):
         if obj.Customer_Id:
@@ -3892,8 +4241,8 @@ class ProductMasterdropdownlistSerializer(ProductMasterSerializerMixin, serializ
 # Purchase & Activation Serializer
 # ==========================================
 
-def _format_inr_amount(value, symbol='₹'):
-    """Format decimal/numeric value using Indian comma grouping (e.g. ₹4,86,400)."""
+def _format_inr_amount(value, symbol='â‚¹'):
+    """Format decimal/numeric value using Indian comma grouping (e.g. â‚¹4,86,400)."""
     try:
         num = Decimal(str(value or 0))
     except Exception:
@@ -4142,7 +4491,7 @@ class PurchaseActivationSerializer(_LicenseAuditSerializerMixin):
         return getattr(inv, 'Invoice_Code', None) or getattr(inv, 'Invoice_No', None)
 
     def get_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or 'â‚¹')
 
     def get_license_validity_label(self, obj):
         if obj.License_Valid_From and obj.License_Valid_To:
@@ -4609,7 +4958,7 @@ class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
     def get_product_plan_display(self, obj):
         prod = self.get_product_name(obj) or ''
         pe = self.get_plan_edition_display(obj)
-        return f"{prod} – {pe}" if prod and pe else (prod or pe)
+        return f"{prod} â€“ {pe}" if prod and pe else (prod or pe)
 
     def get_purchase_code(self, obj):
         return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
@@ -4621,10 +4970,10 @@ class PurchasePaymentTransactionSerializer(_LicenseAuditSerializerMixin):
         return pur_inv.Invoice_No if pur_inv else None
 
     def get_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Amount, obj.Currency_Symbol or 'â‚¹')
 
     def get_refunded_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Refunded_Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Refunded_Amount, obj.Currency_Symbol or 'â‚¹')
 
 
 class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
@@ -4856,7 +5205,7 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
     def get_product_plan_display(self, obj):
         prod = self.get_product_name(obj) or ''
         pe = self.get_plan_edition_display(obj)
-        return f"{prod} – {pe}" if prod and pe else (prod or pe)
+        return f"{prod} â€“ {pe}" if prod and pe else (prod or pe)
 
     def get_purchase_code(self, obj):
         return getattr(obj.Purchase_Id, 'Purchase_Id', None) if obj.Purchase_Id else None
@@ -4878,13 +5227,13 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
         return getattr(txn, 'Payment_Ref_No', None) if txn else None
 
     def get_amount_excl_tax_formatted(self, obj):
-        return _format_inr_amount(obj.Amount_Excl_Tax, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Amount_Excl_Tax, obj.Currency_Symbol or 'â‚¹')
 
     def get_tax_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Tax_Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Tax_Amount, obj.Currency_Symbol or 'â‚¹')
 
     def get_total_amount_formatted(self, obj):
-        return _format_inr_amount(obj.Total_Amount, obj.Currency_Symbol or '₹')
+        return _format_inr_amount(obj.Total_Amount, obj.Currency_Symbol or 'â‚¹')
 
 
 
@@ -4892,10 +5241,76 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
 
 
 class SubscriptionCouponSerializer(serializers.ModelSerializer):
+    Redemptions_Count = serializers.SerializerMethodField()
 
     class Meta:
-        model =SubscriptionCoupon
+        model = SubscriptionCoupon
         fields = '__all__'
+
+    def get_Redemptions_Count(self, obj):
+        return SubscriptionCouponRedemption.objects.filter(
+            Coupon_Id=obj, Is_Deleted=False
+        ).count()
+
+    def validate(self, attrs):
+        instance = getattr(self, 'instance', None)
+        is_partial = getattr(self, 'partial', False)
+
+        # Skip full business validation on soft-delete patches
+        if is_partial and set(attrs.keys()).issubset({'Is_Deleted', 'Status'}):
+            return attrs
+
+        code = attrs.get('Coupon_Code', instance.Coupon_Code if instance else '')
+        code = str(code or '').strip().upper()
+        if not code:
+            raise serializers.ValidationError({'Coupon_Code': 'Coupon Code is required.'})
+        attrs['Coupon_Code'] = code
+
+        dup_qs = SubscriptionCoupon.objects.filter(Coupon_Code__iexact=code, Is_Deleted=False)
+        if instance is not None:
+            dup_qs = dup_qs.exclude(pk=instance.pk)
+        if dup_qs.exists():
+            raise serializers.ValidationError({'Coupon_Code': f"Coupon code '{code}' already exists."})
+
+        name = attrs.get('Coupon_Name', instance.Coupon_Name if instance else '')
+        if not str(name or '').strip():
+            raise serializers.ValidationError({'Coupon_Name': 'Coupon Name is required.'})
+        attrs['Coupon_Name'] = str(name).strip()
+
+        dtype = str(attrs.get('Discount_Type', instance.Discount_Type if instance else 'Percentage') or 'Percentage').strip()
+        dval = attrs.get('Discount_Value', instance.Discount_Value if instance else 0)
+        try:
+            dval_num = float(dval)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError({'Discount_Value': 'Discount Value must be a valid number.'})
+
+        if dval_num <= 0:
+            raise serializers.ValidationError({'Discount_Value': 'Discount Value must be greater than 0.'})
+        if 'percent' in dtype.lower() or dtype == '%':
+            if dval_num > 100:
+                raise serializers.ValidationError({'Discount_Value': 'Percentage discount cannot exceed 100%.'})
+
+        valid_from = attrs.get('Valid_From', instance.Valid_From if instance else None)
+        valid_to = attrs.get('Valid_To', instance.Valid_To if instance else None)
+        if not valid_from or not valid_to:
+            raise serializers.ValidationError({'Valid_From': 'Both Valid From and Valid To dates are required.'})
+        if valid_to < valid_from:
+            raise serializers.ValidationError({'Valid_To': 'Valid To date cannot be earlier than Valid From date.'})
+
+        per_tenant = attrs.get('Redemptions_Per_Tenant', instance.Redemptions_Per_Tenant if instance else 1)
+        if per_tenant is None or int(per_tenant) < 1:
+            raise serializers.ValidationError({'Redemptions_Per_Tenant': 'Redemptions per Tenant must be at least 1.'})
+
+        max_red = attrs.get('Maximum_Redemptions', instance.Maximum_Redemptions if instance else None)
+        if max_red is not None:
+            if int(max_red) < 1:
+                raise serializers.ValidationError({'Maximum_Redemptions': 'Maximum Redemptions must be at least 1.'})
+            if int(max_red) < int(per_tenant):
+                raise serializers.ValidationError({
+                    'Maximum_Redemptions': 'Maximum Redemptions cannot be less than Redemptions per Tenant.'
+                })
+
+        return attrs
 
 class SubscriptionCouponSerializers(serializers.ModelSerializer):
 
@@ -5505,6 +5920,7 @@ class CampaignSerializer(serializers.ModelSerializer):
     class Meta:
         model = Campaign
         fields = '__all__'
+        read_only_fields = ('Channel_Templates',)
 
 class CampaignSerializers(serializers.ModelSerializer):
 
@@ -5514,9 +5930,160 @@ class CampaignSerializers(serializers.ModelSerializer):
         depth = 1
 
 
-class ReferralTrackingSerializer(serializers.ModelSerializer):
+class PartnerRecruitmentCampaignSerializer(serializers.ModelSerializer):
+    def validate(self, attrs):
+        start = attrs.get('Start_Date', getattr(self.instance, 'Start_Date', None))
+        end = attrs.get('End_Date', getattr(self.instance, 'End_Date', None))
+        if start and end and end < start:
+            raise serializers.ValidationError({'End_Date': 'Must be on or after Start_Date.'})
+        mode = attrs.get('Tracking_Mode', getattr(self.instance, 'Tracking_Mode', 'Live'))
+        if self.instance and mode != self.instance.Tracking_Mode:
+            raise serializers.ValidationError({'Tracking_Mode': 'Tracking mode cannot change after creation.'})
+        metrics = ('Signups', 'Qualified', 'Onboarded', 'Certified')
+        if mode == 'Live' and any(key in attrs for key in metrics):
+            raise serializers.ValidationError({'Tracking_Mode': 'Live campaign counts come from applications.'})
+        counts = [attrs.get(key, getattr(self.instance, key, 0)) for key in metrics]
+        reach = attrs.get('Reach', getattr(self.instance, 'Reach', 0))
+        if counts != sorted(counts, reverse=True) or (reach and counts[0] > reach):
+            raise serializers.ValidationError('Counts must decrease or stay equal through the recruitment funnel.')
+        return attrs
+
+    class Meta:
+        model = PartnerRecruitmentCampaign
+        fields = '__all__'
+        read_only_fields = ('Channel_Templates', 'Recruitment_Campaign_ID', 'Organization_Id', 'Created_By', 'Updated_By', 'Created_Date', 'Updated_Date', 'Is_Active', 'Is_Deleted')
+
+
+class PartnerRecruitmentCampaignSerializers(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for key in ('Signups', 'Qualified', 'Onboarded', 'Certified'):
+            if instance.Tracking_Mode == 'Live':
+                data[key] = getattr(instance, 'live_' + key, 0)
+        data['Conversion'] = round(data['Onboarded'] * 100 / data['Signups'], 1) if data['Signups'] else 0.0
+        return data
+
+    class Meta:
+        model = PartnerRecruitmentCampaign
+        fields = '__all__'
+        depth = 1
+
+
+class PartnerRecruitmentCampaignFilterSerializer(serializers.Serializer):
+    page = serializers.IntegerField(default=1, min_value=1, max_value=2147483647)
+    page_size = serializers.IntegerField(default=10, min_value=1, max_value=100)
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(required=False)
+    status = serializers.CharField(required=False, allow_blank=True, max_length=30)
+    region = serializers.CharField(required=False, allow_blank=True, max_length=250)
+    search = serializers.CharField(required=False, allow_blank=True, max_length=250)
+    q = serializers.CharField(required=False, allow_blank=True, max_length=250)
 
     def validate(self, attrs):
+        if attrs.get('start_date') and attrs.get('end_date') and attrs['start_date'] > attrs['end_date']:
+            raise serializers.ValidationError({'end_date': 'Must be on or after start_date.'})
+        return attrs
+
+
+REFERRER_LINKS = {
+    "Partner": "referrer_partner",
+    "Customer": "referrer_customer",
+    "Employee": "referrer_employee",
+}
+
+
+def referral_choices(source, organization):
+    """Use the same eligible records for option lists and submitted IDs."""
+    from django.contrib.auth import get_user_model
+    from partner.models import Partner
+
+    if source == "Employee":
+        return get_user_model().objects.filter(
+            Organization_Id=organization, is_active=True, Partner_Id__isnull=True,
+            UserType__in=("SuperAdmin", "Admin", "User"),
+        ).only("id", "first_name", "last_name", "username")
+    if source == "Product":
+        return ProductMaster.objects.filter(
+            Q(Organization_Id_id=organization) | Q(Organization_Id__isnull=True),
+            Q(Status__iexact="Active") | Q(Status__isnull=True) | Q(Status=""),
+            Is_Deleted=False, Is_Active=True,
+        ).only("id", "Product_Name")
+    if source == "Partner":
+        return Partner.objects.filter(
+            Q(Organization_Id_id=organization) | Q(Organization_Id__isnull=True), Is_Deleted=False
+        ).only("id", "Trade_Name", "Legal_Name")
+    if source == "Customer":
+        return Account.objects.filter(
+            Q(Organization_Id_id=organization) | Q(Organization_Id__isnull=True), Is_Deleted=False
+        ).only("id", "Organization_Name", "Contact_Name")
+    raise serializers.ValidationError({"source": "Invalid referral source."})
+
+
+def referral_label(source, row):
+    if source == "Employee":
+        name = row.get_full_name() or row.username
+    elif source == "Partner":
+        name = row.Trade_Name or row.Legal_Name
+    elif source == "Customer":
+        name = row.Organization_Name or row.Contact_Name
+    else:
+        name = row.Product_Name
+    return (name or "").strip()
+
+
+def referral_list_options(source, user):
+    """Return the minimal unpaginated lookup using the same scope as referral writes."""
+    from rest_framework.exceptions import PermissionDenied
+
+    if not user.is_authenticated or not user.is_active or not user.Organization_Id:
+        raise PermissionDenied()
+    records = referral_choices(source, user.Organization_Id).order_by("pk")
+    options = [{"id": item.pk, "label": referral_label(source, item)} for item in records]
+    return sorted((o for o in options if o["label"]), key=lambda o: o["label"].casefold())
+
+
+class ReferralTrackingSerializer(serializers.ModelSerializer):
+
+    Referrer_Id = serializers.IntegerField(write_only=True, required=False, allow_null=True, min_value=1)
+
+    def validate(self, attrs):
+        # PATCH must validate the resulting record, including unchanged fields.
+        def value(field):
+            return attrs.get(field, getattr(self.instance, field, None))
+
+        organization = self.context["request"].user.Organization_Id
+        source = value("Referrer_Type")
+        link = REFERRER_LINKS.get(source)
+        master_id = attrs.pop("Referrer_Id", None)
+        changed = not self.instance or source != self.instance.Referrer_Type
+        if changed or master_id is not None:
+            for field in REFERRER_LINKS.values():
+                attrs[field] = None
+            if link:
+                row = referral_choices(source, organization).filter(pk=master_id).first()
+                if not row or not referral_label(source, row):
+                    raise serializers.ValidationError({"Referrer_Id": "Select a valid referrer for this source."})
+                attrs[link] = row
+                attrs["Referrer_Name"] = referral_label(source, row)
+            elif not attrs.get("Referrer_Name", "").strip():
+                raise serializers.ValidationError({"Referrer_Name": "Enter the referrer name."})
+        elif link and value("Referrer_Name") != self.instance.Referrer_Name:
+            raise serializers.ValidationError({"Referrer_Id": "Select a referrer from the list."})
+
+        if "Product_Id" in attrs:
+            product = referral_choices("Product", organization).filter(pk=attrs["Product_Id"].pk).first()
+            if not product or not referral_label("Product", product):
+                raise serializers.ValidationError({"Product_Id": "Select an active product."})
+            attrs["Product"] = product.Product_Name
+
+        errors = {}
+        for field in self.Meta.extra_kwargs:
+            current = value(field)
+            if current is None or (isinstance(current, str) and not current.strip()):
+                errors[field] = "This field is required."
+        if errors:
+            raise serializers.ValidationError(errors)
+
         payout_date = attrs.get("Payout_Date", getattr(self.instance, "Payout_Date", None))
         if payout_date:
             status_value = attrs.get("Status", getattr(self.instance, "Status", "Submitted"))
@@ -5528,13 +6095,30 @@ class ReferralTrackingSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReferralTracking
         fields = '__all__'
+        read_only_fields = ("Referral_ID", "Organization_Id", "Created_By", "Updated_By", "Created_Date",
+                            "Updated_Date", "Is_Deleted", "Is_Active", "Product", *REFERRER_LINKS.values())
+        extra_kwargs = {
+            field: {"required": True, "allow_null": False, "allow_blank": False}
+            for field in ("Referred_Company", "Referred_Name", "Referred_Email", "Referred_Phone",
+                          "Referrer_Type", "Status")
+        }
+        extra_kwargs.update({
+            "Referrer_Name": {"required": False, "allow_blank": False, "allow_null": False},
+            "Product_Id": {"required": True, "allow_null": False},
+            "Referred_Date": {"required": True, "allow_null": False},
+        })
 
 class ReferralTrackingSerializers(serializers.ModelSerializer):
 
+    Referrer_Id = serializers.SerializerMethodField()
+
+    def get_Referrer_Id(self, obj):
+        link = REFERRER_LINKS.get(obj.Referrer_Type)
+        return getattr(obj, link + "_id") if link else None
+
     class Meta:
         model = ReferralTracking
-        fields = '__all__'
-        depth = 1
+        exclude = tuple(REFERRER_LINKS.values())
 
 
 # ==========================================
@@ -5800,6 +6384,21 @@ class IntegrationLogSerializers(serializers.ModelSerializer):
 
 
 class CommunicationTemplateSerializer(serializers.ModelSerializer):
+    def validate(self, attrs):
+        from .campaign_templates import email_files
+        module = attrs.get('Module', getattr(self.instance, 'Module', 'communication'))
+        if self.instance and module != self.instance.Module:
+            raise serializers.ValidationError({'Module': 'Cannot move templates between modules.'})
+        if module == 'communication':
+            return attrs
+        if attrs.get('Channel', getattr(self.instance, 'Channel', 'Email')) == 'Email':
+            if not attrs.get('Subject', getattr(self.instance, 'Subject', None)):
+                raise serializers.ValidationError({'Subject': 'Email subject is required.'})
+        try:
+            email_files(attrs.get('Media_Attachments', []))
+        except ValueError as exc:
+            raise serializers.ValidationError({'Media_Attachments': str(exc)})
+        return attrs
 
     class Meta:
         model = CommunicationTemplate
@@ -6312,12 +6911,20 @@ class TicketManagementSerializer(serializers.ModelSerializer):
                 'Type_Name': 'Invalid ticket type'
             })
 
+        type_name_in_input = 'Type_Name' in attrs
         attrs['Type_Name'] = ticket_type
+
+        is_legacy_partial = instance is not None and self.partial
 
         # Customer Ticket Validation
         if ticket_type == 'Customer':
 
-            if not tenant:
+            if not tenant and not (
+                is_legacy_partial
+                and 'Tenant_Id' not in attrs
+                and not type_name_in_input
+                and getattr(instance, 'Tenant_Id_id', None) is None
+            ):
                 raise serializers.ValidationError({
                     'Tenant_Id': 'Tenant is required'
                 })
@@ -6394,7 +7001,13 @@ class TicketManagementSerializer(serializers.ModelSerializer):
 
         if ticket_type in ['Customer', 'Partner']:
 
-            if not product:
+            if not product and not (
+                is_legacy_partial
+                and 'Product_Id' not in attrs
+                and 'Tenant_Id' not in attrs
+                and not type_name_in_input
+                and getattr(instance, 'Product_Id_id', None) is None
+            ):
                 raise serializers.ValidationError({
                     'Product_Id': 'Product is required'
                 })
@@ -6665,6 +7278,129 @@ class AdminActivityLogListSerializer(serializers.ModelSerializer):
             'Is_Critical',
             'Created_Date'
         )
+
+
+class SupportTeamSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = SupportTeam
+        fields = '__all__'
+
+class SupportTeamSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = SupportTeam
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentWorkflowSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflow
+        fields = '__all__'
+
+class TicketAssignmentWorkflowSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflow
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentWorkflowStepSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflowStep
+        fields = '__all__'
+
+class TicketAssignmentWorkflowStepSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentWorkflowStep
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentRule
+        fields = '__all__'
+
+class TicketAssignmentRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketAssignmentRule
+        fields = '__all__'
+        depth = 1
+
+
+
+
+class TicketEscalationRuleSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketEscalationRule
+        fields = '__all__'
+
+class TicketEscalationRuleSerializers(serializers.ModelSerializer):
+
+    class Meta:
+        model = TicketEscalationRule
+        fields = '__all__'
+        depth = 1
+
+
+class TicketAssignmentRulePreviewSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+
+class TicketAssignSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+    WorkflowStep_Id = serializers.IntegerField(min_value=1)
+
+    Remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default=''
+    )
+
+
+class TicketAllocateSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(min_value=1)
+
+    Assigned_To = serializers.IntegerField(min_value=1)
+
+    Remarks = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default=''
+    )
+
+
+class TicketEscalateSerializer(serializers.Serializer):
+
+    Ticket_Id = serializers.IntegerField(
+        min_value=1
+    )
+
+    EscalationRule_Id = serializers.IntegerField(
+        min_value=1
+    )
+
+    Remarks = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        max_length=2000,
+        trim_whitespace=True
+    )
+
+
 
 
 

@@ -1,5 +1,9 @@
+from uuid import uuid4
+
 from rest_framework import serializers
 from .models import *
+from django.db import transaction
+from django.utils import timezone
 
 
 # -----------------------------------------------------------------------------
@@ -7,6 +11,44 @@ from .models import *
 # -----------------------------------------------------------------------------
 
 class PartnerApplicationSerializer(serializers.ModelSerializer):
+    Recruitment_Campaign_ID = serializers.CharField(write_only=True, required=False, max_length=50)
+
+    def validate_Recruitment_Campaign_ID(self, value):
+        if self.instance:
+            raise serializers.ValidationError('Campaign attribution is only accepted on submission.')
+        return value
+
+    @transaction.atomic
+    def create(self, validated_data):
+        code = validated_data.pop('Recruitment_Campaign_ID', None)
+        if not code:
+            return super().create(validated_data)
+
+        from CRMSuperAdmin.models import PartnerRecruitmentApplication, PartnerRecruitmentCampaign
+
+        campaign = PartnerRecruitmentCampaign.objects.select_for_update().filter(
+            Recruitment_Campaign_ID=code, Is_Deleted=False, Is_Active=True, Status='Running', Tracking_Mode='Live',
+        ).first()
+        today = timezone.localdate()
+        lead = validated_data.get('Lead_Id')
+        if (not campaign or (campaign.Start_Date and today < campaign.Start_Date)
+                or (campaign.End_Date and today > campaign.End_Date)
+                or (lead and lead.Organization_Id_id != campaign.Organization_Id)):
+            raise serializers.ValidationError({'Recruitment_Campaign_ID': 'Campaign is unavailable.'})
+        email = validated_data.get('email')
+        if not email:
+            raise serializers.ValidationError({'email': 'An email is required for campaign applications.'})
+        if PartnerApplication.objects.filter(
+            recruitment__Campaign=campaign, Is_Deleted=False, email__iexact=email,
+        ).exists():
+            raise serializers.ValidationError({'email': 'This email already applied to this campaign.'})
+        validated_data.update(status='SUBMITTED', Is_Deleted=False, reviewed_by=None, reviewer_remarks=None)
+        if not validated_data.get('application_number'):
+            validated_data['application_number'] = f'APP-{uuid4().hex.upper()}'
+        application = super().create(validated_data)
+        PartnerRecruitmentApplication.objects.create(Campaign=campaign, Application=application)
+        return application
+
     class Meta:
         model = PartnerApplication
         fields = '__all__'

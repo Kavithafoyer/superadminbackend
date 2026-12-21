@@ -14,6 +14,7 @@ from django.db.models import Max, Q
 from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.generics import ListAPIView
+from rest_framework.exceptions import ValidationError as APIValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
@@ -27,13 +28,35 @@ from CRMSuperAdmin.models import *
 from CRMSuperAdmin.serializer import *
 import requests
 
+def _visible_applications(request):
+    from CRMSuperAdmin.views import RecruitmentPermission
+
+    qs = PartnerApplication.objects.filter(Is_Deleted=False)
+    user = request.user
+    if not user.is_authenticated or not RecruitmentPermission().has_permission(request, PartnerApplicationCRUD):
+        return qs.filter(recruitment__isnull=True)
+    if user.is_superuser:
+        return qs
+    return qs.filter(Q(recruitment__isnull=True) | Q(recruitment__Campaign__Organization_Id=user.Organization_Id))
+
+
+def _application_by_id(request, identifier):
+    if not identifier:
+        return None
+    qs = _visible_applications(request)
+    value = str(identifier)
+    if value.isascii() and value.isdigit() and len(value) <= 19 and int(value) < 2**63:
+        return qs.filter(pk=value).first()
+    return qs.filter(Q(PartnerApplication_id=value) | Q(application_number=value)).first()
+
+
 class PartnerApplicationList(ListAPIView):
     queryset = PartnerApplication.objects.all()
     serializer_class = PartnerApplicationSerializers
 
     def get_queryset(self):
         try:
-            module = PartnerApplication.objects.filter(Q(Is_Deleted=False)).order_by('-pk')
+            module = _visible_applications(self.request).order_by('-pk')
             return module
         except Exception as e:
             raise Exception(f"Error while fetching module: {str(e)}")
@@ -61,9 +84,7 @@ class PartnerWiseApplicationList(ListAPIView):
                 return PartnerApplication.objects.none()
 
             # 3. get the applications of that lead
-            module = PartnerApplication.objects.filter(
-                Q(Lead_Id=lead_id) & Q(Is_Deleted=False)
-            ).order_by('-id')
+            module = _visible_applications(self.request).filter(Lead_Id=lead_id).order_by('-id')
             return module
 
         except Exception as e:
@@ -73,7 +94,7 @@ class PartnerWiseApplicationList(ListAPIView):
 class PartnerApplicationWithoutPagination(APIView):
     def get(self, request, *args, **kwargs):
         try:
-            module = PartnerApplication.objects.filter(Q(Is_Deleted__exact=False)).order_by('-pk')
+            module = _visible_applications(request).order_by('-pk')
             serialize = PartnerApplicationSerializers(module, many=True)
             output = JSONRenderer().render(serialize.data)
             return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
@@ -85,6 +106,8 @@ class PartnerApplicationWithoutPagination(APIView):
 
 
 class PartnerApplicationCRUD(APIView):
+    applicant_details = True
+
     def post(self, request, *args, **kwargs):
         try:
             data = request.data
@@ -95,7 +118,11 @@ class PartnerApplicationCRUD(APIView):
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
             output = JSONRenderer().render(serializer.errors)
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+        except APIValidationError as exc:
+            return Response(exc.detail, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
+            if 'Recruitment_Campaign_ID' in request.data:
+                return Response({'Error': 'Could not submit application.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
             output = JSONRenderer().render({"Error": str(e)})
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
@@ -103,16 +130,7 @@ class PartnerApplicationCRUD(APIView):
         try:
             data = request.query_params
             id = data.get('id')
-            module = None
-            if id:
-                query = Q(pk=id) | Q(PartnerApplication_id=id) | Q(application_number=id)
-                module = PartnerApplication.objects.filter(query, Is_Deleted=False).first()
-                if not module:
-                    module = PartnerApplication.objects.filter(query).first()
-                if not module and ('PEG-APP' in str(id) or str(id).startswith('APP')):
-                    module = PartnerApplication.objects.filter(Is_Deleted=False).first()
-            if not module:
-                module = PartnerApplication.objects.filter(Is_Deleted=False).first()
+            module = _application_by_id(request, id)
             if not module:
                 output = JSONRenderer().render({"Error": f"PartnerApplication matching '{id}' not found"})
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_404_NOT_FOUND)
@@ -127,10 +145,7 @@ class PartnerApplicationCRUD(APIView):
         try:
             data = request.data
             id = data.get('id') or data.get('PartnerApplication_id') or request.query_params.get('id')
-            query = Q(pk=id) | Q(PartnerApplication_id=id) | Q(application_number=id)
-            module = PartnerApplication.objects.filter(query).first()
-            if not module and ('PEG-APP' in str(id) or str(id).startswith('APP')):
-                module = PartnerApplication.objects.filter(Is_Deleted=False).first()
+            module = _application_by_id(request, id)
             if not module:
                 return HttpResponse(JSONRenderer().render({"Error": f"PartnerApplication '{id}' not found"}), content_type='application/json', status=status.HTTP_404_NOT_FOUND)
             serializer = PartnerApplicationSerializer(instance=module, data=request.data, partial=True)
@@ -148,8 +163,7 @@ class PartnerApplicationCRUD(APIView):
         try:
             data = request.query_params
             id = data.get('id')
-            query = Q(pk=id) | Q(PartnerApplication_id=id) | Q(application_number=id)
-            module = PartnerApplication.objects.filter(query).first()
+            module = _application_by_id(request, id)
             if not module:
                 return HttpResponse(JSONRenderer().render({"Error": f"PartnerApplication '{id}' not found"}), content_type='application/json', status=status.HTTP_404_NOT_FOUND)
             serializer = PartnerApplicationSerializer(module, {"Is_Deleted": True}, partial=True)
@@ -167,10 +181,7 @@ class PartnerApplicationCRUD(APIView):
             if not data:
                 raise TypeError("Request data cannot be empty")
             id = data.get('id') or data.get('PartnerApplication_id') or request.query_params.get('id')
-            query = Q(pk=id) | Q(PartnerApplication_id=id) | Q(application_number=id)
-            module = PartnerApplication.objects.filter(query).first()
-            if not module and ('PEG-APP' in str(id) or str(id).startswith('APP')):
-                module = PartnerApplication.objects.filter(Is_Deleted=False).first()
+            module = _application_by_id(request, id)
             if not module:
                 return Response({"Error": f"PartnerApplication '{id}' not found"}, status=status.HTTP_404_NOT_FOUND)
             serializer = PartnerApplicationSerializer(instance=module, data=data, partial=True)
@@ -197,6 +208,10 @@ class PartnerList(ListAPIView):
 
 class PartnerWithoutPagination(APIView):
     def get(self, request, *args, **kwargs):
+        if request.query_params.get("purpose") == "referral":
+            from CRMSuperAdmin.serializer import referral_list_options
+            from rest_framework.response import Response
+            return Response(referral_list_options("Partner", request.user))
         try:
             video = Partner.objects.filter(Q(Is_Deleted__exact=False)).order_by('-pk')
             serialize = PartnerSerializers(video, many=True)

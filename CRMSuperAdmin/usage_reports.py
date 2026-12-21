@@ -11,7 +11,7 @@ from rest_framework import serializers
 from partner.models import Partner, PartnerPayout, PartnerDeal, ImplementationProject, PartnerCustomerLead
 from partneracademy.models import Certificate, ModuleEnrollment
 from tenant_management.models import TenantLifecycleProfile
-from .models import ProductMaster, Plan, Subscriptions, Addsubscriptionrequest
+from .models import Account, ProductMaster, Plan, Subscriptions, Addsubscriptionrequest
 from .revenue_reports import invoices, money, allocate
 
 REPORTS = ('executive-dashboard', 'product-wise-reports', 'subscription-revenue',
@@ -48,6 +48,7 @@ class ReportParams(serializers.Serializer):
     from_date = serializers.DateField(required=False)
     to_date = serializers.DateField(required=False)
     product_id = serializers.IntegerField(min_value=1, required=False)
+    customer_id = serializers.IntegerField(min_value=1, required=False)
     partner_id = serializers.IntegerField(min_value=1, required=False)
     plan_id = serializers.IntegerField(min_value=1, required=False)
     format = serializers.ChoiceField(FORMATS, required=False)
@@ -69,7 +70,7 @@ class ReportParams(serializers.Serializer):
             raise serializers.ValidationError('Use date_range=custom with explicit dates.')
         else:
             attrs.update(from_date=periods(today)[period], to_date=today)
-        for key in ('product_id', 'partner_id', 'plan_id'):
+        for key in ('product_id', 'partner_id', 'plan_id', 'customer_id'):
             if key in attrs and key not in dimensions(self.context['report']):
                 raise serializers.ValidationError({key: 'Not available for this report.'})
         return attrs
@@ -80,6 +81,8 @@ def dimensions(report):
         return ['partner_id']
     keys = ['product_id', 'partner_id']
     if report in ('subscription-revenue', 'customer-growth-retention', 'addon-sales'):
+        keys.extend(['customer_id', 'plan_id'])
+    elif report == 'product-wise-reports':
         keys.append('plan_id')
     return keys
 
@@ -94,6 +97,9 @@ def filters(report):
             Is_Deleted=False).order_by('Product_Name','id').values_list('id','Product_Name','Product_Code')]
     if 'plan_id' in dimensions(report):
         result['plans'] = list(Plan.objects.filter(Is_Deleted=False).order_by('Plan_Name','id').values('id','Plan_Name','Product'))
+    if 'customer_id' in dimensions(report):
+        result['customers'] = [dict(id=i, name=org or contact) for i, org, contact in Account.objects.filter(
+            Is_Deleted=False).order_by('Organization_Name', 'id').values_list('id', 'Organization_Name', 'Contact_Name')]
     result['partners'] = [dict(id=i, name=n or legal or code) for i,n,legal,code in Partner.objects.filter(
         Is_Deleted=False).order_by('Trade_Name','id').values_list('id','Trade_Name','Legal_Name','Partner_Code')]
     return result
@@ -135,6 +141,8 @@ def billing_months(term, plan_cycle):
 
 def coverage(p, include_bookings=False):
     qs = scoped(Subscriptions.objects.filter(Is_Deleted=False, Is_Archived=False), p)
+    if 'customer_id' in p:
+        qs = qs.filter(Customer_Id_id=p['customer_id'])
     if 'plan_id' in p:
         qs = qs.filter(Plan_Id_id=p['plan_id'])
     rows = []
@@ -180,7 +188,9 @@ def customers(rows, at):
 
 def sales(p):
     # Allocate the invoice header once, before filtering individual lines.
-    for invoice in invoices(p,p['from_date'],p['to_date']):
+    # The invoice helper calls the billing account ID tenant_id.
+    params = dict(p, tenant_id=p['customer_id']) if 'customer_id' in p else p
+    for invoice in invoices(params,p['from_date'],p['to_date']):
         lines = invoice.report_lines or [None]
         weights = [max(money(l.TotalAmount)-money(l.TaxAmount),0) if l else 1 for l in lines]
         for line, amount in zip(lines, allocate(money(invoice.InvoiceAmount),weights)):
@@ -221,6 +231,8 @@ def addons(p, subs, billed):
     for r in by_plan:
         r['name'] = plans.get(r['plan'])
     requests = scoped(Addsubscriptionrequest.objects.filter(RequestDate__range=(p['from_date'],p['to_date'])),p)
+    if 'customer_id' in p:
+        requests = requests.filter(Customer_Id_id=p['customer_id'])
     if 'plan_id' in p:
         requests = requests.filter(Plan_Id_id=p['plan_id'])
     conversion = Counter(requests.values_list('Paymentsflg',flat=True))
@@ -311,11 +323,20 @@ def subscription(p, subs, billed):
 def products(p, subs):
     start,end=p['from_date'],p['to_date']
     qs=scoped(TenantLifecycleProfile.objects.filter(since_date__lte=end),p,'product_id','account__Partner_Id_id')
+    # Lifecycle profiles store plan names, not foreign keys.
+    if 'plan_id' in p:
+        plan = Plan.objects.filter(pk=p['plan_id'], Is_Deleted=False).first()
+        if not plan or not plan.Plan_Name:
+            qs = qs.none()
+        else:
+            qs = qs.filter(plan_name__iexact=plan.Plan_Name)
+            if plan.Product_id:
+                qs = qs.filter(product_id=plan.Product_id)
     tenants=list(qs.values('product_id','status','plan_name','since_date','account_id'))
     names=ProductMaster.objects.filter(Is_Deleted=False)
     if 'product_id' in p:
         names=names.filter(pk=p['product_id'])
-    if 'partner_id' in p:
+    if 'partner_id' in p or 'plan_id' in p:
         names = names.filter(pk__in={s['product'] for s in subs} | {t['product_id'] for t in tenants})
     by_id=dict(names.order_by('Product_Name','id').values_list('id','Product_Name'))
     for s in subs:
@@ -333,7 +354,24 @@ def products(p, subs):
         rows.append(dict(product_id=key,name=name,**metrics(part,profiles),
                     trend=[dict(month=m,mrr=money(sum(s['mrr'] for s in part if active(s,d) and s['currency']=='INR')))
                            for m,d in months(start,end)]))
-    return dict(kpis=metrics(subs,tenants),products=rows,tenants_by_plan=groups(Counter(t['plan_name'] for t in tenants)),
+    kpis = metrics(subs, tenants)
+    paying = {(s['customer'],s['product']) for s in subs if active(s,end) and s['mrr']>0}
+    trials = {(s['customer'],s['product']) for s in subs if active(s,end) and s['trial']}
+    counts = Counter()
+    for tenant in tenants:
+        account, product, plan = tenant['account_id'], tenant['product_id'], tenant['plan_name']
+        key = (account,product)
+        if account and key in paying:
+            counts['paying_tenants'] += 1
+        elif account and key in trials:
+            counts['trial_tenants'] += 1
+        elif 'free' in (plan or '').lower():
+            counts['free_core_tenants'] += 1
+        else:
+            counts['unclassified_tenants'] += 1
+    for key in ('paying_tenants','trial_tenants','free_core_tenants','unclassified_tenants'):
+        kpis[key] = counts[key]
+    return dict(kpis=kpis,products=rows,tenants_by_plan=groups(Counter(t['plan_name'] for t in tenants)),
                 tenant_growth=[dict(month=m,total=sum(t['since_date']<=d for t in tenants),
                     new=sum(max(start,d.replace(day=1))<=t['since_date']<=d for t in tenants))
                     for m,d in months(start,end)])
@@ -433,21 +471,4 @@ def build(report,p):
         data['kpis'].update(partners(p,billed,True))
         data['kpis']['addon_revenue'] = addons(p,subs,billed)['kpis']['addon_revenue']
         data['revenue_trend'] = subscription(p,subs,billed)['trend']
-        profiles = scoped(TenantLifecycleProfile.objects.filter(since_date__lte=p['to_date']),p,
-                          'product_id','account__Partner_Id_id')
-        paying = {(s['customer'],s['product']) for s in subs if active(s,p['to_date']) and s['mrr']>0}
-        trials = {(s['customer'],s['product']) for s in subs if active(s,p['to_date']) and s['trial']}
-        counts = Counter()
-        for account,product,plan in profiles.values_list('account_id','product_id','plan_name'):
-            key = (account,product)
-            if account and key in paying:
-                counts['paying_tenants'] += 1
-            elif account and key in trials:
-                counts['trial_tenants'] += 1
-            elif 'free' in (plan or '').lower():
-                counts['free_core_tenants'] += 1
-            else:
-                counts['unclassified_tenants'] += 1
-        for key in ('paying_tenants','trial_tenants','free_core_tenants','unclassified_tenants'):
-            data['kpis'][key] = counts[key]
     return data

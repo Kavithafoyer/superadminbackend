@@ -46,7 +46,9 @@ class SchemasAndValidatorTests(TestCase):
         self.assertIn("service", all_schemas)
         self.assertIn("industry", all_schemas)
         self.assertEqual(set(all_schemas["pages"].keys()), set(PAGE_SLUGS))
-        self.assertEqual(len(all_schemas["pages"]), 9)
+        self.assertEqual(len(all_schemas["pages"]), 11)
+        self.assertIn("privacy-policy-page", all_schemas["pages"])
+        self.assertIn("terms-of-service-page", all_schemas["pages"])
         self.assertIs(all_schemas["service"], SERVICE_SCHEMA)
         self.assertIs(all_schemas["industry"], INDUSTRY_SCHEMA)
 

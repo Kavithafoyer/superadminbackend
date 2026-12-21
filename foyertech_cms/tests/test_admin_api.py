@@ -436,7 +436,7 @@ class FoyertechAdminContentApiTest(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(set(resp.data.keys()), {"pages", "service", "industry"})
         self.assertEqual(set(resp.data["pages"].keys()), set(PAGE_SLUGS))
-        self.assertEqual(len(resp.data["pages"]), 9)
+        self.assertEqual(len(resp.data["pages"]), 11)
         self.assertEqual(resp.data["service"]["slug"], "service")
         self.assertEqual(resp.data["industry"]["slug"], "industry")
 

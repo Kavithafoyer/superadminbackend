@@ -2,6 +2,16 @@
 
 from django.urls import include, path
 
+from foyertech_cms.blog_views import (
+    BlogAuthorDetailView,
+    BlogAuthorListCreateView,
+    BlogCategoryDetailView,
+    BlogCategoryListCreateView,
+    BlogPostDetailView,
+    BlogPostListCreateView,
+    BlogTagDetailView,
+    BlogTagListCreateView,
+)
 from foyertech_cms.views import (
     EmailConfigDetailView,
     EmailConfigListCreateView,
@@ -57,6 +67,46 @@ urlpatterns = [
         "admin/email-settings/",
         EmailSettingsDetailView.as_view(),
         name="admin-email-settings",
+    ),
+    path(
+        "admin/blog/categories/",
+        BlogCategoryListCreateView.as_view(),
+        name="admin-blog-category-list",
+    ),
+    path(
+        "admin/blog/categories/<int:pk>/",
+        BlogCategoryDetailView.as_view(),
+        name="admin-blog-category-detail",
+    ),
+    path(
+        "admin/blog/tags/",
+        BlogTagListCreateView.as_view(),
+        name="admin-blog-tag-list",
+    ),
+    path(
+        "admin/blog/tags/<int:pk>/",
+        BlogTagDetailView.as_view(),
+        name="admin-blog-tag-detail",
+    ),
+    path(
+        "admin/blog/authors/",
+        BlogAuthorListCreateView.as_view(),
+        name="admin-blog-author-list",
+    ),
+    path(
+        "admin/blog/authors/<int:pk>/",
+        BlogAuthorDetailView.as_view(),
+        name="admin-blog-author-detail",
+    ),
+    path(
+        "admin/blog/posts/",
+        BlogPostListCreateView.as_view(),
+        name="admin-blog-post-list",
+    ),
+    path(
+        "admin/blog/posts/<int:pk>/",
+        BlogPostDetailView.as_view(),
+        name="admin-blog-post-detail",
     ),
     path("public/", include("foyertech_cms.public_urls")),
 ]

@@ -1,3 +1,5 @@
+import copy
+
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
@@ -9,6 +11,7 @@ from foyertech_cms.constants import (
     SERVICE_SLUGS,
     SERVICE_TITLES,
 )
+from foyertech_cms.legal_defaults import LEGAL_PAGE_DEFAULTS
 from foyertech_cms.models import FoyertechIndustry, FoyertechPage, FoyertechService
 
 
@@ -18,9 +21,14 @@ def _seed_documents(model, slugs, titles, *, reset: bool, ordered: bool) -> tupl
     reset_count = 0
 
     for idx, slug in enumerate(slugs, start=1):
+        default_content = (
+            copy.deepcopy(LEGAL_PAGE_DEFAULTS[slug])
+            if model is FoyertechPage and slug in LEGAL_PAGE_DEFAULTS
+            else {}
+        )
         defaults = {
             "title": titles[slug],
-            "content": {},
+            "content": default_content,
         }
         if ordered:
             defaults["display_order"] = idx
@@ -41,7 +49,7 @@ def _seed_documents(model, slugs, titles, *, reset: bool, ordered: bool) -> tupl
 
 class Command(BaseCommand):
     help = (
-        "Idempotently seed the 9 FoyertechPage, 6 FoyertechService, and "
+        "Idempotently seed the 11 FoyertechPage, 6 FoyertechService, and "
         "6 FoyertechIndustry canonical documents."
     )
 

@@ -11,6 +11,8 @@ PAGE_SLUGS = (
     "pegatto-page",
     "qintra-page",
     "contact-page",
+    "privacy-policy-page",
+    "terms-of-service-page",
     "site-settings",
 )
 
@@ -23,6 +25,8 @@ PAGE_TITLES = {
     "pegatto-page": "Pegatto",
     "qintra-page": "Qintra",
     "contact-page": "Contact Us",
+    "privacy-policy-page": "Privacy Policy",
+    "terms-of-service-page": "Terms of Service",
     "site-settings": "Site Settings",
 }
 
@@ -83,4 +87,26 @@ SERVICE_SLUG_CHOICES = tuple((slug, SERVICE_TITLES[slug]) for slug in SERVICE_SL
 INDUSTRY_SLUG_CHOICES = tuple((slug, INDUSTRY_TITLES[slug]) for slug in INDUSTRY_SLUGS)
 EMAIL_PURPOSE_CHOICES = tuple(
     (purpose, EMAIL_PURPOSE_LABELS[purpose]) for purpose in EMAIL_PURPOSES
+)
+
+PRODUCT_LINK_SLUGS = (
+    "pegatto-crm",
+    "qintra",
+)
+
+PRODUCT_LINK_TITLES = {
+    "pegatto-crm": "Pegatto Platform Suite",
+    "qintra": "Qintra QA Platform",
+}
+
+BLOG_POST_STATUS_CHOICES = (
+    ("draft", "Draft"),
+    ("published", "Published"),
+)
+
+BLOG_AUTHOR_ROLE_CHOICES = (
+    ("super_admin", "Super Admin"),
+    ("admin", "Admin"),
+    ("editor", "Editor"),
+    ("contributor", "Contributor"),
 )

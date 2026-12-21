@@ -1074,7 +1074,7 @@ _PRODUCTS_PAGE_TEMPLATE: dict[str, Any] = {
             ),
             "href": "/products/pegatto-people",
             "image": AssetRef(
-                "https://images.unsplash.com/photo-1552664730-d307ca884978?q=80&w=1200&auto=format&fit=crop",
+                "/images/people/people_intro_section.png",
                 "Pegatto People HRM & Payroll Dashboard",
             ),
             "imageAlt": "Pegatto People HRM & Payroll Dashboard",
@@ -1102,7 +1102,7 @@ _PRODUCTS_PAGE_TEMPLATE: dict[str, Any] = {
             ),
             "href": "/products/qintra",
             "image": AssetRef(
-                "https://images.unsplash.com/photo-1551288049-bebda4e38f71?q=80&w=1200&auto=format&fit=crop",
+                "/images/qintra/overview-introduction.png",
                 "Qintra Business Intelligence Platform",
             ),
             "imageAlt": "Qintra Business Intelligence Platform",

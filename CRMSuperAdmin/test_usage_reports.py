@@ -35,6 +35,26 @@ class AnalyticsReportTests(SimpleTestCase):
                        dict(unknown=1), dict(plan_id=1)):
             self.assertEqual(self.request('executive-dashboard', 'export/', **params).status_code, 400)
 
+    @patch.object(reports, 'build')
+    def test_subscription_customer_filter(self, build):
+        build.return_value = dict(kpis=dict(active_subscriptions=1))
+        for op in ('', 'export/'):
+            response = self.request('subscription-revenue', op, customer_id='7', product_id='2', plan_id='3')
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(build.call_args.args[1]['customer_id'], 7)
+        self.assertEqual(self.request('subscription-revenue', customer_id='0').status_code, 400)
+        self.assertEqual(self.request('product-wise-reports', customer_id='7').status_code, 400)
+
+    @patch.object(reports, 'build')
+    def test_report_dimensions(self, build):
+        build.return_value = dict(kpis=dict(total=1))
+        for report, key in [('product-wise-reports', 'plan_id'), ('addon-sales', 'customer_id'),
+                            ('customer-growth-retention', 'customer_id')]:
+            for op in ('', 'export/'):
+                result = self.request(report, op, **{key: '7'})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(build.call_args.args[1][key], 7)
+
     def test_ranges(self):
         today = date(2024, 2, 29)
         ranges = reports.periods(today)

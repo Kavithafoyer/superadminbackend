@@ -163,13 +163,6 @@ def send_scheduled_renewal_reminders(self):
     )
 
     today = timezone.localdate()
-    milestones = {
-        30: "30_days",
-        15: "15_days",
-        7: "7_days",
-        3: "3_days",
-        1: "1_day",
-    }
     counts = {"sent": 0, "skipped": 0, "failed": 0}
 
     qs = filter_subscription_renewals_qs({}, include_tab=False)
@@ -178,8 +171,16 @@ def send_scheduled_renewal_reminders(self):
         if not eff_date:
             continue
         days_left = (eff_date - today).days
-        if days_left in milestones:
-            rtype = milestones[days_left]
+        if 15 < days_left <= 30:
+            rtype = "30_days"
+        elif 7 < days_left <= 15:
+            rtype = "15_days"
+        elif 3 < days_left <= 7:
+            rtype = "7_days"
+        elif 1 < days_left <= 3:
+            rtype = "3_days"
+        elif 0 <= days_left <= 1:
+            rtype = "1_day"
         elif days_left < 0 and str(sub.status or "").lower() in ("grace_period", "active"):
             rtype = "overdue"
         else:

@@ -244,6 +244,7 @@ class Account(models.Model):
     Next_Renewal=models.CharField(max_length=1000,blank=True,null=True)
     Licensed_User_Seats=models.CharField(max_length=1000,blank=True,null=True)
     SLA_Tier=models.CharField(max_length=1000,blank=True,null=True)
+    SLA_Policy_Id=models.ForeignKey('sa_notifications.SLAPolicy', on_delete=models.SET_NULL, related_name='accounts', blank=True, null=True)
     Description=models.CharField(max_length=1000,blank=True,null=True)
     Cloudflare_File=models.JSONField(max_length=1000,blank=True,null=True)
 
@@ -5882,6 +5883,7 @@ class Campaign(models.Model):
     Budget = models.DecimalField(max_digits=12, decimal_places=2, blank=True, null=True, validators=[MinValueValidator(0)])
     Target_Leads = models.PositiveIntegerField(default=0, blank=True, null=True)
     Channels = models.JSONField(default=list)
+    Channel_Templates = models.JSONField(default=dict, blank=True)
     Status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Draft')
     Campaign_Notes = models.TextField(blank=True, null=True)
     Created_At = models.DateTimeField(auto_now_add=True)
@@ -5896,6 +5898,136 @@ class Campaign(models.Model):
     class Meta:
         db_table = 'Campaign_Management'
         ordering = ['-id']
+
+
+class CampaignLead(models.Model):
+    STATES = ('New', 'Contacted', 'Interested', 'Qualified', 'Rejected', 'Converted')
+    CampaignLead_Id = models.BigAutoField(primary_key=True)
+    Campaign = models.ForeignKey(Campaign, on_delete=models.PROTECT, related_name='registrations')
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.SET_NULL, null=True)
+    Product_Name = models.CharField(max_length=150, blank=True)
+    Full_Name = models.CharField(max_length=250)
+    Company_Name = models.CharField(max_length=100)
+    Email = models.EmailField(max_length=100)
+    Mobile_No = models.CharField(max_length=20)
+    City = models.CharField(max_length=50, blank=True)
+    Source = models.CharField(max_length=40, default='Email Campaign')
+    Status = models.CharField(max_length=20, choices=[(s, s) for s in STATES], default='New')
+    Notes = models.TextField(blank=True)
+    Remarks = models.TextField(blank=True)
+    Assigned_To = models.ForeignKey(UserAdmin, null=True, on_delete=models.SET_NULL)
+    Lead = models.ForeignKey(Leads, on_delete=models.PROTECT, null=True, related_name='campaign_registrations')
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'CampaignLeads'
+        constraints = [
+            models.UniqueConstraint(models.F('Campaign'), models.functions.Lower('Email'),
+                                    condition=models.Q(Is_Deleted=False), name='campaign_registration_email'),
+            models.UniqueConstraint(fields=['Campaign', 'Mobile_No'], condition=models.Q(Is_Deleted=False),
+                                    name='campaign_registration_phone'),
+        ]
+
+
+def PartnerRecruitmentCampaign_I():
+    year = timezone.localdate().year
+    prefix = f"PRC-{year}-"
+    last_obj = PartnerRecruitmentCampaign.objects.filter(Recruitment_Campaign_ID__startswith=prefix).order_by('id').last()
+    if not last_obj or not last_obj.Recruitment_Campaign_ID:
+        return prefix + "0001"
+    try:
+        last_num = int(last_obj.Recruitment_Campaign_ID[len(prefix):])
+        return prefix + str(last_num + 1).zfill(4)
+    except Exception:
+        return prefix + "0001"
+
+
+class PartnerRecruitmentCampaign(models.Model):
+    STATUS_CHOICES = (('Planned', 'Planned'), ('Running', 'Running'), ('Completed', 'Completed'))
+
+    Recruitment_Campaign_ID = models.CharField(max_length=50, unique=True, default=PartnerRecruitmentCampaign_I)
+    Organization_Id = models.PositiveIntegerField(db_index=True)
+    Tracking_Mode = models.CharField(max_length=12, choices=(('Live', 'Live'), ('Manual', 'Manual')), default='Live')
+    Start_Date = models.DateField(null=True, blank=True)
+    End_Date = models.DateField(null=True, blank=True)
+    Campaign_Name = models.CharField(max_length=250)
+    Target_Region = models.CharField(max_length=250, blank=True)
+    Channels = models.JSONField(default=list, blank=True)
+    Channel_Templates = models.JSONField(default=dict, blank=True)
+    Period_Label = models.CharField(max_length=100, blank=True)
+    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Planned')
+    Reach = models.PositiveIntegerField(default=0)
+    Signups = models.PositiveIntegerField(default=0)
+    Qualified = models.PositiveIntegerField(default=0)
+    Onboarded = models.PositiveIntegerField(default=0)
+    Certified = models.PositiveIntegerField(default=0)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+    Created_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='created_recruitment_campaigns', null=True)
+    Updated_By = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, related_name='updated_recruitment_campaigns', null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    @property
+    def Conversion(self):
+        signups = self.metric('Signups')
+        return round(self.metric('Onboarded') * 100 / signups, 1) if signups else 0.0
+
+    def metric(self, name):
+        if self.Tracking_Mode == 'Live' and name != 'Reach':
+            return getattr(self, 'live_' + name, 0)
+        return getattr(self, name)
+
+    class Meta:
+        db_table = 'PartnerRecruitmentCampaign'
+        indexes = [models.Index(fields=['Organization_Id', 'Is_Deleted', 'Status'], name='recruitment_org_status')]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(End_Date__gte=models.F('Start_Date')), name='recruitment_dates_ordered'),
+            models.CheckConstraint(
+                condition=models.Q(Signups__gte=models.F('Qualified'), Qualified__gte=models.F('Onboarded'),
+                                   Onboarded__gte=models.F('Certified')),
+                name='recruitment_funnel_ordered',
+            ),
+        ]
+
+
+class PartnerCampaignLead(models.Model):
+    STATES = ('New', 'Contacted', 'Interested', 'Qualified', 'Rejected', 'Converted')
+    CampaignLead_Id = models.BigAutoField(primary_key=True)
+    Campaign = models.ForeignKey(PartnerRecruitmentCampaign, on_delete=models.PROTECT, related_name='campaign_leads')
+    Organization_Id = models.PositiveIntegerField(db_index=True)
+    Full_Name = models.CharField(max_length=250)
+    Company_Name = models.CharField(max_length=250)
+    Email = models.EmailField()
+    Mobile_No = models.CharField(max_length=32)
+    City = models.CharField(max_length=100, blank=True)
+    Source = models.CharField(max_length=30, default='Campaign')
+    Status = models.CharField(max_length=20, choices=[(s, s) for s in STATES], default='New')
+    Remarks = models.TextField(blank=True)
+    Assigned_To = models.ForeignKey(UserAdmin, null=True, blank=True, on_delete=models.SET_NULL)
+    PartnerApplication = models.OneToOneField('partner.PartnerApplication', null=True, blank=True,
+                                              on_delete=models.PROTECT, related_name='campaign_lead')
+    Created_Date = models.DateTimeField(auto_now_add=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'PartnerCampaignLeads'
+        constraints = [
+            models.UniqueConstraint(models.F('Campaign'), models.functions.Lower('Email'),
+                                    condition=models.Q(Is_Deleted=False), name='partner_lead_unique_email'),
+        ]
+
+
+class PartnerRecruitmentApplication(models.Model):
+    Campaign = models.ForeignKey(PartnerRecruitmentCampaign, on_delete=models.CASCADE, related_name='attributions')
+    Application = models.OneToOneField('partner.PartnerApplication', on_delete=models.CASCADE, related_name='recruitment')
+
+    class Meta:
+        db_table = 'PartnerRecruitmentApplication'
 
 
 def Referral_ID_I():
@@ -5934,6 +6066,9 @@ class ReferralTracking(models.Model):
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, blank=True, null=True)
     Referrer_Type = models.CharField(max_length=1000, choices=REFERRER_TYPE_CHOICES)
     Referrer_Name = models.CharField(max_length=1000, blank=True, null=True)
+    referrer_partner = models.ForeignKey('partner.Partner', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    referrer_customer = models.ForeignKey(Account, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    referrer_employee = models.ForeignKey(UserAdmin, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     Referred_Company = models.CharField(max_length=1000, blank=True, null=True)
     Referred_Name = models.CharField(max_length=1000, blank=True, null=True)
     Referred_Email = models.EmailField(blank=True, null=True)
@@ -6572,8 +6707,17 @@ def PaymentGatewayConfiguration_I():
 
 class CommunicationTemplate(models.Model):
     CHANNEL_CHOICES = (
-        ('WhatsApp', 'WhatsApp'),
         ('Email', 'Email'),
+        ('WhatsApp', 'WhatsApp'),
+        ('Instagram', 'Instagram'),
+        ('Facebook', 'Facebook'),
+        ('LinkedIn', 'LinkedIn'),
+        ('YouTube', 'YouTube'),
+    )
+    MODULE_CHOICES = (
+        ('campaign', 'Campaign Management'),
+        ('partner_recruitment', 'Partner Recruitment'),
+        ('communication', 'Communication'),
     )
     APPROVAL_STATUS_CHOICES = (
         ('Pending', 'Pending'),
@@ -6587,11 +6731,17 @@ class CommunicationTemplate(models.Model):
 
     Template_Id = models.CharField(max_length=50, unique=True, default=CommunicationTemplate_I)
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='communication_templates', blank=True, null=True)
+    Module = models.CharField(max_length=40, choices=MODULE_CHOICES, default='communication', db_index=True)
     Template_Name = models.CharField(max_length=200)
-    Channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default='WhatsApp')
-    Category = models.CharField(max_length=100, default='Support', blank=True, null=True)
+    Channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default='Email')
+    Category = models.CharField(max_length=100, default='Promotional', blank=True, null=True)
     Subject = models.CharField(max_length=300, blank=True, null=True)
     Body_Template = models.TextField()
+    Dynamic_Variables = models.JSONField(default=list, blank=True)
+    Media_Attachments = models.JSONField(default=list, blank=True)
+    CTA_Label = models.CharField(max_length=120, blank=True, default='')
+    CTA_Url = models.CharField(max_length=500, blank=True, default='')
+    Channel_Metadata = models.JSONField(default=dict, blank=True)
     Html_Enabled = models.BooleanField(default=True, blank=True, null=True)
     Approval_Status = models.CharField(max_length=20, choices=APPROVAL_STATUS_CHOICES, default='Approved')
     Provider_Template_Id = models.CharField(max_length=150, blank=True, null=True)
@@ -7270,6 +7420,218 @@ class AdminActivityLog(models.Model):
     class Meta:
         db_table = 'AdminActivityLog'
 
+
+# Ticket Management :-
+
+class SupportTeam(models.Model):
+    LEVEL_CHOICES = (
+        ('L1', 'L1'),
+        ('L2', 'L2'),
+        ('L3', 'L3'),
+        ('L4', 'L4'),
+    )
+
+    # Organization and Team Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Team_Name = models.CharField(max_length=150)
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, related_name='Support_Teams')
+    Ticket_Level = models.CharField(max_length=10, choices=LEVEL_CHOICES)
+    Description = models.TextField(blank=True, null=True)
+
+    # Team Lead and Members
+    Team_Lead = models.ForeignKey(User, on_delete=models.PROTECT, related_name='Support_Team_Lead')
+    Team_Members = models.ManyToManyField(User, related_name='Support_Team_Members', blank=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Created_Support_Teams', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Updated_Support_Teams', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'SupportTeam'
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['Organization_Id', 'Product_Id', 'Team_Name'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_product_support_team'
+            )
+        ]
+
+    def __str__(self):
+        return self.Team_Name
+
+
+class TicketAssignmentWorkflow(models.Model):
+    # Organization and Workflow Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Workflow_Name = models.CharField(max_length=150)
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, related_name='Ticket_Assignment_Workflows')
+    Description = models.TextField(blank=True, null=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Created_Ticket_Workflows', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Updated_Ticket_Workflows', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+    
+
+    class Meta:
+        db_table = 'TicketAssignmentWorkflow'
+        ordering = ['-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['Organization_Id', 'Product_Id', 'Workflow_Name'],
+                condition=models.Q(Is_Deleted=False),
+                name='unique_product_ticket_workflow'
+            )
+        ]
+
+    def __str__(self):
+        return self.Workflow_Name
+
+
+class TicketAssignmentWorkflowStep(models.Model):
+    # Workflow and Support Team Details
+    Workflow_Id = models.ForeignKey(TicketAssignmentWorkflow, on_delete=models.PROTECT, related_name='Workflow_Steps')
+    Team_Id = models.ForeignKey(SupportTeam, on_delete=models.PROTECT, related_name='Ticket_Workflow_Steps')
+    Step_Order = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    Is_Deleted = models.BooleanField(default=False)
+    class Meta:
+        db_table = 'TicketAssignmentWorkflowStep'
+        ordering = ['Step_Order']
+        constraints = [
+            models.UniqueConstraint(fields=['Workflow_Id', 'Step_Order'], name='unique_ticket_workflow_step_order'),
+            models.UniqueConstraint(fields=['Workflow_Id', 'Team_Id'], name='unique_team_in_ticket_workflow')
+        ]
+
+    def __str__(self):
+        return f"{self.Workflow_Id.Workflow_Name} - {self.Step_Order} - {self.Team_Id.Team_Name}"
+
+
+class TicketAssignmentRule(models.Model):
+    TICKET_TYPE_CHOICES = (
+        ('Customer', 'Customer'),
+        ('Partner', 'Partner'),
+        ('Internal', 'Internal'),
+    )
+
+    PRIORITY_CHOICES = (
+        ('P0-Critical', 'P0-Critical'),
+        ('P1-High', 'P1-High'),
+        ('P2-Medium', 'P2-Medium'),
+        ('P3-Low', 'P3-Low'),
+    )
+
+    # Organization and Rule Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Rule_Name = models.CharField(max_length=150)
+
+    # Assignment Conditions
+    Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, related_name='Ticket_Assignment_Rules')
+    Type_Name = models.CharField(max_length=100, choices=TICKET_TYPE_CHOICES, blank=True, null=True)
+    Category = models.CharField(max_length=250, blank=True, null=True)
+    Priority = models.CharField(max_length=100, choices=PRIORITY_CHOICES, blank=True, null=True)
+
+    # Recommended Workflow Entry Step
+    WorkflowStep_Id = models.ForeignKey(TicketAssignmentWorkflowStep, on_delete=models.PROTECT, related_name='Assignment_Rules')
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Created_Ticket_Assignment_Rules', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Updated_Ticket_Assignment_Rules', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'TicketAssignmentRule'
+        ordering = ['-id']
+
+    def __str__(self):
+        return self.Rule_Name
+
+
+class TicketEscalationRule(models.Model):
+    ESCALATION_TYPE_CHOICES = (
+        ('No_Allocation', 'No Allocation'),
+        ('No_Update', 'No Update'),
+        ('No_Resolution', 'No Resolution'),
+        ('SLA_Breach', 'SLA Breach'),
+        ('Manual_Request', 'Manual Request'),
+        ('Customer_Request', 'Customer Request'),
+    )
+
+    ESCALATION_MODE_CHOICES = (
+        ('Manual', 'Manual'),
+        ('Automatic', 'Automatic'),
+    )
+
+    PRIORITY_CHOICES = (
+        ('P0-Critical', 'P0-Critical'),
+        ('P1-High', 'P1-High'),
+        ('P2-Medium', 'P2-Medium'),
+        ('P3-Low', 'P3-Low'),
+    )
+
+    # Organization and Rule Details
+    Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
+    Rule_Name = models.CharField(max_length=150)
+
+    # Workflow Details
+    WorkflowStep_Id = models.ForeignKey(TicketAssignmentWorkflowStep, on_delete=models.PROTECT, related_name='Escalation_Rules')
+
+    # Escalation Conditions
+    Escalation_Type = models.CharField(max_length=50, choices=ESCALATION_TYPE_CHOICES)
+    Escalation_Mode = models.CharField(max_length=20, choices=ESCALATION_MODE_CHOICES, default='Manual')
+    Priority = models.CharField(max_length=100, choices=PRIORITY_CHOICES, blank=True, null=True)
+    Escalation_Hours = models.PositiveIntegerField(validators=[MinValueValidator(1)], blank=True, null=True)
+
+    # Status Management
+    is_active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False)
+
+    # Audit Fields
+    Created_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Created_Ticket_Escalation_Rules', blank=True, null=True)
+    Created_Date = models.DateTimeField(default=timezone.now)
+    Updated_By = models.ForeignKey(User, on_delete=models.SET_NULL, related_name='Updated_Ticket_Escalation_Rules', blank=True, null=True)
+    Updated_Date = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'TicketEscalationRule'
+        ordering = ['-id']
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(Escalation_Type__in=['No_Allocation', 'No_Update', 'No_Resolution'], Escalation_Hours__isnull=False, Escalation_Hours__gte=1)
+                    |
+                    models.Q(Escalation_Type__in=['SLA_Breach', 'Manual_Request', 'Customer_Request'], Escalation_Hours__isnull=True)
+                ),
+                name='valid_ticket_escalation_hours'
+            ),
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(Escalation_Type__in=['Manual_Request', 'Customer_Request'])
+                    |
+                    models.Q(Escalation_Mode='Manual')
+                ),
+                name='valid_ticket_escalation_mode'
+            )
+        ]
+
+    def __str__(self):
+        return self.Rule_Name
 
 
 
