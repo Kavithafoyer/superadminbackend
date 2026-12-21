@@ -2201,6 +2201,7 @@ class CRMorganizationCRUD(ListAPIView):
     def _serialize_org(self, obj):
         return {
             "id": obj.id,
+            "Tenant_Id": obj.Tenant_Id,
             "Organization_Id": obj.Organization_Id,
             "Organization_Name": obj.Organization_Name or "",
             "Short_Name": obj.Short_Name or "",
@@ -2227,6 +2228,33 @@ class CRMorganizationCRUD(ListAPIView):
             "Updated_Date": obj.Updated_Date.isoformat() if obj.Updated_Date else None,
         }
 
+    def _normalize_tenant_id(self, raw):
+        if raw in (None, '', 'global', 'null'):
+            return None
+        return int(raw) if str(raw).isdigit() else None
+
+    def _get_or_create_by_tenant(self, tenant_id=None, default_name="Foyer Technology Pvt. Ltd.", default_mail="sales@foyertech.com"):
+        qs = Userorganizationmaster.objects.filter(Is_Deleted=False).order_by('id')
+        if tenant_id is not None:
+            obj = qs.filter(Tenant_Id=tenant_id).first()
+            if not obj:
+                obj = Userorganizationmaster.objects.create(
+                    Tenant_Id=tenant_id,
+                    Organization_Name=default_name,
+                    Organization_Mail=default_mail,
+                )
+            return obj
+        obj = qs.filter(Tenant_Id__isnull=True).first()
+        if not obj:
+            obj = qs.first()
+        if not obj:
+            obj = Userorganizationmaster.objects.create(
+                Tenant_Id=None,
+                Organization_Name=default_name,
+                Organization_Mail=default_mail,
+            )
+        return obj
+
     def get(self,request,*args,**kwargs):
         try:
             data = request.query_params
@@ -2236,12 +2264,8 @@ class CRMorganizationCRUD(ListAPIView):
                 serializer = UserorganizationmasterSerializers(module)
                 output = JSONRenderer().render(serializer.data)
                 return HttpResponse(output, content_type='application/json')
-            obj = Userorganizationmaster.objects.filter(Is_Deleted=False).order_by('id').first()
-            if not obj:
-                obj = Userorganizationmaster.objects.create(
-                    Organization_Name="Foyer Technology Pvt. Ltd.",
-                    Organization_Mail="sales@foyertech.com",
-                )
+            tenant_id = self._normalize_tenant_id(data.get('Tenant_Id'))
+            obj = self._get_or_create_by_tenant(tenant_id=tenant_id)
             output = JSONRenderer().render(self._serialize_org(obj))
             return HttpResponse(output, content_type='application/json')
         except Exception as e:
@@ -2251,13 +2275,15 @@ class CRMorganizationCRUD(ListAPIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            tenant_id = self._normalize_tenant_id(data.get('Tenant_Id', request.query_params.get('Tenant_Id')))
             qs = Userorganizationmaster.objects.filter(Is_Deleted=False).order_by('id')
-            obj = qs.filter(id=data.get('id')).first() if data.get('id') else qs.first()
-            if not obj:
-                obj = Userorganizationmaster.objects.create(
-                    Organization_Name=data.get('Organization_Name', 'Foyer Technology Pvt. Ltd.'),
-                    Organization_Mail=data.get('Organization_Mail', 'sales@foyertech.com'),
-                )
+            obj = qs.filter(id=data.get('id')).first() if data.get('id') else self._get_or_create_by_tenant(
+                tenant_id=tenant_id,
+                default_name=data.get('Organization_Name', 'Foyer Technology Pvt. Ltd.'),
+                default_mail=data.get('Organization_Mail', 'sales@foyertech.com'),
+            )
+            if 'Tenant_Id' in data:
+                obj.Tenant_Id = tenant_id
             scalar_fields = [
                 'Organization_Name', 'Short_Name', 'Organization_Type', 'Industry',
                 'Website', 'Organization_Mail', 'Phone', 'Time_Zone', 'Language',

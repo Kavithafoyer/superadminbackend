@@ -581,6 +581,37 @@ class ProductCategorySerializer(serializers.ModelSerializer):
             pass
         return None
 
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
 
 class ProductCategorySerializers(ProductCategorySerializer):
     class Meta(ProductCategorySerializer.Meta):
@@ -713,6 +744,37 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
     def get_product_name(self, obj):
         try:
             if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
                 return getattr(obj.Product_Id, 'Product_Name', None) or str(obj.Product_Id)
         except Exception:
             pass
@@ -819,6 +881,37 @@ class PlanFeatureSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_plan_name(self, obj):
         try:
@@ -933,6 +1026,37 @@ class PlanLimitSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_plan_name(self, obj):
         try:
@@ -1053,6 +1177,37 @@ class ProductConfigurationSerializer(serializers.ModelSerializer):
     def get_product_name(self, obj):
         try:
             if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
                 return getattr(obj.Product_Id, 'Product_Name', None) or str(obj.Product_Id)
         except Exception:
             pass
@@ -1169,6 +1324,37 @@ class ProductEditionSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_product_name(self, obj):
         try:
@@ -2390,6 +2576,8 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
     organization_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    features = serializers.SerializerMethodField(read_only=True)
     submodules = serializers.SerializerMethodField(read_only=True)
 
     feature_count = serializers.SerializerMethodField()
@@ -2537,6 +2725,37 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_submodules(self, obj):
         try:

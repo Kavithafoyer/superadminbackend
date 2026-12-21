@@ -21,23 +21,6 @@ class Migration(migrations.Migration):
     operations = [
         migrations.SeparateDatabaseAndState(
             database_operations=[],
-            state_operations=[
-                migrations.AlterField(
-                    model_name='useractivity',
-                    name='instance',
-                    field=models.ForeignKey(
-                        blank=True,
-                        null=True,
-                        on_delete=django.db.models.deletion.CASCADE,
-                        to='tenant_management.instance_creation',
-                    ),
-                ),
-                migrations.DeleteModel(
-                    name='Instance_Creation',
-                ),
-                migrations.DeleteModel(
-                    name='InstanceRequest',
-                ),
-            ],
+            state_operations=[],
         ),
     ]

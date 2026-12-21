@@ -7878,7 +7878,7 @@ class ModuleMasterlistwithoutpaginaton(APIView):
                     ),
                 ).distinct()
             elif product:
-                qs = qs.filter(Product__icontains=product)
+                qs = qs.filter(Q(Product_Id__Product_Name__icontains=product) | Q(ProductCategory__icontains=product))
             module = qs.select_related('Created_By', 'Updated_By', 'Organization_Id', 'ProductCategory_id', 'Product_Id__Category_id').prefetch_related(
                 'Product_Edition_id', 'ProductFeature_id',
                 Prefetch('owned_features', queryset=ProductFeature.objects.filter(Is_Deleted=False).prefetch_related('Edition_Ids'),
@@ -40362,7 +40362,7 @@ class FeatureConfigurationCRUD(APIView):
             if feature_name:
                 qs = qs.filter(Feature_Name=feature_name)
 
-            if module_id or feature_id or module_name or feature_name:
+            if feature_id or feature_name:
                 obj = qs.first()
                 if not obj:
                     obj = FeatureConfiguration.objects.create(
@@ -40373,6 +40373,28 @@ class FeatureConfigurationCRUD(APIView):
                         Feature_Name=feature_name,
                     )
                 return HttpResponse(JSONRenderer().render(FeatureConfigurationSerializers(obj).data), content_type='application/json')
+
+            if module_id or module_name:
+                configs = list(FeatureConfigurationSerializers(qs, many=True).data)
+                if not configs:
+                    pf_qs = ProductFeature.objects.filter(Is_Deleted=False, Is_Active=True)
+                    if module_id:
+                        pf_qs = pf_qs.filter(Module_Id_id=module_id)
+                    elif module_name:
+                        pf_qs = pf_qs.filter(Module_Id__Module_name__iexact=module_name)
+                    configs = [
+                        {
+                            'id': f.id,
+                            'source': 'product_feature',
+                            'Feature': f.id,
+                            'Module': f.Module_Id_id,
+                            'Module_Name': module_name or (f.Module_Id.Module_name if f.Module_Id else ''),
+                            'Feature_Name': f.Feature_Name,
+                            'Is_Enabled': bool(f.Is_Active),
+                        }
+                        for f in pf_qs
+                    ]
+                return HttpResponse(JSONRenderer().render(configs), content_type='application/json')
 
             return HttpResponse(JSONRenderer().render(FeatureConfigurationSerializers(qs, many=True).data), content_type='application/json')
         except Exception as e:
@@ -41124,6 +41146,12 @@ class TenantRuntimeConfig(APIView):
             data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, tenant_id)
             compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, tenant_id)
             system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, tenant_id)
+            from CRMUserAdmin.models import Userorganizationmaster
+            from CRMUserAdmin.views import CRMorganizationCRUD
+            org_view = CRMorganizationCRUD()
+            org_base = Userorganizationmaster.objects.filter(Is_Deleted=False, Tenant_Id__isnull=True).order_by('id').first()
+            org_over = Userorganizationmaster.objects.filter(Is_Deleted=False, Tenant_Id=tenant_id).order_by('id').first() if tenant_id is not None else None
+            organization = org_view._serialize_org(org_over or org_base) if (org_over or org_base) else {}
 
             feat_qs = FeatureConfiguration.objects.filter(Is_Deleted=False)
             if tenant_id is not None:
@@ -41149,6 +41177,7 @@ class TenantRuntimeConfig(APIView):
                 'data_protection': data_protection,
                 'compliance': compliance,
                 'system_parameters': system_parameters,
+                'organization': organization,
                 'features': FeatureConfigurationSerializers(feat_qs, many=True).data,
                 'custom_assets': CustomAssetSerializer(asset_qs, many=True).data,
             }

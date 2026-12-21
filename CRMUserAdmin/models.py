@@ -551,6 +551,7 @@ class Userorganizationmaster_BankDetails(models.Model):
 
 
 class Userorganizationmaster(models.Model):
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
     Organization_Id=models.CharField(max_length=20,default=organization_i,unique=True)
     Organization_Name = models.CharField(max_length=100,blank=True)
     Short_Name = models.CharField(max_length=100, blank=True, null=True)
