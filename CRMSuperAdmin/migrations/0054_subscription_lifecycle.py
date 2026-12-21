@@ -7,6 +7,12 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+class RemoveLegacyField(migrations.RemoveField):
+    def state_forwards(self, app_label, state):
+        if self.name in state.models[app_label, self.model_name_lower].fields:
+            super().state_forwards(app_label, state)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -173,7 +179,7 @@ class Migration(migrations.Migration):
             migrations.SeparateDatabaseAndState(
             database_operations=[],
             state_operations=[
-                migrations.RemoveField(
+                RemoveLegacyField(
                     model_name='modulemaster',
                     name='Product',
                 ),

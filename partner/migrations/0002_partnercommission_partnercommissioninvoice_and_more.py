@@ -38,7 +38,6 @@ class Migration(migrations.Migration):
                 ('Created_Date', models.DateTimeField(blank=True, default=django.utils.timezone.now, null=True)),
                 ('Updated_Date', models.DateTimeField(blank=True, default=django.utils.timezone.now, null=True)),
                 ('Customer_Id', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='partner_commissions', to='CRMSuperAdmin.account')),
-                ('InstanceRequest_Id', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='partner_commissions', to='tenant_management.instancerequest')),
                 ('Invoice_Id', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='partner_commissions', to='CRMSuperAdmin.invoice')),
                 ('Partner_Id', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='partner_commissions', to='partner.partner')),
                 ('Product_Id', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='partner_commissions', to='CRMSuperAdmin.productmaster')),
