@@ -3476,6 +3476,64 @@ class SubscriptionCouponApplicableAPI(APIView):
         return self._handle(request.data or {})
 
 
+def _send_subscription_details_email(sub_obj, recipient_email=None, is_update=False, coupon_codes=None):
+    """Send subscription quote/details email to the customer's billing contact."""
+    from django.conf import settings
+    from django.core.mail import EmailMultiAlternatives
+    from django.core.validators import validate_email
+
+    recipient = str(
+        recipient_email
+        or getattr(sub_obj.Customer_Id, "Mail", None)
+        or getattr(sub_obj.Customer_Id, "Email", None)
+        or ""
+    ).strip()
+    if not recipient:
+        return False, "Recipient email address is missing."
+
+    try:
+        validate_email(recipient)
+        cur = sub_obj.Currency_Code or "INR"
+        action_label = "Updated" if is_update else "Created"
+        subject = f"Subscription {action_label}: {sub_obj.Subscription_Id} ({sub_obj.Plan_Name or 'Plan'})"
+        coupons_line = (
+            f"Applied Coupons: {', '.join(coupon_codes)}\n"
+            if coupon_codes
+            else ""
+        )
+        body = (
+            f"Hello {sub_obj.Customer_Name or 'Customer'},\n\n"
+            f"Your subscription {sub_obj.Subscription_Id} has been {action_label.lower()}.\n\n"
+            f"Subscription Name: {sub_obj.Subscription_Name or '-'}\n"
+            f"Plan: {sub_obj.Plan_Name or '-'} ({sub_obj.SubscriptionPeriod or '-'})\n"
+            f"Status: {(sub_obj.status or 'active').title()}\n"
+            f"Period: {sub_obj.start_date or '-'} to {sub_obj.end_date or '-'}\n"
+            f"Next Renewal Date: {sub_obj.Next_Renewal_Date or '-'}\n"
+            f"Quotas: {sub_obj.Base_Users or 0} Users | {sub_obj.Basestorage_Size or 0} GB Storage\n\n"
+            f"Pricing Summary:\n"
+            f"Plan Price: {cur} {float(sub_obj.UnitPrice or 0):.2f}\n"
+            f"Server Cost: {cur} {float(sub_obj.Server_cost or 0):.2f}\n"
+            f"Operation Cost: {cur} {float(sub_obj.Operation_cost or 0):.2f}\n"
+            f"Discount: -{cur} {float(sub_obj.discount or 0):.2f}\n"
+            f"{coupons_line}"
+            f"Tax ({float(sub_obj.TaxPercentage or 0):.2f}%): {cur} {float(sub_obj.TaxAmount or 0):.2f}\n"
+            f"Total Amount: {cur} {float(sub_obj.SuscriptionAmount or 0):.2f}\n\n"
+            f"Thank you,\nPegatto Team\n"
+        )
+        msg = EmailMultiAlternatives(
+            subject=subject,
+            body=body,
+            from_email=getattr(settings, "DEFAULT_FROM_EMAIL", None)
+            or getattr(settings, "EMAIL_HOST_USER", None)
+            or "noreply@pegatto.local",
+            to=[recipient],
+        )
+        msg.send(fail_silently=False)
+        return True, None
+    except Exception as exc:
+        return False, str(exc)
+
+
 class subscriptionCRUD(APIView):
     permission_classes = [IsAuthenticated]
     queryset = Subscriptions.objects.all()
@@ -3759,7 +3817,20 @@ class subscriptionCRUD(APIView):
                                 Created_By=request.user,
                                 Updated_By=request.user,
                             )
-                output = JSONRenderer().render(serializer.data)
+                email_sent = False
+                email_error = None
+                if bool(data.get('Send_Email')):
+                    coupon_list = [c.Coupon_Code for c, _ in applied_coupon_redemptions]
+                    email_sent, email_error = _send_subscription_details_email(
+                        sub_obj,
+                        recipient_email=data.get('Recipient_Email'),
+                        is_update=False,
+                        coupon_codes=coupon_list,
+                    )
+                res_payload = dict(serializer.data)
+                res_payload['email_sent'] = email_sent
+                res_payload['email_error'] = email_error
+                output = JSONRenderer().render(res_payload)
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
             output = JSONRenderer().render(serializer.errors)
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
@@ -3838,8 +3909,19 @@ class subscriptionCRUD(APIView):
 
             serializer = Subscriptionserializer(instance=module, data=data, partial=True)
             if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
+                sub_obj = serializer.save()
+                email_sent = False
+                email_error = None
+                if bool(data.get('Send_Email')):
+                    email_sent, email_error = _send_subscription_details_email(
+                        sub_obj,
+                        recipient_email=data.get('Recipient_Email'),
+                        is_update=True,
+                    )
+                res_payload = dict(serializer.data)
+                res_payload['email_sent'] = email_sent
+                res_payload['email_error'] = email_error
+                output = JSONRenderer().render(res_payload)
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
             err_msg = _first_serializer_error(serializer.errors)
             output = JSONRenderer().render({"Error": err_msg, "errors": serializer.errors})
