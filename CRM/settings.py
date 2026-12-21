@@ -234,6 +234,7 @@ ASGI_APPLICATION = 'CRM.asgi.application'
 
 
 # ==========================================
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
