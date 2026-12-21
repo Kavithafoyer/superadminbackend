@@ -2341,6 +2341,165 @@ class PlanLookupsAPIView(APIView):
             )
 
 
+class ProductPlanEditionListWithoutPagination(APIView):
+    """Unpaginated cascading lookup: Product_Id prefetches Plans; Product_Id + Plan_Id lists related Editions."""
+
+    @staticmethod
+    def _resolve_product(raw_product):
+        val = str(raw_product).strip()
+        qs = ProductMaster.objects.filter(Is_Deleted=False)
+        if val.isdigit():
+            return qs.filter(id=int(val)).first()
+        return qs.filter(
+            Q(Product_Id__iexact=val) | Q(Product_Code__iexact=val) | Q(Product_Name__iexact=val)
+        ).first()
+
+    @staticmethod
+    def _resolve_plan(plans_qs, raw_plan):
+        val = str(raw_plan).strip()
+        if val.isdigit():
+            return plans_qs.filter(id=int(val)).first()
+        return plans_qs.filter(Q(Plan_Id__iexact=val) | Q(Plan_Name__iexact=val)).first()
+
+    @staticmethod
+    def _serialize_plan(plan_obj):
+        ed = getattr(plan_obj, 'ProductEdition_id', None)
+        return {
+            "id": plan_obj.id,
+            "Plan_Id": plan_obj.Plan_Id,
+            "Plan_Name": plan_obj.Plan_Name,
+            "Plantype": plan_obj.Plantype,
+            "billing_cycle": plan_obj.billing_cycle,
+            "Planmonth_price": plan_obj.Planmonth_price,
+            "Planyear_price": plan_obj.Planyear_price,
+            "UnitPrice": plan_obj.UnitPrice,
+            "Currency_Type": plan_obj.Currency_Type,
+            "No_Of_Users": plan_obj.No_Of_Users,
+            "AllocatedStorage": plan_obj.AllocatedStorage,
+            "ProductEdition_id": plan_obj.ProductEdition_id_id,
+            "ProductEdition_Name": (ed.Edition_Name if ed else plan_obj.ProductEdition_Name),
+            "Is_Active_Flg": plan_obj.Is_Active_Flg,
+        }
+
+    @staticmethod
+    def _serialize_edition(ed_obj):
+        prod = getattr(ed_obj, 'Product_Id', None)
+        return {
+            "id": ed_obj.id,
+            "Edition_Id": ed_obj.Edition_Id,
+            "Edition_Code": ed_obj.Edition_Code,
+            "Edition_Name": ed_obj.Edition_Name,
+            "Description": ed_obj.Description,
+            "Product_Id": ed_obj.Product_Id_id,
+            "Product_Code": prod.Product_Code if prod else None,
+            "Product_Name": prod.Product_Name if prod else None,
+            "Is_Active": ed_obj.Is_Active,
+        }
+
+    def _handle(self, params):
+        raw_product = (
+            params.get('Product_Id')
+            or params.get('product_id')
+            or params.get('Product')
+            or params.get('product')
+            or params.get('Product_Code')
+        )
+        if raw_product is None or str(raw_product).strip() == '':
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Product_Id is required."}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        product = self._resolve_product(raw_product)
+        if product is None:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Product not found."}),
+                content_type='application/json',
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        plans_qs = (
+            Plan.objects.filter(
+                Q(Product=product) | Q(ProductEdition_id__Product_Id=product),
+                Is_Deleted=False,
+                Is_Archived=False,
+                Is_Active_Flg=True,
+            )
+            .select_related('Product', 'ProductEdition_id')
+            .prefetch_related('Product_Feature', 'AllocatedAddons')
+            .distinct()
+            .order_by('id')
+        )
+        plans_data = [self._serialize_plan(p) for p in plans_qs]
+
+        raw_plan = (
+            params.get('Plan_Id')
+            or params.get('plan_id')
+            or params.get('Plan')
+            or params.get('plan')
+        )
+        selected_plan_data = None
+        editions_data = []
+
+        if raw_plan is not None and str(raw_plan).strip() != '':
+            selected_plan = self._resolve_plan(plans_qs, raw_plan)
+            if selected_plan is None:
+                return HttpResponse(
+                    JSONRenderer().render({"status": False, "Error": "Plan not found for the selected product."}),
+                    content_type='application/json',
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            selected_plan_data = self._serialize_plan(selected_plan)
+            editions_qs = (
+                ProductEdition.objects.select_related('Product_Id')
+                .filter(Product_Id=product, Is_Deleted=False, Is_Active=True)
+                .order_by('id')
+            )
+            if selected_plan.ProductEdition_id_id:
+                editions_qs = editions_qs.filter(id=selected_plan.ProductEdition_id_id)
+            editions_data = [self._serialize_edition(ed) for ed in editions_qs]
+
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "product": {
+                    "id": product.id,
+                    "Product_Id": product.Product_Id,
+                    "Product_Code": product.Product_Code,
+                    "Product_Name": product.Product_Name,
+                },
+                "selected_plan": selected_plan_data,
+                "plans_count": len(plans_data),
+                "plans": plans_data,
+                "editions_count": len(editions_data),
+                "editions": editions_data,
+            }),
+            content_type='application/json',
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
 class AddonLookupsAPIView(APIView):
     """
     Returns available Product and Tax lookups for Addon creation/editing from ProductMaster (or Userlookup fallback).
@@ -2774,6 +2933,549 @@ def sync_minimal(subscription, payload):
         print("âŒ Sync error:", str(e))
 
 
+def _evaluate_subscription_coupon(
+    coupon,
+    *,
+    product_id=None,
+    plan_id=None,
+    plan_name="",
+    product_name="",
+    customer_id=None,
+    organization_id=None,
+    check_date=None,
+    subtotal=0.0,
+):
+    """Validate a SubscriptionCoupon against status, validity dates, product/plan scope & limits."""
+    from datetime import date as _date
+
+    check_dt = check_date or timezone.localdate()
+    if isinstance(check_dt, str):
+        try:
+            check_dt = _date.fromisoformat(check_dt.strip()[:10])
+        except ValueError:
+            check_dt = timezone.localdate()
+
+    if not coupon or coupon.Is_Deleted:
+        return {"valid": False, "reason": "Coupon not found.", "computed_discount": 0.0, "specificity": -1}
+
+    status_low = str(coupon.Status or "Active").strip().lower()
+    if status_low not in ("active", "published"):
+        return {
+            "valid": False,
+            "reason": f"Coupon '{coupon.Coupon_Code}' is not active (status: {coupon.Status or 'Inactive'}).",
+            "computed_discount": 0.0,
+            "specificity": -1,
+        }
+
+    if coupon.Valid_From and check_dt < coupon.Valid_From:
+        return {
+            "valid": False,
+            "reason": f"Coupon '{coupon.Coupon_Code}' is not valid until {coupon.Valid_From.isoformat()}.",
+            "computed_discount": 0.0,
+            "specificity": -1,
+        }
+
+    if coupon.Valid_To and check_dt > coupon.Valid_To:
+        return {
+            "valid": False,
+            "reason": f"Coupon '{coupon.Coupon_Code}' expired on {coupon.Valid_To.isoformat()}.",
+            "computed_discount": 0.0,
+            "specificity": -1,
+        }
+
+    prod_ids = list(coupon.Applicable_Products.values_list("id", flat=True))
+    plan_ids = list(coupon.Applicable_Plans.values_list("id", flat=True))
+    app_type_raw = str(coupon.Applicable_Type or "").strip()
+    app_type_low = app_type_raw.lower()
+
+    specificity = 0
+    if prod_ids:
+        if not product_id or int(product_id) not in prod_ids:
+            return {
+                "valid": False,
+                "reason": f"Coupon '{coupon.Coupon_Code}' is not applicable for this product.",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+        specificity += 1
+
+    if plan_ids:
+        if not plan_id or int(plan_id) not in plan_ids:
+            return {
+                "valid": False,
+                "reason": f"Coupon '{coupon.Coupon_Code}' is not applicable for this plan.",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+        specificity += 2
+    elif not prod_ids and app_type_raw and app_type_low not in ("all", "all plans", "all products", "global"):
+        p_name_low = str(plan_name or "").strip().lower()
+        pr_name_low = str(product_name or "").strip().lower()
+        if p_name_low and app_type_low == p_name_low:
+            specificity += 2
+        elif pr_name_low and app_type_low == pr_name_low:
+            specificity += 1
+        elif p_name_low and p_name_low in app_type_low:
+            specificity += 2
+        elif pr_name_low and pr_name_low in app_type_low:
+            specificity += 1
+        else:
+            return {
+                "valid": False,
+                "reason": f"Coupon '{coupon.Coupon_Code}' is restricted to '{app_type_raw}'.",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+
+    used_global = SubscriptionCouponRedemption.objects.filter(
+        Coupon_Id=coupon, Is_Deleted=False
+    ).count()
+    remaining_global = None
+    if coupon.Maximum_Redemptions is not None:
+        remaining_global = max(0, int(coupon.Maximum_Redemptions) - used_global)
+        if used_global >= int(coupon.Maximum_Redemptions):
+            return {
+                "valid": False,
+                "reason": f"Coupon '{coupon.Coupon_Code}' has reached its maximum redemption limit ({coupon.Maximum_Redemptions}).",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+
+    used_tenant = 0
+    remaining_tenant = None
+    if coupon.Redemptions_Per_Tenant and customer_id:
+        used_tenant = SubscriptionCouponRedemption.objects.filter(
+            Coupon_Id=coupon,
+            Subscription_Id__Customer_Id_id=int(customer_id),
+            Is_Deleted=False,
+        ).count()
+        remaining_tenant = max(0, int(coupon.Redemptions_Per_Tenant) - used_tenant)
+        if used_tenant >= int(coupon.Redemptions_Per_Tenant):
+            return {
+                "valid": False,
+                "reason": f"Customer has already reached the redemption limit ({coupon.Redemptions_Per_Tenant}) for coupon '{coupon.Coupon_Code}'.",
+                "computed_discount": 0.0,
+                "specificity": -1,
+            }
+
+    dtype = str(coupon.Discount_Type or "Percentage").strip().lower()
+    dval = max(0.0, float(coupon.Discount_Value or 0))
+    sub_amt = max(0.0, float(subtotal or 0))
+    if "percent" in dtype or dtype == "%":
+        computed_discount = round(min(sub_amt, sub_amt * dval / 100.0), 2)
+    elif "trial" in dtype:
+        computed_discount = 0.0
+    else:
+        computed_discount = round(min(sub_amt, dval), 2)
+
+    scope_label = "Plan" if (plan_ids or specificity >= 2) else ("Product" if (prod_ids or specificity == 1) else "All Products")
+
+    return {
+        "valid": True,
+        "reason": None,
+        "specificity": specificity,
+        "computed_discount": computed_discount,
+        "data": {
+            "id": coupon.id,
+            "Coupon_Code": coupon.Coupon_Code,
+            "Coupon_Name": coupon.Coupon_Name,
+            "Discount_Type": coupon.Discount_Type or "Percentage",
+            "Discount_Value": dval,
+            "Currency_Code": coupon.Currency_Code or "INR",
+            "Applicable_Type": coupon.Applicable_Type or "All Plans",
+            "Scope_Label": scope_label,
+            "Applicable_Product_Ids": prod_ids,
+            "Applicable_Plan_Ids": plan_ids,
+            "Valid_From": coupon.Valid_From.isoformat() if coupon.Valid_From else None,
+            "Valid_To": coupon.Valid_To.isoformat() if coupon.Valid_To else None,
+            "Maximum_Redemptions": coupon.Maximum_Redemptions,
+            "Redemptions_Per_Tenant": coupon.Redemptions_Per_Tenant,
+            "Redemptions_Used": used_global,
+            "Redemptions_Used_Tenant": used_tenant,
+            "Remaining_Global": remaining_global,
+            "Remaining_Tenant": remaining_tenant,
+            "Specificity": specificity,
+            "Computed_Discount": computed_discount,
+            "Status": coupon.Status or "Active",
+        },
+    }
+
+
+def _resolve_subscription_tax(
+    *,
+    plan_obj=None,
+    product_id=None,
+    customer_id=None,
+    check_date=None,
+    transaction_type="Subscription",
+):
+    """Resolve active Tax % from TaxMapping -> TaxRule -> TaxRate (with Plan fallback)."""
+    from datetime import date as _date
+
+    check_dt = check_date or timezone.localdate()
+    if isinstance(check_dt, str):
+        try:
+            check_dt = _date.fromisoformat(check_dt.strip()[:10])
+        except ValueError:
+            check_dt = timezone.localdate()
+
+    plan_id = plan_obj.id if plan_obj else None
+    if not product_id and plan_obj and plan_obj.Product_id:
+        product_id = plan_obj.Product_id
+
+    date_q = Q(Effective_From__lte=check_dt) & (
+        Q(Effective_To__isnull=True) | Q(Effective_To__gte=check_dt)
+    )
+    rule_date_q = Q(TaxRule_Id__Effective_From__lte=check_dt) & (
+        Q(TaxRule_Id__Effective_To__isnull=True) | Q(TaxRule_Id__Effective_To__gte=check_dt)
+    )
+
+    base_mappings = (
+        TaxMapping.objects.select_related("TaxRule_Id", "TaxRule_Id__Tax_Id", "Product_Id", "Plan_Id")
+        .filter(
+            date_q,
+            rule_date_q,
+            Is_Deleted=False,
+            Is_Active=True,
+            Status="Published",
+            TaxRule_Id__Is_Deleted=False,
+            TaxRule_Id__Is_Active=True,
+            TaxRule_Id__Status="Published",
+            TaxRule_Id__Tax_Id__Is_Deleted=False,
+            TaxRule_Id__Tax_Id__Is_Active=True,
+        )
+    )
+
+    def _pick_mapping_with_rate(qs):
+        candidates = sorted(
+            qs,
+            key=lambda m: (
+                0 if str(m.TaxRule_Id.Transaction_Type or "").lower() == transaction_type.lower() else 1,
+                int(m.TaxRule_Id.Priority or 1),
+                -int(m.id),
+            ),
+        )
+        for m in candidates:
+            tax_obj = m.TaxRule_Id.Tax_Id
+            rate_obj = (
+                TaxRate.objects.filter(
+                    date_q,
+                    Tax_Id=tax_obj,
+                    Is_Deleted=False,
+                    Is_Active=True,
+                    Status="Published",
+                )
+                .order_by("-Version", "-Effective_From", "-id")
+                .first()
+            )
+            if rate_obj:
+                return m, m.TaxRule_Id, tax_obj, rate_obj
+        return None
+
+    matched = None
+    if plan_id:
+        matched = _pick_mapping_with_rate(
+            base_mappings.filter(Mapping_Type="Plan", Plan_Id_id=int(plan_id))
+        )
+    if not matched and product_id:
+        matched = _pick_mapping_with_rate(
+            base_mappings.filter(Mapping_Type="Product", Product_Id_id=int(product_id))
+        )
+
+    if matched:
+        mapping, rule, tax_obj, rate_obj = matched
+        rate_val = float(rate_obj.Rate or 0)
+        exemption_info = None
+        if customer_id:
+            ex_date_q = Q(Valid_From__lte=check_dt) & (
+                Q(Valid_To__isnull=True) | Q(Valid_To__gte=check_dt)
+            )
+            ex = (
+                TaxExemption.objects.filter(
+                    ex_date_q,
+                    Customer_Id_id=int(customer_id),
+                    Tax_Id=tax_obj,
+                    Approval_Status="Approved",
+                    Is_Active=True,
+                    Is_Deleted=False,
+                )
+                .order_by("-id")
+                .first()
+            )
+            if ex:
+                if ex.Exemption_Type == "Full":
+                    rate_val = 0.0
+                elif ex.Exemption_Percentage is not None:
+                    ex_pct = max(0.0, min(100.0, float(ex.Exemption_Percentage)))
+                    rate_val = max(0.0, round(rate_val * (1.0 - ex_pct / 100.0), 4))
+                exemption_info = ex.Exemption_Name
+
+        return {
+            "found": True,
+            "source": "tax_mapping",
+            "tax_percentage": round(rate_val, 4),
+            "tax_amount": 0.0,
+            "tax_name": tax_obj.Tax_Name,
+            "tax_code": tax_obj.Tax_Code,
+            "tax_type": tax_obj.Tax_Type,
+            "calculation_method": rule.Calculation_Method,
+            "rule_name": rule.Rule_Name,
+            "rule_id": rule.id,
+            "mapping_name": mapping.Mapping_Name,
+            "mapping_type": mapping.Mapping_Type,
+            "mapping_id": mapping.id,
+            "rate_id": rate_obj.id,
+            "effective_from": mapping.Effective_From.isoformat() if mapping.Effective_From else None,
+            "effective_to": mapping.Effective_To.isoformat() if mapping.Effective_To else None,
+            "exemption": exemption_info,
+        }
+
+    if plan_obj:
+        plan_pct = float(plan_obj.TaxPercentage or 0)
+        plan_amt = float(plan_obj.TaxAmount or 0)
+        if plan_pct > 0 or plan_amt > 0:
+            return {
+                "found": True,
+                "source": "plan_fallback",
+                "tax_percentage": round(plan_pct, 4),
+                "tax_amount": round(plan_amt, 2),
+                "tax_name": plan_obj.Tax or "Plan Tax",
+                "tax_code": None,
+                "tax_type": None,
+                "calculation_method": "Exclusive",
+                "rule_name": None,
+                "rule_id": None,
+                "mapping_name": None,
+                "mapping_type": None,
+                "mapping_id": None,
+                "rate_id": None,
+                "effective_from": None,
+                "effective_to": None,
+                "exemption": None,
+            }
+
+    return {
+        "found": False,
+        "source": "none",
+        "tax_percentage": 0.0,
+        "tax_amount": 0.0,
+        "tax_name": None,
+        "tax_code": None,
+        "tax_type": None,
+        "calculation_method": "Exclusive",
+        "rule_name": None,
+        "rule_id": None,
+        "mapping_name": None,
+        "mapping_type": None,
+        "mapping_id": None,
+        "rate_id": None,
+        "effective_from": None,
+        "effective_to": None,
+        "exemption": None,
+    }
+
+
+class SubscriptionTaxResolveAPI(APIView):
+    """Resolve applicable Tax % for a Subscription from TaxMapping -> TaxRule -> TaxRate."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _handle(self, params):
+        try:
+            from datetime import date as _date
+
+            plan_id = params.get("Plan_Id")
+            product_id = params.get("Product_Id")
+            customer_id = params.get("Customer_Id") or params.get("customer_id")
+            raw_date = params.get("Start_Date") or params.get("start_date")
+
+            check_dt = timezone.localdate()
+            if raw_date:
+                try:
+                    check_dt = _date.fromisoformat(str(raw_date).strip()[:10])
+                except ValueError:
+                    pass
+
+            plan_obj = None
+            if plan_id not in (None, ""):
+                try:
+                    plan_obj = Plan.objects.select_related("Product").filter(id=int(plan_id)).first()
+                except (TypeError, ValueError):
+                    plan_obj = None
+
+            prod_int = None
+            if product_id not in (None, ""):
+                try:
+                    prod_int = int(product_id)
+                except (TypeError, ValueError):
+                    prod_int = None
+
+            cust_int = None
+            if customer_id not in (None, ""):
+                try:
+                    cust_int = int(customer_id)
+                except (TypeError, ValueError):
+                    cust_int = None
+
+            resolved = _resolve_subscription_tax(
+                plan_obj=plan_obj,
+                product_id=prod_int,
+                customer_id=cust_int,
+                check_date=check_dt,
+            )
+            return HttpResponse(
+                JSONRenderer().render({"status": True, "check_date": check_dt.isoformat(), **resolved}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type="application/json",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def get(self, request, *args, **kwargs):
+        return self._handle(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._handle(request.data or {})
+
+
+class SubscriptionCouponApplicableAPI(APIView):
+    """Fetch and validate applicable active discount coupons for a Product / Plan / Date."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _handle(self, params):
+        from datetime import date as _date
+
+        plan_id = params.get("Plan_Id")
+        product_id = params.get("Product_Id")
+        customer_id = params.get("Customer_Id") or params.get("customer_id")
+        org_id = params.get("Organization_Id")
+        raw_date = params.get("Start_Date") or params.get("start_date")
+        coupon_code = str(params.get("Coupon_Code") or "").strip()
+        try:
+            subtotal = max(0.0, float(params.get("Subtotal") or 0))
+        except (TypeError, ValueError):
+            subtotal = 0.0
+
+        check_dt = timezone.localdate()
+        if raw_date:
+            try:
+                check_dt = _date.fromisoformat(str(raw_date).strip()[:10])
+            except ValueError:
+                pass
+
+        plan_name = ""
+        product_name = ""
+        if plan_id not in (None, ""):
+            try:
+                plan_obj = Plan.objects.select_related("Product").filter(id=int(plan_id)).first()
+                if plan_obj:
+                    plan_name = plan_obj.Plan_Name or ""
+                    if not product_id and plan_obj.Product_id:
+                        product_id = plan_obj.Product_id
+                    if plan_obj.Product:
+                        product_name = plan_obj.Product.Product_Name or ""
+            except (TypeError, ValueError):
+                pass
+        if product_id not in (None, "") and not product_name:
+            try:
+                prod_obj = ProductMaster.objects.filter(id=int(product_id)).first()
+                if prod_obj:
+                    product_name = prod_obj.Product_Name or ""
+            except (TypeError, ValueError):
+                pass
+
+        cust_int = None
+        if customer_id not in (None, ""):
+            try:
+                cust_int = int(customer_id)
+            except (TypeError, ValueError):
+                cust_int = None
+
+        org_int = None
+        if org_id not in (None, ""):
+            try:
+                org_int = int(org_id)
+            except (TypeError, ValueError):
+                org_int = None
+
+        qs = (
+            SubscriptionCoupon.objects.filter(Is_Deleted=False)
+            .prefetch_related("Applicable_Products", "Applicable_Plans")
+            .order_by("-id")
+        )
+
+        applicable = []
+        for c in qs:
+            ev = _evaluate_subscription_coupon(
+                c,
+                product_id=product_id,
+                plan_id=plan_id,
+                plan_name=plan_name,
+                product_name=product_name,
+                customer_id=cust_int,
+                organization_id=org_int,
+                check_date=check_dt,
+                subtotal=subtotal,
+            )
+            if ev["valid"]:
+                applicable.append(ev["data"])
+
+        applicable.sort(
+            key=lambda x: (x["Specificity"], x["Computed_Discount"], x["id"]),
+            reverse=True,
+        )
+
+        selected_validation = None
+        if coupon_code:
+            target = (
+                SubscriptionCoupon.objects.filter(
+                    Coupon_Code__iexact=coupon_code, Is_Deleted=False
+                )
+                .prefetch_related("Applicable_Products", "Applicable_Plans")
+                .first()
+            )
+            ev = _evaluate_subscription_coupon(
+                target,
+                product_id=product_id,
+                plan_id=plan_id,
+                plan_name=plan_name,
+                product_name=product_name,
+                customer_id=cust_int,
+                organization_id=org_int,
+                check_date=check_dt,
+                subtotal=subtotal,
+            )
+            selected_validation = {
+                "valid": ev["valid"],
+                "reason": ev["reason"],
+                "coupon": ev.get("data"),
+            }
+
+        payload = {
+            "status": True,
+            "check_date": check_dt.isoformat(),
+            "applicable_coupons": applicable,
+            "best_coupon": applicable[0] if applicable else None,
+            "selected_validation": selected_validation,
+        }
+        return HttpResponse(
+            JSONRenderer().render(payload),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        return self._handle(request.query_params)
+
+    def post(self, request, *args, **kwargs):
+        return self._handle(request.data or {})
+
+
 class subscriptionCRUD(APIView):
     permission_classes = [IsAuthenticated]
     queryset = Subscriptions.objects.all()
@@ -2781,19 +3483,282 @@ class subscriptionCRUD(APIView):
     # permission_classes = [DjangoModelPermissions]
     def post(self, request, *args, **kwargs):
         try:
+            from datetime import date as _date, timedelta as _timedelta
+            from .services.subscription_renewal_service import calculate_renewal_period_dates, normalize_billing_cycle
+
             data = request.data.copy()
             data['Created_By'] = request.user.pk
             data['Updated_By'] = request.user.pk
             data.setdefault('Organization_Id', request.user.Organization_Id)
             data.setdefault('SubscriptionDate', timezone.now().date())
-            for field in ('start_date', 'end_date'):
+            for field in ('start_date', 'end_date', 'Next_Renewal_Date', 'Trial_Start_Date', 'Trial_End_Date'):
                 if data.get(field) == '':
                     data[field] = None
+
+            selected_plan = None
+            plan_id = data.get('Plan_Id')
+            if plan_id not in (None, ''):
+                try:
+                    selected_plan = Plan.objects.filter(id=int(plan_id)).first()
+                except (TypeError, ValueError):
+                    selected_plan = None
+
+            if selected_plan:
+                if not data.get('Plan_Name'):
+                    data['Plan_Name'] = selected_plan.Plan_Name or ''
+                if not data.get('Product_Id') and selected_plan.Product_id:
+                    data['Product_Id'] = selected_plan.Product_id
+                if data.get('Base_Users') in (None, '') and selected_plan.No_Of_Users is not None:
+                    data['Base_Users'] = selected_plan.No_Of_Users
+                if data.get('Basestorage_Size') in (None, '') and selected_plan.AllocatedStorage is not None:
+                    data['Basestorage_Size'] = selected_plan.AllocatedStorage
+                if selected_plan.billing_cycle:
+                    data['SubscriptionPeriod'] = selected_plan.billing_cycle
+                if data.get('TaxPercentage') in (None, ''):
+                    cust_val = data.get('Customer_Id')
+                    cust_int = cust_val.id if hasattr(cust_val, 'id') else (int(cust_val) if str(cust_val or '').isdigit() else None)
+                    resolved_tax = _resolve_subscription_tax(
+                        plan_obj=selected_plan,
+                        product_id=data.get('Product_Id'),
+                        customer_id=cust_int,
+                        check_date=data.get('start_date') or timezone.localdate(),
+                    )
+                    if resolved_tax.get('found') and resolved_tax.get('tax_percentage', 0) > 0:
+                        data['TaxPercentage'] = resolved_tax['tax_percentage']
+                    elif selected_plan.TaxPercentage:
+                        data['TaxPercentage'] = selected_plan.TaxPercentage
+
+            status_val = str(data.get('status') or 'active').strip().lower().replace(' ', '_')
+            data['status'] = status_val
+            is_trial = bool(data.get('is_trial')) or status_val == 'trial'
+            data['is_trial'] = is_trial
+
+            raw_period = data.get('SubscriptionPeriod') or 'Monthly'
+            try:
+                _, canonical_period = normalize_billing_cycle(raw_period)
+                data['SubscriptionPeriod'] = canonical_period
+            except Exception:
+                canonical_period = str(raw_period)
+
+            raw_start = data.get('start_date')
+            start_dt = None
+            if raw_start:
+                try:
+                    start_dt = _date.fromisoformat(str(raw_start).strip()[:10])
+                except ValueError:
+                    start_dt = None
+
+            if start_dt:
+                if is_trial:
+                    trial_days = int((selected_plan.Trialperiod if selected_plan else None) or 14)
+                    calc_end = start_dt + _timedelta(days=max(trial_days - 1, 0))
+                    calc_renewal = calc_end + _timedelta(days=1)
+                    if not data.get('end_date'):
+                        data['end_date'] = calc_end.isoformat()
+                    if not data.get('Trial_Start_Date'):
+                        data['Trial_Start_Date'] = start_dt.isoformat()
+                    if not data.get('Trial_End_Date'):
+                        data['Trial_End_Date'] = data['end_date']
+                    if not data.get('Next_Renewal_Date'):
+                        data['Next_Renewal_Date'] = calc_renewal.isoformat()
+                else:
+                    try:
+                        calc_end, calc_renewal, _ = calculate_renewal_period_dates(start_dt, canonical_period)
+                        if not data.get('end_date'):
+                            data['end_date'] = calc_end.isoformat()
+                        if not data.get('Next_Renewal_Date'):
+                            data['Next_Renewal_Date'] = calc_renewal.isoformat()
+                    except Exception:
+                        pass
+
+            def _to_float(val):
+                try:
+                    return float(val) if val not in (None, '') else 0.0
+                except (TypeError, ValueError):
+                    return 0.0
+
+            unit_price = max(0.0, _to_float(data.get('UnitPrice')))
+            server_cost = max(0.0, _to_float(data.get('Server_cost')))
+            operation_cost = max(0.0, _to_float(data.get('Operation_cost')))
+            discount_val = max(0.0, _to_float(data.get('discount')))
+            tax_pct = max(0.0, _to_float(data.get('TaxPercentage')))
+            has_tax_amount = data.get('TaxAmount') not in (None, '')
+            tax_amount = max(0.0, _to_float(data.get('TaxAmount'))) if has_tax_amount else 0.0
+
+            raw_coupon_ids = []
+            for cid in (data.get('Coupon_Ids') or []):
+                if cid not in (None, ''):
+                    try:
+                        raw_coupon_ids.append(int(cid))
+                    except (TypeError, ValueError):
+                        pass
+            if data.get('Coupon_Id') not in (None, ''):
+                try:
+                    raw_coupon_ids.append(int(data.get('Coupon_Id')))
+                except (TypeError, ValueError):
+                    pass
+
+            raw_coupon_codes = []
+            for cc in (data.get('Coupon_Codes') or []):
+                cc_str = str(cc or '').strip()
+                if cc_str:
+                    raw_coupon_codes.append(cc_str)
+            single_code = str(data.get('Coupon_Code') or '').strip()
+            if single_code:
+                raw_coupon_codes.append(single_code)
+
+            resolved_coupons = []
+            seen_coupon_ids = set()
+            for cid in raw_coupon_ids:
+                c_obj = (
+                    SubscriptionCoupon.objects.filter(id=cid, Is_Deleted=False)
+                    .prefetch_related('Applicable_Products', 'Applicable_Plans')
+                    .first()
+                )
+                if not c_obj:
+                    err_msg = f"Coupon ID {cid} not found."
+                    return HttpResponse(
+                        JSONRenderer().render({'Error': err_msg, 'Coupon_Code': err_msg}),
+                        content_type='application/json',
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if c_obj.id not in seen_coupon_ids:
+                    seen_coupon_ids.add(c_obj.id)
+                    resolved_coupons.append(c_obj)
+
+            for ccode in raw_coupon_codes:
+                c_obj = (
+                    SubscriptionCoupon.objects.filter(Coupon_Code__iexact=ccode, Is_Deleted=False)
+                    .prefetch_related('Applicable_Products', 'Applicable_Plans')
+                    .first()
+                )
+                if not c_obj:
+                    err_msg = f"Coupon '{ccode}' not found."
+                    return HttpResponse(
+                        JSONRenderer().render({'Error': err_msg, 'Coupon_Code': err_msg}),
+                        content_type='application/json',
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if c_obj.id not in seen_coupon_ids:
+                    seen_coupon_ids.add(c_obj.id)
+                    resolved_coupons.append(c_obj)
+
+            applied_coupon_redemptions = []
+            if resolved_coupons:
+                org_val = data.get('Organization_Id')
+                org_id_int = org_val.id if hasattr(org_val, 'id') else (int(org_val) if str(org_val or '').isdigit() else None)
+                cust_val = data.get('Customer_Id')
+                cust_id_int = cust_val.id if hasattr(cust_val, 'id') else (int(cust_val) if str(cust_val or '').isdigit() else None)
+                gross_subtotal = max(0.0, unit_price + server_cost + operation_cost)
+                prod_name_check = selected_plan.Product.Product_Name if (selected_plan and selected_plan.Product) else ''
+                check_dt = start_dt or timezone.localdate()
+
+                pct_coupons = []
+                fixed_coupons = []
+                trial_coupons = []
+                for c_obj in resolved_coupons:
+                    ev = _evaluate_subscription_coupon(
+                        c_obj,
+                        product_id=data.get('Product_Id'),
+                        plan_id=data.get('Plan_Id'),
+                        plan_name=(selected_plan.Plan_Name if selected_plan else data.get('Plan_Name') or ''),
+                        product_name=prod_name_check,
+                        customer_id=cust_id_int,
+                        organization_id=org_id_int,
+                        check_date=check_dt,
+                        subtotal=gross_subtotal,
+                    )
+                    if not ev['valid']:
+                        err_msg = ev['reason'] or 'Invalid or expired discount coupon.'
+                        return HttpResponse(
+                            JSONRenderer().render({'Error': err_msg, 'Coupon_Code': err_msg}),
+                            content_type='application/json',
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    dtype_low = str(c_obj.Discount_Type or 'Percentage').strip().lower()
+                    if 'percent' in dtype_low or dtype_low == '%':
+                        pct_coupons.append(c_obj)
+                    elif 'trial' in dtype_low:
+                        trial_coupons.append(c_obj)
+                    else:
+                        fixed_coupons.append(c_obj)
+
+                remaining_sub = gross_subtotal
+                total_coupon_discount = 0.0
+                for c_obj in pct_coupons:
+                    dval = max(0.0, float(c_obj.Discount_Value or 0))
+                    raw_disc = round(gross_subtotal * dval / 100.0, 2)
+                    applied_amt = round(min(remaining_sub, raw_disc), 2)
+                    remaining_sub = round(max(0.0, remaining_sub - applied_amt), 2)
+                    total_coupon_discount = round(total_coupon_discount + applied_amt, 2)
+                    applied_coupon_redemptions.append((c_obj, applied_amt))
+
+                for c_obj in fixed_coupons:
+                    dval = max(0.0, float(c_obj.Discount_Value or 0))
+                    applied_amt = round(min(remaining_sub, dval), 2)
+                    remaining_sub = round(max(0.0, remaining_sub - applied_amt), 2)
+                    total_coupon_discount = round(total_coupon_discount + applied_amt, 2)
+                    applied_coupon_redemptions.append((c_obj, applied_amt))
+
+                for c_obj in trial_coupons:
+                    applied_coupon_redemptions.append((c_obj, 0.0))
+
+                discount_val = total_coupon_discount
+                data['discount'] = discount_val
+
+            if any(v > 0 for v in (unit_price, server_cost, operation_cost, tax_amount, discount_val)):
+                taxable_subtotal = max(0.0, unit_price + server_cost + operation_cost - discount_val)
+                if not has_tax_amount and tax_pct > 0:
+                    tax_amount = round(taxable_subtotal * tax_pct / 100.0, 2)
+                    data['TaxAmount'] = tax_amount
+                data['SuscriptionAmount'] = round(max(0.0, taxable_subtotal + tax_amount), 2)
+
             data['Subscription_Id'] = 'SUB' + str(ID(Subscriptions,Subscriptionserializer,"Subscription_Id"))
             # data['Subscription_Id']=Transaction_Series(data['Organization_Id'],Subscriptions,"Subscriptions","Subscription_Id",data['Subscription_Id'])
             serializer = Subscriptionserializer(data=data)
             if serializer.is_valid():
-                serializer.save()
+                with transaction.atomic():
+                    if applied_coupon_redemptions:
+                        locked_ids = [c.id for c, _ in applied_coupon_redemptions]
+                        locked_map = {
+                            c.id: c
+                            for c in SubscriptionCoupon.objects.select_for_update().filter(id__in=locked_ids)
+                        }
+                        cust_val = data.get('Customer_Id')
+                        cust_id_int = cust_val.id if hasattr(cust_val, 'id') else (int(cust_val) if str(cust_val or '').isdigit() else None)
+                        org_val = data.get('Organization_Id')
+                        org_id_int = org_val.id if hasattr(org_val, 'id') else (int(org_val) if str(org_val or '').isdigit() else None)
+                        for c_obj, _ in applied_coupon_redemptions:
+                            lc = locked_map.get(c_obj.id, c_obj)
+                            if lc.Maximum_Redemptions is not None:
+                                used_g = SubscriptionCouponRedemption.objects.filter(Coupon_Id=lc, Is_Deleted=False).count()
+                                if used_g >= int(lc.Maximum_Redemptions):
+                                    raise ValueError(f"Coupon '{lc.Coupon_Code}' has reached its maximum redemption limit ({lc.Maximum_Redemptions}).")
+                            if lc.Redemptions_Per_Tenant and cust_id_int:
+                                t_qs = SubscriptionCouponRedemption.objects.filter(
+                                    Coupon_Id=lc, Is_Deleted=False, Subscription_Id__Customer_Id_id=cust_id_int
+                                )
+                                if t_qs.count() >= int(lc.Redemptions_Per_Tenant):
+                                    raise ValueError(f"Customer has already reached the redemption limit ({lc.Redemptions_Per_Tenant}) for coupon '{lc.Coupon_Code}'.")
+
+                    sub_obj = serializer.save()
+                    if applied_coupon_redemptions:
+                        orig_amt = round(max(0.0, unit_price + server_cost + operation_cost), 2)
+                        fin_amt = round(max(0.0, float(sub_obj.SuscriptionAmount or 0)), 2)
+                        for c_obj, c_disc in applied_coupon_redemptions:
+                            SubscriptionCouponRedemption.objects.create(
+                                Coupon_Id=c_obj,
+                                Subscription_Id=sub_obj,
+                                Organization_Id=sub_obj.Organization_Id,
+                                Original_Amount=orig_amt,
+                                Discount_Amount=c_disc,
+                                Final_Amount=fin_amt,
+                                Currency_Code=sub_obj.Currency_Code or 'INR',
+                                Billing_Reference=f"RED-{sub_obj.Subscription_Id}-{c_obj.id}",
+                                Redeemed_Date=timezone.now(),
+                                Created_By=request.user,
+                                Updated_By=request.user,
+                            )
                 output = JSONRenderer().render(serializer.data)
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
             output = JSONRenderer().render(serializer.errors)
@@ -2804,26 +3769,81 @@ class subscriptionCRUD(APIView):
     def get(self, request, *args, **kwargs):
         try:
             data = request.query_params
-            print("data:",data)
             id = data['id']
             module = Subscriptions.objects.get(id=id)
-            print("module:",module)
             serializer = Subscriptionserializers(module)
-            output = JSONRenderer().render(serializer.data)
+            payload = dict(serializer.data)
+            redemptions = SubscriptionCouponRedemption.objects.select_related('Coupon_Id').filter(
+                Subscription_Id=module, Is_Deleted=False
+            )
+            payload['Applied_Coupons'] = [
+                {
+                    'id': r.Coupon_Id_id,
+                    'Coupon_Code': r.Coupon_Id.Coupon_Code if r.Coupon_Id else '',
+                    'Coupon_Name': r.Coupon_Id.Coupon_Name if r.Coupon_Id else '',
+                    'Discount_Amount': float(r.Discount_Amount or 0),
+                }
+                for r in redemptions
+            ]
+            output = JSONRenderer().render(payload)
             return HttpResponse(output, content_type='application/json')
         except Exception as e:
             output = JSONRenderer().render({"Error": str(e)})
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data
-            id = data['id']
-            module = Subscriptions.objects.get(id=id)
-            serializer = Subscriptionserializer(instance=module, data=request.data, partial=True)
+            from .services.subscription_renewal_service import normalize_billing_cycle
+
+            data = request.data.copy()
+            sub_id = data.get('id')
+            if not sub_id:
+                return HttpResponse(
+                    JSONRenderer().render({"Error": "Subscription id is required."}),
+                    content_type='application/json',
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            module = Subscriptions.objects.get(id=sub_id)
+            data['Updated_By'] = request.user.pk
+            data['Updated_Date'] = timezone.now()
+
+            for field in ('start_date', 'end_date', 'Next_Renewal_Date', 'Trial_Start_Date', 'Trial_End_Date'):
+                if data.get(field) == '':
+                    data[field] = None
+
+            if data.get('status'):
+                status_val = str(data['status']).strip().lower().replace(' ', '_')
+                data['status'] = status_val
+                data['is_trial'] = bool(data.get('is_trial')) or status_val == 'trial'
+
+            plan_id = data.get('Plan_Id')
+            if plan_id not in (None, ''):
+                try:
+                    sel_plan = Plan.objects.filter(id=int(plan_id)).first()
+                    if sel_plan:
+                        if not data.get('Plan_Name'):
+                            data['Plan_Name'] = sel_plan.Plan_Name or ''
+                        if not data.get('Product_Id') and sel_plan.Product_id:
+                            data['Product_Id'] = sel_plan.Product_id
+                        if sel_plan.billing_cycle:
+                            data['SubscriptionPeriod'] = sel_plan.billing_cycle
+                except (TypeError, ValueError):
+                    pass
+
+            if data.get('SubscriptionPeriod'):
+                try:
+                    _, canonical_period = normalize_billing_cycle(data['SubscriptionPeriod'])
+                    data['SubscriptionPeriod'] = canonical_period
+                except Exception:
+                    pass
+
+            serializer = Subscriptionserializer(instance=module, data=data, partial=True)
             if serializer.is_valid():
                 serializer.save()
-            output = JSONRenderer().render(serializer.data)
-            return HttpResponse(output, content_type='application/json')
+                output = JSONRenderer().render(serializer.data)
+                return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+            err_msg = _first_serializer_error(serializer.errors)
+            output = JSONRenderer().render({"Error": err_msg, "errors": serializer.errors})
+            return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             output = JSONRenderer().render({"Error": str(e)})
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
@@ -7724,7 +8744,7 @@ class ModuleMasterlistwithoutpaginaton(APIView):
                     ),
                 ).distinct()
             elif product:
-                qs = qs.filter(Product__icontains=product)
+                qs = qs.filter(Q(Product_Id__Product_Name__icontains=product) | Q(ProductCategory__icontains=product))
             module = qs.select_related('Created_By', 'Updated_By', 'Organization_Id', 'ProductCategory_id', 'Product_Id__Category_id').prefetch_related(
                 'Product_Edition_id', 'ProductFeature_id',
                 Prefetch('owned_features', queryset=ProductFeature.objects.filter(Is_Deleted=False).prefetch_related('Edition_Ids'),
@@ -15441,15 +16461,23 @@ class AddonCategorySearch(ListAPIView):
         except Exception as e:
             raise Exception(f"Error while fetching Expense: {str(e)}")
 
-
 class AddonCategorylistwithoutpaginaton(APIView):
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = AddonCategory.objects.filter(Is_Deleted=False)
-        serialize = AddonCategorySerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+    def get(self, request, *args, **kwargs):
+        data = request.query_params
 
+        module = AddonCategory.objects.filter(
+            Is_Deleted=False,
+            Show_In_Marketplace=True
+        )
+
+        serialize = AddonCategorySerializer(module, many=True)
+        output = JSONRenderer().render(serialize.data)
+
+        return HttpResponse(
+            output,
+            content_type='application/json',
+            status=status.HTTP_200_OK
+        )
 
 class AddonCategoryFilter(ListAPIView):
     queryset=AddonCategory.objects.all()
@@ -21071,7 +22099,11 @@ class LicenseMasterCRUD(_ProductCategoryStyleCRUDView):
     code_fields = ("License_Id", "License_Key")
     entity_label = "LicenseMaster"
     select_related_fields = ("Customer_Id", "Product_Id", "Plan_Id", "ProductEdition_id", "Subscription_Id")
-    prefetch_related_fields = ("entitlements",)
+    prefetch_related_fields = ("entitlements", "assignments")
+
+    def _after_save(self, instance):
+        if instance and instance.assignments.filter(Is_Deleted=False).exists():
+            _sync_license_assigned_users(instance)
 
 
 class LicenseMasterListwithPagination(ListAPIView):
@@ -22155,7 +23187,7 @@ class AddonDiscountCouponFilter(ListAPIView):
 
 # ========================================== Purchase & Activation =========================================== #
 
-def _format_inr_total(value, symbol="â‚¹"):
+def _format_inr_total(value, symbol="\u20b9"):
     try:
         num = Decimal(str(value or 0))
     except Exception:
@@ -24618,6 +25650,19 @@ class PurchaseActivationFlowAPI(APIView):
 # Scbscription Coupon :-
 
 
+def _first_serializer_error(errors):
+    if isinstance(errors, dict):
+        for _, val in errors.items():
+            msg = _first_serializer_error(val)
+            if msg:
+                return msg
+    elif isinstance(errors, list) and errors:
+        return _first_serializer_error(errors[0])
+    elif errors:
+        return str(errors)
+    return "Validation failed."
+
+
 class SubscriptionCouponCRUD(APIView):
     def post(self,request,*args,**kwargs):
         try:
@@ -24625,8 +25670,11 @@ class SubscriptionCouponCRUD(APIView):
             serialize=SubscriptionCouponSerializer(data=data)
             if serialize.is_valid():
                 serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+                output=JSONRenderer().render(serialize.data)
+                return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+            err_msg = _first_serializer_error(serialize.errors)
+            output = JSONRenderer().render({"Error": err_msg, "errors": serialize.errors})
+            return HttpResponse(output,content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             output = JSONRenderer().render({"Error":str(e)})
             return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -24649,8 +25697,11 @@ class SubscriptionCouponCRUD(APIView):
             serialize=SubscriptionCouponSerializer(instance=module,data=data)
             if serialize.is_valid():
                 serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+                output=JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            err_msg = _first_serializer_error(serialize.errors)
+            output = JSONRenderer().render({"Error": err_msg, "errors": serialize.errors})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             output = JSONRenderer().render({"Error":str(e)})
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -24662,8 +25713,11 @@ class SubscriptionCouponCRUD(APIView):
             serialize=SubscriptionCouponSerializer(instance=module,data=data,partial=True)
             if serialize.is_valid():
                 serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+                output=JSONRenderer().render(serialize.data)
+                return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            err_msg = _first_serializer_error(serialize.errors)
+            output = JSONRenderer().render({"Error": err_msg, "errors": serialize.errors})
+            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             output = JSONRenderer().render({"Error":str(e)})
             return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -24705,6 +25759,7 @@ class SubscriptionCouponSearch(ListAPIView):
             data = self.request.GET.get('search')
             module = SubscriptionCoupon.objects.filter(
                 (
+                    Q(Coupon_Code__icontains=data) |
                     Q(Coupon_Name__icontains=data) |
                     Q(Discount_Type__icontains=data) |
                     Q(Status__icontains=data)
@@ -26954,8 +28009,14 @@ class RenewalQuoteGenerateAPI(APIView):
             "Message": "Renewal quote generated successfully.",
             "Data": {
                 "Quote_Id": proforma.id,
-                "Quote_No": f"QT-{proforma.id:06d}",
+                "Quote_No": res.get("quote_no") or f"QT-{proforma.id:06d}",
+                "Date": proforma.ProformaInvoice_Date.isoformat() if proforma.ProformaInvoice_Date else None,
+                "Valid_Until": res.get("valid_until"),
+                "Subtotal": proforma.ProformaInvoiceAmount,
+                "TaxAmount": proforma.TaxAmount,
                 "NetAmount": proforma.NetAmount,
+                "Status": proforma.ProformaInvoice_Status,
+                "Payment_Status": proforma.Payment_Status,
                 "Email_Sent": res["email_sent"],
                 "Email_Error": res["email_error"],
                 "calculation": calc_json,
@@ -26987,6 +28048,7 @@ class RenewalReminderSendAPI(APIView):
             channel=channel,
             custom_subject=data.get("Subject"),
             custom_body=data.get("Message"),
+            recipient_email=data.get("Recipient_Email"),
         )
         return Response({
             "status": True,
@@ -27548,16 +28610,18 @@ class ProductUsageOverview(APIView):
 
                     continue
 
-                if subscription.status == "active":
+                sub_status = (subscription.status or "").strip().lower()
+
+                if sub_status == "active":
                     product_data["Active_Subscriptions"] += 1
 
-                elif subscription.status == "trial":
+                elif sub_status == "trial":
                     product_data["Trial_Subscriptions"] += 1
 
-                elif subscription.status == "expired":
+                elif sub_status == "expired":
                     product_data["Expired_Subscriptions"] += 1
 
-                elif subscription.status == "cancelled":
+                elif sub_status in ("cancelled", "canceled"):
                     product_data["Cancelled_Subscriptions"] += 1
 
                 allocated_users = (
@@ -27584,30 +28648,85 @@ class ProductUsageOverview(APIView):
             try:
                 api_metrics = PrometheusService.get_api_usage_metrics(
                     duration=prom_duration,
-                    product_code=product_id,
+                    product_code=None,
                     include_p95=True,
                     include_routes=False,
                     eval_time=eval_time,
                 )
                 prom_by_code = {
-                    k.lower(): v for k, v in api_metrics.get("products", {}).items()
+                    k.strip().lower(): v for k, v in api_metrics.get("products", {}).items()
                 }
                 reporting_products = 0
                 for item in product_details:
                     code = (item.get("Product_Id") or "").strip().lower()
-                    matched = prom_by_code.get(code)
-                    if not matched or matched["Total_API_Requests"] is None:
+                    name = (item.get("Product_Name") or "").strip().lower()
+                    candidate_keys = []
+                    for base in (code, name):
+                        if not base:
+                            continue
+                        for alias in (base, f"crm {base}", f"crm_{base}", f"crm-{base}"):
+                            if alias not in candidate_keys:
+                                candidate_keys.append(alias)
+
+                    matched_entries = [
+                        prom_by_code[k]
+                        for k in candidate_keys
+                        if k in prom_by_code and prom_by_code[k].get("Total_API_Requests") is not None
+                    ]
+                    if not matched_entries:
                         item["Monitoring_Status"] = "No_Data"
                         continue
+
                     reporting_products += 1
-                    item["Total_API_Requests"] = matched["Total_API_Requests"]
-                    item["Successful_API_Requests"] = matched["Successful_API_Requests"]
-                    item["Failed_API_Requests"] = matched["Failed_API_Requests"]
-                    item["Success_Rate"] = matched["Success_Rate"]
-                    item["Failure_Rate"] = matched["Failure_Rate"]
-                    item["Error_Rate"] = matched["Error_Rate"]
-                    item["Average_Response_Time_ms"] = matched["Average_Response_Time_ms"]
-                    item["P95_Response_Time_ms"] = matched["P95_Response_Time_ms"]
+                    if len(matched_entries) == 1:
+                        matched = matched_entries[0]
+                        item["Total_API_Requests"] = matched["Total_API_Requests"]
+                        item["Successful_API_Requests"] = matched["Successful_API_Requests"]
+                        item["Failed_API_Requests"] = matched["Failed_API_Requests"]
+                        item["Success_Rate"] = matched["Success_Rate"]
+                        item["Failure_Rate"] = matched["Failure_Rate"]
+                        item["Error_Rate"] = matched["Error_Rate"]
+                        item["Average_Response_Time_ms"] = matched["Average_Response_Time_ms"]
+                        item["P95_Response_Time_ms"] = matched["P95_Response_Time_ms"]
+                    else:
+                        total_req = sum(m["Total_API_Requests"] or 0 for m in matched_entries)
+                        succ_req = sum(m["Successful_API_Requests"] or 0 for m in matched_entries)
+                        fail_req = sum(m["Failed_API_Requests"] or 0 for m in matched_entries)
+                        item["Total_API_Requests"] = total_req
+                        item["Successful_API_Requests"] = succ_req
+                        item["Failed_API_Requests"] = fail_req
+                        if total_req > 0:
+                            item["Success_Rate"] = min(100.0, max(0.0, round((succ_req / total_req) * 100, 2)))
+                            fail_rate = min(100.0, max(0.0, round((fail_req / total_req) * 100, 2)))
+                            item["Failure_Rate"] = fail_rate
+                            item["Error_Rate"] = fail_rate
+                        else:
+                            item["Success_Rate"] = None
+                            item["Failure_Rate"] = None
+                            item["Error_Rate"] = None
+
+                        avg_pairs = [
+                            (m["Average_Response_Time_ms"], m["Total_API_Requests"] or 0)
+                            for m in matched_entries
+                            if m.get("Average_Response_Time_ms") is not None
+                        ]
+                        if avg_pairs:
+                            weight_sum = sum(w for _, w in avg_pairs)
+                            if weight_sum > 0:
+                                item["Average_Response_Time_ms"] = round(
+                                    sum(avg * w for avg, w in avg_pairs) / weight_sum, 2
+                                )
+                            else:
+                                item["Average_Response_Time_ms"] = round(
+                                    sum(avg for avg, _ in avg_pairs) / len(avg_pairs), 2
+                                )
+                        p95_vals = [
+                            m["P95_Response_Time_ms"]
+                            for m in matched_entries
+                            if m.get("P95_Response_Time_ms") is not None
+                        ]
+                        item["P95_Response_Time_ms"] = max(p95_vals) if p95_vals else None
+
                     item["Monitoring_Status"] = "Available"
                 if reporting_products == 0:
                     telemetry_status = "No_Data"
@@ -29696,6 +30815,16 @@ class ExtensionEntitlementStatus(APIView):
 
             activated_keys = list(act_table_qs.values_list('Component_Key', flat=True).distinct())
 
+            free_qs = ProjectExtensionComponent.objects.filter(
+                Is_Deleted=False,
+                Is_Active=True,
+                Is_Free=True,
+            )
+            if project_code:
+                free_qs = free_qs.filter(Project_Code__iexact=project_code)
+            free_keys = list(free_qs.values_list('Component_Key', flat=True).distinct())
+            combined_keys = list(dict.fromkeys([*activated_keys, *free_keys]))
+
             return Response(
                 {
                     "Status": "Success",
@@ -29703,7 +30832,8 @@ class ExtensionEntitlementStatus(APIView):
                     "Customer_Id": customer_id or None,
                     "Tenant_Slug": tenant_slug or None,
                     "Organization_Id": org_id or None,
-                    "Activated_Component_Keys": activated_keys,
+                    "Activated_Component_Keys": combined_keys,
+                    "Free_Component_Keys": free_keys,
                     "Activated_Extensions": ExtensionActivationSerializer(act_table_qs, many=True).data,
                     "All_Requests": ExtensionPurchaseRequestSerializer(qs, many=True).data,
                 },
@@ -29823,27 +30953,177 @@ def _has_verified_extension_purchase(project_code, component_key, tenant_slug):
     return req_exists
 
 
+EXTENSION_MEDIA_CONTENT_TYPES = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "gif": "image/gif",
+    "svg": "image/svg+xml",
+    "mp4": "video/mp4",
+    "webm": "video/webm",
+    "mov": "video/quicktime",
+    "m4v": "video/x-m4v",
+    "ogg": "video/ogg",
+}
+EXTENSION_VIDEO_EXTENSIONS = {"mp4", "webm", "mov", "m4v", "ogg"}
+EXTENSION_MEDIA_MAX_BYTES = 100 * 1024 * 1024
+EXTENSION_MEDIA_UPLOAD_EXPIRES = 3600
+
+
+def _extension_media_storage():
+    from django.core.files.storage import storages
+    return storages["academy_videos"]
+
+
+def _extension_media_info(file_name, file_size, media_role="media"):
+    clean_name = os.path.basename((file_name or "").strip())
+    if not clean_name:
+        return None, "File_Name is required"
+    ext = os.path.splitext(clean_name)[1].lower().lstrip(".")
+    if ext not in EXTENSION_MEDIA_CONTENT_TYPES:
+        return None, "Allowed formats: JPG, JPEG, PNG, WEBP, GIF, SVG, MP4, WEBM, MOV, M4V, OGG"
+    if media_role in ("icon", "screenshot") and ext in EXTENSION_VIDEO_EXTENSIONS:
+        return None, f"{media_role.capitalize()} only supports image files (JPG, JPEG, PNG, WEBP, GIF, SVG)"
+    try:
+        size_int = int(file_size)
+    except (TypeError, ValueError):
+        return None, "File_Size must be a valid number"
+    if size_int <= 0:
+        return None, "File_Size must be greater than zero"
+    max_bytes = getattr(settings, "EXTENSION_MEDIA_MAX_BYTES", EXTENSION_MEDIA_MAX_BYTES)
+    if size_int > max_bytes:
+        return None, f"Maximum file size is {max_bytes // (1024 * 1024)} MB"
+    return {
+        "File_Name": clean_name,
+        "File_Size": size_int,
+        "Extension": ext,
+        "Content_Type": EXTENSION_MEDIA_CONTENT_TYPES[ext],
+        "Media_Type": "video" if ext in EXTENSION_VIDEO_EXTENSIONS else "image",
+    }, None
+
+
 class ExtensionMediaUploadAPI(APIView):
-    """Upload extension icon, hero banner, or screenshot images to MEDIA_ROOT/extension_media/."""
+    """Generate a Cloudflare R2 presigned PUT URL for extension icon, hero banner, or screenshot (image/video)."""
 
     def post(self, request, tenant_name=None, *args, **kwargs):
         try:
+            data = request.data or {}
+            file_name = data.get("File_Name")
+            file_size = data.get("File_Size")
+            media_role = re.sub(r'[^a-z0-9_-]+', '', str(data.get("Media_Role") or "media").strip().lower()) or "media"
+
+            if file_name and file_size is not None:
+                info, err = _extension_media_info(file_name, file_size, media_role=media_role)
+                if err:
+                    return Response({"Status": "Failed", "Message": err}, status=status.HTTP_400_BAD_REQUEST)
+                key = f"extension-media/{media_role}/{uuid.uuid4().hex}.{info['Extension']}"
+                storage = _extension_media_storage()
+                client = storage.bucket.meta.client
+                upload_url = client.generate_presigned_url(
+                    "put_object",
+                    Params={
+                        "Bucket": storage.bucket_name,
+                        "Key": key,
+                        "ContentType": info["Content_Type"],
+                    },
+                    ExpiresIn=EXTENSION_MEDIA_UPLOAD_EXPIRES,
+                )
+                return Response(
+                    {
+                        "Status": "Success",
+                        "Key": key,
+                        "Media_Type": info["Media_Type"],
+                        "Upload_URL": upload_url,
+                        "Upload_Method": "PUT",
+                        "Upload_Headers": {"Content-Type": info["Content_Type"]},
+                        "Expires_In_Seconds": EXTENSION_MEDIA_UPLOAD_EXPIRES,
+                        "Next_Step": "Upload the file to Upload_URL using PUT, then call ExtensionMediaDirectUploadFinish/",
+                    },
+                    status=status.HTTP_201_CREATED,
+                )
+
+            # Fallback for direct multipart upload -> store in R2 under extension-media/
             upload = request.FILES.get('file')
             if not upload:
-                return Response({"Status": "Failed", "Message": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
-            ext_dir = os.path.join(settings.MEDIA_ROOT, 'extension_media')
-            os.makedirs(ext_dir, exist_ok=True)
-            safe_name = re.sub(r'[^A-Za-z0-9._-]+', '_', upload.name or 'image.png')
-            filename = f"{uuid.uuid4().hex[:10]}_{safe_name}"
-            full_path = os.path.join(ext_dir, filename)
-            with open(full_path, 'wb+') as dest:
-                for chunk in upload.chunks():
-                    dest.write(chunk)
-            media_url = f"{settings.MEDIA_URL.rstrip('/')}/extension_media/{filename}"
-            absolute_url = request.build_absolute_uri(media_url)
+                return Response(
+                    {"Status": "Failed", "Message": "File_Name and File_Size (or file) are required"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            info, err = _extension_media_info(upload.name, upload.size)
+            if err:
+                return Response({"Status": "Failed", "Message": err}, status=status.HTTP_400_BAD_REQUEST)
+            key = f"extension-media/{media_role}/{uuid.uuid4().hex}.{info['Extension']}"
+            storage = _extension_media_storage()
+            saved_key = storage.save(key, upload)
             return Response(
-                {"Status": "Success", "url": absolute_url, "path": media_url},
+                {
+                    "Status": "Success",
+                    "Key": saved_key,
+                    "url": storage.url(saved_key),
+                    "path": saved_key,
+                    "Media_Type": info["Media_Type"],
+                },
                 status=status.HTTP_201_CREATED,
+            )
+        except Exception as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionMediaDirectUploadFinishAPI(APIView):
+    """Verify Cloudflare R2 direct upload for extension media and return key + signed URL."""
+
+    def post(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            data = request.data or {}
+            key = str(data.get("Key") or data.get("key") or "").strip()
+            if not key or not key.startswith("extension-media/"):
+                return Response({"Status": "Failed", "Message": "Invalid extension media storage key"}, status=status.HTTP_400_BAD_REQUEST)
+
+            ext = os.path.splitext(key)[1].lower().lstrip(".")
+            expected_content_type = EXTENSION_MEDIA_CONTENT_TYPES.get(ext)
+            if not expected_content_type:
+                return Response({"Status": "Failed", "Message": "Unsupported extension media format"}, status=status.HTTP_400_BAD_REQUEST)
+
+            storage = _extension_media_storage()
+            client = storage.bucket.meta.client
+            try:
+                result = client.head_object(Bucket=storage.bucket_name, Key=key)
+            except Exception:
+                return Response(
+                    {"Status": "Failed", "Message": "File not found in Cloudflare R2. Upload the file first."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            actual_size = result.get("ContentLength", 0)
+            actual_content_type = result.get("ContentType", "")
+            max_bytes = getattr(settings, "EXTENSION_MEDIA_MAX_BYTES", EXTENSION_MEDIA_MAX_BYTES)
+            if actual_size <= 0:
+                return Response({"Status": "Failed", "Message": "Uploaded file is empty"}, status=status.HTTP_400_BAD_REQUEST)
+            if actual_size > max_bytes:
+                try:
+                    storage.delete(key)
+                except Exception:
+                    pass
+                return Response(
+                    {"Status": "Failed", "Message": f"File is too large. Maximum is {max_bytes // (1024 * 1024)} MB"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if actual_content_type != expected_content_type:
+                return Response(
+                    {"Status": "Failed", "Message": "Uploaded file Content-Type does not match the file format"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Key": key,
+                    "url": storage.url(key),
+                    "File_Size_Bytes": actual_size,
+                    "Media_Type": "video" if ext in EXTENSION_VIDEO_EXTENSIONS else "image",
+                },
+                status=status.HTTP_200_OK,
             )
         except Exception as exc:
             return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -41311,7 +42591,7 @@ class FeatureConfigurationCRUD(APIView):
             if feature_name:
                 qs = qs.filter(Feature_Name=feature_name)
 
-            if module_id or feature_id or module_name or feature_name:
+            if feature_id or feature_name:
                 obj = qs.first()
                 if not obj:
                     obj = FeatureConfiguration.objects.create(
@@ -41322,6 +42602,28 @@ class FeatureConfigurationCRUD(APIView):
                         Feature_Name=feature_name,
                     )
                 return HttpResponse(JSONRenderer().render(FeatureConfigurationSerializers(obj).data), content_type='application/json')
+
+            if module_id or module_name:
+                configs = list(FeatureConfigurationSerializers(qs, many=True).data)
+                if not configs:
+                    pf_qs = ProductFeature.objects.filter(Is_Deleted=False, Is_Active=True)
+                    if module_id:
+                        pf_qs = pf_qs.filter(Module_Id_id=module_id)
+                    elif module_name:
+                        pf_qs = pf_qs.filter(Module_Id__Module_name__iexact=module_name)
+                    configs = [
+                        {
+                            'id': f.id,
+                            'source': 'product_feature',
+                            'Feature': f.id,
+                            'Module': f.Module_Id_id,
+                            'Module_Name': module_name or (f.Module_Id.Module_name if f.Module_Id else ''),
+                            'Feature_Name': f.Feature_Name,
+                            'Is_Enabled': bool(f.Is_Active),
+                        }
+                        for f in pf_qs
+                    ]
+                return HttpResponse(JSONRenderer().render(configs), content_type='application/json')
 
             return HttpResponse(JSONRenderer().render(FeatureConfigurationSerializers(qs, many=True).data), content_type='application/json')
         except Exception as e:
@@ -42073,6 +43375,12 @@ class TenantRuntimeConfig(APIView):
             data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, tenant_id)
             compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, tenant_id)
             system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, tenant_id)
+            from CRMUserAdmin.models import Userorganizationmaster
+            from CRMUserAdmin.views import CRMorganizationCRUD
+            org_view = CRMorganizationCRUD()
+            org_base = Userorganizationmaster.objects.filter(Is_Deleted=False, Tenant_Id__isnull=True).order_by('id').first()
+            org_over = Userorganizationmaster.objects.filter(Is_Deleted=False, Tenant_Id=tenant_id).order_by('id').first() if tenant_id is not None else None
+            organization = org_view._serialize_org(org_over or org_base) if (org_over or org_base) else {}
 
             feat_qs = FeatureConfiguration.objects.filter(Is_Deleted=False)
             if tenant_id is not None:
@@ -42098,6 +43406,7 @@ class TenantRuntimeConfig(APIView):
                 'data_protection': data_protection,
                 'compliance': compliance,
                 'system_parameters': system_parameters,
+                'organization': organization,
                 'features': FeatureConfigurationSerializers(feat_qs, many=True).data,
                 'custom_assets': CustomAssetSerializer(asset_qs, many=True).data,
             }

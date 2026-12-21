@@ -2,9 +2,52 @@
 from CRM.settings import REST_FRAMEWORK
 from CRMchat.models import *
 from CRMchat.serializer import *
-import redis
-r = redis.Redis(host="69.30.247.77", port=6379, decode_responses=True)
 import os
+import time
+import redis
+
+
+class _SafeRedis:
+    """Redis wrapper with short timeouts and a circuit-breaker cooldown so chat views never hang when Redis is unreachable."""
+
+    def __init__(self, host, port, timeout=1.5, cooldown=30.0):
+        self._client = redis.Redis(
+            host=host,
+            port=port,
+            decode_responses=True,
+            socket_connect_timeout=timeout,
+            socket_timeout=timeout,
+        )
+        self._cooldown = cooldown
+        self._disabled_until = 0.0
+
+    def _call(self, method, *args, default=None, **kwargs):
+        now = time.monotonic()
+        if now < self._disabled_until:
+            return default
+        try:
+            return getattr(self._client, method)(*args, **kwargs)
+        except (redis.RedisError, OSError):
+            self._disabled_until = time.monotonic() + self._cooldown
+            return default
+
+    def get(self, key):
+        return self._call("get", key, default=None)
+
+    def set(self, key, value, ex=None):
+        return self._call("set", key, value, ex=ex, default=False)
+
+    def delete(self, *keys):
+        return self._call("delete", *keys, default=0)
+
+    def publish(self, channel, message):
+        return self._call("publish", channel, message, default=0)
+
+
+r = _SafeRedis(
+    host=os.environ.get("REDIS_HOST", "69.30.247.77"),
+    port=int(os.environ.get("REDIS_PORT", 6379)),
+)
 import re
 import ssl
 import json

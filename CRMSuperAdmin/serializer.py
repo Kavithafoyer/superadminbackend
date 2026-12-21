@@ -581,6 +581,37 @@ class ProductCategorySerializer(serializers.ModelSerializer):
             pass
         return None
 
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
 
 class ProductCategorySerializers(ProductCategorySerializer):
     class Meta(ProductCategorySerializer.Meta):
@@ -713,6 +744,37 @@ class ProductFeatureSerializer(serializers.ModelSerializer):
     def get_product_name(self, obj):
         try:
             if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
                 return getattr(obj.Product_Id, 'Product_Name', None) or str(obj.Product_Id)
         except Exception:
             pass
@@ -819,6 +881,37 @@ class PlanFeatureSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_plan_name(self, obj):
         try:
@@ -933,6 +1026,37 @@ class PlanLimitSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_plan_name(self, obj):
         try:
@@ -1053,6 +1177,37 @@ class ProductConfigurationSerializer(serializers.ModelSerializer):
     def get_product_name(self, obj):
         try:
             if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
                 return getattr(obj.Product_Id, 'Product_Name', None) or str(obj.Product_Id)
         except Exception:
             pass
@@ -1169,6 +1324,37 @@ class ProductEditionSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_product_name(self, obj):
         try:
@@ -2390,6 +2576,8 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField(read_only=True)
     updated_by_name = serializers.SerializerMethodField(read_only=True)
     organization_name = serializers.SerializerMethodField(read_only=True)
+    product_name = serializers.SerializerMethodField(read_only=True)
+    features = serializers.SerializerMethodField(read_only=True)
     submodules = serializers.SerializerMethodField(read_only=True)
 
     feature_count = serializers.SerializerMethodField()
@@ -2537,6 +2725,37 @@ class ModuleMasterSerializer(serializers.ModelSerializer):
         except Exception:
             pass
         return None
+
+    def get_product_name(self, obj):
+        try:
+            if obj.Product_Id:
+                return getattr(obj.Product_Id, 'Product_Name', None)
+        except Exception:
+            pass
+        return None
+
+    def get_features(self, obj):
+        try:
+            qs = getattr(obj, 'active_catalog_features', None)
+            if qs is None:
+                qs = obj.owned_features.filter(Is_Deleted=False)
+                if obj.Product_Id_id:
+                    qs = qs.filter(Q(Product_Id_id=obj.Product_Id_id) | Q(Product_Id__isnull=True))
+            return [
+                {
+                    'id': f.id,
+                    'Feature_Id': f.Feature_Id,
+                    'Feature_Code': f.Feature_Code,
+                    'Feature_Name': f.Feature_Name,
+                    'Description': f.Description,
+                    'Is_Active': f.Is_Active,
+                    'Product_Id': f.Product_Id_id,
+                    'Module_Id': f.Module_Id_id,
+                }
+                for f in qs
+            ]
+        except Exception:
+            return []
 
     def get_submodules(self, obj):
         try:
@@ -3656,7 +3875,22 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
 
     def to_internal_value(self, data):
         data = self._normalize_data(data)
-        self._initial_entitlements = data.pop('entitlements', None)
+        raw_entitlements = data.pop('entitlements', data.pop('license_entitlements', None))
+        if isinstance(raw_entitlements, str) and raw_entitlements.strip():
+            try:
+                raw_entitlements = json.loads(raw_entitlements)
+            except (TypeError, ValueError):
+                pass
+        self._initial_entitlements = raw_entitlements
+
+        raw_assignments = data.pop('assignments', data.pop('license_assignments', data.pop('seat_assignments', None)))
+        if isinstance(raw_assignments, str) and raw_assignments.strip():
+            try:
+                raw_assignments = json.loads(raw_assignments)
+            except (TypeError, ValueError):
+                pass
+        self._initial_assignments = raw_assignments
+        self._allow_seat_override = str(data.pop('allow_seat_override', False)).strip().lower() in ('true', '1', 'yes')
 
         alias_map = {
             'customer_id': 'Customer_Id',
@@ -3707,12 +3941,37 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
         valid_to = attrs.get('Valid_To', getattr(self.instance, 'Valid_To', None))
         if valid_from and valid_to and valid_to < valid_from:
             raise serializers.ValidationError({'Valid_To': 'Valid_To must be on or after Valid_From.'})
+
+        if self._initial_entitlements is not None:
+            if not isinstance(self._initial_entitlements, list) or any(
+                not isinstance(item, dict) for item in self._initial_entitlements
+            ):
+                raise serializers.ValidationError({'entitlements': 'Provide a list of entitlement objects.'})
+
+        if self._initial_assignments is not None:
+            if not isinstance(self._initial_assignments, list) or any(
+                not isinstance(item, dict) for item in self._initial_assignments
+            ):
+                raise serializers.ValidationError({'assignments': 'Provide a list of assignment objects.'})
+            entitled = int(attrs.get('Entitled_Users', getattr(self.instance, 'Entitled_Users', 0)) or 0)
+            if entitled > 0 and not self._allow_seat_override:
+                requested_seats = 0
+                for item in self._initial_assignments:
+                    item_status = str(item.get('Status') or 'Active').strip().lower()
+                    is_active = item.get('Is_Active', True)
+                    if is_active and item_status not in ('inactive', 'revoked', 'suspended'):
+                        requested_seats += int(item.get('Seats_Allocated') or 1)
+                if requested_seats > entitled:
+                    raise serializers.ValidationError({
+                        'assignments': f'Requested seats ({requested_seats}) exceed Entitled_Users ({entitled}).'
+                    })
         return attrs
 
     @transaction.atomic
     def create(self, validated_data):
         license_obj = super().create(validated_data)
         self._sync_initial_entitlements(license_obj)
+        self._sync_initial_assignments(license_obj)
         return license_obj
 
     def _sync_initial_entitlements(self, license_obj):
@@ -3720,8 +3979,6 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
         if not isinstance(items, list):
             return
         for item in items:
-            if not isinstance(item, dict):
-                continue
             payload = dict(item)
             payload['License_Id'] = license_obj.id
             if not payload.get('Organization_Id') and license_obj.Organization_Id_id:
@@ -3731,6 +3988,28 @@ class LicenseMasterSerializer(_LicenseAuditSerializerMixin):
             ent_ser = LicenseEntitlementSerializer(data=payload)
             if ent_ser.is_valid(raise_exception=True):
                 ent_ser.save()
+
+    def _sync_initial_assignments(self, license_obj):
+        items = getattr(self, '_initial_assignments', None)
+        if not isinstance(items, list) or not items:
+            return
+        total_active_seats = 0
+        for item in items:
+            payload = dict(item)
+            payload['License_Id'] = license_obj.id
+            if not payload.get('Customer_Id') and license_obj.Customer_Id_id:
+                payload['Customer_Id'] = license_obj.Customer_Id_id
+            if not payload.get('Organization_Id') and license_obj.Organization_Id_id:
+                payload['Organization_Id'] = license_obj.Organization_Id_id
+            if not payload.get('Created_By') and license_obj.Created_By_id:
+                payload['Created_By'] = license_obj.Created_By_id
+            assign_ser = LicenseAssignmentSerializer(data=payload)
+            if assign_ser.is_valid(raise_exception=True):
+                assign_obj = assign_ser.save()
+                if assign_obj.Is_Active or 'active' in str(assign_obj.Status or '').lower():
+                    total_active_seats += int(assign_obj.Seats_Allocated or 1)
+        license_obj.Assigned_Users = total_active_seats
+        license_obj.save(update_fields=['Assigned_Users', 'Updated_Date'])
 
     def get_customer_name(self, obj):
         if obj.Customer_Id:
@@ -4962,10 +5241,76 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
 
 
 class SubscriptionCouponSerializer(serializers.ModelSerializer):
+    Redemptions_Count = serializers.SerializerMethodField()
 
     class Meta:
-        model =SubscriptionCoupon
+        model = SubscriptionCoupon
         fields = '__all__'
+
+    def get_Redemptions_Count(self, obj):
+        return SubscriptionCouponRedemption.objects.filter(
+            Coupon_Id=obj, Is_Deleted=False
+        ).count()
+
+    def validate(self, attrs):
+        instance = getattr(self, 'instance', None)
+        is_partial = getattr(self, 'partial', False)
+
+        # Skip full business validation on soft-delete patches
+        if is_partial and set(attrs.keys()).issubset({'Is_Deleted', 'Status'}):
+            return attrs
+
+        code = attrs.get('Coupon_Code', instance.Coupon_Code if instance else '')
+        code = str(code or '').strip().upper()
+        if not code:
+            raise serializers.ValidationError({'Coupon_Code': 'Coupon Code is required.'})
+        attrs['Coupon_Code'] = code
+
+        dup_qs = SubscriptionCoupon.objects.filter(Coupon_Code__iexact=code, Is_Deleted=False)
+        if instance is not None:
+            dup_qs = dup_qs.exclude(pk=instance.pk)
+        if dup_qs.exists():
+            raise serializers.ValidationError({'Coupon_Code': f"Coupon code '{code}' already exists."})
+
+        name = attrs.get('Coupon_Name', instance.Coupon_Name if instance else '')
+        if not str(name or '').strip():
+            raise serializers.ValidationError({'Coupon_Name': 'Coupon Name is required.'})
+        attrs['Coupon_Name'] = str(name).strip()
+
+        dtype = str(attrs.get('Discount_Type', instance.Discount_Type if instance else 'Percentage') or 'Percentage').strip()
+        dval = attrs.get('Discount_Value', instance.Discount_Value if instance else 0)
+        try:
+            dval_num = float(dval)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError({'Discount_Value': 'Discount Value must be a valid number.'})
+
+        if dval_num <= 0:
+            raise serializers.ValidationError({'Discount_Value': 'Discount Value must be greater than 0.'})
+        if 'percent' in dtype.lower() or dtype == '%':
+            if dval_num > 100:
+                raise serializers.ValidationError({'Discount_Value': 'Percentage discount cannot exceed 100%.'})
+
+        valid_from = attrs.get('Valid_From', instance.Valid_From if instance else None)
+        valid_to = attrs.get('Valid_To', instance.Valid_To if instance else None)
+        if not valid_from or not valid_to:
+            raise serializers.ValidationError({'Valid_From': 'Both Valid From and Valid To dates are required.'})
+        if valid_to < valid_from:
+            raise serializers.ValidationError({'Valid_To': 'Valid To date cannot be earlier than Valid From date.'})
+
+        per_tenant = attrs.get('Redemptions_Per_Tenant', instance.Redemptions_Per_Tenant if instance else 1)
+        if per_tenant is None or int(per_tenant) < 1:
+            raise serializers.ValidationError({'Redemptions_Per_Tenant': 'Redemptions per Tenant must be at least 1.'})
+
+        max_red = attrs.get('Maximum_Redemptions', instance.Maximum_Redemptions if instance else None)
+        if max_red is not None:
+            if int(max_red) < 1:
+                raise serializers.ValidationError({'Maximum_Redemptions': 'Maximum Redemptions must be at least 1.'})
+            if int(max_red) < int(per_tenant):
+                raise serializers.ValidationError({
+                    'Maximum_Redemptions': 'Maximum Redemptions cannot be less than Redemptions per Tenant.'
+                })
+
+        return attrs
 
 class SubscriptionCouponSerializers(serializers.ModelSerializer):
 
@@ -5209,6 +5554,92 @@ class JobAlertSerializer(serializers.ModelSerializer):
 
 
 
+_EXTENSION_MEDIA_URL_CACHE = {}
+_EXTENSION_MEDIA_URL_TTL = 1800
+_EXTENSION_MIME_TO_EXT = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/svg+xml": "svg",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "video/quicktime": "mov",
+    "video/x-m4v": "m4v",
+    "video/ogg": "ogg",
+}
+
+
+def _save_base64_extension_media(value, media_role="media"):
+    """If value is a base64 data URL, decode and upload to Cloudflare R2 and return its object key."""
+    if not value or not isinstance(value, str):
+        return value
+    s = value.strip()
+    if not s:
+        return s
+    if s.startswith("data:") and ";base64," in s:
+        import base64
+        import uuid
+        from django.core.files.base import ContentFile
+        from django.core.files.storage import storages
+
+        header, b64_data = s.split(";base64,", 1)
+        mime = header[5:].split(";", 1)[0].strip().lower()
+        ext = _EXTENSION_MIME_TO_EXT.get(mime)
+        if not ext:
+            raise serializers.ValidationError(f"Unsupported media format: {mime}")
+        if media_role in ("icon", "screenshot") and mime.startswith("video/"):
+            raise serializers.ValidationError(f"{media_role.capitalize()} only supports image files")
+        raw_bytes = base64.b64decode(b64_data)
+        if len(raw_bytes) > 100 * 1024 * 1024:
+            raise serializers.ValidationError("Maximum media file size is 100 MB")
+        key = f"extension-media/{media_role}/{uuid.uuid4().hex}.{ext}"
+        storage = storages["academy_videos"]
+        return storage.save(key, ContentFile(raw_bytes, name=f"{uuid.uuid4().hex}.{ext}"))
+    return s
+
+
+def _normalize_extension_media_key(value, media_role="media"):
+    """Decode base64 data URLs to R2, or extract `extension-media/...` key from a signed R2 URL."""
+    if not value or not isinstance(value, str):
+        return value
+    s = value.strip()
+    if not s:
+        return s
+    if s.startswith("data:") and ";base64," in s:
+        return _save_base64_extension_media(s, media_role=media_role)
+    if s.startswith("extension-media/"):
+        return s
+    idx = s.find("extension-media/")
+    if idx != -1 and (s.startswith("http://") or s.startswith("https://")):
+        return s[idx:].split("?", 1)[0]
+    return s
+
+
+def _resolve_extension_media_url(value):
+    """Resolve an R2 `extension-media/...` key to a cached signed URL; pass through external URLs."""
+    if not value or not isinstance(value, str):
+        return value
+    s = value.strip()
+    if not s.startswith("extension-media/"):
+        return s
+    import time
+    now = time.monotonic()
+    cached = _EXTENSION_MEDIA_URL_CACHE.get(s)
+    if cached and cached[1] > now:
+        return cached[0]
+    try:
+        from django.core.files.storage import storages
+        url = storages["academy_videos"].url(s)
+        if len(_EXTENSION_MEDIA_URL_CACHE) > 2000:
+            _EXTENSION_MEDIA_URL_CACHE.clear()
+        _EXTENSION_MEDIA_URL_CACHE[s] = (url, now + _EXTENSION_MEDIA_URL_TTL)
+        return url
+    except Exception:
+        return s
+
+
 class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
     Product_Name = serializers.SerializerMethodField()
     Pricing_Summary = serializers.SerializerMethodField()
@@ -5219,6 +5650,49 @@ class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
         model = ProjectExtensionComponent
         fields = '__all__'
         validators = []
+
+    def to_internal_value(self, data):
+        mutable = data.copy() if hasattr(data, "copy") else dict(data)
+        if "Icon_Url" in mutable:
+            mutable["Icon_Url"] = _normalize_extension_media_key(mutable.get("Icon_Url"), media_role="icon")
+        if "Hero_Banner_Url" in mutable:
+            mutable["Hero_Banner_Url"] = _normalize_extension_media_key(mutable.get("Hero_Banner_Url"), media_role="banner")
+        if "Screenshots" in mutable and isinstance(mutable.get("Screenshots"), list):
+            normalized_shots = []
+            for item in mutable["Screenshots"]:
+                if isinstance(item, dict):
+                    copy_item = dict(item)
+                    if "image_url" in copy_item:
+                        copy_item["image_url"] = _normalize_extension_media_key(copy_item.get("image_url"), media_role="screenshot")
+                    normalized_shots.append(copy_item)
+                else:
+                    normalized_shots.append(_normalize_extension_media_key(item, media_role="screenshot"))
+            mutable["Screenshots"] = normalized_shots
+        return super().to_internal_value(mutable)
+
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+        if rep.get("Icon_Url"):
+            rep["Icon_Key"] = rep["Icon_Url"] if str(rep["Icon_Url"]).startswith("extension-media/") else None
+            rep["Icon_Url"] = _resolve_extension_media_url(rep["Icon_Url"])
+        if rep.get("Hero_Banner_Url"):
+            rep["Hero_Banner_Key"] = rep["Hero_Banner_Url"] if str(rep["Hero_Banner_Url"]).startswith("extension-media/") else None
+            rep["Hero_Banner_Url"] = _resolve_extension_media_url(rep["Hero_Banner_Url"])
+        if isinstance(rep.get("Screenshots"), list):
+            resolved_shots = []
+            for item in rep["Screenshots"]:
+                if isinstance(item, dict):
+                    copy_item = dict(item)
+                    raw_url = copy_item.get("image_url")
+                    if raw_url:
+                        if str(raw_url).startswith("extension-media/"):
+                            copy_item["media_key"] = raw_url
+                        copy_item["image_url"] = _resolve_extension_media_url(raw_url)
+                    resolved_shots.append(copy_item)
+                else:
+                    resolved_shots.append(_resolve_extension_media_url(item))
+            rep["Screenshots"] = resolved_shots
+        return rep
 
     def get_Product_Name(self, obj):
         return obj.Product_Id.Product_Name if obj.Product_Id else None

@@ -6,16 +6,11 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('partner', '0001_initial'),
+        ('partner', '0002_partnercommission_partnercommissioninvoice_and_more'),
     ]
 
     operations = [
         migrations.SeparateDatabaseAndState(
-            state_operations=[
-                migrations.RemoveField(
-                    model_name='partnercommission',
-                    name='InstanceRequest_Id',
-                ),
-            ],
+            state_operations=[],
         ),
     ]

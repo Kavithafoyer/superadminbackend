@@ -442,6 +442,7 @@ path('StatusLookup/', StatusLookupAPIView.as_view(), name='status-lookup'),
 path('ModuleMasterLookups/', ModuleMasterLookupsAPIView.as_view(), name='module-master-lookups'),
 path('ProductEditionLookups/', ProductEditionLookupsAPIView.as_view(), name='product-edition-lookups'),
 path('PlanLookups/', PlanLookupsAPIView.as_view(), name='plan-lookups'),
+path('ProductPlanEditionListWithoutPagination/', ProductPlanEditionListWithoutPagination.as_view(), name='product-plan-edition-list-without-pagination'),
 path('ProductMasterFilter/', ProductMasterFilterAPI.as_view()),
 path('ProductMasterExport/', ProductMasterExportAPI.as_view()),
 
@@ -764,6 +765,8 @@ path('SubscriptionCouponlistwithoutpaginaton/',SubscriptionCouponlistwithoutpagi
 path('SubscriptionCouponFilter/',SubscriptionCouponFilter.as_view()),
 path('SubscriptionCouponKPI/',SubscriptionCouponKPIAPI.as_view(), name='subscription-coupon-kpi'),
 path('SubscriptionCouponExport/',SubscriptionCouponExportAPI.as_view(), name='subscription-coupon-export'),
+path('SubscriptionCouponApplicable/',SubscriptionCouponApplicableAPI.as_view(), name='subscription-coupon-applicable'),
+path('SubscriptionTaxResolve/',SubscriptionTaxResolveAPI.as_view(), name='subscription-tax-resolve'),
 
 path('SubscriptionCouponRedemptionCRUD/',SubscriptionCouponRedemptionCRUD.as_view()),
 path('SubscriptionCouponRedemptionListwithPagination/',SubscriptionCouponRedemptionListwithPagination.as_view()),
@@ -833,6 +836,7 @@ path('ExtensionInvoicePaymentWebhook/', extension_invoice_payment_webhook, name=
 path('ExtensionPaymentList/', ExtensionPaymentList.as_view(), name='ExtensionPaymentList'),
 path('ExtensionActivationList/', ExtensionActivationList.as_view(), name='ExtensionActivationList'),
 path('ExtensionMediaUpload/', ExtensionMediaUploadAPI.as_view(), name='ExtensionMediaUpload'),
+path('ExtensionMediaDirectUploadFinish/', ExtensionMediaDirectUploadFinishAPI.as_view(), name='ExtensionMediaDirectUploadFinish'),
 path('ExtensionReviewCRUD/', ExtensionReviewCRUD.as_view(), name='ExtensionReviewCRUD'),
 path('ExtensionReviewHelpful/', ExtensionReviewHelpful.as_view(), name='ExtensionReviewHelpful'),
 

@@ -3871,6 +3871,7 @@ class ProjectExtensionComponent(models.Model):
     Data_Safety_Items = models.JSONField(default=list, blank=True)
 
     # Pricing & Annual Free Months
+    Is_Free = models.BooleanField(default=False)
     Monthly_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     Annual_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     Annual_Free_Months = models.PositiveIntegerField(default=0)
@@ -3935,6 +3936,24 @@ class ProjectExtensionComponent(models.Model):
         super().save(*args, **kwargs)
 
     def get_pricing_summary(self):
+        if self.Is_Free:
+            return {
+                'Is_Free': True,
+                'Currency_Code': self.Currency_Code,
+                'Monthly_Price': 0.0,
+                'Annual_Price': 0.0,
+                'Annual_Free_Months': 0,
+                'Offer_Active_Now': False,
+                'Effective_Monthly_Price': 0.0,
+                'Effective_Annual_Price': 0.0,
+                'Annual_List_Price': 0.0,
+                'Annual_Savings': 0.0,
+                'Tax_Percentage': 0.0,
+                'Monthly_Tax_Amount': 0.0,
+                'Monthly_Total_With_Tax': 0.0,
+                'Annual_Tax_Amount': 0.0,
+                'Annual_Total_With_Tax': 0.0,
+            }
         monthly = Decimal(str(self.Monthly_Price or 0))
         annual = Decimal(str(self.Annual_Price or 0))
         free_months = int(self.Annual_Free_Months or 0)
@@ -3965,6 +3984,7 @@ class ProjectExtensionComponent(models.Model):
         annual_savings = max(Decimal('0'), (annual_list_price - eff_annual).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
         return {
+            'Is_Free': False,
             'Currency_Code': self.Currency_Code,
             'Monthly_Price': float(monthly),
             'Annual_Price': float(annual),
