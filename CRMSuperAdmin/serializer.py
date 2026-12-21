@@ -5488,6 +5488,92 @@ class JobAlertSerializer(serializers.ModelSerializer):
 
 
 
+_EXTENSION_MEDIA_URL_CACHE = {}
+_EXTENSION_MEDIA_URL_TTL = 1800
+_EXTENSION_MIME_TO_EXT = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/svg+xml": "svg",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "video/quicktime": "mov",
+    "video/x-m4v": "m4v",
+    "video/ogg": "ogg",
+}
+
+
+def _save_base64_extension_media(value, media_role="media"):
+    """If value is a base64 data URL, decode and upload to Cloudflare R2 and return its object key."""
+    if not value or not isinstance(value, str):
+        return value
+    s = value.strip()
+    if not s:
+        return s
+    if s.startswith("data:") and ";base64," in s:
+        import base64
+        import uuid
+        from django.core.files.base import ContentFile
+        from django.core.files.storage import storages
+
+        header, b64_data = s.split(";base64,", 1)
+        mime = header[5:].split(";", 1)[0].strip().lower()
+        ext = _EXTENSION_MIME_TO_EXT.get(mime)
+        if not ext:
+            raise serializers.ValidationError(f"Unsupported media format: {mime}")
+        if media_role in ("icon", "screenshot") and mime.startswith("video/"):
+            raise serializers.ValidationError(f"{media_role.capitalize()} only supports image files")
+        raw_bytes = base64.b64decode(b64_data)
+        if len(raw_bytes) > 100 * 1024 * 1024:
+            raise serializers.ValidationError("Maximum media file size is 100 MB")
+        key = f"extension-media/{media_role}/{uuid.uuid4().hex}.{ext}"
+        storage = storages["academy_videos"]
+        return storage.save(key, ContentFile(raw_bytes, name=f"{uuid.uuid4().hex}.{ext}"))
+    return s
+
+
+def _normalize_extension_media_key(value, media_role="media"):
+    """Decode base64 data URLs to R2, or extract `extension-media/...` key from a signed R2 URL."""
+    if not value or not isinstance(value, str):
+        return value
+    s = value.strip()
+    if not s:
+        return s
+    if s.startswith("data:") and ";base64," in s:
+        return _save_base64_extension_media(s, media_role=media_role)
+    if s.startswith("extension-media/"):
+        return s
+    idx = s.find("extension-media/")
+    if idx != -1 and (s.startswith("http://") or s.startswith("https://")):
+        return s[idx:].split("?", 1)[0]
+    return s
+
+
+def _resolve_extension_media_url(value):
+    """Resolve an R2 `extension-media/...` key to a cached signed URL; pass through external URLs."""
+    if not value or not isinstance(value, str):
+        return value
+    s = value.strip()
+    if not s.startswith("extension-media/"):
+        return s
+    import time
+    now = time.monotonic()
+    cached = _EXTENSION_MEDIA_URL_CACHE.get(s)
+    if cached and cached[1] > now:
+        return cached[0]
+    try:
+        from django.core.files.storage import storages
+        url = storages["academy_videos"].url(s)
+        if len(_EXTENSION_MEDIA_URL_CACHE) > 2000:
+            _EXTENSION_MEDIA_URL_CACHE.clear()
+        _EXTENSION_MEDIA_URL_CACHE[s] = (url, now + _EXTENSION_MEDIA_URL_TTL)
+        return url
+    except Exception:
+        return s
+
+
 class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
     Product_Name = serializers.SerializerMethodField()
     Pricing_Summary = serializers.SerializerMethodField()
@@ -5498,6 +5584,49 @@ class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
         model = ProjectExtensionComponent
         fields = '__all__'
         validators = []
+
+    def to_internal_value(self, data):
+        mutable = data.copy() if hasattr(data, "copy") else dict(data)
+        if "Icon_Url" in mutable:
+            mutable["Icon_Url"] = _normalize_extension_media_key(mutable.get("Icon_Url"), media_role="icon")
+        if "Hero_Banner_Url" in mutable:
+            mutable["Hero_Banner_Url"] = _normalize_extension_media_key(mutable.get("Hero_Banner_Url"), media_role="banner")
+        if "Screenshots" in mutable and isinstance(mutable.get("Screenshots"), list):
+            normalized_shots = []
+            for item in mutable["Screenshots"]:
+                if isinstance(item, dict):
+                    copy_item = dict(item)
+                    if "image_url" in copy_item:
+                        copy_item["image_url"] = _normalize_extension_media_key(copy_item.get("image_url"), media_role="screenshot")
+                    normalized_shots.append(copy_item)
+                else:
+                    normalized_shots.append(_normalize_extension_media_key(item, media_role="screenshot"))
+            mutable["Screenshots"] = normalized_shots
+        return super().to_internal_value(mutable)
+
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+        if rep.get("Icon_Url"):
+            rep["Icon_Key"] = rep["Icon_Url"] if str(rep["Icon_Url"]).startswith("extension-media/") else None
+            rep["Icon_Url"] = _resolve_extension_media_url(rep["Icon_Url"])
+        if rep.get("Hero_Banner_Url"):
+            rep["Hero_Banner_Key"] = rep["Hero_Banner_Url"] if str(rep["Hero_Banner_Url"]).startswith("extension-media/") else None
+            rep["Hero_Banner_Url"] = _resolve_extension_media_url(rep["Hero_Banner_Url"])
+        if isinstance(rep.get("Screenshots"), list):
+            resolved_shots = []
+            for item in rep["Screenshots"]:
+                if isinstance(item, dict):
+                    copy_item = dict(item)
+                    raw_url = copy_item.get("image_url")
+                    if raw_url:
+                        if str(raw_url).startswith("extension-media/"):
+                            copy_item["media_key"] = raw_url
+                        copy_item["image_url"] = _resolve_extension_media_url(raw_url)
+                    resolved_shots.append(copy_item)
+                else:
+                    resolved_shots.append(_resolve_extension_media_url(item))
+            rep["Screenshots"] = resolved_shots
+        return rep
 
     def get_Product_Name(self, obj):
         return obj.Product_Id.Product_Name if obj.Product_Id else None
