@@ -1,5 +1,6 @@
 """Admin API views for foyertech_cms media, SMTP email configs, schemas, and content."""
 
+from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -50,6 +51,7 @@ from foyertech_cms.services.email_tester import verify_and_send_test_email
 from foyertech_cms.services.media_resolver import (
     expand_content_media,
     find_referencing_documents,
+    scrub_media_references,
 )
 from foyertech_cms.services.r2_storage import delete_media_file, upload_media_file
 from foyertech_cms.services.revalidation import trigger_revalidation
@@ -169,9 +171,13 @@ class MediaDetailView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        tags = _collect_tags(referenced_by)
-        delete_media_file(media.r2_key)
-        media.delete()
+        r2_key = media.r2_key
+        with transaction.atomic():
+            scrub_tags = scrub_media_references(media)
+            media.delete()
+        delete_media_file(r2_key)
+
+        tags = list(dict.fromkeys([*_collect_tags(referenced_by), *scrub_tags]))
         if tags:
             trigger_revalidation(tags)
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -88,3 +88,25 @@ INDUSTRY_SLUG_CHOICES = tuple((slug, INDUSTRY_TITLES[slug]) for slug in INDUSTRY
 EMAIL_PURPOSE_CHOICES = tuple(
     (purpose, EMAIL_PURPOSE_LABELS[purpose]) for purpose in EMAIL_PURPOSES
 )
+
+PRODUCT_LINK_SLUGS = (
+    "pegatto-crm",
+    "qintra",
+)
+
+PRODUCT_LINK_TITLES = {
+    "pegatto-crm": "Pegatto Platform Suite",
+    "qintra": "Qintra QA Platform",
+}
+
+BLOG_POST_STATUS_CHOICES = (
+    ("draft", "Draft"),
+    ("published", "Published"),
+)
+
+BLOG_AUTHOR_ROLE_CHOICES = (
+    ("super_admin", "Super Admin"),
+    ("admin", "Admin"),
+    ("editor", "Editor"),
+    ("contributor", "Contributor"),
+)
