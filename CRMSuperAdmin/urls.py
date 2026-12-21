@@ -829,6 +829,7 @@ path('ExtensionInvoicePaymentWebhook/', extension_invoice_payment_webhook, name=
 path('ExtensionPaymentList/', ExtensionPaymentList.as_view(), name='ExtensionPaymentList'),
 path('ExtensionActivationList/', ExtensionActivationList.as_view(), name='ExtensionActivationList'),
 path('ExtensionMediaUpload/', ExtensionMediaUploadAPI.as_view(), name='ExtensionMediaUpload'),
+path('ExtensionMediaDirectUploadFinish/', ExtensionMediaDirectUploadFinishAPI.as_view(), name='ExtensionMediaDirectUploadFinish'),
 path('ExtensionReviewCRUD/', ExtensionReviewCRUD.as_view(), name='ExtensionReviewCRUD'),
 path('ExtensionReviewHelpful/', ExtensionReviewHelpful.as_view(), name='ExtensionReviewHelpful'),
 

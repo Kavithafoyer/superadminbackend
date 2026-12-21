@@ -29688,6 +29688,16 @@ class ExtensionEntitlementStatus(APIView):
 
             activated_keys = list(act_table_qs.values_list('Component_Key', flat=True).distinct())
 
+            free_qs = ProjectExtensionComponent.objects.filter(
+                Is_Deleted=False,
+                Is_Active=True,
+                Is_Free=True,
+            )
+            if project_code:
+                free_qs = free_qs.filter(Project_Code__iexact=project_code)
+            free_keys = list(free_qs.values_list('Component_Key', flat=True).distinct())
+            combined_keys = list(dict.fromkeys([*activated_keys, *free_keys]))
+
             return Response(
                 {
                     "Status": "Success",
@@ -29695,7 +29705,8 @@ class ExtensionEntitlementStatus(APIView):
                     "Customer_Id": customer_id or None,
                     "Tenant_Slug": tenant_slug or None,
                     "Organization_Id": org_id or None,
-                    "Activated_Component_Keys": activated_keys,
+                    "Activated_Component_Keys": combined_keys,
+                    "Free_Component_Keys": free_keys,
                     "Activated_Extensions": ExtensionActivationSerializer(act_table_qs, many=True).data,
                     "All_Requests": ExtensionPurchaseRequestSerializer(qs, many=True).data,
                 },
@@ -29815,27 +29826,177 @@ def _has_verified_extension_purchase(project_code, component_key, tenant_slug):
     return req_exists
 
 
+EXTENSION_MEDIA_CONTENT_TYPES = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "gif": "image/gif",
+    "svg": "image/svg+xml",
+    "mp4": "video/mp4",
+    "webm": "video/webm",
+    "mov": "video/quicktime",
+    "m4v": "video/x-m4v",
+    "ogg": "video/ogg",
+}
+EXTENSION_VIDEO_EXTENSIONS = {"mp4", "webm", "mov", "m4v", "ogg"}
+EXTENSION_MEDIA_MAX_BYTES = 100 * 1024 * 1024
+EXTENSION_MEDIA_UPLOAD_EXPIRES = 3600
+
+
+def _extension_media_storage():
+    from django.core.files.storage import storages
+    return storages["academy_videos"]
+
+
+def _extension_media_info(file_name, file_size, media_role="media"):
+    clean_name = os.path.basename((file_name or "").strip())
+    if not clean_name:
+        return None, "File_Name is required"
+    ext = os.path.splitext(clean_name)[1].lower().lstrip(".")
+    if ext not in EXTENSION_MEDIA_CONTENT_TYPES:
+        return None, "Allowed formats: JPG, JPEG, PNG, WEBP, GIF, SVG, MP4, WEBM, MOV, M4V, OGG"
+    if media_role in ("icon", "screenshot") and ext in EXTENSION_VIDEO_EXTENSIONS:
+        return None, f"{media_role.capitalize()} only supports image files (JPG, JPEG, PNG, WEBP, GIF, SVG)"
+    try:
+        size_int = int(file_size)
+    except (TypeError, ValueError):
+        return None, "File_Size must be a valid number"
+    if size_int <= 0:
+        return None, "File_Size must be greater than zero"
+    max_bytes = getattr(settings, "EXTENSION_MEDIA_MAX_BYTES", EXTENSION_MEDIA_MAX_BYTES)
+    if size_int > max_bytes:
+        return None, f"Maximum file size is {max_bytes // (1024 * 1024)} MB"
+    return {
+        "File_Name": clean_name,
+        "File_Size": size_int,
+        "Extension": ext,
+        "Content_Type": EXTENSION_MEDIA_CONTENT_TYPES[ext],
+        "Media_Type": "video" if ext in EXTENSION_VIDEO_EXTENSIONS else "image",
+    }, None
+
+
 class ExtensionMediaUploadAPI(APIView):
-    """Upload extension icon, hero banner, or screenshot images to MEDIA_ROOT/extension_media/."""
+    """Generate a Cloudflare R2 presigned PUT URL for extension icon, hero banner, or screenshot (image/video)."""
 
     def post(self, request, tenant_name=None, *args, **kwargs):
         try:
+            data = request.data or {}
+            file_name = data.get("File_Name")
+            file_size = data.get("File_Size")
+            media_role = re.sub(r'[^a-z0-9_-]+', '', str(data.get("Media_Role") or "media").strip().lower()) or "media"
+
+            if file_name and file_size is not None:
+                info, err = _extension_media_info(file_name, file_size, media_role=media_role)
+                if err:
+                    return Response({"Status": "Failed", "Message": err}, status=status.HTTP_400_BAD_REQUEST)
+                key = f"extension-media/{media_role}/{uuid.uuid4().hex}.{info['Extension']}"
+                storage = _extension_media_storage()
+                client = storage.bucket.meta.client
+                upload_url = client.generate_presigned_url(
+                    "put_object",
+                    Params={
+                        "Bucket": storage.bucket_name,
+                        "Key": key,
+                        "ContentType": info["Content_Type"],
+                    },
+                    ExpiresIn=EXTENSION_MEDIA_UPLOAD_EXPIRES,
+                )
+                return Response(
+                    {
+                        "Status": "Success",
+                        "Key": key,
+                        "Media_Type": info["Media_Type"],
+                        "Upload_URL": upload_url,
+                        "Upload_Method": "PUT",
+                        "Upload_Headers": {"Content-Type": info["Content_Type"]},
+                        "Expires_In_Seconds": EXTENSION_MEDIA_UPLOAD_EXPIRES,
+                        "Next_Step": "Upload the file to Upload_URL using PUT, then call ExtensionMediaDirectUploadFinish/",
+                    },
+                    status=status.HTTP_201_CREATED,
+                )
+
+            # Fallback for direct multipart upload -> store in R2 under extension-media/
             upload = request.FILES.get('file')
             if not upload:
-                return Response({"Status": "Failed", "Message": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
-            ext_dir = os.path.join(settings.MEDIA_ROOT, 'extension_media')
-            os.makedirs(ext_dir, exist_ok=True)
-            safe_name = re.sub(r'[^A-Za-z0-9._-]+', '_', upload.name or 'image.png')
-            filename = f"{uuid.uuid4().hex[:10]}_{safe_name}"
-            full_path = os.path.join(ext_dir, filename)
-            with open(full_path, 'wb+') as dest:
-                for chunk in upload.chunks():
-                    dest.write(chunk)
-            media_url = f"{settings.MEDIA_URL.rstrip('/')}/extension_media/{filename}"
-            absolute_url = request.build_absolute_uri(media_url)
+                return Response(
+                    {"Status": "Failed", "Message": "File_Name and File_Size (or file) are required"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            info, err = _extension_media_info(upload.name, upload.size)
+            if err:
+                return Response({"Status": "Failed", "Message": err}, status=status.HTTP_400_BAD_REQUEST)
+            key = f"extension-media/{media_role}/{uuid.uuid4().hex}.{info['Extension']}"
+            storage = _extension_media_storage()
+            saved_key = storage.save(key, upload)
             return Response(
-                {"Status": "Success", "url": absolute_url, "path": media_url},
+                {
+                    "Status": "Success",
+                    "Key": saved_key,
+                    "url": storage.url(saved_key),
+                    "path": saved_key,
+                    "Media_Type": info["Media_Type"],
+                },
                 status=status.HTTP_201_CREATED,
+            )
+        except Exception as exc:
+            return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class ExtensionMediaDirectUploadFinishAPI(APIView):
+    """Verify Cloudflare R2 direct upload for extension media and return key + signed URL."""
+
+    def post(self, request, tenant_name=None, *args, **kwargs):
+        try:
+            data = request.data or {}
+            key = str(data.get("Key") or data.get("key") or "").strip()
+            if not key or not key.startswith("extension-media/"):
+                return Response({"Status": "Failed", "Message": "Invalid extension media storage key"}, status=status.HTTP_400_BAD_REQUEST)
+
+            ext = os.path.splitext(key)[1].lower().lstrip(".")
+            expected_content_type = EXTENSION_MEDIA_CONTENT_TYPES.get(ext)
+            if not expected_content_type:
+                return Response({"Status": "Failed", "Message": "Unsupported extension media format"}, status=status.HTTP_400_BAD_REQUEST)
+
+            storage = _extension_media_storage()
+            client = storage.bucket.meta.client
+            try:
+                result = client.head_object(Bucket=storage.bucket_name, Key=key)
+            except Exception:
+                return Response(
+                    {"Status": "Failed", "Message": "File not found in Cloudflare R2. Upload the file first."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            actual_size = result.get("ContentLength", 0)
+            actual_content_type = result.get("ContentType", "")
+            max_bytes = getattr(settings, "EXTENSION_MEDIA_MAX_BYTES", EXTENSION_MEDIA_MAX_BYTES)
+            if actual_size <= 0:
+                return Response({"Status": "Failed", "Message": "Uploaded file is empty"}, status=status.HTTP_400_BAD_REQUEST)
+            if actual_size > max_bytes:
+                try:
+                    storage.delete(key)
+                except Exception:
+                    pass
+                return Response(
+                    {"Status": "Failed", "Message": f"File is too large. Maximum is {max_bytes // (1024 * 1024)} MB"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if actual_content_type != expected_content_type:
+                return Response(
+                    {"Status": "Failed", "Message": "Uploaded file Content-Type does not match the file format"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            return Response(
+                {
+                    "Status": "Success",
+                    "Key": key,
+                    "url": storage.url(key),
+                    "File_Size_Bytes": actual_size,
+                    "Media_Type": "video" if ext in EXTENSION_VIDEO_EXTENSIONS else "image",
+                },
+                status=status.HTTP_200_OK,
             )
         except Exception as exc:
             return Response({"Status": "Failed", "Message": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
