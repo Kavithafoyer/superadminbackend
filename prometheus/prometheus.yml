@@ -1,25 +1,44 @@
-global:
-  scrape_interval: 5s
-  evaluation_interval: 5s
+# global:
+#   scrape_interval: 5s
+#   evaluation_interval: 5s
 
-scrape_configs:
-  - job_name: 'superadmin-local'
-    scrape_interval: 5s
-    metrics_path: '/prometheus/metrics'
-    scheme: 'https'
-    tls_config:
-      insecure_skip_verify: true
-    static_configs:
-      - targets: ['127.0.0.1:8000']
+# scrape_configs:
+#   - job_name: 'superadmin-local'
+#     scrape_interval: 5s
+#     metrics_path: '/prometheus/metrics'
+#     scheme: 'https'
+#     tls_config:
+#       insecure_skip_verify: true
+#     static_configs:
+#       - targets: ['127.0.0.1:8000']
 
-  - job_name: 'hrm-local'
-    scrape_interval: 5s
-    metrics_path: '/metrics'
-    scheme: 'https'
-    tls_config:
-      insecure_skip_verify: true
-    static_configs:
-      - targets: ['127.0.0.1:8001']
-
+#   - job_name: "hrm-api"
+#     metrics_path: "/metrics/"
+#     scheme: https
+#     tls_config:
+#       insecure_skip_verify: true
+#     static_configs:
+#       - targets: ["host.docker.internal:8001"]
 # Run locally in Command Prompt / PowerShell from the prometheus folder:
 # prometheus.exe --config.file=prometheus.yml
+
+
+#-----------
+
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: "crm-api"
+    metrics_path: "/internal-metrics/"
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true
+    static_configs:
+      - targets: ["127.0.0.1:8000"]
+  - job_name: "hrm-api"
+    metrics_path: "/metrics/"
+    scheme: https
+    tls_config:
+      insecure_skip_verify: true
+    static_configs:
+      - targets: ["127.0.0.1:8001"]

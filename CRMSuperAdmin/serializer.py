@@ -5241,10 +5241,76 @@ class PurchaseInvoiceSerializer(_LicenseAuditSerializerMixin):
 
 
 class SubscriptionCouponSerializer(serializers.ModelSerializer):
+    Redemptions_Count = serializers.SerializerMethodField()
 
     class Meta:
-        model =SubscriptionCoupon
+        model = SubscriptionCoupon
         fields = '__all__'
+
+    def get_Redemptions_Count(self, obj):
+        return SubscriptionCouponRedemption.objects.filter(
+            Coupon_Id=obj, Is_Deleted=False
+        ).count()
+
+    def validate(self, attrs):
+        instance = getattr(self, 'instance', None)
+        is_partial = getattr(self, 'partial', False)
+
+        # Skip full business validation on soft-delete patches
+        if is_partial and set(attrs.keys()).issubset({'Is_Deleted', 'Status'}):
+            return attrs
+
+        code = attrs.get('Coupon_Code', instance.Coupon_Code if instance else '')
+        code = str(code or '').strip().upper()
+        if not code:
+            raise serializers.ValidationError({'Coupon_Code': 'Coupon Code is required.'})
+        attrs['Coupon_Code'] = code
+
+        dup_qs = SubscriptionCoupon.objects.filter(Coupon_Code__iexact=code, Is_Deleted=False)
+        if instance is not None:
+            dup_qs = dup_qs.exclude(pk=instance.pk)
+        if dup_qs.exists():
+            raise serializers.ValidationError({'Coupon_Code': f"Coupon code '{code}' already exists."})
+
+        name = attrs.get('Coupon_Name', instance.Coupon_Name if instance else '')
+        if not str(name or '').strip():
+            raise serializers.ValidationError({'Coupon_Name': 'Coupon Name is required.'})
+        attrs['Coupon_Name'] = str(name).strip()
+
+        dtype = str(attrs.get('Discount_Type', instance.Discount_Type if instance else 'Percentage') or 'Percentage').strip()
+        dval = attrs.get('Discount_Value', instance.Discount_Value if instance else 0)
+        try:
+            dval_num = float(dval)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError({'Discount_Value': 'Discount Value must be a valid number.'})
+
+        if dval_num <= 0:
+            raise serializers.ValidationError({'Discount_Value': 'Discount Value must be greater than 0.'})
+        if 'percent' in dtype.lower() or dtype == '%':
+            if dval_num > 100:
+                raise serializers.ValidationError({'Discount_Value': 'Percentage discount cannot exceed 100%.'})
+
+        valid_from = attrs.get('Valid_From', instance.Valid_From if instance else None)
+        valid_to = attrs.get('Valid_To', instance.Valid_To if instance else None)
+        if not valid_from or not valid_to:
+            raise serializers.ValidationError({'Valid_From': 'Both Valid From and Valid To dates are required.'})
+        if valid_to < valid_from:
+            raise serializers.ValidationError({'Valid_To': 'Valid To date cannot be earlier than Valid From date.'})
+
+        per_tenant = attrs.get('Redemptions_Per_Tenant', instance.Redemptions_Per_Tenant if instance else 1)
+        if per_tenant is None or int(per_tenant) < 1:
+            raise serializers.ValidationError({'Redemptions_Per_Tenant': 'Redemptions per Tenant must be at least 1.'})
+
+        max_red = attrs.get('Maximum_Redemptions', instance.Maximum_Redemptions if instance else None)
+        if max_red is not None:
+            if int(max_red) < 1:
+                raise serializers.ValidationError({'Maximum_Redemptions': 'Maximum Redemptions must be at least 1.'})
+            if int(max_red) < int(per_tenant):
+                raise serializers.ValidationError({
+                    'Maximum_Redemptions': 'Maximum Redemptions cannot be less than Redemptions per Tenant.'
+                })
+
+        return attrs
 
 class SubscriptionCouponSerializers(serializers.ModelSerializer):
 

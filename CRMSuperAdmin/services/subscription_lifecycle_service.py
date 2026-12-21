@@ -314,6 +314,8 @@ def serialize_subscription_lifecycle_row(s, paid_sub_ids=None):
         "Additional_Storage": add_storage,
         "Total_Storage_GB": base_storage + add_storage,
         "UnitPrice": s.UnitPrice or 0,
+        "Server_cost": s.Server_cost or 0,
+        "Operation_cost": s.Operation_cost or 0,
         "SuscriptionAmount": s.SuscriptionAmount or 0,
         "TaxPercentage": s.TaxPercentage or 0,
         "TaxAmount": s.TaxAmount or 0,
