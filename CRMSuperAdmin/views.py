@@ -2341,6 +2341,165 @@ class PlanLookupsAPIView(APIView):
             )
 
 
+class ProductPlanEditionListWithoutPagination(APIView):
+    """Unpaginated cascading lookup: Product_Id prefetches Plans; Product_Id + Plan_Id lists related Editions."""
+
+    @staticmethod
+    def _resolve_product(raw_product):
+        val = str(raw_product).strip()
+        qs = ProductMaster.objects.filter(Is_Deleted=False)
+        if val.isdigit():
+            return qs.filter(id=int(val)).first()
+        return qs.filter(
+            Q(Product_Id__iexact=val) | Q(Product_Code__iexact=val) | Q(Product_Name__iexact=val)
+        ).first()
+
+    @staticmethod
+    def _resolve_plan(plans_qs, raw_plan):
+        val = str(raw_plan).strip()
+        if val.isdigit():
+            return plans_qs.filter(id=int(val)).first()
+        return plans_qs.filter(Q(Plan_Id__iexact=val) | Q(Plan_Name__iexact=val)).first()
+
+    @staticmethod
+    def _serialize_plan(plan_obj):
+        ed = getattr(plan_obj, 'ProductEdition_id', None)
+        return {
+            "id": plan_obj.id,
+            "Plan_Id": plan_obj.Plan_Id,
+            "Plan_Name": plan_obj.Plan_Name,
+            "Plantype": plan_obj.Plantype,
+            "billing_cycle": plan_obj.billing_cycle,
+            "Planmonth_price": plan_obj.Planmonth_price,
+            "Planyear_price": plan_obj.Planyear_price,
+            "UnitPrice": plan_obj.UnitPrice,
+            "Currency_Type": plan_obj.Currency_Type,
+            "No_Of_Users": plan_obj.No_Of_Users,
+            "AllocatedStorage": plan_obj.AllocatedStorage,
+            "ProductEdition_id": plan_obj.ProductEdition_id_id,
+            "ProductEdition_Name": (ed.Edition_Name if ed else plan_obj.ProductEdition_Name),
+            "Is_Active_Flg": plan_obj.Is_Active_Flg,
+        }
+
+    @staticmethod
+    def _serialize_edition(ed_obj):
+        prod = getattr(ed_obj, 'Product_Id', None)
+        return {
+            "id": ed_obj.id,
+            "Edition_Id": ed_obj.Edition_Id,
+            "Edition_Code": ed_obj.Edition_Code,
+            "Edition_Name": ed_obj.Edition_Name,
+            "Description": ed_obj.Description,
+            "Product_Id": ed_obj.Product_Id_id,
+            "Product_Code": prod.Product_Code if prod else None,
+            "Product_Name": prod.Product_Name if prod else None,
+            "Is_Active": ed_obj.Is_Active,
+        }
+
+    def _handle(self, params):
+        raw_product = (
+            params.get('Product_Id')
+            or params.get('product_id')
+            or params.get('Product')
+            or params.get('product')
+            or params.get('Product_Code')
+        )
+        if raw_product is None or str(raw_product).strip() == '':
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Product_Id is required."}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        product = self._resolve_product(raw_product)
+        if product is None:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Product not found."}),
+                content_type='application/json',
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        plans_qs = (
+            Plan.objects.filter(
+                Q(Product=product) | Q(ProductEdition_id__Product_Id=product),
+                Is_Deleted=False,
+                Is_Archived=False,
+                Is_Active_Flg=True,
+            )
+            .select_related('Product', 'ProductEdition_id')
+            .prefetch_related('Product_Feature', 'AllocatedAddons')
+            .distinct()
+            .order_by('id')
+        )
+        plans_data = [self._serialize_plan(p) for p in plans_qs]
+
+        raw_plan = (
+            params.get('Plan_Id')
+            or params.get('plan_id')
+            or params.get('Plan')
+            or params.get('plan')
+        )
+        selected_plan_data = None
+        editions_data = []
+
+        if raw_plan is not None and str(raw_plan).strip() != '':
+            selected_plan = self._resolve_plan(plans_qs, raw_plan)
+            if selected_plan is None:
+                return HttpResponse(
+                    JSONRenderer().render({"status": False, "Error": "Plan not found for the selected product."}),
+                    content_type='application/json',
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            selected_plan_data = self._serialize_plan(selected_plan)
+            editions_qs = (
+                ProductEdition.objects.select_related('Product_Id')
+                .filter(Product_Id=product, Is_Deleted=False, Is_Active=True)
+                .order_by('id')
+            )
+            if selected_plan.ProductEdition_id_id:
+                editions_qs = editions_qs.filter(id=selected_plan.ProductEdition_id_id)
+            editions_data = [self._serialize_edition(ed) for ed in editions_qs]
+
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "product": {
+                    "id": product.id,
+                    "Product_Id": product.Product_Id,
+                    "Product_Code": product.Product_Code,
+                    "Product_Name": product.Product_Name,
+                },
+                "selected_plan": selected_plan_data,
+                "plans_count": len(plans_data),
+                "plans": plans_data,
+                "editions_count": len(editions_data),
+                "editions": editions_data,
+            }),
+            content_type='application/json',
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
 class AddonLookupsAPIView(APIView):
     """
     Returns available Product and Tax lookups for Addon creation/editing from ProductMaster (or Userlookup fallback).
@@ -21040,7 +21199,11 @@ class LicenseMasterCRUD(_ProductCategoryStyleCRUDView):
     code_fields = ("License_Id", "License_Key")
     entity_label = "LicenseMaster"
     select_related_fields = ("Customer_Id", "Product_Id", "Plan_Id", "ProductEdition_id", "Subscription_Id")
-    prefetch_related_fields = ("entitlements",)
+    prefetch_related_fields = ("entitlements", "assignments")
+
+    def _after_save(self, instance):
+        if instance and instance.assignments.filter(Is_Deleted=False).exists():
+            _sync_license_assigned_users(instance)
 
 
 class LicenseMasterListwithPagination(ListAPIView):

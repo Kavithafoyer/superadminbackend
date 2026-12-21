@@ -442,6 +442,7 @@ path('StatusLookup/', StatusLookupAPIView.as_view(), name='status-lookup'),
 path('ModuleMasterLookups/', ModuleMasterLookupsAPIView.as_view(), name='module-master-lookups'),
 path('ProductEditionLookups/', ProductEditionLookupsAPIView.as_view(), name='product-edition-lookups'),
 path('PlanLookups/', PlanLookupsAPIView.as_view(), name='plan-lookups'),
+path('ProductPlanEditionListWithoutPagination/', ProductPlanEditionListWithoutPagination.as_view(), name='product-plan-edition-list-without-pagination'),
 path('ProductMasterFilter/', ProductMasterFilterAPI.as_view()),
 path('ProductMasterExport/', ProductMasterExportAPI.as_view()),
 
