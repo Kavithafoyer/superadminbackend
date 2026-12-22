@@ -7708,16 +7708,30 @@ class UserFilesandUrlsCRUD(ListAPIView):
     permission_classes = [DjangoModelPermissions]
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data
-            # ## print("data",data)
-            db=request.headers
-            if data['File'] != '':
-                decoded_data = base64.b64decode((data['File']))
-                data['File'] = ContentFile(decoded_data, name=data['FileName'])
-            file = UserFilesandUrls.objects.all().order_by('FileID').last()
-            # ## print("file",file)
-            if file != None:
-                fileid = int(file.FileID[5:]) + 1
+            data = request.data.copy()
+            if not data.get('Created_By') and getattr(request.user, 'pk', None):
+                data['Created_By'] = request.user.pk
+            if not data.get('Updated_By') and getattr(request.user, 'pk', None):
+                data['Updated_By'] = request.user.pk
+
+            raw_name = str(data.get('FileName') or 'attachment').strip()
+            if UserFilesandUrls.objects.filter(FileName=raw_name).exists():
+                import os as _os
+                stem, ext = _os.path.splitext(raw_name)
+                raw_name = f"{stem}_{timezone.now().strftime('%Y%m%d%H%M%S%f')}{ext}"
+            data['FileName'] = raw_name
+            if not str(data.get('Description') or '').strip():
+                data['Description'] = raw_name
+
+            if data.get('File', '') != '':
+                file_str = str(data['File'])
+                if 'base64,' in file_str:
+                    file_str = file_str.split('base64,', 1)[1]
+                decoded_data = base64.b64decode(file_str)
+                data['File'] = ContentFile(decoded_data, name=raw_name)
+            file = UserFilesandUrls.objects.all().order_by('id').last()
+            if file is not None and file.FileID and str(file.FileID).startswith('File') and str(file.FileID[4:]).isdigit():
+                fileid = int(file.FileID[4:]) + 1
                 data['FileID'] = "File" + str(fileid).zfill(8)
             else:
                 data['FileID'] = "File" + "00000001"
@@ -12485,6 +12499,23 @@ class TicketManagementCRUD(ListAPIView):
 
             module = TicketManagement.objects.get(id=ticket_id)
 
+            if (
+                str(module.Type_Name or '').strip().lower() == 'customer'
+                and 'Ticket_Status' in data
+                and str(data.get('Ticket_Status') or '').strip() != str(module.Ticket_Status or '').strip()
+            ):
+                uid = getattr(request.user, 'pk', None)
+                is_owner_or_lead = bool(
+                    getattr(request.user, 'is_superuser', False)
+                    or (uid and module.Assigned_To_id == uid)
+                    or (uid and getattr(module, 'Team_Lead_id', None) == uid)
+                )
+                if not is_owner_or_lead:
+                    return Response(
+                        {"Error": "You do not have permission to update this ticket's status."},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+
             # ðŸ”¹ Handle base64 file update
             file_data = data.get('File')
             file_name = data.get('File_Name')
@@ -12534,6 +12565,20 @@ class TicketManagementCRUD(ListAPIView):
         try:
             data = request.data
             module = TicketManagement.objects.get(id=data['id'])
+            if (
+                str(module.Type_Name or '').strip().lower() == 'customer'
+                and 'Ticket_Status' in data
+                and str(data.get('Ticket_Status') or '').strip() != str(module.Ticket_Status or '').strip()
+            ):
+                uid = getattr(request.user, 'pk', None)
+                is_owner_or_lead = bool(
+                    getattr(request.user, 'is_superuser', False)
+                    or (uid and module.Assigned_To_id == uid)
+                    or (uid and getattr(module, 'Team_Lead_id', None) == uid)
+                )
+                if not is_owner_or_lead:
+                    output = JSONRenderer().render({"Error": "You do not have permission to update this ticket's status."})
+                    return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
             serializer = TicketManagementSerializer(instance=module,data=data,partial=True)
             if serializer.is_valid():
                 serializer.save()
@@ -48172,6 +48217,12 @@ def TicketManagementCommonFilter(
             Assigned_To=request.user
         )
 
+    elif tab == "unassigned":
+
+        queryset = queryset.filter(
+            Assigned_To__isnull=True
+        )
+
     elif tab in TICKET_STATUS_MAPPING:
 
         queryset = queryset.filter(
@@ -48221,6 +48272,8 @@ def TicketManagementCommonFilter(
             Q(Tenant_Id__tenant_name__icontains=search) |
             Q(Tenant_Id__tenant_code__icontains=search) |
             Q(Tenant_Id__subdomain__icontains=search) |
+            Q(Tenant_Id__account__Organization_Name__icontains=search) |
+            Q(Tenant_Id__account__Account_Id__icontains=search) |
 
             # Product Search
             Q(Product_Id__Product_Name__icontains=search) |
@@ -48244,6 +48297,7 @@ def TicketManagementCommonFilter(
     return queryset.select_related(
         "Organization_Id",
         "Tenant_Id",
+        "Tenant_Id__account",
         "Product_Id",
         "Partner_Id",
         "PartnerTeamMember_Id",
@@ -48405,6 +48459,23 @@ class TicketManagementCRUD(ListAPIView):
 
             module = TicketManagement.objects.get(id=ticket_id)
 
+            if (
+                str(module.Type_Name or '').strip().lower() == 'customer'
+                and 'Ticket_Status' in data
+                and str(data.get('Ticket_Status') or '').strip() != str(module.Ticket_Status or '').strip()
+            ):
+                uid = getattr(request.user, 'pk', None)
+                is_owner_or_lead = bool(
+                    getattr(request.user, 'is_superuser', False)
+                    or (uid and module.Assigned_To_id == uid)
+                    or (uid and getattr(module, 'Team_Lead_id', None) == uid)
+                )
+                if not is_owner_or_lead:
+                    return Response(
+                        {"Error": "You do not have permission to update this ticket's status."},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+
             # 🔹 Handle base64 file update
             file_data = data.get('File')
             file_name = data.get('File_Name')
@@ -48461,6 +48532,20 @@ class TicketManagementCRUD(ListAPIView):
             data.pop("Created_Date", None)
             data.pop("TicketManagement_Id", None)
             module = TicketManagement.objects.get(id=data['id'])
+            if (
+                str(module.Type_Name or '').strip().lower() == 'customer'
+                and 'Ticket_Status' in data
+                and str(data.get('Ticket_Status') or '').strip() != str(module.Ticket_Status or '').strip()
+            ):
+                uid = getattr(request.user, 'pk', None)
+                is_owner_or_lead = bool(
+                    getattr(request.user, 'is_superuser', False)
+                    or (uid and module.Assigned_To_id == uid)
+                    or (uid and getattr(module, 'Team_Lead_id', None) == uid)
+                )
+                if not is_owner_or_lead:
+                    output = JSONRenderer().render({"Error": "You do not have permission to update this ticket's status."})
+                    return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
             serializer = TicketManagementSerializer(instance=module,data=data,partial=True)
             if serializer.is_valid():
                 serializer.save(Updated_By=request.user,Updated_Date=timezone.now())

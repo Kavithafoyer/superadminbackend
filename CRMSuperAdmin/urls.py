@@ -9,7 +9,7 @@ from CRMSuperAdmin.extension_invoice_delivery import (
 
 from django.urls import path
 from CRMSuperAdmin.views import *
-from .customer_tickets import TicketActions, TicketTenants
+from .customer_tickets import ProductPurchasedCustomersAPI, TicketActions, TicketTenants
 from partner.views import PartnerMailConfigurationCRUD
 
 from .revenue_reports import RevenueReportsDashboardAPI, RevenueReportsBreakdownAPI
@@ -20,6 +20,7 @@ from .revenue_filters import RevenueReportsFiltersAPI
 
 urlpatterns=[
     path('TicketTenants/', TicketTenants.as_view()),
+    path('TicketProductCustomers/', ProductPurchasedCustomersAPI.as_view(), name='ticket-product-customers'),
     path('CustomerTickets/', TicketActions.as_view()),
     path('RevenueReportsFiltersAPI/', RevenueReportsFiltersAPI.as_view(), name='revenue-reports-filters'),
     path('RevenueReportsExportAPI/', RevenueReportsExportAPI.as_view(), name='revenue-reports-export'),

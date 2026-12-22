@@ -6818,6 +6818,18 @@ class TicketUserSerializer(serializers.ModelSerializer):
 
 
 class TicketTenantSerializer(serializers.ModelSerializer):
+    account_name = serializers.SerializerMethodField()
+    account_code = serializers.SerializerMethodField()
+
+    def get_account_name(self, obj):
+        if getattr(obj, 'account', None):
+            return obj.account.Organization_Name or obj.account.Contact_Name
+        return None
+
+    def get_account_code(self, obj):
+        if getattr(obj, 'account', None):
+            return obj.account.Account_Id
+        return None
 
     class Meta:
         model = TenantLifecycleProfile
@@ -6827,6 +6839,9 @@ class TicketTenantSerializer(serializers.ModelSerializer):
             'tenant_name',
             'subdomain',
             'product_name'
+            'product_name',
+            'account_name',
+            'account_code',
         ]
 
 class TicketProductSerializer(serializers.ModelSerializer):
@@ -6919,14 +6934,15 @@ class TicketManagementSerializer(serializers.ModelSerializer):
         # Customer Ticket Validation
         if ticket_type == 'Customer':
 
-            if not tenant and not (
+            requester_name = get_value('Name')
+            if not tenant and not product and not requester_name and not (
                 is_legacy_partial
                 and 'Tenant_Id' not in attrs
                 and not type_name_in_input
                 and getattr(instance, 'Tenant_Id_id', None) is None
             ):
                 raise serializers.ValidationError({
-                    'Tenant_Id': 'Tenant is required'
+                    'Tenant_Id': 'Customer or Tenant is required'
                 })
 
             if partner or partner_member:
@@ -6936,6 +6952,28 @@ class TicketManagementSerializer(serializers.ModelSerializer):
                         'for customer tickets'
                     )
                 })
+
+            assigned_to = get_value('Assigned_To')
+            next_status = str(get_value('Ticket_Status') or 'New').strip()
+            restricted_statuses = {'In Progress', 'Testing', 'Fixed'}
+            if instance is None:
+                if not assigned_to and next_status in restricted_statuses:
+                    raise serializers.ValidationError({
+                        'Ticket_Status': (
+                            'Newly created unassigned customer tickets must remain New '
+                            'and cannot start as In Progress, Testing, or Fixed.'
+                        )
+                    })
+                if not assigned_to and 'Ticket_Status' not in attrs:
+                    attrs['Ticket_Status'] = 'New'
+            else:
+                if 'Ticket_Status' in attrs and next_status in restricted_statuses and not assigned_to:
+                    raise serializers.ValidationError({
+                        'Ticket_Status': (
+                            'Cannot move an unassigned ticket to In Progress, Testing, or Fixed. '
+                            'Assign the ticket first.'
+                        )
+                    })
 
         # Partner Ticket Validation
         elif ticket_type == 'Partner':
@@ -7091,9 +7129,15 @@ class TicketManagementSerializers(serializers.ModelSerializer):
     def get_Customer_Name(self, obj):
 
         if obj.Tenant_Id:
+            if getattr(obj.Tenant_Id, 'account', None):
+                return (
+                    obj.Tenant_Id.account.Organization_Name
+                    or obj.Tenant_Id.account.Contact_Name
+                    or obj.Tenant_Id.tenant_name
+                )
             return obj.Tenant_Id.tenant_name
 
-        return None
+        return obj.Name or None
 
     def get_Product_Name(self, obj):
 
