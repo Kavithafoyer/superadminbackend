@@ -443,6 +443,7 @@ path('ModuleMasterLookups/', ModuleMasterLookupsAPIView.as_view(), name='module-
 path('ProductEditionLookups/', ProductEditionLookupsAPIView.as_view(), name='product-edition-lookups'),
 path('PlanLookups/', PlanLookupsAPIView.as_view(), name='plan-lookups'),
 path('ProductPlanEditionListWithoutPagination/', ProductPlanEditionListWithoutPagination.as_view(), name='product-plan-edition-list-without-pagination'),
+path('CustomerProductListWithoutPagination/', CustomerProductListWithoutPagination.as_view(), name='customer-product-list-without-pagination'),
 path('ProductMasterFilter/', ProductMasterFilterAPI.as_view()),
 path('ProductMasterExport/', ProductMasterExportAPI.as_view()),
 

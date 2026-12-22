@@ -2500,6 +2500,126 @@ class ProductPlanEditionListWithoutPagination(APIView):
             )
 
 
+class CustomerProductListWithoutPagination(APIView):
+    """Return unpaginated list of active ProductMaster records linked to a Customer / Account."""
+
+    @staticmethod
+    def _resolve_account(raw_customer):
+        val = str(raw_customer).strip()
+        qs = Account.objects.filter(Is_Deleted=False)
+        if val.isdigit():
+            return qs.filter(id=int(val)).first()
+        return qs.filter(
+            Q(Account_Id__iexact=val) | Q(Organization_Name__iexact=val) | Q(Contact_Name__iexact=val)
+        ).first()
+
+    def _handle(self, params):
+        raw_customer = (
+            params.get('Customer_Id')
+            or params.get('customer_id')
+            or params.get('Account_Id')
+            or params.get('account_id')
+            or params.get('id')
+        )
+        if raw_customer is None or str(raw_customer).strip() == '':
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Customer_Id or Account_Id is required."}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        account = self._resolve_account(raw_customer)
+        if account is None:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Customer / Account not found."}),
+                content_type='application/json',
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        product_ids = set(
+            Subscriptions.objects.filter(Customer_Id=account, Is_Deleted=False, Product_Id__isnull=False)
+            .values_list('Product_Id_id', flat=True)
+        )
+        product_ids.update(
+            LicenseMaster.objects.filter(Customer_Id=account, Is_Deleted=False, Product_Id__isnull=False)
+            .values_list('Product_Id_id', flat=True)
+        )
+        product_ids.update(
+            PurchaseActivation.objects.filter(Customer_Id=account, Is_Deleted=False, Product_Id__isnull=False)
+            .values_list('Product_Id_id', flat=True)
+        )
+
+        primary_product = str(getattr(account, 'Primary_Product', '') or '').strip()
+        if primary_product:
+            product_ids.update(
+                ProductMaster.objects.filter(
+                    Q(Product_Id__iexact=primary_product)
+                    | Q(Product_Code__iexact=primary_product)
+                    | Q(Product_Name__iexact=primary_product),
+                    Is_Deleted=False,
+                ).values_list('id', flat=True)
+            )
+
+        products_qs = (
+            ProductMaster.objects.filter(id__in=product_ids, Is_Deleted=False, Is_Active=True)
+            .select_related('Category_id')
+            .order_by('id')
+        )
+
+        results = []
+        for prod in products_qs:
+            cat = getattr(prod, 'Category_id', None)
+            results.append({
+                "id": prod.id,
+                "Product_Id": prod.Product_Id,
+                "Product_Code": prod.Product_Code,
+                "Product_Name": prod.Product_Name,
+                "Description": prod.Description,
+                "Category_id": prod.Category_id_id,
+                "Category_Name": cat.Category_Name if cat else prod.Category,
+                "Current_version": prod.Current_version,
+                "Lifecycle_stage": prod.Lifecycle_stage,
+                "Status": prod.Status,
+                "Is_Active": prod.Is_Active,
+            })
+
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "customer": {
+                    "id": account.id,
+                    "Account_Id": getattr(account, 'Account_Id', None),
+                    "Organization_Name": getattr(account, 'Organization_Name', None),
+                    "Contact_Name": getattr(account, 'Contact_Name', None),
+                },
+                "count": len(results),
+                "results": results,
+            }),
+            content_type='application/json',
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
 class AddonLookupsAPIView(APIView):
     """
     Returns available Product and Tax lookups for Addon creation/editing from ProductMaster (or Userlookup fallback).
