@@ -1,27 +1,120 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
-<body style="margin:0;background:#f5f3ff;font-family:Arial,sans-serif;color:#1e1b2e">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 10px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;background:#fff;border:1px solid #e9e3f6;border-radius:12px">
-<tr><td style="padding:26px;background:#4c1d95;color:#fff"><strong>Pegatto</strong><h1 style="margin:12px 0 0;font-size:24px">Invoice {{ invoice.Invoice_No }}</h1></td></tr>
-<tr><td style="padding:26px">
-<p>Hello {{ customer_name }},</p>
-<p>Here are the details of your invoice.</p>
-<table width="100%" cellpadding="7" cellspacing="0" style="border-collapse:collapse;border-bottom:1px solid #e9e3f6;text-align:left">
-<tr><th scope="row">Invoice date</th><td>{{ invoice.Invoice_Date|date:"d M Y"|default:"-" }}</td></tr>
-<tr><th scope="row">Due date</th><td>{{ invoice.Due_Date|date:"d M Y"|default:"-" }}</td></tr>
-<tr><th scope="row">Status</th><td>{{ invoice.Status }}</td></tr>
-{% if invoice.Purchase_Id %}<tr><th scope="row">Purchase</th><td>{{ invoice.Purchase_Id.Purchase_Id }}</td></tr>{% endif %}
-{% if subscription %}<tr><th scope="row">Subscription</th><td>{{ subscription }}</td></tr>{% endif %}
-<tr><th scope="row">Product</th><td>{{ invoice.Product_Name|default:"-" }}</td></tr>
-<tr><th scope="row">Plan / edition</th><td>{{ invoice.Plan_Edition_Name|default:"-" }}</td></tr>
-{% if addons %}<tr><th scope="row">Add-ons</th><td>{{ addons|join:", " }}</td></tr>{% endif %}
-<tr><th scope="row">Subtotal</th><td>{{ invoice.Currency }} {{ invoice.Amount_Excl_Tax|floatformat:2 }}</td></tr>
-<tr><th scope="row">Tax</th><td>{{ invoice.Currency }} {{ invoice.Tax_Amount|floatformat:2 }}</td></tr>
-<tr><th scope="row">Invoice total</th><td>{{ invoice.Currency }} {{ invoice.Total_Amount|floatformat:2 }}</td></tr>
-<tr style="background:#f5f3ff"><th scope="row">Balance due</th><td><strong>{{ invoice.Currency }} {{ balance|floatformat:2 }}</strong></td></tr>
-</table>
-{% if invoice.Notes %}<p>{{ invoice.Notes|linebreaksbr }}</p>{% endif %}
-{% if pay_url %}<p style="margin:24px 0"><a href="{{ pay_url }}" style="display:inline-block;background:#6222cc;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold">Pay Now</a></p>{% endif %}
-</td></tr></table></td></tr></table>
-</body></html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Invoice {{ invoice.Invoice_No }} — Pegatto</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f2fb;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,'Helvetica Neue',Arial,sans-serif;color:#1e293b;-webkit-font-smoothing:antialiased;line-height:1.5;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f2fb;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border:1px solid #e5dff5;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(98,34,204,0.08);">
+          <!-- Header -->
+          <tr>
+            <td style="padding:28px 32px;background:linear-gradient(135deg,#4c1d95 0%,#6222cc 100%);background-color:#5b21b6;color:#ffffff;">
+              <div style="font-size:13px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#ddd6fe;">Pegatto Billing</div>
+              <h1 style="margin:8px 0 4px;font-size:24px;font-weight:700;letter-spacing:-0.02em;color:#ffffff;line-height:1.25;">Invoice {{ invoice.Invoice_No }}</h1>
+              <div style="font-size:13px;color:#ede9fe;">
+                Status: <strong style="color:#ffffff;">{{ invoice.Status }}</strong>
+                {% if invoice.Due_Date %} &middot; Due {{ invoice.Due_Date|date:"d M Y" }}{% endif %}
+              </div>
+            </td>
+          </tr>
+
+          <!-- Body -->
+          <tr>
+            <td style="padding:28px 32px;">
+              <p style="margin:0 0 8px;font-size:15px;font-weight:600;color:#0f172a;">Hello {{ customer_name }},</p>
+              <p style="margin:0 0 20px;font-size:14px;color:#475569;line-height:1.6;">
+                Please find the summary of your Pegatto invoice below. Use the button below to complete payment securely without logging in.
+              </p>
+
+              <!-- Details Card -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;font-size:13px;">
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#64748b;background:#f8fafc;width:42%;">Invoice Date</th>
+                  <td style="padding:11px 16px;color:#0f172a;font-weight:500;">{{ invoice.Invoice_Date|date:"d M Y"|default:"-" }}</td>
+                </tr>
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Due Date</th>
+                  <td style="padding:11px 16px;color:#0f172a;font-weight:500;">{{ invoice.Due_Date|date:"d M Y"|default:"-" }}</td>
+                </tr>
+                {% if invoice.Purchase_Id %}
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Purchase Order</th>
+                  <td style="padding:11px 16px;color:#6222cc;font-weight:600;">{{ invoice.Purchase_Id.Purchase_Id }}</td>
+                </tr>
+                {% endif %}
+                {% if subscription %}
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Subscription ID</th>
+                  <td style="padding:11px 16px;color:#0f172a;font-weight:600;">{{ subscription }}</td>
+                </tr>
+                {% endif %}
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Product</th>
+                  <td style="padding:11px 16px;color:#0f172a;font-weight:500;">{{ invoice.Product_Name|default:"-" }}</td>
+                </tr>
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Plan / Edition</th>
+                  <td style="padding:11px 16px;color:#0f172a;font-weight:500;">{{ invoice.Plan_Edition_Name|default:"-" }}</td>
+                </tr>
+                {% if addons %}
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Add-ons</th>
+                  <td style="padding:11px 16px;color:#0f172a;">{{ addons|join:", " }}</td>
+                </tr>
+                {% endif %}
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Subtotal</th>
+                  <td align="right" style="padding:11px 16px;color:#334155;font-variant-numeric:tabular-nums;">{{ invoice.Currency }} {{ invoice.Amount_Excl_Tax|floatformat:2 }}</td>
+                </tr>
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Tax</th>
+                  <td align="right" style="padding:11px 16px;color:#334155;font-variant-numeric:tabular-nums;">{{ invoice.Currency }} {{ invoice.Tax_Amount|floatformat:2 }}</td>
+                </tr>
+                <tr style="border-bottom:1px solid #e5dff5;">
+                  <th scope="row" align="left" style="padding:11px 16px;font-weight:600;color:#334155;background:#f8fafc;">Invoice Total</th>
+                  <td align="right" style="padding:11px 16px;color:#0f172a;font-weight:600;font-variant-numeric:tabular-nums;">{{ invoice.Currency }} {{ invoice.Total_Amount|floatformat:2 }}</td>
+                </tr>
+                <tr style="background-color:#f5f3ff;">
+                  <th scope="row" align="left" style="padding:14px 16px;font-size:14px;font-weight:700;color:#4c1d95;">Balance Due</th>
+                  <td align="right" style="padding:14px 16px;font-size:16px;font-weight:800;color:#6222cc;font-variant-numeric:tabular-nums;">{{ invoice.Currency }} {{ balance|floatformat:2 }}</td>
+                </tr>
+              </table>
+
+              {% if invoice.Notes %}
+              <div style="margin-top:18px;padding:12px 16px;background-color:#f8fafc;border-left:3px solid #6222cc;border-radius:6px;font-size:13px;color:#475569;line-height:1.55;">
+                {{ invoice.Notes|linebreaksbr }}
+              </div>
+              {% endif %}
+
+              {% if pay_url %}
+              <table role="presentation" cellspacing="0" cellpadding="0" style="margin:26px 0 8px;">
+                <tr>
+                  <td align="center" style="border-radius:10px;background-color:#6222cc;">
+                    <a href="{{ pay_url }}" style="display:inline-block;padding:13px 28px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;letter-spacing:0.01em;">Pay Now &rarr;</a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:8px 0 0;font-size:12px;color:#64748b;">
+                If the button doesn&rsquo;t open, copy this link into your browser:<br>
+                <a href="{{ pay_url }}" style="color:#6222cc;word-break:break-all;">{{ pay_url }}</a>
+              </p>
+              {% endif %}
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="padding:18px 32px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;text-align:center;">
+              This is an automated billing notification from <strong style="color:#334155;">Pegatto</strong>. Please contact support if you have any questions.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

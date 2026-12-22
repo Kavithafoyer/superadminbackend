@@ -27109,14 +27109,15 @@ class SubscriptionAutoRenewalUpdate(APIView):
                 })
 
             billing_cycle = str(
-                subscription.SubscriptionPeriod
-            ).lower()
+                subscription.SubscriptionPeriod or ""
+            ).strip().lower().replace("-", "_").replace(" ", "_")
 
             if billing_cycle not in [
                 "monthly",
                 "quarterly",
                 "half_yearly",
-                "yearly"
+                "yearly",
+                "annual",
             ]:
                 raise ValidationError({
                     "Error": "Recurring billing cycle is required."
@@ -27149,9 +27150,20 @@ class SubscriptionAutoRenewalUpdate(APIView):
             user=user
         )
 
+        mode = (
+            "auto_debit"
+            if subscription.Auto_Renewal_Flag and bool(getattr(subscription, "Recurring_Mandate_Authorized", False))
+            else "auto_invoice" if subscription.Auto_Renewal_Flag else "manual"
+        )
         return Response({
-            "Message": "Auto-renewal updated successfully.",
+            "Message": (
+                "Auto-renewal enabled (auto-invoice + payment link; recurring mandate not authorized)."
+                if mode == "auto_invoice"
+                else "Auto-renewal updated successfully."
+            ),
             "Auto_Renewal_Flag": subscription.Auto_Renewal_Flag,
+            "Auto_Renewal_Type": mode,
+            "Recurring_Mandate_Authorized": bool(getattr(subscription, "Recurring_Mandate_Authorized", False)),
             "Data": get_subscription_data(subscription)
         }, status=status.HTTP_200_OK)
 
@@ -27767,36 +27779,11 @@ class RenewalFilterAPI(APIView):
     permission_classes = [IsAdminUser]
 
     def _handle(self, params):
-        from CRMSuperAdmin.services.subscription_lifecycle_service import (
-            _resolve_paid_subscription_ids,
-        )
         from CRMSuperAdmin.services.subscription_renewal_service import (
-            filter_subscription_renewals_qs,
-            serialize_renewal_row,
+            filter_and_serialize_renewals,
         )
 
-        qs = filter_subscription_renewals_qs(params)
-        total = qs.count()
-        try:
-            page = max(1, int(params.get("page") or 1))
-        except (TypeError, ValueError):
-            page = 1
-        try:
-            page_size = min(100, max(1, int(params.get("page_size") or 20)))
-        except (TypeError, ValueError):
-            page_size = 20
-
-        start = (page - 1) * page_size
-        items = list(qs[start : start + page_size])
-        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in items])
-        serialized = [serialize_renewal_row(s, paid_sub_ids=paid_sub_ids) for s in items]
-        payload = {
-            "status": True,
-            "count": total,
-            "page": page,
-            "page_size": page_size,
-            "results": serialized,
-        }
+        payload = filter_and_serialize_renewals(params, paginate=True)
         return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
 
     def get(self, request, *args, **kwargs):
@@ -27842,26 +27829,21 @@ class RenewalExportAPI(APIView):
     permission_classes = [IsAdminUser]
 
     def _export(self, params):
-        from CRMSuperAdmin.services.subscription_lifecycle_service import (
-            _resolve_paid_subscription_ids,
-        )
         from CRMSuperAdmin.services.subscription_renewal_service import (
-            filter_subscription_renewals_qs,
-            serialize_renewal_row,
+            filter_and_serialize_renewals,
         )
 
-        qs = list(filter_subscription_renewals_qs(params))
-        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in qs])
+        rows = filter_and_serialize_renewals(params, paginate=False)["results"]
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="subscription_renewals_schedule.csv"'
         writer = csv.writer(response)
         writer.writerow([
-            "Subscription No", "Customer Name", "Tenant Code", "Product",
-            "Plan Name", "Billing Cycle", "Renewal Date", "Days Remaining",
-            "Renewal Amount", "Currency", "Auto Renewal", "Payment Status", "Renewal Status",
+            "Subscription ID", "Customer Name", "Tenant Code", "Product",
+            "Plan", "Billing Cycle", "Renewal Date", "Days Remaining",
+            "Renewal Amount", "Currency", "Renewal Mode", "Payment Status",
+            "Renewal Status", "Purchase Order No", "Invoice No",
         ])
-        for s in qs:
-            row = serialize_renewal_row(s, paid_sub_ids=paid_sub_ids)
+        for row in rows:
             writer.writerow([
                 row["Subscription_Id"],
                 row["Customer_Name"],
@@ -27873,9 +27855,11 @@ class RenewalExportAPI(APIView):
                 "" if row["Days_Remaining"] is None else str(row["Days_Remaining"]),
                 str(row["Renewal_Amount"]),
                 row["Currency_Code"],
-                "Yes" if row["Auto_Renewal_Flag"] else "No",
-                row["Last_Payment_Status"],
+                row.get("Renewal_Mode_Label") or ("Automatic" if row["Auto_Renewal_Flag"] else "Manual"),
+                row.get("Payment_Status_Label") or row["Last_Payment_Status"],
                 row["Renewal_Status_Label"],
+                row.get("Purchase_Order_No") or "",
+                row.get("Invoice_No") or "",
             ])
         return response
 
@@ -27949,77 +27933,176 @@ class RenewalPreviewAPI(APIView):
 
 
 class RenewalProcessAPI(APIView):
-    """Steps 1-6: Execute manual renewal (payment, create SUB1002 linked to SUB1001, update validity)."""
+    """Create or reuse unified Renewal PO + PurchaseInvoice (never extends subscription until paid)."""
 
     permission_classes = [IsAdminUser]
 
     def post(self, request, *args, **kwargs):
         from CRMSuperAdmin.services.subscription_renewal_service import (
-            process_manual_renewal,
+            initiate_renewal_order,
+        )
+
+        user = get_admin_user(request)
+        data = request.data or {}
+        sub_id = data.get("Subscription_Id") or data.get("id")
+        ren_mode = str(data.get("Renewal_Mode") or "manual").strip().lower()
+        if ren_mode not in ("manual", "automatic"):
+            ren_mode = "manual"
+        res = initiate_renewal_order(sub_id, user, data, renewal_mode=ren_mode)
+        calc = res["calculation"]
+        calc_json = {k: v for k, v in calc.items() if not k.startswith("_") and k not in ("target_plan", "addons", "coupon")}
+        calc_json["target_plan_id"] = calc["target_plan"].id if calc["target_plan"] else None
+        calc_json["target_plan_name"] = calc["target_plan"].Plan_Name if calc["target_plan"] else res["subscription"].Plan_Name
+
+        sub = res["subscription"]
+        po = res["purchase_order"]
+        inv = res["purchase_invoice"]
+        ren = res["renewal"]
+
+        return Response({
+            "status": True,
+            "mode": "payment_pending",
+            "reused": res["reused"],
+            "Message": (
+                f"Existing renewal order {po.Purchase_Id} & invoice {inv.Invoice_No} reused — awaiting payment."
+                if res["reused"]
+                else f"Renewal order {po.Purchase_Id} & invoice {inv.Invoice_No} created — awaiting payment."
+            ),
+            "Data": {
+                "subscription": {
+                    "id": sub.id,
+                    "Subscription_Id": sub.Subscription_Id,
+                    "status": sub.status,
+                },
+                "purchase_order": {
+                    "id": po.id,
+                    "Purchase_Id": po.Purchase_Id,
+                    "Order_Type": po.Order_Type,
+                    "Amount": float(po.Amount or 0),
+                    "Payment_Status": po.Payment_Status,
+                    "Activation_Status": po.Activation_Status,
+                },
+                "purchase_invoice": {
+                    "id": inv.id,
+                    "Invoice_No": inv.Invoice_No,
+                    "Total_Amount": float(inv.Total_Amount or 0),
+                    "Status": inv.Status,
+                    "Due_Date": inv.Due_Date.isoformat() if inv.Due_Date else None,
+                },
+                "renewal": {
+                    "id": ren.id,
+                    "Renewal_Id": ren.Renewal_Id,
+                    "Renewal_Status": ren.Renewal_Status,
+                    "Payment_Status": ren.Payment_Status,
+                    "Renewal_Mode": ren.Renewal_Mode,
+                },
+                "calculation": calc_json,
+            },
+        }, status=status.HTTP_200_OK)
+
+
+class RenewalPaymentLinkAPI(APIView):
+    """Generate and optionally email a secure signed customer renewal checkout link."""
+
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        from CRMSuperAdmin.purchase_invoice_delivery import invoice_link_origin
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            generate_renewal_payment_link,
+        )
+
+        user = get_admin_user(request)
+        data = request.data or {}
+        sub_id = data.get("Subscription_Id") or data.get("id")
+        send_email_flag = bool(data.get("Send_Email", True))
+        origin = invoice_link_origin(request)
+        res = generate_renewal_payment_link(
+            sub_id,
+            user,
+            payload=data,
+            send_email=send_email_flag,
+            fallback_origin=origin,
+        )
+        return Response({
+            "status": True,
+            "Message": (
+                f"Payment link generated and emailed to {res['recipient_email']}."
+                if res["email_sent"]
+                else (
+                    f"Payment link generated (email failed: {res['email_error']})."
+                    if send_email_flag and res["email_error"]
+                    else "Payment link generated successfully."
+                )
+            ),
+            "Data": res,
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionGracePeriodExtendAPI(APIView):
+    """Extend a subscription's grace period (admin-only, requires days & reason, audited)."""
+
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            extend_grace_period,
             serialize_renewal_row,
         )
 
         user = get_admin_user(request)
         data = request.data or {}
         sub_id = data.get("Subscription_Id") or data.get("id")
-        res = process_manual_renewal(sub_id, user, data)
-        calc = res["calculation"]
-        calc_json = {k: v for k, v in calc.items() if not k.startswith("_") and k not in ("target_plan", "addons", "coupon")}
-
-        old_sub = res["old_subscription"]
-        new_sub = res["new_subscription"]
-        inv = res["invoice"]
-        pay = res["payment"]
-        ren = res["renewal"]
-        pinv = res.get("purchase_invoice")
-
+        sub = extend_grace_period(
+            sub_id,
+            user,
+            data.get("Extension_Days"),
+            data.get("Reason") or data.get("Remarks"),
+        )
         return Response({
             "status": True,
-            "mode": res["mode"],
-            "Message": (
-                f"Subscription {old_sub.Subscription_Id} renewed to {new_sub.Subscription_Id} successfully."
-                if new_sub
-                else f"Renewal invoice {inv.Invoice_Id} created awaiting customer payment."
-            ),
-            "Data": {
-                "old_subscription": {
-                    "id": old_sub.id,
-                    "Subscription_Id": old_sub.Subscription_Id,
-                    "status": old_sub.status,
-                    "Is_Archived": old_sub.Is_Archived,
-                },
-                "new_subscription": serialize_renewal_row(new_sub) if new_sub else None,
-                "renewal": {
-                    "id": ren.id,
-                    "Renewal_Id": ren.Renewal_Id,
-                    "Renewal_Status": ren.Renewal_Status,
-                    "Payment_Status": ren.Payment_Status,
-                },
-                "invoice": {
-                    "id": inv.id,
-                    "Invoice_Id": inv.Invoice_Id,
-                    "NetAmount": inv.NetAmount,
-                    "Payment_Status": inv.Payment_Status,
-                },
-                "purchase_invoice": {
-                    "id": pinv.id,
-                    "Invoice_No": pinv.Invoice_No,
-                    "Total_Amount": float(pinv.Total_Amount or 0),
-                    "Status": pinv.Status,
-                }
-                if pinv
-                else None,
-                "payment": {
-                    "id": pay.id,
-                    "Payment_Id": pay.Payment_Id,
-                    "paid_amount": pay.paid_amount,
-                    "Payment_Mode": pay.Payment_Mode,
-                    "status": pay.status,
-                }
-                if pay
-                else None,
-                "calculation": calc_json,
-            },
+            "Message": f"Grace period extended until {sub.Grace_Period_End_Date.isoformat()}.",
+            "Data": serialize_renewal_row(sub),
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionRenewalHistoryAPI(APIView):
+    """Retrieve renewal history for a subscription."""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            build_renewal_detail_payload,
+            resolve_subscription,
+        )
+
+        sub_id = request.query_params.get("Subscription_Id") or request.query_params.get("id")
+        sub = resolve_subscription(sub_id, lock=False)
+        payload = build_renewal_detail_payload(sub)
+        return Response({
+            "status": True,
+            "Data": payload["renewal_history"],
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionReminderHistoryAPI(APIView):
+    """Retrieve reminder log history for a subscription."""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            build_renewal_detail_payload,
+            resolve_subscription,
+        )
+
+        sub_id = request.query_params.get("Subscription_Id") or request.query_params.get("id")
+        sub = resolve_subscription(sub_id, lock=False)
+        payload = build_renewal_detail_payload(sub)
+        return Response({
+            "status": True,
+            "Data": payload["reminders"],
         }, status=status.HTTP_200_OK)
 
 

@@ -1719,6 +1719,9 @@ class Subscriptions(models.Model):
     # Subscription Billing Configuration
     Currency_Code = models.CharField(max_length=10, default='INR')
     Grace_Period_Days = models.PositiveIntegerField(default=0)
+    Grace_Period_End_Date = models.DateField(blank=True, null=True)
+    Billing_Anchor_Day = models.PositiveSmallIntegerField(blank=True, null=True)
+    Recurring_Mandate_Authorized = models.BooleanField(default=False)
 
     # Trial Management
     Trial_Start_Date = models.DateField(blank=True, null=True)
@@ -1780,6 +1783,8 @@ class SubscriptionCoupon(models.Model):
 
     # Status Management
     Status = models.CharField(max_length=20, blank=True, null=True)
+    Apply_Renewals = models.BooleanField(default=True)
+    Allow_Stacking = models.BooleanField(default=False)
     Is_Deleted = models.BooleanField(default=False)
 
     # Audit Fields
@@ -2028,6 +2033,51 @@ class Renewal(models.Model):
     Payment_id = models.ForeignKey(Payments,on_delete=models.CASCADE,null=True,blank=True)
     Payment_Status = models.CharField(max_length=20,default="pending",blank=True,null= True)
 
+    # Unified Renewal Cycle & Modern Billing Links (additive)
+    RENEWAL_MODE_CHOICES = [
+        ('manual', 'Manual'),
+        ('automatic', 'Automatic'),
+    ]
+    Purchase_Order_Id = models.ForeignKey(
+        'PurchaseActivation',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='renewal_records',
+    )
+    Purchase_Invoice_Id = models.ForeignKey(
+        'PurchaseInvoice',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='renewal_records',
+    )
+    Renewal_Mode = models.CharField(max_length=20, choices=RENEWAL_MODE_CHOICES, default='manual', blank=True, null=True)
+    Cycle_Key = models.CharField(max_length=100, unique=True, blank=True, null=True)
+    Billing_Cycle = models.CharField(max_length=30, blank=True, null=True)
+    Previous_Start_Date = models.DateField(blank=True, null=True)
+    Previous_End_Date = models.DateField(blank=True, null=True)
+    Renewal_Start_Date = models.DateField(blank=True, null=True)
+    Renewal_End_Date = models.DateField(blank=True, null=True)
+    Renewal_Due_Date = models.DateField(blank=True, null=True)
+    Grace_Period_End_Date = models.DateField(blank=True, null=True)
+    Plan_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Addon_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Discount_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Coupon_Code = models.CharField(max_length=50, blank=True, null=True)
+    Coupon_Discount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Taxable_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Total_Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    Currency = models.CharField(max_length=10, default='INR', blank=True, null=True)
+    Renewed_Date = models.DateTimeField(blank=True, null=True)
+    Renewed_By = models.ForeignKey(
+        UserAdmin,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='completed_renewals',
+    )
+
     @property
     def Product(self):
         return self.Product_Id
@@ -2051,6 +2101,9 @@ class RenewalReminderLog(models.Model):
     Status = models.CharField(max_length=20, default='sent')
     Error_Message = models.TextField(blank=True, null=True)
     Sent_At = models.DateTimeField(default=timezone.now)
+    Cycle_End_Date = models.DateField(blank=True, null=True)
+    Dedupe_Key = models.CharField(max_length=120, unique=True, blank=True, null=True)
+    Next_Reminder_Date = models.DateField(blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False)
     Created_By = models.ForeignKey(
         UserAdmin,
@@ -3126,6 +3179,14 @@ class PurchaseActivation(models.Model):
     Edition_Id = models.ForeignKey('ProductEdition', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_activations')
     Plan_Edition_Name = models.CharField(max_length=150, blank=True, null=True)
     Purchase_Channel = models.CharField(max_length=100, default='Direct', blank=True, null=True)
+    ORDER_TYPE_CHOICES = [
+        ('new_subscription', 'New Subscription'),
+        ('renewal', 'Renewal'),
+        ('upgrade', 'Upgrade'),
+        ('downgrade', 'Downgrade'),
+    ]
+    Order_Type = models.CharField(max_length=30, choices=ORDER_TYPE_CHOICES, default='new_subscription', blank=True, null=True)
+    Renewal_Cycle_Key = models.CharField(max_length=100, unique=True, blank=True, null=True)
     Partner_Id = models.ForeignKey('partner.Partner', on_delete=models.SET_NULL, blank=True, null=True, related_name='purchase_activations')
     Purchase_Date = models.DateField(default=timezone.localdate, blank=True, null=True)
     Amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
