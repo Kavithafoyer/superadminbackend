@@ -18,10 +18,26 @@ class ApprovableMixin(models.Model):
 
 
 class NotificationEvent(models.Model):
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+    )
+
+    organization_id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='notification_events',
+        blank=True,
+        null=True,
+    )
     event_code = models.CharField(max_length=100, unique=True, db_index=True)
     event_name = models.CharField(max_length=255)
-    app_name = models.CharField(max_length=100)
-    model_name = models.CharField(max_length=100)
+    app_name = models.CharField(max_length=100, blank=True, default='CRMSuperAdmin')
+    model_name = models.CharField(max_length=100, blank=True, default='')
+    trigger_condition = models.TextField(blank=True, default='')
+    description = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active')
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -109,17 +125,55 @@ class NotificationRecipient(models.Model):
         ('CC', 'CC'),
         ('BCC', 'BCC'),
     )
+    RECIPIENT_MODE_CHOICES = (
+        ('User', 'User'),
+        ('Role', 'Role'),
+        ('Group', 'Group'),
+        ('Dynamic', 'Dynamic'),
+    )
 
     workflow = models.ForeignKey(
         NotificationWorkflow,
         on_delete=models.CASCADE,
         related_name='recipients',
+        blank=True,
+        null=True,
+    )
+    template = models.ForeignKey(
+        'NotificationTemplate',
+        on_delete=models.CASCADE,
+        related_name='recipients',
+        blank=True,
+        null=True,
+    )
+    event = models.ForeignKey(
+        NotificationEvent,
+        on_delete=models.CASCADE,
+        related_name='recipients',
+        blank=True,
+        null=True,
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name='sa_notification_recipients',
+        blank=True,
+        null=True,
     )
+    role = models.ForeignKey(
+        'authapp.RoleMaster',
+        on_delete=models.SET_NULL,
+        related_name='notification_recipients',
+        blank=True,
+        null=True,
+    )
+    recipient_mode = models.CharField(
+        max_length=30,
+        choices=RECIPIENT_MODE_CHOICES,
+        default='User',
+    )
+    recipient_role = models.CharField(max_length=150, blank=True, default='')
+    recipient_label = models.CharField(max_length=255, blank=True, default='')
     recipient_type = models.CharField(
         max_length=10,
         choices=RECIPIENT_TYPE_CHOICES,
@@ -133,18 +187,49 @@ class NotificationRecipient(models.Model):
         ordering = ['step_number', 'id']
 
     def __str__(self):
-        return f"{self.workflow_id} Step {self.step_number} -> {self.user_id} ({self.recipient_type})"
+        target = self.user_id or self.recipient_role or self.recipient_label or 'Unassigned'
+        return f"Step {self.step_number} -> {target} ({self.recipient_type})"
 
 
 class NotificationTemplate(models.Model):
+    STATUS_CHOICES = (
+        ('Draft', 'Draft'),
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+    )
+
     workflow = models.OneToOneField(
         NotificationWorkflow,
         on_delete=models.CASCADE,
         related_name='template',
+        blank=True,
+        null=True,
     )
+    event = models.ForeignKey(
+        NotificationEvent,
+        on_delete=models.CASCADE,
+        related_name='templates',
+        blank=True,
+        null=True,
+    )
+    organization_id = models.ForeignKey(
+        'CRMUserAdmin.Userorganizationmaster',
+        on_delete=models.CASCADE,
+        related_name='notification_templates',
+        blank=True,
+        null=True,
+    )
+    template_name = models.CharField(max_length=255, blank=True, default='')
+    channels = models.JSONField(default=list, blank=True)
+    channel_configs = models.JSONField(default=dict, blank=True)
+    user_preferences = models.JSONField(default=dict, blank=True)
+    variables = models.JSONField(default=list, blank=True)
     subject = models.CharField(max_length=255)
     body_template = models.TextField()
     html_enabled = models.BooleanField(default=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active')
+    is_active = models.BooleanField(default=True)
+    is_deleted = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -152,7 +237,7 @@ class NotificationTemplate(models.Model):
         db_table = 'sa_notification_template'
 
     def __str__(self):
-        return f"Template for {self.workflow_id}: {self.subject}"
+        return f"{self.template_name or self.subject}"
 
 
 class ApprovalRequest(models.Model):

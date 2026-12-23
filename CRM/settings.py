@@ -181,8 +181,8 @@ CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
 # Middleware
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
-    'django_prometheus.middleware.PrometheusBeforeMiddleware',
-    'CRM.prometheus_middleware.ProductPrometheusMiddleware',
+    # 'django_prometheus.middleware.PrometheusBeforeMiddleware',
+    # 'CRM.prometheus_middleware.ProductPrometheusMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -191,7 +191,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'CRMSuperAdmin.UpdateLastActivityMiddleware.UpdateLastActivityMiddleware',
-    'django_prometheus.middleware.PrometheusAfterMiddleware',
+    # 'django_prometheus.middleware.PrometheusAfterMiddleware',
 ]
 
 USE_X_FORWARDED_FOR = True
@@ -218,65 +218,65 @@ ASGI_APPLICATION = 'CRM.asgi.application'
 
 
 # Local DB
-DATABASES = {
+# DATABASES = {
 
-        'default': {
-        'NAME': 'pegattosuperadmin',
-        'ENGINE': 'django.db.backends.postgresql_psycopg2',
-        'USER': 'postgres',
-        'PASSWORD': '123',
-        'HOST': '127.0.0.1',
-        'PORT': '5432'
-    }
-}
+#         'default': {
+#         'NAME': 'superadmindb',
+#         'ENGINE': 'django.db.backends.postgresql_psycopg2',
+#         'USER': 'postgres',
+#         'PASSWORD': '123',
+#         'HOST': '127.0.0.1',
+#         'PORT': '5432'
+#     }
+# }
 
 
 
 
 # ==========================================
 
-# DATABASES = {
-#     'default': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('DB_NAME'),
-#         'USER': config('DB_USER'),
-#         'PASSWORD': config('DB_PASSWORD'),
-#         'HOST': config('DB_HOST'),
-#         'PORT': config('DB_PORT'),
-#     },
-#     'Product_Bolt': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('BOLT_DB_NAME'),
-#         'USER': config('BOLT_DB_USER'),
-#         'PASSWORD': config('BOLT_DB_PASSWORD'),
-#         'HOST': config('BOLT_DB_HOST'),
-#         'PORT': config('BOLT_DB_PORT'),
-#     },
-#     'Product_FelixHR': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('FelixHR_DB_NAME'),
-#         'USER': config('FelixHR_DB_USER'),
-#         'PASSWORD': config('FelixHR_DB_PASSWORD'),
-#         'HOST': config('FelixHR_DB_HOST'),
-#         'PORT': config('FelixHR_DB_PORT'),
-#     },
-#     'Product_CRM': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('CRM_DB_NAME'),
-#         'USER': config('CRM_DB_USER'),
-#         'PASSWORD': config('CRM_DB_PASSWORD'),
-#         'HOST': config('CRM_DB_HOST'),
-#         'PORT': config('CRM_DB_PORT'),
-#     },
-#     'Product_Qintra': {
-#         'ENGINE': 'django.db.backends.postgresql',
-#         'NAME': config('QINTRA_DB_NAME'),
-#         'USER': config('QINTRA_DB_USER'),
-#         'PASSWORD': config('QINTRA_DB_PASSWORD'),
-#         'HOST': config('QINTRA_DB_HOST'),
-#         'PORT': config('QINTRA_DB_PORT'),
-#     }
-# }
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('DB_NAME'),
+        'USER': config('DB_USER'),
+        'PASSWORD': config('DB_PASSWORD'),
+        'HOST': config('DB_HOST'),
+        'PORT': config('DB_PORT'),
+    },
+    'Product_Bolt': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('BOLT_DB_NAME'),
+        'USER': config('BOLT_DB_USER'),
+        'PASSWORD': config('BOLT_DB_PASSWORD'),
+        'HOST': config('BOLT_DB_HOST'),
+        'PORT': config('BOLT_DB_PORT'),
+    },
+    'Product_FelixHR': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('FelixHR_DB_NAME'),
+        'USER': config('FelixHR_DB_USER'),
+        'PASSWORD': config('FelixHR_DB_PASSWORD'),
+        'HOST': config('FelixHR_DB_HOST'),
+        'PORT': config('FelixHR_DB_PORT'),
+    },
+    'Product_CRM': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('CRM_DB_NAME'),
+        'USER': config('CRM_DB_USER'),
+        'PASSWORD': config('CRM_DB_PASSWORD'),
+        'HOST': config('CRM_DB_HOST'),
+        'PORT': config('CRM_DB_PORT'),
+    },
+    'Product_Qintra': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': config('QINTRA_DB_NAME'),
+        'USER': config('QINTRA_DB_USER'),
+        'PASSWORD': config('QINTRA_DB_PASSWORD'),
+        'HOST': config('QINTRA_DB_HOST'),
+        'PORT': config('QINTRA_DB_PORT'),
+    }
+}
 
 
 # LOCAL DB

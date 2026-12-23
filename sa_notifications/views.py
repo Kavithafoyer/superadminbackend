@@ -46,6 +46,61 @@ class NotificationEventViewSet(_SuperAdminModelViewSet):
     queryset = NotificationEvent.objects.all()
     serializer_class = NotificationEventSerializer
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        if params.get('organization_id'):
+            qs = qs.filter(organization_id=params.get('organization_id'))
+        if params.get('status'):
+            qs = qs.filter(status__iexact=params.get('status'))
+        if params.get('search'):
+            term = params.get('search').strip()
+            from django.db.models import Q
+            qs = qs.filter(Q(event_code__icontains=term) | Q(event_name__icontains=term) | Q(trigger_condition__icontains=term))
+        return qs
+
+
+class NotificationEventlistwithoutpaginaton(APIView):
+    """Unpaginated list of NotificationEvent records for dropdowns and Events & Triggers table."""
+
+    permission_classes = [IsSuperAdminPermission]
+
+    def _list(self, params):
+        from django.db.models import Q
+
+        qs = NotificationEvent.objects.all().order_by('event_code', 'id')
+        org_id = params.get('organization_id') or params.get('Organization_Id')
+        if org_id not in (None, ''):
+            qs = qs.filter(organization_id=org_id)
+
+        status_val = params.get('status') or params.get('Status')
+        if status_val and str(status_val).strip().lower() != 'all':
+            qs = qs.filter(status__iexact=str(status_val).strip())
+
+        is_active = params.get('is_active')
+        if is_active is not None and str(is_active).strip() != '':
+            qs = qs.filter(is_active=str(is_active).strip().lower() in ('true', '1', 'yes'))
+
+        search = params.get('search')
+        if search:
+            term = str(search).strip()
+            qs = qs.filter(
+                Q(event_code__icontains=term)
+                | Q(event_name__icontains=term)
+                | Q(trigger_condition__icontains=term)
+                | Q(app_name__icontains=term)
+                | Q(model_name__icontains=term)
+            )
+
+        data = NotificationEventSerializer(qs, many=True).data
+        return Response({'status': True, 'count': len(data), 'results': data}, status=status.HTTP_200_OK)
+
+    def get(self, request):
+        return self._list(request.query_params)
+
+    def post(self, request):
+        return self._list(request.data or {})
+
 
 class NotificationWorkflowViewSet(_SuperAdminModelViewSet):
     queryset = NotificationWorkflow.objects.select_related('event', 'template').prefetch_related('conditions', 'recipients__user')
@@ -58,13 +113,51 @@ class NotificationConditionViewSet(_SuperAdminModelViewSet):
 
 
 class NotificationRecipientViewSet(_SuperAdminModelViewSet):
-    queryset = NotificationRecipient.objects.select_related('workflow', 'user')
+    queryset = NotificationRecipient.objects.select_related('workflow', 'template', 'event', 'user', 'role')
     serializer_class = NotificationRecipientSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        if params.get('template'):
+            qs = qs.filter(template_id=params.get('template'))
+        if params.get('event'):
+            qs = qs.filter(event_id=params.get('event'))
+        if params.get('workflow'):
+            qs = qs.filter(workflow_id=params.get('workflow'))
+        return qs
 
 
 class NotificationTemplateViewSet(_SuperAdminModelViewSet):
-    queryset = NotificationTemplate.objects.select_related('workflow')
+    queryset = NotificationTemplate.objects.filter(is_deleted=False).select_related('workflow', 'event', 'organization_id').prefetch_related('recipients__user', 'recipients__role')
     serializer_class = NotificationTemplateSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        if params.get('organization_id'):
+            qs = qs.filter(organization_id=params.get('organization_id'))
+        if params.get('event'):
+            qs = qs.filter(event_id=params.get('event'))
+        if params.get('status'):
+            qs = qs.filter(status__iexact=params.get('status'))
+        if params.get('channel'):
+            qs = qs.filter(channels__contains=[params.get('channel')])
+        if params.get('search'):
+            term = params.get('search').strip()
+            from django.db.models import Q
+            qs = qs.filter(
+                Q(template_name__icontains=term)
+                | Q(subject__icontains=term)
+                | Q(event__event_name__icontains=term)
+                | Q(event__event_code__icontains=term)
+            )
+        return qs
+
+    def perform_destroy(self, instance):
+        instance.is_deleted = True
+        instance.is_active = False
+        instance.save(update_fields=['is_deleted', 'is_active', 'updated_at'])
 
 
 class ApprovalInboxView(APIView):
