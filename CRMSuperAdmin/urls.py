@@ -904,6 +904,31 @@ path('JobAlertCRUD/', JobAlertCRUD.as_view()),
 path('JobAlertAction/', JobAlertAction.as_view()),
 path('TenantRuntimeConfig/', TenantRuntimeConfig.as_view()),
 
+# Global Feature Flags (ProductCategory pattern + tenant-wise targeting & evaluation)
+path('GlobalFeatureFlagCRUD/', GlobalFeatureFlagCRUD.as_view(), name='global-feature-flag-crud'),
+path('GlobalFeatureFlagListwithPagination/', GlobalFeatureFlagListwithPagination.as_view(), name='global-feature-flag-list-paginated'),
+path('GlobalFeatureFlagSearch/', GlobalFeatureFlagSearch.as_view(), name='global-feature-flag-search'),
+path('GlobalFeatureFlaglistwithoutpaginaton/', GlobalFeatureFlaglistwithoutpaginaton.as_view(), name='global-feature-flag-list-without-pagination'),
+path('GlobalFeatureFlagFilter/', GlobalFeatureFlagFilter.as_view(), name='global-feature-flag-filter'),
+path('GlobalFeatureFlagKPI/', GlobalFeatureFlagKPIAPI.as_view(), name='global-feature-flag-kpi'),
+path('GlobalFeatureFlagLookups/', GlobalFeatureFlagLookupsAPI.as_view(), name='global-feature-flag-lookups'),
+path('GlobalFeatureFlagExport/', GlobalFeatureFlagExportAPI.as_view(), name='global-feature-flag-export'),
+path('GlobalFeatureFlagToggle/', GlobalFeatureFlagToggleAPI.as_view(), name='global-feature-flag-toggle'),
+path('GlobalFeatureFlagTenantOverrideCRUD/', GlobalFeatureFlagTenantOverrideCRUD.as_view(), name='global-feature-flag-tenant-override-crud'),
+path('GlobalFeatureFlagEvaluate/', GlobalFeatureFlagEvaluateAPI.as_view(), name='global-feature-flag-evaluate'),
+
+# Data Retention Policies (ProductCategory pattern + tenant-wise overrides & evaluation)
+path('DataRetentionPolicyCRUD/', DataRetentionPolicyCRUD.as_view(), name='data-retention-policy-crud'),
+path('DataRetentionPolicyListwithPagination/', DataRetentionPolicyListwithPagination.as_view(), name='data-retention-policy-list-paginated'),
+path('DataRetentionPolicySearch/', DataRetentionPolicySearch.as_view(), name='data-retention-policy-search'),
+path('DataRetentionPolicylistwithoutpaginaton/', DataRetentionPolicylistwithoutpaginaton.as_view(), name='data-retention-policy-list-without-pagination'),
+path('DataRetentionPolicyFilter/', DataRetentionPolicyFilter.as_view(), name='data-retention-policy-filter'),
+path('DataRetentionPolicyKPI/', DataRetentionPolicyKPIAPI.as_view(), name='data-retention-policy-kpi'),
+path('DataRetentionPolicyLookups/', DataRetentionPolicyLookupsAPI.as_view(), name='data-retention-policy-lookups'),
+path('DataRetentionPolicyExport/', DataRetentionPolicyExportAPI.as_view(), name='data-retention-policy-export'),
+path('DataRetentionPolicyToggle/', DataRetentionPolicyToggleAPI.as_view(), name='data-retention-policy-toggle'),
+path('DataRetentionPolicyEvaluate/', DataRetentionPolicyEvaluateAPI.as_view(), name='data-retention-policy-evaluate'),
+
 # Demo Requests
 path('DemoRequestCRUD/', DemoRequestCRUD.as_view(), name='demo-request-crud'),
 path('DemoRequestListwithPagination/', DemoRequestListwithPagination.as_view(), name='demo-request-list-paginated'),

@@ -7401,6 +7401,414 @@ class TicketEscalateSerializer(serializers.Serializer):
     )
 
 
+# ===============================================================
+# Global Feature Flags Serializers
+# ===============================================================
+def _normalize_flag_type(raw):
+    val = str(raw or "boolean").strip().lower()
+    if "release" in val or "version" in val:
+        return "release"
+    if "config" in val or "value" in val:
+        return "configuration"
+    return "boolean"
+
+
+def _normalize_rollout_strategy(raw):
+    val = str(raw or "all_tenants").strip().lower()
+    if "percent" in val:
+        return "percentage"
+    if "selected" in val or "group" in val:
+        return "selected_tenants"
+    if "plan" in val:
+        return "by_plan"
+    return "all_tenants"
+
+
+def _resolve_m2m_items(raw_items, model_cls, lookup_fields):
+    """Resolve list of integer PKs or string codes/names into (pk_list, display_names)."""
+    if raw_items is None:
+        return None, None
+    if isinstance(raw_items, str):
+        raw_items = [x.strip() for x in raw_items.split(",") if x.strip()]
+    if not isinstance(raw_items, list):
+        return [], []
+    pks = []
+    names = []
+    for item in raw_items:
+        if isinstance(item, dict):
+            item_id = item.get("id")
+            item_name = item.get("name") or item.get("label") or item.get("code")
+            if item_id and str(item_id).isdigit():
+                pks.append(int(item_id))
+            if item_name:
+                names.append(str(item_name))
+            continue
+        txt = str(item).strip()
+        if not txt:
+            continue
+        if txt.isdigit():
+            pks.append(int(txt))
+            continue
+        names.append(txt)
+        q_filter = Q()
+        for f in lookup_fields:
+            q_filter |= Q(**{f"{f}__iexact": txt})
+        match = model_cls.objects.filter(q_filter, Is_Deleted=False).first()
+        if match:
+            pks.append(match.pk)
+    return list(dict.fromkeys(pks)), list(dict.fromkeys(names))
+
+
+class GlobalFeatureFlagTenantOverrideSerializer(serializers.ModelSerializer):
+    Flag_Key = serializers.CharField(source='Feature_Flag.Flag_Key', read_only=True)
+    Flag_Name = serializers.CharField(source='Feature_Flag.Flag_Name', read_only=True)
+
+    class Meta:
+        model = GlobalFeatureFlagTenantOverride
+        fields = '__all__'
+
+
+class GlobalFeatureFlagAuditLogSerializer(serializers.ModelSerializer):
+    Changed_By_Name = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = GlobalFeatureFlagAuditLog
+        fields = '__all__'
+
+    def get_Changed_By_Name(self, obj):
+        if obj.Changed_By:
+            return getattr(obj.Changed_By, 'username', None) or getattr(obj.Changed_By, 'email', None) or str(obj.Changed_By_id)
+        return 'System'
+
+
+class GlobalFeatureFlagSerializer(serializers.ModelSerializer):
+    Product_Details = serializers.SerializerMethodField(read_only=True)
+    Module_Details = serializers.SerializerMethodField(read_only=True)
+    Target_Plan_Details = serializers.SerializerMethodField(read_only=True)
+    Dependency_Details = serializers.SerializerMethodField(read_only=True)
+    Tenant_Override_Count = serializers.SerializerMethodField(read_only=True)
+    Scope = serializers.SerializerMethodField(read_only=True)
+    Created_By_Name = serializers.SerializerMethodField(read_only=True)
+    Updated_By_Name = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = GlobalFeatureFlag
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        if hasattr(data, 'dict'):
+            data = data.dict()
+        elif hasattr(data, 'copy'):
+            data = data.copy()
+
+        # Key/Code aliases from UI
+        if not data.get('Flag_Key'):
+            for alias in ('Key_Code', 'Key', 'Code', 'flag_key', 'key'):
+                if data.get(alias):
+                    data['Flag_Key'] = data.get(alias)
+                    break
+
+        if 'Flag_Type' in data:
+            data['Flag_Type'] = _normalize_flag_type(data.get('Flag_Type'))
+        if 'Rollout_Strategy' in data:
+            data['Rollout_Strategy'] = _normalize_rollout_strategy(data.get('Rollout_Strategy'))
+            if data['Rollout_Strategy'] == 'all_tenants' and 'Rollout_Percentage' not in data:
+                data['Rollout_Percentage'] = 100
+
+        # Resolve Products (IDs or names/codes)
+        raw_products = data.get('Products') if 'Products' in data else data.get('Product_Ids')
+        if raw_products is not None:
+            pks, names = _resolve_m2m_items(raw_products, ProductMaster, ('Product_Name', 'Product_Code', 'Product_Id'))
+            data['Products'] = pks
+            if names and not data.get('Product_Names'):
+                data['Product_Names'] = names
+
+        # Resolve Modules (IDs or names/codes)
+        raw_modules = data.get('Modules') if 'Modules' in data else data.get('Module_Ids')
+        if raw_modules is not None:
+            pks, names = _resolve_m2m_items(raw_modules, ModuleMaster, ('Module_name', 'Module_Code', 'Module_key'))
+            data['Modules'] = pks
+            if names and not data.get('Module_Names'):
+                data['Module_Names'] = names
+
+        # Resolve Target Plans
+        raw_plans = data.get('Target_Plans') if 'Target_Plans' in data else data.get('Plan_Ids')
+        if raw_plans is not None:
+            pks, names = _resolve_m2m_items(raw_plans, Plan, ('Plan_Name', 'Plan_Id'))
+            data['Target_Plans'] = pks
+            if names and not data.get('Target_Plan_Names'):
+                data['Target_Plan_Names'] = names
+
+        # Resolve Dependencies
+        raw_deps = data.get('Dependent_Flags') if 'Dependent_Flags' in data else data.get('Dependency_Ids')
+        if raw_deps is not None:
+            pks, _ = _resolve_m2m_items(raw_deps, GlobalFeatureFlag, ('Flag_Key', 'Flag_Name', 'Flag_Id'))
+            data['Dependent_Flags'] = pks
+
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        is_time_bound = attrs.get('Is_Time_Bound', getattr(self.instance, 'Is_Time_Bound', False))
+        start_dt = attrs.get('Start_Date', getattr(self.instance, 'Start_Date', None))
+        end_dt = attrs.get('End_Date', getattr(self.instance, 'End_Date', None))
+        if is_time_bound and start_dt and end_dt and end_dt < start_dt:
+            raise serializers.ValidationError({'End_Date': 'End_Date must be after Start_Date for time-bound flags.'})
+
+        flag_key = attrs.get('Flag_Key', getattr(self.instance, 'Flag_Key', None))
+        tenant_id = attrs.get('Tenant_Id', getattr(self.instance, 'Tenant_Id', None))
+        if flag_key:
+            dup_qs = GlobalFeatureFlag.objects.filter(
+                Flag_Key__iexact=str(flag_key).strip(),
+                Is_Deleted=False,
+            )
+            if tenant_id is None:
+                dup_qs = dup_qs.filter(Tenant_Id__isnull=True)
+            else:
+                dup_qs = dup_qs.filter(Tenant_Id=tenant_id)
+            if self.instance and self.instance.pk:
+                dup_qs = dup_qs.exclude(pk=self.instance.pk)
+            if dup_qs.exists():
+                raise serializers.ValidationError({'Flag_Key': f"Feature flag key '{flag_key}' already exists in this scope."})
+        return attrs
+
+    def get_Product_Details(self, obj):
+        items = [{'id': p.id, 'Product_Name': p.Product_Name, 'Product_Code': p.Product_Code} for p in obj.Products.filter(Is_Deleted=False)]
+        if items:
+            return items
+        return [{'id': None, 'Product_Name': n, 'Product_Code': n} for n in (obj.Product_Names or [])]
+
+    def get_Module_Details(self, obj):
+        items = [{'id': m.id, 'Module_Name': m.Module_name, 'Module_Code': m.Module_Code} for m in obj.Modules.filter(Is_Deleted=False)]
+        if items:
+            return items
+        return [{'id': None, 'Module_Name': n, 'Module_Code': n} for n in (obj.Module_Names or [])]
+
+    def get_Target_Plan_Details(self, obj):
+        items = [{'id': p.id, 'Plan_Name': p.Plan_Name, 'Plan_Id': p.Plan_Id} for p in obj.Target_Plans.filter(Is_Deleted=False)]
+        if items:
+            return items
+        return [{'id': None, 'Plan_Name': n, 'Plan_Id': None} for n in (obj.Target_Plan_Names or [])]
+
+    def get_Dependency_Details(self, obj):
+        return [
+            {'id': d.id, 'Flag_Id': d.Flag_Id, 'Flag_Key': d.Flag_Key, 'Display_Name': d.Display_Name}
+            for d in obj.Dependent_Flags.filter(Is_Deleted=False)
+        ]
+
+    def get_Tenant_Override_Count(self, obj):
+        return obj.tenant_overrides.filter(Is_Deleted=False).count()
+
+    def get_Scope(self, obj):
+        return 'Tenant' if obj.Tenant_Id is not None else 'Global'
+
+    def get_Created_By_Name(self, obj):
+        if obj.Created_By:
+            return getattr(obj.Created_By, 'username', None) or getattr(obj.Created_By, 'email', None)
+        return None
+
+    def get_Updated_By_Name(self, obj):
+        if obj.Updated_By:
+            return getattr(obj.Updated_By, 'username', None) or getattr(obj.Updated_By, 'email', None)
+        return None
+
+
+class GlobalFeatureFlagSerializers(GlobalFeatureFlagSerializer):
+    Tenant_Overrides = serializers.SerializerMethodField(read_only=True)
+    Audit_Logs = serializers.SerializerMethodField(read_only=True)
+
+    class Meta(GlobalFeatureFlagSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+    def get_Tenant_Overrides(self, obj):
+        return GlobalFeatureFlagTenantOverrideSerializer(
+            obj.tenant_overrides.filter(Is_Deleted=False),
+            many=True,
+        ).data
+
+    def get_Audit_Logs(self, obj):
+        return GlobalFeatureFlagAuditLogSerializer(
+            obj.audit_logs.all()[:20],
+            many=True,
+        ).data
+
+
+# ===============================================================
+# Data Retention Policy Serializers
+# ===============================================================
+POST_ACTION_LABELS = {
+    'delete_permanently': 'Delete Permanently',
+    'archive_read_only': 'Archive (Read-Only)',
+    'anonymize_pii': 'Anonymize (Mask PII)',
+    'export_and_delete': 'Export & Then Delete',
+}
+
+
+def _normalize_retention_unit(raw):
+    val = str(raw or 'Years').strip().lower()
+    if val.startswith('day'):
+        return 'Days'
+    if val.startswith('month'):
+        return 'Months'
+    return 'Years'
+
+
+def _normalize_post_action(raw):
+    val = str(raw or 'archive_read_only').strip().lower()
+    if 'anonymize' in val or 'mask' in val or 'pii' in val:
+        return 'anonymize_pii'
+    if 'export' in val:
+        return 'export_and_delete'
+    if 'archive' in val or 'read' in val:
+        return 'archive_read_only'
+    if 'delete' in val or 'permanent' in val:
+        return 'delete_permanently'
+    return 'archive_read_only'
+
+
+def build_policy_lifecycle(policy):
+    """Build the 3-step Policy Lifecycle preview shown in the Data Retention editor."""
+    period = int(getattr(policy, 'Retention_Period', 3) or 3)
+    unit = getattr(policy, 'Retention_Unit', 'Years') or 'Years'
+    keep_backup = bool(getattr(policy, 'Keep_Backup_After_Deletion', False))
+    backup_days = int(getattr(policy, 'Backup_Period_Days', 0) or 0)
+    post_action = getattr(policy, 'Post_Action', 'archive_read_only') or 'archive_read_only'
+
+    stages = [
+        {'step': 'active', 'label': f'Active (0-{period} {unit})', 'status': 'active'},
+    ]
+    if post_action == 'archive_read_only':
+        if keep_backup and backup_days > 0:
+            stages.append({'step': 'archive', 'label': f'Archive ({backup_days} Days)', 'status': 'archive'})
+        else:
+            stages.append({'step': 'archive', 'label': 'Archive (Read-Only)', 'status': 'archive'})
+        stages.append({'step': 'final', 'label': 'Delete (Permanent)', 'status': 'final'})
+    elif post_action == 'anonymize_pii':
+        if keep_backup and backup_days > 0:
+            stages.append({'step': 'backup', 'label': f'Backup ({backup_days} Days)', 'status': 'archive'})
+        stages.append({'step': 'final', 'label': 'Anonymize (Mask PII)', 'status': 'final'})
+    elif post_action == 'export_and_delete':
+        if keep_backup and backup_days > 0:
+            stages.append({'step': 'export', 'label': f'Export & Backup ({backup_days} Days)', 'status': 'archive'})
+        else:
+            stages.append({'step': 'export', 'label': 'Export Snapshot', 'status': 'archive'})
+        stages.append({'step': 'final', 'label': 'Delete (Permanent)', 'status': 'final'})
+    else:
+        if keep_backup and backup_days > 0:
+            stages.append({'step': 'backup', 'label': f'Short-Term Backup ({backup_days} Days)', 'status': 'archive'})
+        stages.append({'step': 'final', 'label': 'Delete (Permanent)', 'status': 'final'})
+    return stages
+
+
+class DataRetentionPolicyAuditLogSerializer(serializers.ModelSerializer):
+    Changed_By_Name = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = DataRetentionPolicyAuditLog
+        fields = '__all__'
+
+    def get_Changed_By_Name(self, obj):
+        if obj.Changed_By:
+            return getattr(obj.Changed_By, 'username', None) or getattr(obj.Changed_By, 'email', None) or str(obj.Changed_By_id)
+        return 'System'
+
+
+class DataRetentionPolicySerializer(serializers.ModelSerializer):
+    Retention_Display = serializers.SerializerMethodField(read_only=True)
+    Module_Data_Type = serializers.SerializerMethodField(read_only=True)
+    Post_Action_Label = serializers.SerializerMethodField(read_only=True)
+    Policy_Lifecycle = serializers.SerializerMethodField(read_only=True)
+    Scope = serializers.SerializerMethodField(read_only=True)
+    Is_Override = serializers.SerializerMethodField(read_only=True)
+    Created_By_Name = serializers.SerializerMethodField(read_only=True)
+    Updated_By_Name = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = DataRetentionPolicy
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        if hasattr(data, 'dict'):
+            data = data.dict()
+        elif hasattr(data, 'copy'):
+            data = data.copy()
+
+        if 'Module' in data and not data.get('Module_Name'):
+            data['Module_Name'] = data.get('Module')
+        if 'Scope' in data and 'Scope_Items' not in data:
+            raw_scope = data.get('Scope')
+            if isinstance(raw_scope, list):
+                data['Scope_Items'] = raw_scope
+        if 'Retention_Unit' in data:
+            data['Retention_Unit'] = _normalize_retention_unit(data.get('Retention_Unit'))
+        if 'Post_Action' in data:
+            data['Post_Action'] = _normalize_post_action(data.get('Post_Action'))
+
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        policy_name = attrs.get('Policy_Name', getattr(self.instance, 'Policy_Name', None))
+        tenant_id = attrs.get('Tenant_Id', getattr(self.instance, 'Tenant_Id', None))
+        if policy_name:
+            dup_qs = DataRetentionPolicy.objects.filter(
+                Policy_Name__iexact=str(policy_name).strip(),
+                Is_Deleted=False,
+            )
+            if tenant_id is None:
+                dup_qs = dup_qs.filter(Tenant_Id__isnull=True)
+            else:
+                dup_qs = dup_qs.filter(Tenant_Id=tenant_id)
+            if self.instance and self.instance.pk:
+                dup_qs = dup_qs.exclude(pk=self.instance.pk)
+            if dup_qs.exists():
+                raise serializers.ValidationError({'Policy_Name': f"Retention policy '{policy_name}' already exists in this scope."})
+        return attrs
+
+    def get_Retention_Display(self, obj):
+        return f"{obj.Retention_Period} {obj.Retention_Unit}"
+
+    def get_Module_Data_Type(self, obj):
+        return f"{obj.Module_Name} / {obj.Data_Type}"
+
+    def get_Post_Action_Label(self, obj):
+        return POST_ACTION_LABELS.get(obj.Post_Action, obj.Post_Action)
+
+    def get_Policy_Lifecycle(self, obj):
+        return build_policy_lifecycle(obj)
+
+    def get_Scope(self, obj):
+        return 'Tenant' if obj.Tenant_Id is not None else 'Global'
+
+    def get_Is_Override(self, obj):
+        return bool(obj.Parent_Policy_id)
+
+    def get_Created_By_Name(self, obj):
+        if obj.Created_By:
+            return getattr(obj.Created_By, 'username', None) or getattr(obj.Created_By, 'email', None)
+        return None
+
+    def get_Updated_By_Name(self, obj):
+        if obj.Updated_By:
+            return getattr(obj.Updated_By, 'username', None) or getattr(obj.Updated_By, 'email', None)
+        return None
+
+
+class DataRetentionPolicySerializers(DataRetentionPolicySerializer):
+    Audit_Logs = serializers.SerializerMethodField(read_only=True)
+
+    class Meta(DataRetentionPolicySerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+    def get_Audit_Logs(self, obj):
+        return DataRetentionPolicyAuditLogSerializer(
+            obj.audit_logs.all()[:20],
+            many=True,
+        ).data
+
+
+
+
 
 
 
