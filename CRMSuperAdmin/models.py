@@ -7494,12 +7494,19 @@ class SupportTeam(models.Model):
 
     # Organization and Team Details
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
-    Team_Name = models.CharField(max_length=150)
+    AccessGroup_Id = models.ForeignKey(
+        AccessGroup,
+        on_delete=models.PROTECT,
+        related_name='Support_Teams',
+        blank=True,
+        null=True,
+    )
+    Team_Name = models.CharField(max_length=150, blank=True, default='')
     Product_Id = models.ForeignKey(ProductMaster, on_delete=models.PROTECT, related_name='Support_Teams')
     Ticket_Level = models.CharField(max_length=10, choices=LEVEL_CHOICES)
     Description = models.TextField(blank=True, null=True)
 
-    # Team Lead and Members
+    # Team Lead and Members (Team_Members retained for backward compatibility; AccessGroup.Users is primary)
     Team_Lead = models.ForeignKey(User, on_delete=models.PROTECT, related_name='Support_Team_Lead')
     Team_Members = models.ManyToManyField(User, related_name='Support_Team_Members', blank=True)
 
@@ -7521,11 +7528,27 @@ class SupportTeam(models.Model):
                 fields=['Organization_Id', 'Product_Id', 'Team_Name'],
                 condition=models.Q(Is_Deleted=False),
                 name='unique_product_support_team'
-            )
+            ),
+            models.UniqueConstraint(
+                fields=['Organization_Id', 'Product_Id', 'AccessGroup_Id', 'Ticket_Level'],
+                condition=models.Q(Is_Deleted=False, AccessGroup_Id__isnull=False),
+                name='unique_org_product_access_group_level'
+            ),
         ]
 
-    def __str__(self):
+    @property
+    def resolved_team_name(self):
+        if self.AccessGroup_Id_id and self.AccessGroup_Id:
+            return self.AccessGroup_Id.Group_Name
         return self.Team_Name
+
+    def eligible_members_qs(self):
+        if self.AccessGroup_Id_id and self.AccessGroup_Id:
+            return self.AccessGroup_Id.Users.filter(is_active=True)
+        return self.Team_Members.filter(is_active=True)
+
+    def __str__(self):
+        return self.resolved_team_name or f"SupportTeam #{self.pk}"
 
 
 class TicketAssignmentWorkflow(models.Model):

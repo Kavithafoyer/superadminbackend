@@ -47661,107 +47661,221 @@ class PartnerWithAdminCount(APIView):
 # Access Groups :-
 
 class AccessGroupCRUD(APIView):
-    def post(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            serialize=AccessGroupSerializer(data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+    def _get_org_id(self, request):
+        user_org = getattr(request.user, 'Organization_Id_id', None) if request.user and request.user.is_authenticated else None
+        return user_org
 
-    def get(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=AccessGroup.objects.get(id=data['id'])
-            serialize=AccessGroupSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+    def _validate_dependencies(self, module, action_label='delete'):
+        linked_teams = SupportTeam.objects.filter(
+            AccessGroup_Id=module,
+            Is_Deleted=False
+        )
+        if linked_teams.exists():
+            active_steps = TicketAssignmentWorkflowStep.objects.filter(
+                Team_Id__in=linked_teams,
+                Workflow_Id__is_active=True,
+                Workflow_Id__Is_Deleted=False
+            ).exists()
+            if active_steps:
+                raise ValidationError({
+                    'AccessGroup': f'Cannot {action_label} this Access Group because its Support Group configuration is used in active Ticket Assignment Workflows.'
+                })
 
-    def put(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            module=AccessGroup.objects.get(id=data['id'])
-            serialize=AccessGroupSerializer(instance=module,data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            team_names = list(linked_teams.values_list('Team_Name', flat=True))
+            active_tickets = TicketManagementModel.objects.filter(
+                Q(Team__iexact=module.Group_Name) | Q(Team__in=[n for n in team_names if n]),
+                Is_Deleted=False
+            ).exclude(Ticket_Status='Closed').exists()
+            if active_tickets:
+                raise ValidationError({
+                    'AccessGroup': f'Cannot {action_label} this Access Group while active tickets are assigned to it.'
+                })
 
-    def patch(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            module=AccessGroup.objects.get(id=data['id'])
-            serialize=AccessGroupSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            raise ValidationError({
+                'AccessGroup': f'Cannot {action_label} this Access Group because it is linked to active Support Group configurations in Ticket Management.'
+            })
 
-
-    def delete(self,request,*args,**kwargs):
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=AccessGroup.objects.get(id=data['id'])
-            serialize=AccessGroupSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            org_id = self._get_org_id(request)
+            if org_id and not data.get('Organization_Id'):
+                data['Organization_Id'] = org_id
+            elif org_id and int(data.get('Organization_Id')) != org_id:
+                return Response(
+                    {'Organization_Id': ['Cross-organization Access Group creation is not allowed.']},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            serialize = AccessGroupSerializer(data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            qs = AccessGroup.objects.filter(Is_Deleted=False).select_related(
+                'Organization_Id'
+            ).prefetch_related(
+                'Users', 'Roles', 'Roles__permissions', 'Products', 'Permissions', 'Permissions__content_type'
+            )
+            org_id = self._get_org_id(request)
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            module = qs.get(id=data['id'])
+            serialize = AccessGroupSerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except AccessGroup.DoesNotExist:
+            return Response({"Error": "Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            qs = AccessGroup.objects.filter(Is_Deleted=False)
+            org_id = self._get_org_id(request)
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            module = qs.get(id=data['id'])
+            if data.get('is_active') is False and module.is_active:
+                self._validate_dependencies(module, action_label='deactivate')
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serialize = AccessGroupSerializer(instance=module, data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except AccessGroup.DoesNotExist:
+            return Response({"Error": "Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            qs = AccessGroup.objects.filter(Is_Deleted=False)
+            org_id = self._get_org_id(request)
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            module = qs.get(id=data['id'])
+            if data.get('is_active') is False and module.is_active:
+                self._validate_dependencies(module, action_label='deactivate')
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serialize = AccessGroupSerializer(instance=module, data=data, partial=True)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except AccessGroup.DoesNotExist:
+            return Response({"Error": "Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            qs = AccessGroup.objects.filter(Is_Deleted=False)
+            org_id = self._get_org_id(request)
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            module = qs.get(id=data['id'])
+            self._validate_dependencies(module, action_label='delete')
+            serialize = AccessGroupSerializer(
+                module,
+                {"Is_Deleted": True, "is_active": False, "Status": "Inactive"},
+                partial=True
+            )
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except AccessGroup.DoesNotExist:
+            return Response({"Error": "Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class AccessGroupListwithPagination(ListAPIView):
     queryset = AccessGroup.objects.all()
     serializer_class = AccessGroupSerializer
-    # pagination_class = CustomPagination
+
     def get_queryset(self):
         try:
-            data=self.request.headers
-            module=AccessGroup.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-            return module
+            qs = AccessGroup.objects.filter(Is_Deleted=False).select_related(
+                'Organization_Id'
+            ).prefetch_related(
+                'Users', 'Roles', 'Roles__permissions', 'Products', 'Permissions', 'Permissions__content_type'
+            ).order_by('-id')
+            org_id = getattr(self.request.user, 'Organization_Id_id', None) if self.request.user and self.request.user.is_authenticated else None
+            param_org = self.request.query_params.get('Organization_Id')
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            elif param_org not in (None, ''):
+                qs = qs.filter(Organization_Id_id=param_org)
+            return qs
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while fetching Access Groups: {str(e)}")
 
 
 class AccessGroupSearch(ListAPIView):
-    queryset=AccessGroup.objects.all()
+    queryset = AccessGroup.objects.all()
     serializer_class = AccessGroupSerializer
 
     def get_queryset(self):
         try:
-            data = self.request.GET.get('search')
-            module = AccessGroup.objects.filter(
-                (
-                    Q(Status__icontains=data)                                                  
-                ) & Q(Is_Deleted=False)
-            )
-            return module
+            data = (self.request.GET.get('search') or '').strip()
+            qs = AccessGroup.objects.filter(Is_Deleted=False).select_related(
+                'Organization_Id'
+            ).prefetch_related(
+                'Users', 'Roles', 'Roles__permissions', 'Products', 'Permissions', 'Permissions__content_type'
+            ).order_by('-id')
+            org_id = getattr(self.request.user, 'Organization_Id_id', None) if self.request.user and self.request.user.is_authenticated else None
+            param_org = self.request.query_params.get('Organization_Id')
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            elif param_org not in (None, ''):
+                qs = qs.filter(Organization_Id_id=param_org)
+            if data:
+                qs = qs.filter(
+                    Q(Group_Name__icontains=data) |
+                    Q(Description__icontains=data)
+                )
+            return qs
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while searching Access Groups: {str(e)}")
 
 
 class AccessGrouplistwithoutpaginaton(APIView):
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = AccessGroup.objects.filter(Is_Deleted=False)
-        serialize = AccessGroupSerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+    def get(self, request, *args, **kwargs):
+        qs = AccessGroup.objects.filter(Is_Deleted=False).select_related(
+            'Organization_Id'
+        ).prefetch_related(
+            'Users', 'Roles', 'Roles__permissions', 'Products', 'Permissions', 'Permissions__content_type'
+        ).order_by('Group_Name')
+        org_id = getattr(request.user, 'Organization_Id_id', None) if request.user and request.user.is_authenticated else None
+        param_org = request.query_params.get('Organization_Id')
+        if org_id:
+            qs = qs.filter(Organization_Id_id=org_id)
+        elif param_org not in (None, ''):
+            qs = qs.filter(Organization_Id_id=param_org)
+        serialize = AccessGroupSerializer(qs, many=True)
+        return Response(serialize.data, status=status.HTTP_200_OK)
 
 
 class AccessGroupFilter(ListAPIView):
@@ -47793,12 +47907,16 @@ class AccessGroupDashboard(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            organization_id = request.user.Organization_Id_id
+            organization_id = getattr(request.user, 'Organization_Id_id', None) if request.user and request.user.is_authenticated else None
+            param_org = request.query_params.get('Organization_Id')
 
             groups = AccessGroup.objects.filter(
-                Organization_Id_id=organization_id,
                 Is_Deleted=False
             )
+            if organization_id:
+                groups = groups.filter(Organization_Id_id=organization_id)
+            elif param_org not in (None, ''):
+                groups = groups.filter(Organization_Id_id=param_org)
 
             active_groups = groups.filter(
                 is_active=True
@@ -48069,7 +48187,7 @@ class AccessGroupWithUserCount(APIView):
 
 import csv
 
-from django.db.models import Q, Value, Count
+from django.db.models import Q, Value, Count, F
 from django.db.models.functions import Concat
 from django.http import HttpResponse
 
@@ -48176,6 +48294,26 @@ def TicketManagementCommonFilter(
                 **{f"{field}__icontains": value}
             )
 
+    support_team_id = data.get("SupportTeam_Id")
+    if support_team_id not in [None, "", "All", "all"]:
+        try:
+            support_team_id = int(support_team_id)
+            if support_team_id < 1:
+                raise ValueError
+        except (ValueError, TypeError):
+            raise ValidationError({
+                "SupportTeam_Id": "Valid SupportTeam ID is required"
+            })
+        team_obj = SupportTeam.objects.select_related("AccessGroup_Id").filter(
+            id=support_team_id, Is_Deleted=False
+        ).first()
+        if team_obj:
+            queryset = queryset.filter(
+                Q(Team__iexact=team_obj.resolved_team_name) | Q(Team__iexact=team_obj.Team_Name)
+            )
+        else:
+            queryset = queryset.none()
+
     # Ticket Status Filter
     ticket_status = data.get("Ticket_Status")
 
@@ -48221,6 +48359,40 @@ def TicketManagementCommonFilter(
 
         queryset = queryset.filter(
             Assigned_To__isnull=True
+        ).exclude(
+            Ticket_Status__in=["Closed", "Fixed"]
+        )
+
+    elif tab == "awaiting_allocation":
+
+        lead_ids = list(
+            SupportTeam.objects.filter(
+                Is_Deleted=False, is_active=True
+            ).values_list("Team_Lead_id", flat=True)
+        )
+        queryset = queryset.filter(
+            Assigned_To_id__in=lead_ids
+        ).exclude(
+            Q(Team__isnull=True) | Q(Team="")
+        ).exclude(
+            Ticket_Status__in=["Closed", "Fixed"]
+        )
+
+    elif tab == "allocated":
+
+        lead_ids = list(
+            SupportTeam.objects.filter(
+                Is_Deleted=False, is_active=True
+            ).values_list("Team_Lead_id", flat=True)
+        )
+        queryset = queryset.filter(
+            Assigned_To__isnull=False
+        ).exclude(
+            Q(Team__isnull=True) | Q(Team="")
+        ).exclude(
+            Assigned_To_id__in=lead_ids
+        ).exclude(
+            Ticket_Status__in=["Closed", "Fixed"]
         )
 
     elif tab in TICKET_STATUS_MAPPING:
@@ -48677,6 +48849,12 @@ class TicketManagementDashboard(APIView):
             data
         )
 
+        lead_ids = list(
+            SupportTeam.objects.filter(
+                Is_Deleted=False, is_active=True
+            ).values_list("Team_Lead_id", flat=True)
+        )
+
         counts = queryset.aggregate(
 
             Total_Tickets=Count("id"),
@@ -48730,6 +48908,25 @@ class TicketManagementDashboard(APIView):
             Escalated=Count(
                 "id",
                 filter=Q(Ticket_Status="Escalated")
+            ),
+
+            Unassigned=Count(
+                "id",
+                filter=Q(Assigned_To__isnull=True) & ~Q(Ticket_Status__in=["Closed", "Fixed"])
+            ),
+
+            Awaiting_Allocation=Count(
+                "id",
+                filter=Q(
+                    Assigned_To_id__in=lead_ids
+                ) & ~Q(Team__isnull=True) & ~Q(Team="") & ~Q(Ticket_Status__in=["Closed", "Fixed"])
+            ),
+
+            Allocated=Count(
+                "id",
+                filter=Q(
+                    Assigned_To__isnull=False
+                ) & ~Q(Team__isnull=True) & ~Q(Team="") & ~Q(Assigned_To_id__in=lead_ids) & ~Q(Ticket_Status__in=["Closed", "Fixed"])
             )
 
         )
@@ -51792,68 +51989,100 @@ class AnalyticsReportFiltersAPI(APIView):
 # Ticket Management :-
 
 class SupportTeamCRUD(APIView):
-    def post(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            serialize=SupportTeamSerializer(data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+    def _validate_deactivation_or_delete(self, module):
+        active_tickets_exist = TicketManagementModel.objects.filter(
+            Q(Team__iexact=module.resolved_team_name) | Q(Team__iexact=module.Team_Name),
+            Is_Deleted=False
+        ).exclude(
+            Ticket_Status="Closed"
+        ).exists()
+        if active_tickets_exist:
+            raise ValidationError({
+                "SupportTeam": "Cannot deactivate or delete this support group configuration while active tickets are assigned to it."
+            })
 
-    def get(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=SupportTeam.objects.get(id=data['id'])
-            serialize=SupportTeamSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        active_workflow_steps_exist = TicketAssignmentWorkflowStep.objects.filter(
+            Team_Id=module,
+            Workflow_Id__is_active=True,
+            Workflow_Id__Is_Deleted=False
+        ).exists()
+        if active_workflow_steps_exist:
+            raise ValidationError({
+                "SupportTeam": "Cannot deactivate or delete this support group configuration because it is referenced by active assignment workflows."
+            })
 
-    def put(self,request,*args,**kwargs):
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=SupportTeam.objects.get(id=data['id'])
-            serialize=SupportTeamSerializer(instance=module,data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.data
+            serialize = SupportTeamSerializer(data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=SupportTeam.objects.get(id=data['id'])
-            serialize=SupportTeamSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = SupportTeam.objects.select_related(
+                "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+            ).prefetch_related("AccessGroup_Id__Users", "Team_Members").get(
+                id=data['id'], Is_Deleted=False
+            )
+            serialize = SupportTeamSerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-
-    def delete(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=SupportTeam.objects.get(id=data['id'])
-            serialize=SupportTeamSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.data
+            module = SupportTeam.objects.get(id=data['id'], Is_Deleted=False)
+            if data.get("is_active") is False and module.is_active:
+                self._validate_deactivation_or_delete(module)
+            serialize = SupportTeamSerializer(instance=module, data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = SupportTeam.objects.get(id=data['id'], Is_Deleted=False)
+            if data.get("is_active") is False and module.is_active:
+                self._validate_deactivation_or_delete(module)
+            serialize = SupportTeamSerializer(instance=module, data=data, partial=True)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = SupportTeam.objects.get(id=data['id'], Is_Deleted=False)
+            self._validate_deactivation_or_delete(module)
+            serialize = SupportTeamSerializer(module, {"Is_Deleted": True, "is_active": False}, partial=True)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class SupportTeamListwithPagination(ListAPIView):
@@ -51862,62 +52091,106 @@ class SupportTeamListwithPagination(ListAPIView):
     # pagination_class = CustomPagination
     def get_queryset(self):
         try:
-            data=self.request.headers
-            module=SupportTeam.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-            return module
+            return SupportTeam.objects.filter(
+                Q(Is_Deleted=False)
+            ).select_related(
+                "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+            ).prefetch_related(
+                "AccessGroup_Id__Users", "Team_Members"
+            ).order_by('-id')
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while fetching Support Groups: {str(e)}")
 
 
 class SupportTeamSearch(ListAPIView):
-    queryset=SupportTeam.objects.all()
+    queryset = SupportTeam.objects.all()
     serializer_class = SupportTeamSerializer
 
     def get_queryset(self):
         try:
-            data = self.request.GET.get('search')
-            module = SupportTeam.objects.filter(
+            data = self.request.GET.get('search', '')
+            return SupportTeam.objects.filter(
                 (
                     Q(Team_Name__icontains=data) |
+                    Q(AccessGroup_Id__Group_Name__icontains=data) |
+                    Q(Product_Id__Product_Name__icontains=data) |
                     Q(Ticket_Level__icontains=data) |
-                    Q(Description__icontains=data)                                                  
+                    Q(Description__icontains=data)
                 ) & Q(Is_Deleted=False)
-            )
-            return module
+            ).select_related(
+                "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+            ).prefetch_related(
+                "AccessGroup_Id__Users", "Team_Members"
+            ).order_by('-id')
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while searching Support Groups: {str(e)}")
 
 
 class SupportTeamlistwithoutpaginaton(APIView):
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = SupportTeam.objects.filter(Is_Deleted=False)
-        serialize = SupportTeamSerializer(module,many=True)
+    def get(self, request, *args, **kwargs):
+        module = SupportTeam.objects.filter(
+            Is_Deleted=False
+        ).select_related(
+            "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+        ).prefetch_related(
+            "AccessGroup_Id__Users", "Team_Members"
+        ).order_by('-id')
+        serialize = SupportTeamSerializer(module, many=True)
         output = JSONRenderer().render(serialize.data)
         return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
 
 
 class SupportTeamFilter(ListAPIView):
-    queryset=SupportTeam.objects.all()
-    serializer_class=SupportTeamSerializer
+    queryset = SupportTeam.objects.all()
+    serializer_class = SupportTeamSerializer
 
-    def post(self,request,*args,**kwargs):
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            filter_data={"Is_Deleted":False}
+            data = request.data
+            queryset = SupportTeam.objects.filter(Is_Deleted=False).select_related(
+                "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+            ).prefetch_related(
+                "AccessGroup_Id__Users", "Team_Members"
+            ).order_by('-id')
 
             if data.get("Team_Name"):
-                filter_data["Team_Name__icontains"]=data.get("Team_Name")
-        
-            if data.get("Ticket_Level"):
-                filter_data["Ticket_Level__icontains"]=data.get("Ticket_Level")
+                name = data.get("Team_Name")
+                queryset = queryset.filter(
+                    Q(Team_Name__icontains=name) | Q(AccessGroup_Id__Group_Name__icontains=name)
+                )
+
+            if data.get("AccessGroup_Id") not in [None, "", "All", "all"]:
+                queryset = queryset.filter(AccessGroup_Id_id=data.get("AccessGroup_Id"))
+
+            if data.get("Product_Id") not in [None, "", "All", "all"]:
+                queryset = queryset.filter(Product_Id_id=data.get("Product_Id"))
+
+            if data.get("Team_Lead") not in [None, "", "All", "all"]:
+                queryset = queryset.filter(Team_Lead_id=data.get("Team_Lead"))
+
+            if data.get("Ticket_Level") not in [None, "", "All", "all"]:
+                queryset = queryset.filter(Ticket_Level__icontains=data.get("Ticket_Level"))
+
+            if data.get("is_active") is not None and data.get("is_active") != "":
+                val = data.get("is_active")
+                if isinstance(val, str):
+                    val = val.lower() == "true"
+                queryset = queryset.filter(is_active=bool(val))
 
             if data.get("Created_By"):
-                filter_data["Created_By"]=data.get("Created_By")
-            if data.get("fromdate") and data.get("todate"):
-                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+                queryset = queryset.filter(Created_By_id=data.get("Created_By"))
 
-            return requestget(model=SupportTeam,serializer=SupportTeamSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+            if data.get("fromdate") and data.get("todate"):
+                queryset = queryset.filter(Created_Date__date__range=[data.get("fromdate"), data.get("todate")])
+
+            page = self.paginate_queryset(queryset)
+            if page is not None:
+                serialize = SupportTeamSerializer(page, many=True)
+                return self.get_paginated_response(serialize.data)
+            serialize = SupportTeamSerializer(queryset, many=True)
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
@@ -52501,11 +52774,19 @@ def GetEligibleWorkflowSteps(ticket):
         # Team Lead Validation
         Team_Id__Team_Lead__is_active=True
 
+    ).filter(
+        Q(Team_Id__AccessGroup_Id__isnull=True) |
+        Q(
+            Team_Id__AccessGroup_Id__is_active=True,
+            Team_Id__AccessGroup_Id__Is_Deleted=False,
+            Team_Id__AccessGroup_Id__Products__id=ticket.Product_Id_id,
+        )
     ).select_related(
         'Workflow_Id',
         'Team_Id',
+        'Team_Id__AccessGroup_Id',
         'Team_Id__Team_Lead'
-    ).order_by(
+    ).distinct().order_by(
         'Workflow_Id_id',
         'Step_Order'
     )
@@ -52523,6 +52804,7 @@ def GetWorkflowStepDetails(step):
 
     team = step.Team_Id
     team_lead = team.Team_Lead
+    team_name = team.resolved_team_name
 
     return {
         'WorkflowStep_Id': step.id,
@@ -52530,7 +52812,8 @@ def GetWorkflowStepDetails(step):
         'Workflow_Name': step.Workflow_Id.Workflow_Name,
         'Step_Order': step.Step_Order,
         'Team_Id': team.id,
-        'Team_Name': team.Team_Name,
+        'AccessGroup_Id': team.AccessGroup_Id_id,
+        'Team_Name': team_name,
         'Ticket_Level': team.Ticket_Level,
         'Team_Lead': {
             'id': team_lead.id,
@@ -52814,9 +53097,7 @@ class TicketEligibleTeamMembers(APIView):
 
         CheckCurrentTeamLead(request, team)
 
-        queryset = team.Team_Members.filter(
-            is_active=True
-        ).exclude(
+        queryset = team.eligible_members_qs().exclude(
             id=team.Team_Lead_id
         ).order_by('id')
 
@@ -52839,7 +53120,8 @@ class TicketEligibleTeamMembers(APIView):
             'Ticket_Id': ticket.id,
             'TicketManagement_Id': ticket.TicketManagement_Id,
             'Team_Id': team.id,
-            'Team_Name': team.Team_Name,
+            'AccessGroup_Id': team.AccessGroup_Id_id,
+            'Team_Name': team.resolved_team_name,
             'Ticket_Level': team.Ticket_Level,
 
             'Team_Lead': {
@@ -52931,7 +53213,7 @@ class TicketAssign(APIView):
         # Update Ticket Ownership
         ticket.Current_WorkflowStep = workflow_step
 
-        ticket.Team = team.Team_Name
+        ticket.Team = team.resolved_team_name
 
         ticket.Ticket_Level = team.Ticket_Level
 
@@ -52967,7 +53249,8 @@ class TicketAssign(APIView):
                 'From_WorkflowStep': previous_step,
                 'To_WorkflowStep': workflow_step.id,
                 'Team_Id': team.id,
-                'Team_Name': team.Team_Name,
+                'AccessGroup_Id': team.AccessGroup_Id_id,
+                'Team_Name': team.resolved_team_name,
                 'Ticket_Level': team.Ticket_Level,
                 'Action_By': request.user.id,
                 'Action_Source': 'Manual',
@@ -53041,9 +53324,8 @@ class TicketAllocate(APIView):
         CheckCurrentTeamLead(request, team)
 
         # Validate Team Member
-        team_member = team.Team_Members.filter(
-            id=Assigned_To,
-            is_active=True
+        team_member = team.eligible_members_qs().filter(
+            id=Assigned_To
         ).exclude(
             id=team.Team_Lead_id
         ).first()
@@ -53117,7 +53399,8 @@ class TicketAllocate(APIView):
                     ticket.Current_WorkflowStep_id,
 
                 'Team_Id': team.id,
-                'Team_Name': team.Team_Name,
+                'AccessGroup_Id': team.AccessGroup_Id_id,
+                'Team_Name': team.resolved_team_name,
                 'Ticket_Level': team.Ticket_Level,
                 'Action_By': request.user.id,
                 'Action_Source': 'Manual',
@@ -53325,7 +53608,7 @@ class TicketEscalate(APIView):
         ticket.Current_WorkflowStep = next_step
 
         # Update Team Details
-        ticket.Team = next_team.Team_Name
+        ticket.Team = next_team.resolved_team_name
 
         ticket.Ticket_Level = next_team.Ticket_Level
 
@@ -53389,13 +53672,13 @@ class TicketEscalate(APIView):
                     previous_team.id,
 
                 'From_Team_Name':
-                    previous_team.Team_Name,
+                    previous_team.resolved_team_name,
 
                 'To_Team_Id':
                     next_team.id,
 
                 'To_Team_Name':
-                    next_team.Team_Name,
+                    next_team.resolved_team_name,
 
                 'From_Ticket_Level':
                     previous_level,

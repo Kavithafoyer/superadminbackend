@@ -218,13 +218,14 @@ ASGI_APPLICATION = 'CRM.asgi.application'
 
 
 # Local DB
+
 # DATABASES = {
 
 #         'default': {
-#         'NAME': 'SUPERADMINDB',
+#         'NAME': 'superadmin_pegatto',
 #         'ENGINE': 'django.db.backends.postgresql_psycopg2',
 #         'USER': 'postgres',
-#         'PASSWORD': '1213',
+#         'PASSWORD': '123',
 #         'HOST': '127.0.0.1',
 #         'PORT': '5432'
 #     }
@@ -234,6 +235,7 @@ ASGI_APPLICATION = 'CRM.asgi.application'
 
 
 # ==========================================
+
 
 DATABASES = {
     'default': {
@@ -277,6 +279,7 @@ DATABASES = {
         'PORT': config('QINTRA_DB_PORT'),
     }
 }
+
 
 
 # LOCAL DB

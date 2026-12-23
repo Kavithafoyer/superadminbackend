@@ -6726,10 +6726,134 @@ class PartnerAdminAccessSerializers(serializers.ModelSerializer):
 
 
 class AccessGroupSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = AccessGroup
         fields = '__all__'
+        extra_kwargs = {
+            'Users': {'required': False},
+            'Roles': {'required': False},
+            'Products': {'required': False},
+            'Permissions': {'required': False},
+        }
+
+    def validate(self, attrs):
+        instance = self.instance
+        org = attrs.get('Organization_Id', getattr(instance, 'Organization_Id', None))
+        group_name = attrs.get('Group_Name', getattr(instance, 'Group_Name', None))
+
+        if not group_name or not str(group_name).strip():
+            raise serializers.ValidationError({
+                'Group_Name': 'Group Name is required.'
+            })
+        group_name = str(group_name).strip()
+        attrs['Group_Name'] = group_name
+
+        if org is None:
+            raise serializers.ValidationError({
+                'Organization_Id': 'Organization is required.'
+            })
+
+        dup_qs = AccessGroup.objects.filter(
+            Organization_Id=org,
+            Group_Name__iexact=group_name,
+            Is_Deleted=False,
+        )
+        if instance is not None:
+            dup_qs = dup_qs.exclude(id=instance.id)
+        if dup_qs.exists():
+            raise serializers.ValidationError({
+                'Group_Name': f'An active Access Group named "{group_name}" already exists in this organization.'
+            })
+
+        users = attrs.get('Users')
+        if users is not None:
+            for u in users:
+                if not u.is_active:
+                    raise serializers.ValidationError({
+                        'Users': f'User "{u.get_full_name().strip() or u.username}" is inactive.'
+                    })
+                u_org_id = getattr(u, 'Organization_Id_id', None)
+                if u_org_id and u_org_id != org.id:
+                    raise serializers.ValidationError({
+                        'Users': f'User "{u.get_full_name().strip() or u.username}" belongs to a different organization.'
+                    })
+
+        products = attrs.get('Products')
+        if products is not None:
+            for prod in products:
+                if getattr(prod, 'Is_Deleted', False):
+                    raise serializers.ValidationError({
+                        'Products': f'Product "{prod.Product_Name}" is deleted.'
+                    })
+
+        is_active = attrs.get('is_active', getattr(instance, 'is_active', True))
+        if 'Status' not in attrs:
+            attrs['Status'] = 'Active' if is_active else 'Inactive'
+
+        return attrs
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+
+        users_qs = instance.Users.all().order_by('id')
+        roles_qs = instance.Roles.prefetch_related('permissions').all().order_by('id')
+        products_qs = instance.Products.all().order_by('id')
+        perms_qs = instance.Permissions.select_related('content_type').all().order_by('id')
+
+        inherited_perm_ids = set()
+        roles_details = []
+        for r in roles_qs:
+            r_perm_ids = [p.id for p in r.permissions.all()]
+            inherited_perm_ids.update(r_perm_ids)
+            roles_details.append({
+                'id': r.id,
+                'name': r.name,
+                'Permission_Ids': r_perm_ids,
+            })
+
+        users_details = [
+            {
+                'id': u.id,
+                'Name': (u.get_full_name().strip() or u.get_username()),
+                'Email': u.email,
+                'Role_Name': getattr(getattr(u, 'Role_Id', None), 'name', None) or getattr(u, 'Designation', None),
+                'is_active': u.is_active,
+            }
+            for u in users_qs
+        ]
+
+        products_details = [
+            {
+                'id': p.id,
+                'Product_Name': p.Product_Name,
+                'Product_Code': getattr(p, 'Product_Code', None),
+                'Status': getattr(p, 'Status', None),
+                'is_active': getattr(p, 'is_active', True),
+            }
+            for p in products_qs
+        ]
+
+        permissions_details = [
+            {
+                'id': perm.id,
+                'codename': perm.codename,
+                'name': perm.name,
+                'app_label': perm.content_type.app_label if perm.content_type else None,
+                'model': perm.content_type.model if perm.content_type else None,
+            }
+            for perm in perms_qs
+        ]
+
+        data['User_Count'] = len(users_details)
+        data['Role_Count'] = len(roles_details)
+        data['Product_Count'] = len(products_details)
+        data['Permission_Count'] = len(permissions_details)
+        data['Users_Details'] = users_details
+        data['Roles_Details'] = roles_details
+        data['Products_Details'] = products_details
+        data['Permissions_Details'] = permissions_details
+        data['Inherited_Permission_Ids'] = sorted(inherited_perm_ids)
+        return data
 
 class AccessGroupSerializers(serializers.ModelSerializer):
 
@@ -6838,7 +6962,6 @@ class TicketTenantSerializer(serializers.ModelSerializer):
             'tenant_code',
             'tenant_name',
             'subdomain',
-            'product_name'
             'product_name',
             'account_name',
             'account_code',
@@ -6988,7 +7111,7 @@ class TicketManagementSerializer(serializers.ModelSerializer):
                     'Partner_Id': 'Invalid partner'
                 })
 
-            if partner.Organization_Id_id != organization.pk:
+            if partner.Organization_Id_id is not None and partner.Organization_Id_id != organization.pk:
                 raise serializers.ValidationError({
                     'Partner_Id': 'Invalid partner organization'
                 })
@@ -7325,10 +7448,130 @@ class AdminActivityLogListSerializer(serializers.ModelSerializer):
 
 
 class SupportTeamSerializer(serializers.ModelSerializer):
+    Team_Name = serializers.CharField(required=False, allow_blank=True, allow_null=True, default='')
 
     class Meta:
         model = SupportTeam
         fields = '__all__'
+        validators = []
+        extra_kwargs = {
+            'Team_Members': {'required': False},
+        }
+
+    def validate(self, attrs):
+        instance = self.instance
+        org = attrs.get('Organization_Id', getattr(instance, 'Organization_Id', None))
+        access_group = attrs.get('AccessGroup_Id', getattr(instance, 'AccessGroup_Id', None))
+        product = attrs.get('Product_Id', getattr(instance, 'Product_Id', None))
+        team_lead = attrs.get('Team_Lead', getattr(instance, 'Team_Lead', None))
+        ticket_level = attrs.get('Ticket_Level', getattr(instance, 'Ticket_Level', None))
+        is_active = attrs.get('is_active', getattr(instance, 'is_active', True))
+
+        if instance is None and not access_group:
+            raise serializers.ValidationError({
+                'AccessGroup_Id': 'Access Group is required for new support group configurations.'
+            })
+
+        if access_group is not None:
+            if access_group.Is_Deleted or not access_group.is_active:
+                raise serializers.ValidationError({
+                    'AccessGroup_Id': 'Selected Access Group is inactive or deleted.'
+                })
+
+            if org and access_group.Organization_Id_id != org.id:
+                raise serializers.ValidationError({
+                    'AccessGroup_Id': 'Selected Access Group does not belong to the authorized organization.'
+                })
+
+            if product and not access_group.Products.filter(id=product.id).exists():
+                raise serializers.ValidationError({
+                    'Product_Id': 'Selected Product is not associated with the selected Access Group.'
+                })
+
+            if team_lead:
+                if not team_lead.is_active:
+                    raise serializers.ValidationError({
+                        'Team_Lead': 'Selected Team Lead user account is inactive.'
+                    })
+                if not access_group.Users.filter(id=team_lead.id, is_active=True).exists():
+                    raise serializers.ValidationError({
+                        'Team_Lead': 'Selected Team Lead must be an active member of the selected Access Group.'
+                    })
+
+            # Sync legacy Team_Name from Access Group
+            attrs['Team_Name'] = access_group.Group_Name
+
+            if is_active and org and product and ticket_level:
+                dup_qs = SupportTeam.objects.filter(
+                    Organization_Id=org,
+                    Product_Id=product,
+                    AccessGroup_Id=access_group,
+                    Ticket_Level=ticket_level,
+                    is_active=True,
+                    Is_Deleted=False,
+                )
+                if instance is not None:
+                    dup_qs = dup_qs.exclude(id=instance.id)
+                if dup_qs.exists():
+                    raise serializers.ValidationError({
+                        'AccessGroup_Id': 'An active support group configuration already exists for this Organization, Product, Access Group, and Support Level.'
+                    })
+
+        return attrs
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['Team_Name'] = instance.resolved_team_name
+
+        ag = instance.AccessGroup_Id
+        data['AccessGroup_Details'] = (
+            {
+                'id': ag.id,
+                'Group_Name': ag.Group_Name,
+                'Description': ag.Description,
+                'Status': ag.Status,
+                'is_active': ag.is_active,
+            }
+            if ag
+            else None
+        )
+
+        prod = instance.Product_Id
+        data['Product_Details'] = (
+            {
+                'id': prod.id,
+                'Product_Name': prod.Product_Name,
+                'Product_Code': getattr(prod, 'Product_Code', None),
+            }
+            if prod
+            else None
+        )
+
+        lead = instance.Team_Lead
+        data['Team_Lead_Details'] = (
+            {
+                'id': lead.id,
+                'Name': (lead.get_full_name().strip() or lead.get_username()),
+                'Email': lead.email,
+                'is_active': lead.is_active,
+            }
+            if lead
+            else None
+        )
+
+        eligible_qs = instance.eligible_members_qs().order_by('id')
+        eligible_members = [
+            {
+                'id': u.id,
+                'Name': (u.get_full_name().strip() or u.get_username()),
+                'Email': u.email,
+                'is_active': u.is_active,
+            }
+            for u in eligible_qs
+        ]
+        data['Eligible_Members'] = eligible_members
+        data['Eligible_Members_Count'] = len(eligible_members)
+        return data
 
 class SupportTeamSerializers(serializers.ModelSerializer):
 
