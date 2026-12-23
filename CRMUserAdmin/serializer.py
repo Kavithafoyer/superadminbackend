@@ -6,6 +6,26 @@ from .models import *
 
 
 class Userserializer(serializers.ModelSerializer):
+    Role_Names = serializers.SerializerMethodField()
+    Access_Group_Names = serializers.SerializerMethodField()
+
+    def get_Role_Names(self, obj):
+        names = list(obj.groups.values_list('name', flat=True)) if hasattr(obj, 'groups') else []
+        if not names and getattr(obj, 'Roll_Name', None):
+            names = [obj.Roll_Name]
+        if not names and getattr(obj, 'is_superuser', False):
+            names = ['Super Admin']
+        return names
+
+    def get_Access_Group_Names(self, obj):
+        try:
+            from CRMSuperAdmin.models import AccessGroup
+            return list(
+                AccessGroup.objects.filter(Users=obj, Is_Deleted=False).values_list('Group_Name', flat=True)
+            )
+        except Exception:
+            return []
+
     class Meta:
         model = UserAdmin
         fields = '__all__'

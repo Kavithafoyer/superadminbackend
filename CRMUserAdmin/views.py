@@ -422,56 +422,159 @@ class UserAdditional(ListAPIView):
     # List API
     def get_queryset(self):
         try:
-            data = self.request.GET.get('is_active')
-            # print(data)
+            is_active_raw = self.request.GET.get('is_active')
             Organization_Id = self.request.GET.get('Organization_Id')
-            # data = True
-            user = User.objects.filter(is_active__exact=data, Organization_Id=Organization_Id).order_by('-date_joined')
-            return user
-        except:
+            qs = User.objects.all()
+            if Organization_Id not in (None, '', 'all', 'All'):
+                qs = qs.filter(Organization_Id=Organization_Id)
+            if is_active_raw not in (None, '', 'all', 'All'):
+                is_active_bool = str(is_active_raw).strip().lower() in ('true', '1', 'yes')
+                qs = qs.filter(is_active=is_active_bool)
+            return qs.prefetch_related('groups').order_by('-date_joined', '-id')
+        except Exception:
             return User.objects.none()
 
-    # Filter API
+    # Filter API (POST useradmin/UserAdditional/)
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data
-            # data = request
-            data1 = {"username__icontains": data['username'], "first_name__icontains": data['first_name'],
-                     "last_name__icontains": data['last_name'], "email__icontains": data['email'],
-                     "is_active": data['is_active'], "date_joined__range": data['daterange'],
-                     "Organization_Id": data['Organization_Id']}
-            return requestget(model=User, serializer=Userserializer, data=data1, page=data['page'], Operator='and')
-        except Exception as e:
-            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
-                                status=status.HTTP_417_EXPECTATION_FAILED)
+            data = request.data or {}
+            qs = User.objects.all()
+            org_id = data.get('Organization_Id')
+            if org_id not in (None, '', 'all', 'All'):
+                qs = qs.filter(Organization_Id=org_id)
 
-    # Search API
+            status_val = str(data.get('status') or '').strip().lower()
+            if status_val == 'active':
+                qs = qs.filter(is_active=True)
+            elif status_val == 'pending':
+                qs = qs.filter(is_active=False, last_login__isnull=True)
+            elif status_val == 'suspended':
+                qs = qs.filter(is_active=False, last_login__isnull=False)
+            elif data.get('is_active') not in (None, '', 'all', 'All'):
+                is_active_bool = (
+                    data.get('is_active')
+                    if isinstance(data.get('is_active'), bool)
+                    else str(data.get('is_active')).strip().lower() in ('true', '1', 'yes')
+                )
+                qs = qs.filter(is_active=is_active_bool)
+
+            role_val = str(data.get('role') or data.get('Role') or '').strip()
+            if role_val and role_val.lower() not in ('all', 'all roles'):
+                qs = qs.filter(
+                    Q(groups__name__iexact=role_val)
+                    | Q(Roll_Name__iexact=role_val)
+                    | Q(Designation__iexact=role_val)
+                ).distinct()
+
+            for field in ('username', 'first_name', 'last_name', 'email'):
+                val = str(data.get(field) or '').strip()
+                if val:
+                    qs = qs.filter(**{f'{field}__icontains': val})
+
+            if data.get('daterange'):
+                qs = qs.filter(date_joined__range=data.get('daterange'))
+
+            search_val = str(data.get('search') or '').strip()
+            if search_val:
+                qs = qs.filter(
+                    Q(username__icontains=search_val)
+                    | Q(first_name__icontains=search_val)
+                    | Q(last_name__icontains=search_val)
+                    | Q(email__icontains=search_val)
+                    | Q(UserId__icontains=search_val)
+                    | Q(Designation__icontains=search_val)
+                )
+
+            qs = qs.prefetch_related('groups').order_by('-date_joined', '-id')
+            page = int(data.get('page') or 1)
+            page_size = int(data.get('page_size') or REST_FRAMEWORK['PAGE_SIZE'])
+            startval = (page - 1) * page_size
+            endval = page * page_size
+            count = qs.count()
+            results = Userserializer(qs[startval:endval], many=True).data
+            return HttpResponse(
+                JSONRenderer().render({'count': count, 'page': page, 'results': results}),
+                content_type='application/json',
+            )
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({'Error': str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    # Search API (PUT useradmin/UserAdditional/)
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data
-            # data = request
+            data = request.data or {}
+            search_val = str(data.get('search') or '').strip()
             d = Q()
-            d |= Q(**{"username__icontains": data['search']})
-            d |= Q(**{"first_name__icontains": data['search']})
-            d |= Q(**{"last_name__icontains": data['search']})
-            d |= Q(**{"email__icontains": data['search']})
-            d &= Q(**{"is_active__exact": data['is_active']})
-            d &= Q(**{"Organization_Id": data['Organization_Id']})
-            return requestget(model=User, serializer=Userserializer, data=d, page=data['page'], Operator='or')
-            # user = User.objects.filter(Q(username__icontains=data['search']) | Q(first_name__icontains=data['search']) |
-            #                            Q(last_name__icontains=data['search']) | Q(email__icontains=data['search']),
-            #                            is_active__exact=data['is_active'])
-            # return HttpResponse(JSONRenderer().render(Userserializer(user, many=True).data),
-            #                     content_type='application/json')
-            # data = request
-            user = User.objects.filter(Q(username__icontains=data['search']) | Q(first_name__icontains=data['search']) |
-                                       Q(last_name__icontains=data['search']) | Q(email__icontains=data['search']),
-                                       is_active__exact=data['is_active'])
-            return HttpResponse(JSONRenderer().render(Userserializer(user, many=True).data),
-                                content_type='application/json')
+            if search_val:
+                d |= Q(username__icontains=search_val)
+                d |= Q(first_name__icontains=search_val)
+                d |= Q(last_name__icontains=search_val)
+                d |= Q(email__icontains=search_val)
+                d |= Q(UserId__icontains=search_val)
+            if data.get('is_active') not in (None, '', 'all', 'All'):
+                is_active_bool = (
+                    data.get('is_active')
+                    if isinstance(data.get('is_active'), bool)
+                    else str(data.get('is_active')).strip().lower() in ('true', '1', 'yes')
+                )
+                d &= Q(is_active__exact=is_active_bool)
+            if data.get('Organization_Id') not in (None, '', 'all', 'All'):
+                d &= Q(Organization_Id=data['Organization_Id'])
+            return requestget(
+                model=User,
+                serializer=Userserializer,
+                data=d,
+                page=data.get('page', 1),
+                Operator='or',
+            )
         except Exception as e:
-            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
-                                status=status.HTTP_417_EXPECTATION_FAILED)
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class InternalUsersDashboardKPI(APIView):
+    """Live KPI counts for User & Access Management > Internal Users cards."""
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from django.contrib.auth.models import Group
+        from CRMSuperAdmin.models import AccessGroup
+
+        org_id = request.query_params.get('Organization_Id')
+        qs = User.objects.all()
+        ag_qs = AccessGroup.objects.filter(Is_Deleted=False)
+        if org_id not in (None, '', 'all', 'All'):
+            qs = qs.filter(Organization_Id=org_id)
+            ag_qs = ag_qs.filter(Organization_Id=org_id)
+
+        total_users = qs.count()
+        active_users = qs.filter(is_active=True).count()
+        pending_approvals = qs.filter(is_active=False, last_login__isnull=True).count()
+        suspended = qs.filter(is_active=False, last_login__isnull=False).count()
+        roles_count = Group.objects.count()
+        access_groups_count = ag_qs.count()
+
+        return HttpResponse(
+            JSONRenderer().render({
+                'status': True,
+                'total_users': total_users,
+                'active_users': active_users,
+                'pending_approvals': pending_approvals,
+                'suspended': suspended,
+                'roles': roles_count,
+                'access_groups': access_groups_count,
+            }),
+            content_type='application/json',
+            status=status.HTTP_200_OK,
+        )
         
 
 # Active Users List
