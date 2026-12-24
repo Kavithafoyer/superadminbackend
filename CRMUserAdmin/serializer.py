@@ -8,6 +8,14 @@ from .models import *
 class Userserializer(serializers.ModelSerializer):
     Role_Names = serializers.SerializerMethodField()
     Access_Group_Names = serializers.SerializerMethodField()
+    Access_Group_Ids = serializers.SerializerMethodField()
+    User_PwdUpdatedate = serializers.SerializerMethodField()
+
+    def get_User_PwdUpdatedate(self, obj):
+        val = getattr(obj, 'User_PwdUpdatedate', None)
+        if hasattr(val, 'date'):
+            return val.date().isoformat()
+        return val.isoformat() if hasattr(val, 'isoformat') else val
 
     def get_Role_Names(self, obj):
         names = list(obj.groups.values_list('name', flat=True)) if hasattr(obj, 'groups') else []
@@ -26,9 +34,26 @@ class Userserializer(serializers.ModelSerializer):
         except Exception:
             return []
 
+    def get_Access_Group_Ids(self, obj):
+        try:
+            from CRMSuperAdmin.models import AccessGroup
+            return list(
+                AccessGroup.objects.filter(Users=obj, Is_Deleted=False).values_list('id', flat=True)
+            )
+        except Exception:
+            return []
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        return data
+
     class Meta:
         model = UserAdmin
         fields = '__all__'
+        extra_kwargs = {
+            'password': {'write_only': True},
+            'User_PwdUpdatedate': {'required': False, 'allow_null': True, 'read_only': True},
+        }
 
 class Userserializers(serializers.ModelSerializer):
     class Meta:
