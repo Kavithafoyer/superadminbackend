@@ -959,14 +959,11 @@ class CRMUserarchive(ListAPIView):
 class CRMUserlist(ListAPIView):
     queryset =UserAdmin.objects.all()
     authentication_classes = [JWTAuthentication]
-    serializer_class = CRMUsersSerializers
+    serializer_class = Userserializers
     permission_classes = [DjangoModelPermissions]
 
     def get_queryset(self):
-        data=self.request.headers
-        print(data)
-        module =UserAdmin.objects.filter(Is_Deleted=False, Is_Archived=False).order_by('-Created_Date')
-        return module
+        return UserAdmin.objects.filter(is_active=True).order_by('-date_joined')
         # return output
 
 
