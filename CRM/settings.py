@@ -286,7 +286,7 @@ DATABASES = {
 #         "ENGINE":"django.db.backends.postgresql_psycopg2",
 #         "NAME":"SUPERADMINDB",
 #         "USER":"postgres",
-#         "PASSWORD":"1213",
+#         "PASSWORD":"Foyer@123",
 #         "HOST":"localhost",
 #         "PORT":"5432"
 #         }

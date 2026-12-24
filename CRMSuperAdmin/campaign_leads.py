@@ -24,6 +24,13 @@ def allowed_audience(campaign):
                  if target in (group, group[:-1])), None)
 
 
+def directory_contact(pk, email, name, company=None, partner=None, phone=None):
+    address = (email or '').strip()
+    return {'id': pk, 'email': address, 'phone': (phone or '').strip(),
+            'name': (name or '').strip() or partner or company or address or str(pk),
+            'company_name': company or '', 'partner_name': partner or ''}
+
+
 def directory(user, source, ids=None):
     org = user.Organization_Id
     if not org:
@@ -33,19 +40,20 @@ def directory(user, source, ids=None):
         filters['pk__in'] = ids
     if source == 'leads':
         rows = Leads.objects.filter(Organization_Id_id=org, **filters).values_list(
-            'pk', 'LeadFirstName', 'LeadLastName', 'CompanyName', 'EmailId')
-        return [(pk, ' '.join(filter(None, [first, last])) or company, email)
-                for pk, first, last, company, email in rows]
+            'pk', 'LeadFirstName', 'LeadLastName', 'CompanyName', 'EmailId', 'PhoneNo')
+        return [directory_contact(pk, email, ' '.join(filter(None, [first, last])), company, phone=phone)
+                for pk, first, last, company, email, phone in rows]
     if source == 'customers':
         rows = Account.objects.filter(Organization_Id_id=org, **filters).values_list(
-            'pk', 'Organization_Name', 'Contact_Name', 'Mail')
-        return [(pk, company or name, email) for pk, company, name, email in rows]
+            'pk', 'Organization_Name', 'Contact_Name', 'Mail', 'Phone_Number')
+        return [directory_contact(pk, email, name, company, phone=phone) for pk, company, name, email, phone in rows]
     if source == 'partners':
         rows = Partner.objects.filter(**filters)
         if not user.is_superuser:
             rows = rows.filter(Q(Organization_Id_id=org) | Q(Organization_Id__isnull=True))
-        return [(pk, trade or legal or contact, email) for pk, trade, legal, contact, email in
-                rows.values_list('pk', 'Trade_Name', 'Legal_Name', 'Primary_Contact_Name', 'Primary_Email')]
+        return [directory_contact(pk, email, contact, legal or trade, trade or legal or contact, phone=phone)
+                for pk, trade, legal, contact, email, phone in
+                rows.values_list('pk', 'Trade_Name', 'Legal_Name', 'Primary_Contact_Name', 'Primary_Email', 'Primary_Phone')]
     raise serializers.ValidationError({'Error': 'Unknown recipient type.'})
 
 
@@ -67,8 +75,7 @@ class CampaignDirectoryAPI(APIView):
             if allowed_audience(campaign) not in (None, source):
                 return Response({'Error': 'This directory is outside the campaign audience.'}, status=400)
         rows = directory(request.user, source)
-        return Response(sorted([{'id': pk, 'name': name or email or str(pk), 'email': (email or '').strip()}
-                                for pk, name, email in rows], key=lambda item: item['name'].lower()))
+        return Response(sorted(rows, key=lambda item: item['name'].lower()))
 
 
 class CampaignFilters(serializers.Serializer):

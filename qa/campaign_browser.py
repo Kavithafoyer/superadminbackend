@@ -184,6 +184,7 @@ def main():
                 ("localStorage.setItem('token','" + token + "');" if admin else ''))
             page = ctx.new_page()
             page.set_default_timeout(10000)
+            page.set_default_navigation_timeout(90000)
             page.on('pageerror', lambda e: print('Browser error',str(e)[:160]))
             return page
 
@@ -194,7 +195,26 @@ def main():
         def fill_template(name):
             page.get_by_placeholder('e.g. Partner Welcome Email').fill(name)
             page.get_by_placeholder('e.g. Join', exact=False).fill('Invitation to {{campaign_name}}')
-            page.get_by_placeholder('Write your template', exact=False).fill('Hello {{name}}, join {{campaign_name}}.')
+            message = page.get_by_placeholder('Write your template', exact=False)
+            message.fill('Hello ')
+            page.get_by_label('Insert variable').select_option(value='{{name}}')
+            assert message.input_value() == 'Hello {{name}}'
+            message.fill('Hello {{name}}, join {{campaign_name}}.')
+            page.locator('summary', has_text='Live preview').click()
+            channel = page.get_by_text('Channel *', exact=True).locator('..').locator('select')
+            subject = page.get_by_placeholder('e.g. Join', exact=False)
+            if channel.is_enabled():
+                for option in ('WhatsApp', 'Instagram', 'Facebook', 'LinkedIn', 'YouTube', 'Email'):
+                    channel.select_option(value=option)
+                    assert subject.is_visible() == (option == 'Email')
+                    assert message.input_value() == 'Hello {{name}}, join {{campaign_name}}.'
+                    page.get_by_text('Hello Aarav Sharma', exact=False).first.wait_for()
+                assert subject.input_value() == 'Invitation to {{campaign_name}}'
+                print('PASS: six live previews, email-only subject and message retention', name)
+            else:
+                page.get_by_text('Hello Aarav Sharma', exact=False).first.wait_for()
+            page.locator('summary', has_text='Live preview').click()
+            page.locator('summary', has_text='Button and attachments').click()
             page.get_by_placeholder('Register Now', exact=True).fill('Sign me up')
             if not page.get_by_text('invite.pdf', exact=True).count():
                 page.get_by_label('Upload PDF').set_input_files(
@@ -395,11 +415,12 @@ def main():
             for sales in [False, True]:
                 path = 'campaign-management' if sales else 'partner-recruitment'
                 page.goto(SITE + '/growth/' + path, wait_until='domcontentloaded')
+                page.get_by_role('button', name='Campaigns', exact=True).click(timeout=30000)
                 click('Create Campaign')
                 form = page.locator('form').filter(has_text='Target Audience' if sales else 'Target Region')
                 draft = 'Save only ' + path
                 if sales:
-                    for key, value in [('Campaign Name', draft), ('Start Date', date.today().isoformat()),
+                    for key, value in [('Campaign Name', draft), ('Objective', 'Sales'), ('Start Date', date.today().isoformat()),
                                        ('End Date', (date.today() + timedelta(days=5)).isoformat())]:
                         form.locator('label').filter(has_text=key).locator('..').locator('input').fill(value)
                     form.get_by_label('Target Audience', exact=False).select_option(label='All audiences')

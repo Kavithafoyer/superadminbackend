@@ -2052,6 +2052,18 @@ class Subscriptionserializer(ProductMasterSerializerMixin, serializers.ModelSeri
         fields = '__all__'
 
 class Subscriptionserializers(CustomerRelationMixin, ProductMasterSerializerMixin, serializers.ModelSerializer):
+    effective_status = serializers.SerializerMethodField()
+    licensed_seats = serializers.SerializerMethodField()
+
+    def get_effective_status(self, obj):
+        from django.utils import timezone
+        from .services.customer_overview_service import subscription_state
+        return subscription_state(obj, timezone.localdate())
+
+    def get_licensed_seats(self, obj):
+        from .services.customer_overview_service import subscription_seats
+        return subscription_seats(obj)
+
     class Meta:
         model = Subscriptions
         fields = '__all__'
@@ -5915,7 +5927,23 @@ class DemoRequestSerializers(serializers.ModelSerializer):
         depth = 1
 
 
-class CampaignSerializer(serializers.ModelSerializer):
+class CampaignStatusMixin:
+    def validate(self, attrs):
+        from CRMUserAdmin.growth_lookups import campaign_status_options
+
+        attrs = super().validate(attrs)
+        if self.instance is not None and attrs.get('Status', self.instance.Status) == self.instance.Status:
+            return attrs  # Allow unrelated edits after a lookup option is retired.
+        options, default = campaign_status_options(self.status_group)
+        value = attrs.get('Status', default)
+        if value not in options:
+            raise serializers.ValidationError({'Status': 'Select a status configured in User Lookup Master.'})
+        attrs['Status'] = value
+        return attrs
+
+
+class CampaignSerializer(CampaignStatusMixin, serializers.ModelSerializer):
+    status_group = 'campaign_statuses'
 
     class Meta:
         model = Campaign
@@ -5930,13 +5958,16 @@ class CampaignSerializers(serializers.ModelSerializer):
         depth = 1
 
 
-class PartnerRecruitmentCampaignSerializer(serializers.ModelSerializer):
+class PartnerRecruitmentCampaignSerializer(CampaignStatusMixin, serializers.ModelSerializer):
+    status_group = 'recruitment_statuses'
+
     def validate_Channels(self, value):
         if not isinstance(value, list) or any(not isinstance(ch, str) or not ch.strip() for ch in value):
             raise serializers.ValidationError('Select channels as a list of names.')
         return value
 
     def validate(self, attrs):
+        attrs = super().validate(attrs)
         start = attrs.get('Start_Date', getattr(self.instance, 'Start_Date', None))
         end = attrs.get('End_Date', getattr(self.instance, 'End_Date', None))
         if start and end and end < start:
@@ -6389,18 +6420,35 @@ class IntegrationLogSerializers(serializers.ModelSerializer):
 
 
 class CommunicationTemplateSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['Status'] = instance.effective_status
+        return data
+
     def validate(self, attrs):
         from .campaign_templates import email_files
         module = attrs.get('Module', getattr(self.instance, 'Module', 'communication'))
         if self.instance and module != self.instance.Module:
             raise serializers.ValidationError({'Module': 'Cannot move templates between modules.'})
+        status = attrs.get('Status', getattr(self.instance, 'effective_status', 'Active'))
         if module == 'communication':
+            if status == 'Draft':
+                raise serializers.ValidationError({'Status': 'Draft is only available for campaign templates.'})
             return attrs
-        if attrs.get('Channel', getattr(self.instance, 'Channel', 'Email')) == 'Email':
+        metadata = attrs.get('Channel_Metadata', getattr(self.instance, 'Channel_Metadata', {}))
+        if isinstance(metadata, dict) and metadata.get('email_draft') == 'true':
+            if status == 'Inactive' and 'Channel_Metadata' in attrs:
+                status = 'Draft'
+            attrs['Channel_Metadata'] = {k: v for k, v in metadata.items() if k != 'email_draft'}
+        if self.instance and self.instance.effective_status == 'Draft' and status == 'Active' and 'Body_Template' not in attrs:
+            raise serializers.ValidationError({'Status': 'Open the draft and save the completed template to activate it.'})
+        attrs['Status'] = status
+        attrs['Is_Active'] = status == 'Active'
+        if not attrs.get('Is_Deleted') and status != 'Draft' and attrs.get('Channel', getattr(self.instance, 'Channel', 'Email')) == 'Email':
             if not attrs.get('Subject', getattr(self.instance, 'Subject', None)):
                 raise serializers.ValidationError({'Subject': 'Email subject is required.'})
         try:
-            email_files(attrs.get('Media_Attachments', []))
+            email_files(attrs.get('Media_Attachments', []), attrs.get('Organization_Id', getattr(self.instance, 'Organization_Id_id', None)))
         except ValueError as exc:
             raise serializers.ValidationError({'Media_Attachments': str(exc)})
         return attrs

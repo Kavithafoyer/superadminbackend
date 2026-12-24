@@ -273,7 +273,8 @@ class Account(models.Model):
     Location = models.CharField(max_length=1000, null=True, blank=True)
     Latitude = models.CharField(max_length=1000, null=True, blank=True)
     Longitude = models.CharField(max_length=1000, null=True, blank=True)
-    GST_No = models.CharField(max_length=1000, null=True, blank=True)
+    GST_No = models.CharField(max_length=15, null=True)
+    PAN_No = models.CharField(max_length=10, null=True)
     Payment_Terms = models.CharField(max_length=1000, null=True, blank=True)
     Organization_Name = models.CharField(max_length=1000, null=True, blank=True)
     Address = models.JSONField(null=True, blank=True, max_length=1000)
@@ -5884,7 +5885,8 @@ class Campaign(models.Model):
     Target_Leads = models.PositiveIntegerField(default=0, blank=True, null=True)
     Channels = models.JSONField(default=list)
     Channel_Templates = models.JSONField(default=dict, blank=True)
-    Status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Draft')
+    Mail_Sent = models.BooleanField(default=False)
+    Status = models.CharField(max_length=50, default='Draft')
     Campaign_Notes = models.TextField(blank=True, null=True)
     Created_At = models.DateTimeField(auto_now_add=True)
     Updated_At = models.DateTimeField(auto_now=True)
@@ -5957,8 +5959,9 @@ class PartnerRecruitmentCampaign(models.Model):
     Target_Region = models.CharField(max_length=250, blank=True)
     Channels = models.JSONField(default=list, blank=True)
     Channel_Templates = models.JSONField(default=dict, blank=True)
+    Mail_Sent = models.BooleanField(default=False)
     Period_Label = models.CharField(max_length=100, blank=True)
-    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Planned')
+    Status = models.CharField(max_length=30, default='Planned')
     Reach = models.PositiveIntegerField(default=0)
     Signups = models.PositiveIntegerField(default=0)
     Qualified = models.PositiveIntegerField(default=0)
@@ -6630,6 +6633,7 @@ class IntegrationCredential(models.Model):
     Integration_Id = models.ForeignKey(IntegrationProvider, on_delete=models.CASCADE, related_name='credentials')
     App_Id = models.CharField(max_length=250, blank=True, null=True)
     Phone_Instance_Id = models.CharField(max_length=250, blank=True, null=True)
+    Waba_Id = models.CharField(max_length=250, blank=True, null=True)
     Access_Token = models.TextField(blank=True, null=True)
     Verify_Token = models.CharField(max_length=500, blank=True, null=True)
     Api_Key = models.CharField(max_length=500, blank=True, null=True)
@@ -6727,9 +6731,19 @@ class CommunicationTemplate(models.Model):
     STATUS_CHOICES = (
         ('Active', 'Active'),
         ('Inactive', 'Inactive'),
+        ('Draft', 'Draft'),
     )
 
     Template_Id = models.CharField(max_length=50, unique=True, default=CommunicationTemplate_I)
+
+    @property
+    def effective_status(self):
+        # Earlier campaign editors saved drafts as Inactive with a metadata flag.
+        if (self.Module in ('campaign', 'partner_recruitment') and self.Status == 'Inactive'
+                and isinstance(self.Channel_Metadata, dict) and self.Channel_Metadata.get('email_draft') == 'true'):
+            return 'Draft'
+        return self.Status
+
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='communication_templates', blank=True, null=True)
     Module = models.CharField(max_length=40, choices=MODULE_CHOICES, default='communication', db_index=True)
     Template_Name = models.CharField(max_length=200)

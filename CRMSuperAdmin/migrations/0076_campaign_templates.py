@@ -1,3 +1,7 @@
+import CRMSuperAdmin.models
+import django.db.models.deletion
+import django.utils.timezone
+from django.conf import settings
 from django.db import migrations, models
 
 
@@ -8,6 +12,40 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        # Restore the legacy table definition to migration state without recreating it.
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.CreateModel(
+                    name='CommunicationTemplate',
+                    fields=[
+                        ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                        ('Template_Id', models.CharField(default=CRMSuperAdmin.models.CommunicationTemplate_I, max_length=50, unique=True)),
+                        ('Organization_Id', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='communication_templates', to='CRMUserAdmin.userorganizationmaster')),
+                        ('Template_Name', models.CharField(max_length=200)),
+                        ('Channel', models.CharField(choices=[('Email', 'Email'), ('WhatsApp', 'WhatsApp'), ('Instagram', 'Instagram'), ('Facebook', 'Facebook'), ('LinkedIn', 'LinkedIn'), ('YouTube', 'YouTube')], default='Email', max_length=20)),
+                        ('Category', models.CharField(blank=True, default='Promotional', max_length=100, null=True)),
+                        ('Subject', models.CharField(blank=True, max_length=300, null=True)),
+                        ('Body_Template', models.TextField()),
+                        ('Html_Enabled', models.BooleanField(blank=True, default=True, null=True)),
+                        ('Approval_Status', models.CharField(choices=[('Pending', 'Pending'), ('Approved', 'Approved'), ('Rejected', 'Rejected')], default='Approved', max_length=20)),
+                        ('Provider_Template_Id', models.CharField(blank=True, max_length=150, null=True)),
+                        ('Status', models.CharField(choices=[('Active', 'Active'), ('Inactive', 'Inactive'), ('Draft', 'Draft')], default='Active', max_length=20)),
+                        ('Is_Active', models.BooleanField(blank=True, default=True, null=True)),
+                        ('Is_Deleted', models.BooleanField(blank=True, default=False, null=True)),
+                        ('Created_By', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='created_comm_template_set', to=settings.AUTH_USER_MODEL)),
+                        ('Created_Date', models.DateTimeField(blank=True, default=django.utils.timezone.now, null=True)),
+                        ('Updated_By', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='updated_comm_template_set', to=settings.AUTH_USER_MODEL)),
+                        ('Updated_Date', models.DateTimeField(blank=True, default=django.utils.timezone.now, null=True)),
+                    ],
+                    options={
+                        'db_table': 'CommunicationTemplate',
+                        'ordering': ['-id'],
+                        'indexes': [],
+                        'constraints': [],
+                    },
+                ),
+            ],
+        ),
         migrations.AddField(
             model_name='campaign',
             name='Channel_Templates',

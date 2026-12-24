@@ -3887,7 +3887,9 @@ class subscriptionlist(ListAPIView):
     permission_classes = [DjangoModelPermissions]
 
     def get_queryset(self):
-        module = Subscriptions.objects.filter(Is_Deleted=False, Is_Archived=False).order_by('-id')
+        module = (Subscriptions.objects.filter(Is_Deleted=False).exclude(Is_Archived=True)
+                  .select_related('Plan_Id', 'Customer_Id', 'Product_Id')
+                  .prefetch_related('Addtionaluser_Id').order_by('-id'))
         customer_id = self.request.query_params.get('customer_id') or self.request.query_params.get('Account_Id')
         if customer_id and str(customer_id).lower() != 'all':
             clean_cid = str(customer_id).strip()
@@ -5595,6 +5597,63 @@ class AddsubscriptionrequestCRUDPost(ListAPIView):
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 ##--------------AccountCRUD created by kavi on 25.03.2026
+def _customer_tax_fields(data):
+    import re
+    gst = str(data.get('GST_No') or '').strip().upper()
+    pan = str(data.pop('PAN_No', '') or '').strip().upper()
+    if not re.fullmatch(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]', gst):
+        return 'Enter a valid 15-character GST number.'
+    if not re.fullmatch(r'[A-Z]{5}[0-9]{4}[A-Z]', pan) or gst[2:12] != pan:
+        return 'Enter the PAN associated with this GST number.'
+    data['GST_No'] = gst
+    data['PAN_No'] = pan
+    if isinstance(data.get('Company_Json'), dict):
+        data['Company_Json'].pop('PAN_No', None)
+
+
+def _account_product_plans(data, account=None):
+    """Validate profile assignments without creating or changing billed subscriptions."""
+    from .models import Plan, Subscriptions
+    rows = data.pop("product_plans", None)
+    managed = account is not None and Subscriptions.objects.filter(
+        Customer_Id=account, Is_Deleted=False
+    ).exclude(Is_Archived=True).exists()
+    if managed:
+        if rows is not None:
+            return "Manage products through the customer's subscriptions."
+        for field in ("Product_Id", "Primary_Product", "Subscribed_Plan", "Licensed_User_Seats", "Annual_Contract_ARR"):
+            data.pop(field, None)
+        return
+    if rows is None:
+        return
+    if not isinstance(rows, list) or not rows or len(rows) > 100:
+        return "Select one to 100 products."
+    if not all(isinstance(row, dict) and type(row.get("plan_id")) is int
+               and type(row.get("product_id")) is int for row in rows):
+        return "Choose a product and plan for each row."
+    if len({row["product_id"] for row in rows}) != len(rows):
+        return "Select each product only once."
+    plans = Plan.objects.select_related("Product").filter(
+        Is_Deleted=False, Is_Active_Flg=True, Product__Is_Deleted=False
+    ).exclude(Is_Archived=True).in_bulk([row["plan_id"] for row in rows])
+    assignments = []
+    for row in rows:
+        plan = plans.get(row["plan_id"])
+        if not plan or plan.Product_id != row["product_id"] or plan.No_Of_Users is None:
+            return "Select an available plan with seats for the selected product."
+        assignments.append({"product_id": plan.Product_id, "plan_id": plan.pk,
+                            "product": plan.Product.Product_Name, "plan": plan.Plan_Name,
+                            "seats": int(plan.No_Of_Users)})
+    details = getattr(account, "Company_Json", None) or {}
+    if not isinstance(details, dict):
+        return "Check the existing company details before updating products."
+    first = assignments[0]
+    data.update(Company_Json={**details, "product_plans": assignments},
+                Product_Id=first["product_id"], Primary_Product=first["product"],
+                Subscribed_Plan=first["plan"],
+                Licensed_User_Seats=str(sum(row["seats"] for row in assignments)))
+
+
 class AccountCRUD(APIView):
     queryset = Account.objects.all()
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -5609,6 +5668,9 @@ class AccountCRUD(APIView):
                     {"status": False, "message": "Account details are required."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            error = _customer_tax_fields(data) or _account_product_plans(data)
+            if error:
+                return Response({'status': False, 'message': error}, status=400)
             data['Account_Id'] = 'ACC' + str(ID(Account, AccountSerializer, "Account_Id"))
             if not data.get('Created_Date'):
                 data['Created_Date'] = str(timezone.now().date())
@@ -5773,6 +5835,9 @@ class AccountCRUD(APIView):
             else:
                 module = Account.objects.get(Is_Deleted=False, Account_Id=id)
 
+            error = _customer_tax_fields(data) or _account_product_plans(data, module)
+            if error:
+                return Response({'status': False, 'message': error}, status=400)
             old_data = AccountSerializers(module, context={'request': request}).data
             data['Updated_Date'] = str(timezone.now().date())
 
@@ -6166,8 +6231,19 @@ def _load_account_contract_maps(accounts):
     if not account_ids:
         return subs_by_customer, renewals_by_customer
 
+    from django.db.models import Exists, OuterRef
+    from .models import Invoice, Payments
+    paid_invoices = Invoice.objects.filter(
+        Customer_Id_id=OuterRef('Customer_Id_id'), Subscription_Id_id=OuterRef('pk'),
+        Is_Deleted=False, Payment_Status__iexact='paid',
+    ).exclude(Is_Archived=True)
+    paid_transactions = Payments.objects.filter(
+        Customer_Id_id=OuterRef('Customer_Id_id'), Subscription_Id_id=OuterRef('pk'),
+        Is_Deleted=False, status__iexact='success', paid_amount__gte=OuterRef('SuscriptionAmount'),
+    ).exclude(Is_Archived=True)
     for sub in (
         Subscriptions.objects.select_related('Product_Id', 'Plan_Id')
+        .annotate(payment_confirmed=Exists(paid_invoices) | Exists(paid_transactions))
         .prefetch_related('Addtionaluser_Id')
         .filter(Customer_Id_id__in=account_ids, Is_Deleted=False)
         .exclude(Is_Archived=True)
@@ -6177,7 +6253,7 @@ def _load_account_contract_maps(accounts):
             subs_by_customer.setdefault(sub.Customer_Id_id, []).append(sub)
 
     for ren in (
-        Renewal.objects.select_related('Product_Id')
+        Renewal.objects.select_related('Product_Id', 'RequestedPlan_Id')
         .filter(Customer_Id_id__in=account_ids, Is_Deleted=False)
         .order_by('-id')
     ):
@@ -6187,51 +6263,57 @@ def _load_account_contract_maps(accounts):
     return subs_by_customer, renewals_by_customer
 
 
+def _billing_multiplier(period):
+    import re
+    text = re.sub(r'[-_ ]+', '', (period or '').lower())
+    if text in ('semiannual', 'semiannually', 'halfyearly', '6months', '6month'):
+        return 2
+    if text in ('quarter', 'quarterly', '3months', '3month'):
+        return 4
+    if text in ('annual', 'annually', 'yearly', 'year', '1year', '12months', '12month'):
+        return 1
+    if text in ('monthly', 'month', '1month', '1months'):
+        return 12
+    return None
+
+
 def _derive_account_contract_summary(acc, subs_by_customer, renewals_by_customer, today):
     """Derive ARR, seats, product, plan, renewal date, and status from Subscriptions/Renewals/Account."""
     thirty_days_later = today + timedelta(days=30)
     cust_subs = subs_by_customer.get(acc.id, [])
-    active_subs = [
-        s for s in cust_subs
-        if (s.status or '').strip().lower() == 'active'
-    ]
-    primary_sub = active_subs[0] if active_subs else (cust_subs[0] if cust_subs else None)
+    from .services.customer_overview_service import is_current_subscription, subscription_seats
+    current = [sub for sub in cust_subs if is_current_subscription(sub, today)]
+    active_subs = [sub for sub in current if (sub.status or '').lower() == 'active']
+    primary_sub = (active_subs or current or [None])[0]
     latest_ren = renewals_by_customer.get(acc.id)
 
-    arr_val = 0.0
-    for s in active_subs:
-        amt = float(s.SuscriptionAmount or 0.0)
-        if amt <= 0 or s.is_trial:
+    from decimal import Decimal
+    revenue = Decimal('0')
+    review = False
+    review_reasons = set()
+    for sub in active_subs:
+        amount = Decimal(str(sub.SuscriptionAmount or 0))
+        if sub.is_trial or not amount.is_finite() or amount <= 0:
             continue
-        period = (s.SubscriptionPeriod or '').strip().lower()
-        cycle = (
-            s.Plan_Id.billing_cycle if s.Plan_Id and s.Plan_Id.billing_cycle else ''
-        ).strip().lower()
-        frequency = period or cycle
-        if any(word in frequency for word in ('semi', 'half', '6 month')):
-            multiplier = 2
-        elif 'quarter' in frequency or '3 month' in frequency:
-            multiplier = 4
-        elif any(word in frequency for word in ('year', 'annual', '12 month')):
-            multiplier = 1
-        else:
-            multiplier = 12
-        arr_val += amt * multiplier
-
-    licensed_seats = 0
-    for s in cust_subs:
-        if (s.status or '').strip().lower() not in ('active', 'trial'):
+        period = _billing_multiplier(sub.SubscriptionPeriod)
+        cycle = _billing_multiplier(sub.Plan_Id.billing_cycle if sub.Plan_Id else '')
+        # The signed subscription period takes precedence over a plan default.
+        if period and cycle and period != cycle:
+            review_reasons.add('Subscription and plan billing periods differ')
+        payment = (sub.Last_Payment_Status or '').strip().lower()
+        if payment not in ('paid', 'success', 'succeeded') and not (
+            not payment and getattr(sub, 'payment_confirmed', False)
+        ):
+            review_reasons.add('Payment unconfirmed, excluded from ARR')
             continue
-        base_users = s.Base_Users or 0
-        if base_users == 0 and s.Plan_Id and s.Plan_Id.No_Of_Users:
-            base_users = s.Plan_Id.No_Of_Users
-        additional_users = s.Additional_users or 0
-        addon_pack_users = sum(
-            (item.No_Of_Users or 0)
-            for item in s.Addtionaluser_Id.all()
-            if not item.Is_Deleted
-        )
-        licensed_seats += base_users + additional_users + addon_pack_users
+        multiple = period or cycle
+        if not multiple or (sub.Currency_Code or 'INR').upper() != 'INR':
+            review_reasons.add('Check billing period or currency, excluded from ARR')
+            continue
+        revenue += amount * multiple
+    arr_val = float(revenue.quantize(Decimal('0.01')))
+    licensed_seats = sum(subscription_seats(sub) for sub in current)
+    review = bool(review_reasons)
 
     raw_status = (
         acc.Account_Status or getattr(acc, 'Client_Status', None)
@@ -6248,7 +6330,7 @@ def _derive_account_contract_summary(acc, subs_by_customer, renewals_by_customer
         if primary_sub
         else None
     )
-    if not primary_sub:
+    if not cust_subs:
         from datetime import date
         import math
         import re
@@ -6324,6 +6406,16 @@ def _derive_account_contract_summary(acc, subs_by_customer, renewals_by_customer
 
     return {
         'arr': arr_val,
+        'arr_review': review,
+        'arr_review_reason': '. '.join(sorted(review_reasons)),
+        'has_current_subscription': bool(current),
+        'products': sorted({sub.Product_Id.Product_Name.strip() for sub in current
+                            if sub.Product_Id and sub.Product_Id.Product_Name}),
+        'plans': sorted({
+            (sub.Plan_Name or (sub.Plan_Id.Plan_Name if sub.Plan_Id else '')).strip()
+            for sub in current
+            if (sub.Plan_Name or (sub.Plan_Id.Plan_Name if sub.Plan_Id else '')).strip()
+        }),
         'licensed_seats': licensed_seats,
         'status': status_name,
         'product': prod_name or acc.Primary_Product or '',
@@ -6353,6 +6445,7 @@ def _filter_accounts_by_product(qs, product_filter):
         Q(Product_Id__Product_Name__icontains=product_filter)
         | Q(Product_Id__Product_Code__icontains=product_filter)
         | Q(Primary_Product__icontains=product_filter)
+        | Q(Company_Json__product_plans__contains=[{'product': product_filter}])
         | Q(id__in=matching_sub_ids)
     )
 
@@ -6427,7 +6520,7 @@ class AccountExportAPI(APIView):
 
             accounts = list(module)
             subs_by_customer, renewals_by_customer = _load_account_contract_maps(accounts)
-            today = timezone.now().date()
+            today = timezone.localdate()
 
             # 4. Configure HTTP CSV response with timestamped filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
@@ -6549,43 +6642,47 @@ class CustomerKpiAnalyticsAPI(APIView):
             accounts = list(qs)
             total_customers = len(accounts)
             subs_by_customer, renewals_by_customer = _load_account_contract_maps(accounts)
-            today = timezone.now().date()
+            today = timezone.localdate()
 
             active_count = 0
             expiring_count = 0
             overdue_count = 0
             total_arr = 0.0
 
-            product_counts = {
-                'Education': 0,
-                'IT Services': 0,
-                'Retail': 0,
-                'Real Estate': 0,
-                'People (HRMS)': 0,
-            }
+            from .services.customer_adoption import eligible_for_adoption, product_adoption
+            account_metrics = {}
 
             for acc in accounts:
                 summary = _derive_account_contract_summary(
                     acc, subs_by_customer, renewals_by_customer, today
                 )
                 status_name = summary['status']
+                account_products = summary['products'] or ([summary['product']] if summary['product'] else [])
+                account_plans = summary['plans'] or ([summary['plan']] if summary['plan'] else [])
+                has_contracts = bool(subs_by_customer.get(acc.pk))
+                if has_contracts:
+                    account_products = summary['products']
+                    account_plans = summary['plans']
+                else:
+                    assignments = (acc.Company_Json or {}).get('product_plans', []) if isinstance(acc.Company_Json, dict) else []
+                    if assignments:
+                        account_products = [entry['product'] for entry in assignments]
+                        account_plans = [entry['plan'] for entry in assignments]
+                account_metrics[str(acc.pk)] = {
+                    'adoption_eligible': eligible_for_adoption(summary, has_contracts, today),
+                    'arr': summary['arr'], 'arr_review': summary['arr_review'],
+                    'arr_review_reason': summary['arr_review_reason'],
+                    'has_contracts': has_contracts,
+                    'status': status_name, 'licensed_seats': summary['licensed_seats'],
+                    'next_renewal': summary['next_renewal'],
+                    'products': account_products,
+                    'plans': account_plans,
+                }
                 if status_name in ('Active', 'Expiring', 'Overdue'):
                     total_arr += summary['arr']
 
                 if status_name == 'Active':
                     active_count += 1
-                    prod_name = summary['product'] or 'Unassigned'
-
-                    matched_category = None
-                    for std_cat in list(product_counts.keys()):
-                        if std_cat.lower() in prod_name.lower():
-                            matched_category = std_cat
-                            break
-
-                    if matched_category:
-                        product_counts[matched_category] += 1
-                    else:
-                        product_counts[prod_name] = product_counts.get(prod_name, 0) + 1
                 elif status_name == 'Expiring':
                     expiring_count += 1
                 elif status_name == 'Overdue':
@@ -6601,20 +6698,13 @@ class CustomerKpiAnalyticsAPI(APIView):
             expiring_pct = round((expiring_count / total_customers * 100), 1) if total_customers > 0 else 0.0
             overdue_pct = round((overdue_count / total_customers * 100), 1) if total_customers > 0 else 0.0
 
-            active_base = active_count if active_count > 0 else 1
-            product_adoption = [
-                {
-                    "label": label,
-                    "count": count,
-                    "pct": round((count / active_base) * 100)
-                }
-                for label, count in product_counts.items()
-            ]
+            adoption_count, adoption_rows = product_adoption(account_metrics)
 
             payload = {
                 "total_customers": total_customers,
                 "other_customers": total_customers - active_count - expiring_count - overdue_count,
                 "active_customers": active_count,
+                "adoption_customers": adoption_count,
                 "expiring_customers": expiring_count,
                 "overdue_customers": overdue_count,
                 "total_arr": round(total_arr, 2),
@@ -6628,7 +6718,8 @@ class CustomerKpiAnalyticsAPI(APIView):
                     "expiring": {"count": expiring_count, "pct": expiring_pct},
                     "overdue": {"count": overdue_count, "pct": overdue_pct},
                 },
-                "product_adoption": product_adoption,
+                "product_adoption": adoption_rows,
+                "account_metrics": account_metrics,
             }
 
             return Response({
@@ -7478,6 +7569,12 @@ class SubscriptionInsightsAPI(APIView):
 
 class TrackEventAPI(APIView):
     def post(self, request, *args, **kwargs):
+        if "X-Pegatto-Source" in request.headers:
+            from .services.product_events import record_product_event
+            record_product_event(request)
+            return Response({"message": "Tracked successfully"})
+        if not request.user or not request.user.is_authenticated or not getattr(request.user, "is_staff", False):
+            return Response({"error": "Product authentication required"}, status=403)
         data = request.data
         external_user_id = data.get("user_id")
         instance_id = data.get("instance_id")
@@ -15968,7 +16065,7 @@ class CustomerOverviewAnalyticsAPI(APIView):
 
             org_name = getattr(acc, 'Organization_Name', None) or (acc.Organization_Id.Organization_Name if getattr(acc, 'Organization_Id', None) else None) or acc.Contact_Name or "Customer"
             industry_name = acc.Industry or ''
-            today = timezone.now().date()
+            today = timezone.localdate()
             subs_by_customer, renewals = _load_account_contract_maps([acc])
             summary = _derive_account_contract_summary(acc, subs_by_customer, renewals, today)
             subs = subs_by_customer.get(acc.pk, [])
@@ -15997,47 +16094,45 @@ class CustomerOverviewAnalyticsAPI(APIView):
             renewal_date = summary['next_renewal']
             days_left = (renewal_date - today).days if renewal_date else None
             renewal_status = summary['status']
+            licenses = {item["id"]: item for item in usage["licenses"]}
             payment_status = (renewal_obj.Payment_Status if renewal_obj else None) or (
-                subs[0].Last_Payment_Status if subs else None
+                next((sub.Last_Payment_Status for sub in subs if sub.pk in licenses), None)
             )
 
             invoices = Invoice.objects.filter(Customer_Id=acc, Is_Deleted=False)
             total_invoices = invoices.count()
             total_invoiced_amt = sum(float(inv.NetAmount or 0.0) for inv in invoices)
 
+            # Use the same dated, non-archived licenses as Usage & Adoption.
+            from .services.customer_overview_service import subscription_state
             subscribed_products = []
-            addon_names = []
-            if subs:
-                for s in subs:
-                    prod_name = s.Product_Id.Product_Name if getattr(s, 'Product_Id', None) else (acc_primary_product or '')
-                    plan_name = getattr(s, 'Plan_Name', None) or (s.Plan_Id.Plan_Name if getattr(s, 'Plan_Id', None) else None) or acc_subscribed_plan or ''
-                    sub_status = str(getattr(s, 'status', None) or acc_status or "Active").capitalize()
-                    subscribed_products.append({
-                        "name": prod_name,
-                        "edition": plan_name,
-                        "status": sub_status
-                    })
-                    if hasattr(s, 'AllocatedAddons'):
-                        for a in s.AllocatedAddons.all():
-                            if getattr(a, 'Addon_Name', None):
-                                addon_names.append(a.Addon_Name)
-            elif purchases_qs.exists():
-                for p in purchases_qs:
-                    subscribed_products.append({
-                        "name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ''),
-                        "edition": p.Plan_Edition_Name or (p.Plan_Id.Plan_Name if p.Plan_Id else ''),
-                        "status": p.Activation_Status or "Active",
-                    })
-                    for a in p.Allocated_Addons.all():
-                        if getattr(a, 'Addon_Name', None) and a.Addon_Name not in addon_names:
-                            addon_names.append(a.Addon_Name)
-
-            if not subscribed_products and (acc_primary_product or acc_subscribed_plan):
-                subscribed_products.append({
-                    "name": acc_primary_product or '',
-                    "edition": acc_subscribed_plan or '',
-                    "status": str(acc_status),
-                })
+            scheduled_products = []
+            addon_names = set()
+            for sub in subs:
+                state = subscription_state(sub, today)
+                current = licenses.get(sub.pk)
+                if current is None and state != "scheduled":
+                    continue
+                row = {
+                    "id": sub.pk,
+                    "name": (sub.Product_Id.Product_Name if sub.Product_Id else None) or "",
+                    "edition": sub.Plan_Name or (sub.Plan_Id.Plan_Name if sub.Plan_Id else "") or "",
+                    "start_date": sub.start_date,
+                    "end_date": sub.end_date,
+                    "status": state.title() if current else "Scheduled",
+                }
+                if current:
+                    row["seats"] = current["seats"]
+                    subscribed_products.append(row)
+                    addon_names.update(a.Addon_Name for a in sub.AllocatedAddons.all() if a.Addon_Name)
+                else:
+                    scheduled_products.append(row)
+            scheduled_products.sort(key=lambda item: item["start_date"])
+            if not subs:
+                for purchase in purchases_qs.prefetch_related("Allocated_Addons"):
+                    addon_names.update(a.Addon_Name for a in purchase.Allocated_Addons.all() if a.Addon_Name)
+            if subs and not licenses:
+                acc_primary_product = acc_subscribed_plan = ""
 
             health = usage['customer_health']
             trend = usage['usage_trend']
@@ -16047,6 +16142,9 @@ class CustomerOverviewAnalyticsAPI(APIView):
                 "customer_name": org_name,
                 "industry": industry_name,
                 "kpis": {
+                    "arr_review": summary["arr_review"],
+                    "arr_review_reason": summary["arr_review_reason"],
+                    "arr_source": "subscriptions" if subs_by_customer.get(acc.id) else "account",
                     "arr": arr_val,
                     "arr_formatted": f"\u20b9{int(arr_val):,}",
                     "arr_display": arr_display,
@@ -16062,7 +16160,9 @@ class CustomerOverviewAnalyticsAPI(APIView):
                     "tenants_count": acc.tenant_lifecycle_profiles.count(),
                 },
                 "subscribed_products": subscribed_products,
-                "addons": addon_names,
+                "scheduled_products": scheduled_products,
+                "account_assignment": usage["account_assignment"],
+                "addons": sorted(addon_names),
                 "usage_and_adoption": {**adoption, "daily_active_logins": adoption["logins"]},
                 "customer_health": health,
                 "usage_trend": trend,
@@ -33393,7 +33493,7 @@ class CommunicationTemplateCRUD(APIView):
                     Html_Enabled=source.Html_Enabled,
                     Approval_Status=source.Approval_Status,
                     Provider_Template_Id=source.Provider_Template_Id,
-                    Status=source.Status,
+                    Status=source.effective_status,
                     Is_Active=source.Status == 'Active',
                     Created_By=request.user,
                     Updated_By=request.user,
@@ -33467,7 +33567,8 @@ def _filtered_templates_qs(request):
         qs = qs.filter(Channel__iexact=str(channel).strip())
     tpl_status = params.get('status') or data.get('status') or params.get('Status') or data.get('Status')
     if tpl_status:
-        qs = qs.filter(Status__iexact=str(tpl_status).strip())
+        from .campaign_templates import filter_template_status
+        qs = filter_template_status(qs, tpl_status)
     category = params.get('category') or data.get('category') or params.get('Category') or data.get('Category')
     if category:
         qs = qs.filter(Category__icontains=str(category).strip())
@@ -33535,7 +33636,7 @@ class CommunicationTemplateExportAPI(APIView):
         writer = csv.writer(response)
         writer.writerow(["Template ID", "Template Name", "Channel", "Category", "Approval Status", "Status"])
         for obj in qs:
-            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.Status or ""])
+            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.effective_status or ""])
         return response
 
     def get(self, request, *args, **kwargs):
@@ -38123,6 +38224,13 @@ class DemoRequestExportAPI(APIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
+def _imported_recipient_name(contexts, email):
+    """An explicitly reviewed file name applies only to this delivery."""
+    context = contexts.get(email.lower())
+    value = context.get('imported_name') if isinstance(context, dict) else None
+    return ' '.join(value.split()) if isinstance(value, str) else ''
+
+
 def _collect_campaign_recipients(data, campaign, user):
     from django.core.validators import validate_email as django_validate_email
     from django.core.exceptions import ValidationError as DjangoValidationError
@@ -38136,31 +38244,25 @@ def _collect_campaign_recipients(data, campaign, user):
 
     from .campaign_leads import allowed_audience, directory
     audience = allowed_audience(campaign)
+    contacts = {}
     for field, source in [('lead_ids', 'leads'), ('account_ids', 'customers'), ('partner_ids', 'partners')]:
         if not data.get(field):
             continue
         if audience and source != audience:
             raise ValueError('Selected recipients do not match this campaign audience.')
         ids = serializers.ListField(child=serializers.IntegerField(min_value=1)).run_validation(data[field])
-        emails = {pk: (email or '').strip() for pk, _, email in directory(user, source, ids)}
+        selected = {row['id']: row for row in directory(user, source, ids)}
+        emails = {pk: row['email'] for pk, row in selected.items()}
         if any(not emails.get(pk) for pk in ids):
             raise ValueError("A selected recipient is unavailable. Refresh the directory.")
         raw_emails.extend(emails[pk] for pk in ids)
+        for pk in ids:
+            contacts.setdefault(emails[pk].lower(), selected[pk])
 
-    seen = set()
-    valid_emails = []
-    invalid_emails = []
-    for email in raw_emails:
-        key = email.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        try:
-            django_validate_email(email)
-            valid_emails.append(email)
-        except DjangoValidationError:
-            invalid_emails.append(email)
-    return valid_emails, invalid_emails
+    from .campaign_templates import validate_campaign_emails
+    valid_emails, rejected = validate_campaign_emails(raw_emails)
+    invalid_emails = [f"{item['email']} ({item['reason']})" for item in rejected]
+    return valid_emails, invalid_emails, contacts
 
 
 def _build_campaign_register_url(campaign, data, tenant_name=None):
@@ -38187,20 +38289,12 @@ def _build_campaign_mail_content(campaign, data, tenant_name=None):
         return subject, custom_body.replace("{{register_url}}", register_url), register_url
 
     notes_html = f"<p>{campaign.Campaign_Notes}</p>" if campaign.Campaign_Notes else ""
-    cta_html = (
-        f'<p style="margin-top:20px;">'
-        f'<a href="{register_url}" style="display:inline-block;padding:10px 20px;'
-        f'background:#6d28d9;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">'
-        f'Register Now</a></p>'
-        f'<p style="font-size:12px;color:#64748b;">Or open: <a href="{register_url}">{register_url}</a></p>'
-    )
     body = (
         f"<h3>{campaign.Campaign_Name}</h3>"
         f"<p><strong>Product:</strong> {product_name}</p>"
         f"<p><strong>Objective:</strong> {campaign.Objective}</p>"
         f"<p><strong>Campaign Period:</strong> {campaign.Start_Date} to {campaign.End_Date}</p>"
         f"{notes_html}"
-        f"{cta_html}"
     )
     return subject, body, register_url
 
@@ -38264,8 +38358,40 @@ def _send_campaign_email(user, campaign, recipients, subject, body, cc=None, att
                         fail_silently=False,
                     )
             sent.append(recipient)
+            try:
+                from .whatsapp_service import _org_instance
+                CommunicationMessage.objects.create(
+                    Organization_Id=_org_instance(user),
+                    Channel='Email',
+                    Message_Type='Campaign',
+                    Recipient_Type='Contact',
+                    Recipients=[recipient],
+                    Subject=final_subject[:300] if final_subject else '',
+                    Message_Body=final_body or '',
+                    Sent_At=timezone.now(),
+                    Delivery_Status='Accepted',
+                    Created_By=user if getattr(user, 'is_authenticated', False) else None,
+                )
+            except Exception:
+                pass
         except Exception as exc:
             failed.append({"email": recipient, "error": str(exc)})
+            try:
+                from .whatsapp_service import _org_instance
+                CommunicationMessage.objects.create(
+                    Organization_Id=_org_instance(user),
+                    Channel='Email',
+                    Message_Type='Campaign',
+                    Recipient_Type='Contact',
+                    Recipients=[recipient],
+                    Subject=(subject or '')[:300],
+                    Message_Body=body or '',
+                    Delivery_Status='Failed',
+                    Error_Message=str(exc),
+                    Created_By=user if getattr(user, 'is_authenticated', False) else None,
+                )
+            except Exception:
+                pass
     return sent, failed
 
 
@@ -38293,7 +38419,7 @@ class CampaignSendMailAPI(APIView):
             if not _campaign_is_open_for_registration(campaign):
                 return Response({"Error": "This campaign is closed for registration."}, status=400)
 
-            recipients, invalid_emails = _collect_campaign_recipients(data, campaign, request.user)
+            recipients, invalid_emails, contacts = _collect_campaign_recipients(data, campaign, request.user)
             if 'preview_emails' in data and set(data['preview_emails']) != {e.lower() for e in recipients}:
                 return Response({'Error': 'Recipient details changed. Reopen the email dialog and review recipients.'}, status=409)
             if invalid_emails:
@@ -38311,6 +38437,8 @@ class CampaignSendMailAPI(APIView):
             base_ctx = {
                 'campaign_name': campaign.Campaign_Name,
                 'campaign_id': campaign.Campaign_ID,
+                'objective': campaign.Objective,
+                'target_audience': campaign.Target_Audience,
                 'product_name': product_name,
                 'start_date': str(campaign.Start_Date or ''),
                 'end_date': str(campaign.End_Date or ''),
@@ -38323,8 +38451,12 @@ class CampaignSendMailAPI(APIView):
             for r_email in recipients:
                 key = r_email.lower()
                 r_ctx = {**base_ctx, 'email': r_email}
-                if isinstance(extra_contexts.get(key), dict):
-                    r_ctx.update({k: extra_contexts[key][k] for k in ('name', 'company_name', 'partner_name') if k in extra_contexts[key]})
+                contact = contacts.get(key, extra_contexts.get(key))
+                if isinstance(contact, dict):
+                    r_ctx.update({k: contact[k] for k in ('name', 'company_name', 'partner_name') if contact.get(k)})
+                    r_ctx['name'] = _imported_recipient_name(extra_contexts, key) or r_ctx.get('name', '')
+                    if str(r_ctx.get('name', '')).lower() == key:
+                        r_ctx['name'] = ''
                     if str(r_ctx.get('name') or '').strip() and not r_ctx.get('first_name'):
                         parts = str(r_ctx['name']).split(None, 1)
                         r_ctx['first_name'] = parts[0]
@@ -38336,6 +38468,9 @@ class CampaignSendMailAPI(APIView):
                 request.user, campaign, recipients, subject, body,
                 cc=data.get("cc"), attachments=attachments, recipient_contexts=recipient_contexts,
             )
+            if sent and not campaign.Mail_Sent:
+                campaign.Mail_Sent = True
+                campaign.save(update_fields=['Mail_Sent'])
 
             return Response({
                 "status": True,
@@ -38348,6 +38483,303 @@ class CampaignSendMailAPI(APIView):
             }, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class WhatsAppConfigAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from .whatsapp_service import serialize_whatsapp_config
+        return Response(serialize_whatsapp_config(request.user), status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        from .whatsapp_service import save_whatsapp_config
+        data = request.data or {}
+        try:
+            saved = save_whatsapp_config(
+                request.user,
+                data.get('phone_number_id'),
+                data.get('graph_api_version'),
+                data.get('token') or data.get('access_token'),
+                waba_id=data.get('waba_id'),
+            )
+            return Response(saved, status=status.HTTP_200_OK)
+        except ValueError as err:
+            return Response({'Error': str(err)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+
+class WhatsAppTestAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from .whatsapp_service import send_whatsapp_message, test_whatsapp_connection
+
+        data = request.data or {}
+        action = str(data.get('action') or 'verify').strip().lower()
+        if action == 'verify':
+            ok, info = test_whatsapp_connection(request.user)
+            return Response(info, status=status.HTTP_200_OK if ok else status.HTTP_400_BAD_REQUEST)
+
+        if action == 'send_test':
+            phone = str(data.get('phone') or '').strip()
+            template_name = str(data.get('template_name') or '').strip() or None
+            language_code = str(data.get('language_code') or 'en_US').strip()
+            message = str(data.get('message') or 'Hello from Pegatto CRM WhatsApp test.').strip()
+            ok, result = send_whatsapp_message(
+                request.user,
+                phone,
+                body_text=message,
+                template_name=template_name,
+                language_code=language_code,
+            )
+            if ok:
+                return Response({'status': True, 'phone': phone, 'message_id': result}, status=status.HTTP_200_OK)
+            return Response({'status': False, 'Error': result}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({'Error': "Invalid action. Use 'verify' or 'send_test'."}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CampaignSendWhatsAppAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from urllib.parse import urlencode
+        from .campaign_leads import directory
+        from .whatsapp_service import get_whatsapp_config, normalize_whatsapp_phone, render_whatsapp_text, send_whatsapp_message
+
+        data = request.data or {}
+        pk = data.get('id')
+        campaign_id = data.get('Campaign_ID')
+        if not pk and not campaign_id:
+            return Response({'Error': 'id or Campaign_ID is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        qs = _growth_records(Campaign, request.user).select_related('Product_Id')
+        campaign = qs.filter(pk=pk).first() if pk else qs.filter(Campaign_ID=campaign_id).first()
+        if not campaign:
+            return Response({'Error': 'Campaign not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        channels = [str(ch).strip().lower() for ch in (campaign.Channels or [])]
+        if 'whatsapp' not in channels:
+            return Response({'Error': "WhatsApp is not enabled in this campaign's Channels."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _campaign_is_open_for_registration(campaign):
+            return Response({'Error': 'This campaign is closed for registration.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        message_text = str(data.get('message') or '').strip()
+        template_name = str(data.get('template_name') or '').strip() or None
+        language_code = str(data.get('language_code') or 'en_US').strip()
+        if not message_text and not template_name:
+            return Response({'Error': 'Enter a WhatsApp message.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cfg = get_whatsapp_config(request.user)
+        if not cfg['phone_number_id'] or not cfg['access_token']:
+            return Response({'Error': 'WhatsApp credentials are not configured. Update Phone Number ID and Token in WhatsApp Settings.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        contacts_by_phone = {}
+        for source, key in (('leads', 'lead_ids'), ('customers', 'account_ids'), ('partners', 'partner_ids')):
+            ids = [int(i) for i in (data.get(key) or []) if str(i).isdigit()]
+            if ids:
+                for item in directory(request.user, source, ids):
+                    phone = normalize_whatsapp_phone(item.get('phone'))
+                    if phone:
+                        contacts_by_phone.setdefault(phone, item)
+
+        invalid_phones = []
+        for raw_phone in (data.get('recipients') or []):
+            phone = normalize_whatsapp_phone(raw_phone)
+            if not phone:
+                invalid_phones.append(str(raw_phone))
+            else:
+                contacts_by_phone.setdefault(phone, {'phone': phone, 'name': ''})
+
+        if invalid_phones:
+            return Response({'Error': f"Invalid phone number(s): {', '.join(invalid_phones)}"}, status=status.HTTP_400_BAD_REQUEST)
+        if not contacts_by_phone:
+            return Response({'Error': 'Select at least one recipient with a valid phone number.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        origin = str(data.get('register_base_url') or request.headers.get('Origin') or '').rstrip('/')
+        tenant_name = kwargs.get('tenant_name') or getattr(request, 'tenant_name', None)
+        params = {'campaign': campaign.Campaign_ID}
+        if tenant_name:
+            params['tenant'] = tenant_name
+        register_url = f'{origin}/campaign-register?{urlencode(params)}' if origin else f'/campaign-register?{urlencode(params)}'
+        product_name = campaign.Product or (campaign.Product_Id.Product_Name if campaign.Product_Id else 'Pegatto')
+        extra_contexts = data.get('recipient_contexts') if isinstance(data.get('recipient_contexts'), dict) else {}
+
+        base_ctx = {
+            'campaign_name': campaign.Campaign_Name,
+            'product_name': product_name,
+            'start_date': str(campaign.Start_Date or ''),
+            'end_date': str(campaign.End_Date or ''),
+            'register_url': register_url,
+        }
+        sent, failed = [], []
+        for phone, item in contacts_by_phone.items():
+            extra = extra_contexts.get(phone) or extra_contexts.get('+' + phone) or {}
+            ctx = {**base_ctx, 'name': (extra.get('name') if isinstance(extra, dict) else None) or item.get('name') or 'there',
+                   'company_name': item.get('company_name') or '', 'partner_name': item.get('partner_name') or ''}
+            rendered = render_whatsapp_text(message_text, ctx)
+            ok, result = send_whatsapp_message(
+                request.user,
+                phone,
+                rendered,
+                config=cfg,
+                template_name=template_name,
+                language_code=language_code,
+            )
+            if ok:
+                sent.append({'phone': phone, 'message_id': result})
+            else:
+                failed.append({'phone': phone, 'error': result})
+
+        return Response({
+            'status': True,
+            'Campaign_ID': campaign.Campaign_ID,
+            'register_url': register_url,
+            'sent_count': len(sent),
+            'failed_count': len(failed),
+            'sent': sent,
+            'failed': failed,
+        }, status=status.HTTP_200_OK)
+
+
+class CampaignAttachmentLimitsAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from .campaign_templates import attachment_limits
+        return Response({**attachment_limits(request.user.Organization_Id),
+                         'can_edit': bool(request.user.is_superuser)})
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from .campaign_templates import ATTACHMENT_KEY, validate_limits
+        if not request.user.is_superuser:
+            return Response({'Error': 'Administrator access required.'}, status=403)
+        try:
+            limits = validate_limits(request.data if isinstance(request.data, dict) else {})
+        except ValueError as exc:
+            return Response({'Error': str(exc)}, status=400)
+        with transaction.atomic():
+            org = get_object_or_404(Userorganizationmaster.objects.select_for_update(),
+                                    pk=request.user.Organization_Id)
+            org.Config_JSON = {**(org.Config_JSON or {}), ATTACHMENT_KEY: limits}
+            org.save(update_fields=['Config_JSON'])
+        return Response({**limits, 'can_edit': True})
+
+
+class LinkedInConfigAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from .linkedin_service import serialize_linkedin_config
+        return Response(serialize_linkedin_config(request.user), status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        from .linkedin_service import save_linkedin_config
+        data = request.data or {}
+        try:
+            saved = save_linkedin_config(
+                request.user,
+                data.get('client_id') or data.get('api_key'),
+                client_secret=data.get('client_secret') or data.get('secret_key'),
+                access_token=data.get('token') or data.get('access_token'),
+                refresh_token=data.get('refresh_token'),
+                author_urn=data.get('author_urn'),
+                metadata=data,
+                account_email=data.get('account_email'),
+            )
+            return Response(saved, status=status.HTTP_200_OK)
+        except ValueError as err:
+            return Response({'Error': str(err)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+
+class LinkedInTestAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from .linkedin_service import refresh_linkedin_access_token, test_linkedin_connection
+        data = request.data or {}
+        action = str(data.get('action') or 'verify').strip().lower()
+        if action == 'refresh':
+            ok, result = refresh_linkedin_access_token(request.user)
+            return Response({'status': ok, 'message': 'Token refreshed' if ok else result}, status=status.HTTP_200_OK if ok else status.HTTP_400_BAD_REQUEST)
+        ok, info = test_linkedin_connection(request.user)
+        return Response(info, status=status.HTTP_200_OK if ok else status.HTTP_400_BAD_REQUEST)
+
+
+class CampaignSendLinkedInAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from urllib.parse import urlencode
+        from .linkedin_service import get_linkedin_config, publish_linkedin_post
+        from .whatsapp_service import render_whatsapp_text
+
+        data = request.data or {}
+        pk = data.get('id')
+        campaign_id = data.get('Campaign_ID')
+        if not pk and not campaign_id:
+            return Response({'Error': 'id or Campaign_ID is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        qs = _growth_records(Campaign, request.user).select_related('Product_Id')
+        campaign = qs.filter(pk=pk).first() if pk else qs.filter(Campaign_ID=campaign_id).first()
+        if not campaign:
+            return Response({'Error': 'Campaign not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        channels = [str(ch).strip().lower() for ch in (campaign.Channels or [])]
+        if 'linkedin' not in channels:
+            return Response({'Error': "LinkedIn is not enabled in this campaign's Channels."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _campaign_is_open_for_registration(campaign):
+            return Response({'Error': 'This campaign is closed for registration.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        message_text = str(data.get('message') or '').strip()
+        if not message_text:
+            return Response({'Error': 'Enter a LinkedIn post message.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cfg = get_linkedin_config(request.user)
+        if not cfg['access_token']:
+            return Response({'Error': 'LinkedIn credentials are not configured. Update Client ID and Access Token in LinkedIn Settings.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        origin = str(data.get('register_base_url') or request.headers.get('Origin') or '').rstrip('/')
+        tenant_name = kwargs.get('tenant_name') or getattr(request, 'tenant_name', None)
+        params = {'campaign': campaign.Campaign_ID}
+        if tenant_name:
+            params['tenant'] = tenant_name
+        register_url = f'{origin}/campaign-register?{urlencode(params)}' if origin else f'/campaign-register?{urlencode(params)}'
+        product_name = campaign.Product or (campaign.Product_Id.Product_Name if campaign.Product_Id else 'Pegatto')
+
+        ctx = {
+            'campaign_name': campaign.Campaign_Name,
+            'product_name': product_name,
+            'start_date': str(campaign.Start_Date or ''),
+            'end_date': str(campaign.End_Date or ''),
+            'register_url': register_url,
+        }
+        rendered = render_whatsapp_text(message_text, ctx)
+        include_link = bool(data.get('include_link', True))
+        ok, result = publish_linkedin_post(
+            request.user,
+            rendered,
+            link_url=register_url if include_link else None,
+            title=str(data.get('title') or campaign.Campaign_Name),
+            author_urn=data.get('author_urn'),
+            config=cfg,
+        )
+        if not ok:
+            return Response({'status': False, 'Error': result}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({
+            'status': True,
+            'Campaign_ID': campaign.Campaign_ID,
+            'post_id': result,
+            'register_url': register_url,
+        }, status=status.HTTP_200_OK)
 
 
 def _public_campaign_lookup(identifier):
@@ -38527,6 +38959,8 @@ class CampaignCRUD(APIView):
             from .campaign_templates import get_campaign_template_mappings, sync_campaign_template_mappings
             data = _prepare_product_payload(_growth_payload(request.data, request.user), 'Product')
             module = _get_active_object(Campaign, data, 'Campaign_ID', user=request.user)
+            if module.Mail_Sent:
+                return json_response({"Error": "This campaign cannot be edited after campaign emails have been sent."}, status.HTTP_400_BAD_REQUEST)
             rule_err = _validate_campaign_rules(data)
             if rule_err:
                 return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -38556,6 +38990,8 @@ class CampaignCRUD(APIView):
             from .campaign_templates import get_campaign_template_mappings, sync_campaign_template_mappings
             data = _prepare_product_payload(_growth_payload(request.data, request.user), 'Product')
             module = _get_active_object(Campaign, data, 'Campaign_ID', user=request.user)
+            if module.Mail_Sent:
+                return json_response({"Error": "This campaign cannot be edited after campaign emails have been sent."}, status.HTTP_400_BAD_REQUEST)
             rule_err = _validate_campaign_rules(data, instance=module)
             if rule_err:
                 return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -38941,22 +39377,24 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
                 Q(Organization_Id_id=campaign.Organization_Id) | Q(Organization_Id__isnull=True)
             )
         return partners.only('id', 'Partner_Id', 'Trade_Name', 'Legal_Name',
-                             'Primary_Contact_Name', 'Primary_Email')
+                             'Primary_Contact_Name', 'Primary_Email', 'Primary_Phone')
 
     def get(self, request, *args, **kwargs):
         code = request.query_params.get('Recruitment_Campaign_ID')
         campaign = self.campaigns().filter(Recruitment_Campaign_ID=code).first()
         if not campaign:
             return Response({'Error': 'Campaign not found.'}, status=404)
+        from .campaign_leads import directory_contact
         return Response([
-            {'id': p.pk, 'name': p.Trade_Name or p.Legal_Name or p.Primary_Contact_Name or p.Partner_Id or str(p.pk),
-             'email': (p.Primary_Email or '').strip()}
+            directory_contact(p.pk, p.Primary_Email, p.Primary_Contact_Name, p.Legal_Name or p.Trade_Name,
+                              p.Trade_Name or p.Legal_Name or p.Primary_Contact_Name or p.Partner_Id,
+                              phone=p.Primary_Phone)
             for p in self.partners(campaign).order_by('Trade_Name', 'Legal_Name', 'pk')
         ])
 
     def post(self, request, *args, **kwargs):
         from urllib.parse import urlencode
-        from django.utils.html import escape, format_html
+        from django.utils.html import format_html
 
         form = RecruitmentInvitation(data=request.data, context={'request': request})
         form.is_valid(raise_exception=True)
@@ -38980,11 +39418,10 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
         if custom_html:
             body = sanitize_html(custom_html).replace('{{register_url}}', link)
         else:
-            body = format_html(
-                '<p>{}</p><p><a href="{}" style="display:inline-block;padding:12px 20px;'
-                'background:#6222cc;color:white;border-radius:6px;text-decoration:none">Register Now</a></p>'
-                '<p>Registration link: {}</p>', escape(data.get('message') or ''), link, link,
-            ).replace('\n', '<br>')
+            message = (data.get('message') or '').strip()
+            if not message:
+                return Response({'Error': 'Enter an email message.'}, status=400)
+            body = format_html('<p>{}</p>', message).replace('\n', '<br>')
         selected = data['partners']
         if not selected and not data['manual_emails']:
             return Response({'Error': 'Select a partner or enter a partner email address.'}, status=400)
@@ -38996,6 +39433,7 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
         base_ctx = {
             'campaign_name': campaign.Campaign_Name,
             'campaign_id': campaign.Recruitment_Campaign_ID,
+            'campaign_period': campaign.Period_Label,
             'start_date': str(campaign.Start_Date or ''),
             'end_date': str(campaign.End_Date or ''),
             'target_region': campaign.Target_Region or 'Global',
@@ -39006,15 +39444,16 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
         for item in selected:
             partner = records.get(item['id'])
             email = (partner.Primary_Email or '').strip() if partner else ''
-            if not email or email != item['email']:
+            if not email or email.lower() != item['email'].lower():
                 return Response({'Error': 'Partner details changed. Reopen the dialog and select partners again.'}, status=400)
             recipients.setdefault(email.lower(), email)
             p_name = partner.Trade_Name or partner.Legal_Name or partner.Primary_Contact_Name or partner.Partner_Id or ''
-            parts = str(partner.Primary_Contact_Name or p_name).split(None, 1)
+            name = _imported_recipient_name(extra_contexts, email) or partner.Primary_Contact_Name or p_name
+            parts = str(name).split(None, 1)
             recipient_contexts[email.lower()] = {
                 **base_ctx,
                 'email': email,
-                'name': partner.Primary_Contact_Name or p_name,
+                'name': name,
                 'first_name': parts[0] if parts else '',
                 'last_name': parts[1] if len(parts) > 1 else '',
                 'partner_name': p_name,
@@ -39028,11 +39467,19 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
                 'name': (extra_contexts[email.lower()].get('name') if isinstance(extra_contexts.get(email.lower()), dict) else ''),
             })
         recipients = list(recipients.values())
+        from .campaign_templates import validate_campaign_emails
+        recipients, rejected_emails = validate_campaign_emails(recipients)
+        if rejected_emails:
+            details = ', '.join(f"{item['email']} ({item['reason']})" for item in rejected_emails)
+            return Response({'Error': f'Invalid or dummy recipient email(s): {details}'}, status=400)
         attachments = resolve_template_attachments(campaign, 'partner_recruitment')
         sent, failed = _send_campaign_email(
             request.user, campaign, recipients, data['subject'], body,
             attachments=attachments, recipient_contexts=recipient_contexts,
         )
+        if sent and not campaign.Mail_Sent:
+            campaign.Mail_Sent = True
+            campaign.save(update_fields=['Mail_Sent'])
         return Response({'sent_count': len(sent), 'failed_count': len(failed),
                          'failed': failed, 'register_url': link})
 
@@ -39180,6 +39627,8 @@ class PartnerRecruitmentCampaignCRUD(PartnerRecruitmentCampaignMixin, APIView):
     def _update(self, request, partial):
         from .campaign_templates import sync_campaign_template_mappings
         module = self._get_campaign(request, for_update=True)
+        if module.Mail_Sent:
+            return json_response({"Error": "This campaign cannot be edited after campaign emails have been sent."}, status.HTTP_400_BAD_REQUEST)
         serialize = PartnerRecruitmentCampaignSerializer(instance=module, data=request.data, partial=partial)
         if serialize.is_valid():
             instance = serialize.save(Updated_By=request.user)
@@ -39221,10 +39670,11 @@ class PartnerRecruitmentCampaignListwithPagination(PartnerRecruitmentCampaignMix
         page_items = list(getattr(getattr(self, 'paginator', None), 'page', []) or [])
         enriched = [_recruitment_serialize_item(inst, row) for inst, row in zip(page_items, data)] if len(page_items) == len(data) else data
         response = super().get_paginated_response(enriched)
-        response.data['status_counts'] = self.filtered(self.filters(), include_status=False).aggregate(
-            All=Count('id'), Running=Count('id', filter=Q(Status='Running')),
-            Planned=Count('id', filter=Q(Status='Planned')), Completed=Count('id', filter=Q(Status='Completed')),
-        )
+        counts = dict.fromkeys(('Running', 'Planned', 'Completed'), 0)
+        campaigns = self.filtered(self.filters(), include_status=False)
+        counts.update(campaigns.order_by().values('Status').annotate(total=Count('id')).values_list('Status', 'total'))
+        counts['All'] = sum(counts.values())
+        response.data['status_counts'] = counts
         return response
 
 
@@ -39355,6 +39805,162 @@ class PartnerRecruitmentCampaignExportAPI(PartnerRecruitmentCampaignMixin, APIVi
                 _recruitment_metric(obj, 'Onboarded'), _recruitment_metric(obj, 'Certified'),
                 f'{_recruitment_conversion(obj)}%', obj.Status,
             ])
+
+
+class PartnerRecruitmentSendWhatsAppAPI(PartnerRecruitmentCampaignMixin, APIView):
+    def post(self, request, *args, **kwargs):
+        from urllib.parse import urlencode
+        from .whatsapp_service import get_whatsapp_config, normalize_whatsapp_phone, render_whatsapp_text, send_whatsapp_message
+
+        data = request.data or {}
+        code = data.get('Recruitment_Campaign_ID')
+        campaign = self.campaigns().filter(Recruitment_Campaign_ID=code).first()
+        if not campaign:
+            return Response({'Error': 'Campaign not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if not _recruitment_open(campaign):
+            return Response({'Error': 'Use a running live campaign within its registration dates.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not any(str(ch).strip().lower() == 'whatsapp' for ch in (campaign.Channels or [])):
+            return Response({'Error': 'Enable WhatsApp for this campaign.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        message_text = str(data.get('message') or '').strip()
+        template_name = str(data.get('template_name') or '').strip() or None
+        language_code = str(data.get('language_code') or 'en_US').strip()
+        if not message_text and not template_name:
+            return Response({'Error': 'Enter a WhatsApp message.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cfg = get_whatsapp_config(request.user)
+        if not cfg['phone_number_id'] or not cfg['access_token']:
+            return Response({'Error': 'WhatsApp credentials are not configured. Update Phone Number ID and Token in WhatsApp Settings.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        contacts_by_phone = {}
+        partner_ids = [int(item['id']) for item in (data.get('partners') or []) if isinstance(item, dict) and str(item.get('id', '')).isdigit()]
+        if partner_ids:
+            partners = Partner.objects.filter(pk__in=partner_ids, Is_Deleted=False)
+            if not self.request.user.is_superuser:
+                partners = partners.filter(Q(Organization_Id_id=campaign.Organization_Id) | Q(Organization_Id__isnull=True))
+            for p in partners:
+                phone = normalize_whatsapp_phone(p.Primary_Phone)
+                if phone:
+                    contacts_by_phone.setdefault(phone, {
+                        'name': p.Primary_Contact_Name or p.Trade_Name or p.Legal_Name or '',
+                        'company_name': p.Legal_Name or p.Trade_Name or '',
+                        'partner_name': p.Trade_Name or p.Legal_Name or '',
+                    })
+
+        invalid_phones = []
+        for raw_phone in (data.get('manual_phones') or []):
+            phone = normalize_whatsapp_phone(raw_phone)
+            if not phone:
+                invalid_phones.append(str(raw_phone))
+            else:
+                contacts_by_phone.setdefault(phone, {'name': '', 'company_name': '', 'partner_name': ''})
+
+        if invalid_phones:
+            return Response({'Error': f"Invalid phone number(s): {', '.join(invalid_phones)}"}, status=status.HTTP_400_BAD_REQUEST)
+        if not contacts_by_phone:
+            return Response({'Error': 'Select at least one partner or enter a valid phone number.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        origin = str(data.get('register_base_url') or request.headers.get('Origin') or '').rstrip('/')
+        tenant_name = kwargs.get('tenant_name') or getattr(request, 'tenant_name', None)
+        params = {'recruitment': code}
+        if tenant_name:
+            params['tenant'] = tenant_name
+        register_url = f'{origin}/campaign-register?{urlencode(params)}' if origin else f'/campaign-register?{urlencode(params)}'
+        extra_contexts = data.get('recipient_contexts') if isinstance(data.get('recipient_contexts'), dict) else {}
+
+        base_ctx = {
+            'campaign_name': campaign.Campaign_Name,
+            'start_date': str(campaign.Start_Date or ''),
+            'end_date': str(campaign.End_Date or ''),
+            'register_url': register_url,
+        }
+        sent, failed = [], []
+        for phone, item in contacts_by_phone.items():
+            extra = extra_contexts.get(phone) or extra_contexts.get('+' + phone) or {}
+            ctx = {**base_ctx, 'name': (extra.get('name') if isinstance(extra, dict) else None) or item.get('name') or 'there',
+                   'company_name': item.get('company_name') or '', 'partner_name': item.get('partner_name') or ''}
+            rendered = render_whatsapp_text(message_text, ctx)
+            ok, result = send_whatsapp_message(
+                request.user,
+                phone,
+                rendered,
+                config=cfg,
+                template_name=template_name,
+                language_code=language_code,
+            )
+            if ok:
+                sent.append({'phone': phone, 'message_id': result})
+            else:
+                failed.append({'phone': phone, 'error': result})
+
+        return Response({
+            'status': True,
+            'Recruitment_Campaign_ID': code,
+            'register_url': register_url,
+            'sent_count': len(sent),
+            'failed_count': len(failed),
+            'sent': sent,
+            'failed': failed,
+        }, status=status.HTTP_200_OK)
+
+
+class PartnerRecruitmentSendLinkedInAPI(PartnerRecruitmentCampaignMixin, APIView):
+    def post(self, request, *args, **kwargs):
+        from urllib.parse import urlencode
+        from .linkedin_service import get_linkedin_config, publish_linkedin_post
+        from .whatsapp_service import render_whatsapp_text
+
+        data = request.data or {}
+        code = data.get('Recruitment_Campaign_ID')
+        campaign = self.campaigns().filter(Recruitment_Campaign_ID=code).first() if code else None
+        if not campaign:
+            return Response({'Error': 'Recruitment campaign not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        channels = [str(ch).strip().lower() for ch in (campaign.Channels or [])]
+        if 'linkedin' not in channels:
+            return Response({'Error': "LinkedIn is not enabled in this campaign's Channels."}, status=status.HTTP_400_BAD_REQUEST)
+
+        message_text = str(data.get('message') or '').strip()
+        if not message_text:
+            return Response({'Error': 'Enter a LinkedIn post message.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cfg = get_linkedin_config(request.user)
+        if not cfg['access_token']:
+            return Response({'Error': 'LinkedIn credentials are not configured. Update Client ID and Access Token in LinkedIn Settings.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        origin = str(data.get('register_base_url') or request.headers.get('Origin') or '').rstrip('/')
+        tenant_name = kwargs.get('tenant_name') or getattr(request, 'tenant_name', None)
+        params = {'campaign': campaign.Recruitment_Campaign_ID}
+        if tenant_name:
+            params['tenant'] = tenant_name
+        link = f'{origin}/partner-register?{urlencode(params)}' if origin else f'/partner-register?{urlencode(params)}'
+
+        ctx = {
+            'campaign_name': campaign.Campaign_Name,
+            'campaign_id': campaign.Recruitment_Campaign_ID,
+            'start_date': str(campaign.Start_Date or ''),
+            'end_date': str(campaign.End_Date or ''),
+            'register_url': link,
+        }
+        rendered = render_whatsapp_text(message_text, ctx)
+        include_link = bool(data.get('include_link', True))
+        ok, result = publish_linkedin_post(
+            request.user,
+            rendered,
+            link_url=link if include_link else None,
+            title=str(data.get('title') or campaign.Campaign_Name),
+            author_urn=data.get('author_urn'),
+            config=cfg,
+        )
+        if not ok:
+            return Response({'status': False, 'Error': result}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({
+            'status': True,
+            'Recruitment_Campaign_ID': campaign.Recruitment_Campaign_ID,
+            'post_id': result,
+            'register_url': link,
+        }, status=status.HTTP_200_OK)
 
 
 # ========================================== ReferralTracking =========================================== #
@@ -45557,7 +46163,7 @@ class CommunicationTemplateCRUD(APIView):
                     Html_Enabled=source.Html_Enabled,
                     Approval_Status=source.Approval_Status,
                     Provider_Template_Id=source.Provider_Template_Id,
-                    Status=source.Status,
+                    Status=source.effective_status,
                     Is_Active=source.Status == 'Active',
                     Created_By=request.user,
                     Updated_By=request.user,
@@ -45631,7 +46237,8 @@ def _filtered_templates_qs(request):
         qs = qs.filter(Channel__iexact=str(channel).strip())
     tpl_status = params.get('status') or data.get('status') or params.get('Status') or data.get('Status')
     if tpl_status:
-        qs = qs.filter(Status__iexact=str(tpl_status).strip())
+        from .campaign_templates import filter_template_status
+        qs = filter_template_status(qs, tpl_status)
     category = params.get('category') or data.get('category') or params.get('Category') or data.get('Category')
     if category:
         qs = qs.filter(Category__icontains=str(category).strip())
@@ -45699,7 +46306,7 @@ class CommunicationTemplateExportAPI(APIView):
         writer = csv.writer(response)
         writer.writerow(["Template ID", "Template Name", "Channel", "Category", "Approval Status", "Status"])
         for obj in qs:
-            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.Status or ""])
+            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.effective_status or ""])
         return response
 
     def get(self, request, *args, **kwargs):

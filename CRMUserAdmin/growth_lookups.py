@@ -13,9 +13,15 @@ GROUP_NAMES = {
     "demo_modes": ("Demo Mode", "Demo Modes", "DemoMode"),
     "demo_statuses": ("Demo Request Status", "Demo Status"),
     "demo_slots": ("Demo Time Slot", "Preferred Time Slot", "Demo Time Slots"),
+    "campaign_audiences": ("Campaign Target Audience", "Campaign Target Audiences", "Target Audience"),
     "campaign_channels": ("Campaign Channel", "Campaign Channels", "Marketing Channel"),
     "campaign_objectives": ("Campaign Objective", "Campaign Objectives"),
     "campaign_statuses": ("Campaign Status", "Campaign Statuses"),
+    "recruitment_statuses": ("Partner Recruitment Status", "Recruitment Status"),
+    "recruitment_channels": ("Partner Recruitment Channel", "Recruitment Channel"),
+    "template_channels": ("Template Channel", "Template Channels"),
+    "template_categories": ("Template Category", "Template Categories"),
+    "template_statuses": ("Template Status", "Template Statuses"),
     "referrer_types": ("Referrer Type", "Referral Source", "Referrer Types"),
     "referral_statuses": ("Referral Status", "Referral Tracking Status"),
     "pipeline_stages": ("Pipeline Stage", "Deal Stage", "Pipeline Stages", "Sales Pipeline Stage"),
@@ -27,7 +33,8 @@ GROUP_NAMES = {
 PIPELINE_STAGES = ["Qualified", "Proposal", "Negotiation", "Won", "Lost"]
 
 FIXED_GROUPS = {
-    "demo_statuses", "campaign_statuses", "referrer_types", "referral_statuses",
+    "demo_statuses", "template_statuses",
+    "referrer_types", "referral_statuses",
     "conversion_dimensions", "conversion_periods",
 }
 
@@ -49,7 +56,7 @@ def _unique_strings(values):
 
 
 def _defaults(database):
-    from CRMSuperAdmin.models import Campaign, DemoRequest, Leads, ReferralTracking
+    from CRMSuperAdmin.models import Campaign, CommunicationTemplate, DemoRequest, Leads, PartnerRecruitmentCampaign, ReferralTracking
 
     owners = get_user_model().objects.using(database).filter(is_active=True).order_by("id")
     industries = Leads.objects.using(database).filter(Is_Deleted=False).exclude(
@@ -65,8 +72,15 @@ def _defaults(database):
         "demo_statuses": [key for key, _ in DemoRequest.STATUS_CHOICES],
         "demo_slots": ["10:00 AM", "11:00 AM", "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM"],
         "campaign_channels": ["whatsapp", "email", "instagram", "facebook", "linkedin"],
+        "campaign_audiences": ["Leads", "Customers", "Partners", "All audiences"],
+        "campaign_channels": ["whatsapp", "email", "instagram", "facebook", "linkedin", "youtube"],
         "campaign_objectives": ["Lead Generation", "Brand Awareness", "Product Launch", "Customer Retention"],
         "campaign_statuses": [key for key, _ in Campaign.STATUS_CHOICES],
+        "recruitment_statuses": [key for key, _ in PartnerRecruitmentCampaign.STATUS_CHOICES],
+        "recruitment_channels": ["linkedin", "facebook", "mail", "instagram", "whatsapp", "youtube"],
+        "template_channels": [key for key, _ in CommunicationTemplate.CHANNEL_CHOICES],
+        "template_categories": ["Promotional", "Onboarding", "Follow-up", "Announcement", "Event / Webinar", "Partner Invite", "Newsletter"],
+        "template_statuses": [key for key, _ in CommunicationTemplate.STATUS_CHOICES],
         "referrer_types": [key for key, _ in ReferralTracking.REFERRER_TYPE_CHOICES],
         "referral_statuses": [key for key, _ in ReferralTracking.STATUS_CHOICES],
         "pipeline_stages": PIPELINE_STAGES,
@@ -92,7 +106,37 @@ def pipeline_stage_values(database="default"):
     return _unique_strings([*(canonical.get(value.casefold(), value) for value in values), *PIPELINE_STAGES])
 
 
+CAMPAIGN_STATUS_LIMITS = {"campaign_statuses": 50, "recruitment_statuses": 30}
+
+
+def campaign_status_options(key, rows=None):
+    """Match Userlookuplist: preferred name first, newest non-deleted row wins."""
+    from CRMSuperAdmin.models import Campaign, PartnerRecruitmentCampaign
+
+    model = Campaign if key == "campaign_statuses" else PartnerRecruitmentCampaign
+    # Preserve existing operational spelling without adding unconfigured options.
+    spelling = {value.casefold(): value for value, _ in model.STATUS_CHOICES}
+    if rows is None:
+        rows = Userlookup.objects.filter(Is_Deleted=False).only("Lookupname", "Values", "Defaultvalue")
+    by_name = {}
+    for row in rows:
+        name = _normalize_name(row.Lookupname or "")
+        if name not in by_name or row.pk > by_name[name].pk:
+            by_name[name] = row
+    for alias in GROUP_NAMES[key]:
+        row = by_name.get(_normalize_name(alias))
+        if row is None:
+            continue
+        values = row.Values if isinstance(row.Values, list) else []
+        options = [spelling.get(v.casefold(), v) for v in _unique_strings(values)
+                   if len(v) <= CAMPAIGN_STATUS_LIMITS[key]]
+        default = (row.Defaultvalue or "").strip().casefold()
+        return options, next((v for v in options if v.casefold() == default), None)
+    return [], None
+
+
 def growth_lookup_values(rows, database="default"):
+    rows = list(rows)
     defaults = _defaults(database)
     groups = {}
     keys = _key_by_name()
@@ -103,6 +147,9 @@ def growth_lookup_values(rows, database="default"):
 
     result = {}
     for key, fallback in defaults.items():
+        if key in CAMPAIGN_STATUS_LIMITS:
+            result[key] = campaign_status_options(key, rows)[0]
+            continue
         values = _unique_strings(groups.get(key, ()))
         if key in FIXED_GROUPS:
             canonical = {value.casefold(): value for value in fallback}
