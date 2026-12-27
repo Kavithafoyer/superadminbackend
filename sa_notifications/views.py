@@ -41,6 +41,31 @@ class IsSuperAdminPermission(BasePermission):
 class _SuperAdminModelViewSet(viewsets.ModelViewSet):
     permission_classes = [IsSuperAdminPermission]
 
+    def _notif_item_type(self):
+        name = self.__class__.__name__.lower()
+        if 'template' in name:
+            return 'template'
+        if 'workflow' in name:
+            return 'workflow'
+        return 'event'
+
+    def list(self, request, *args, **kwargs):
+        tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+        if tenant_id not in (None, '', 'global', 'null'):
+            from CRMSuperAdmin.tenant_module_store import list_tenant_notifications
+            rows = list_tenant_notifications(tenant_id, self._notif_item_type())
+            return Response(rows)
+        return super().list(request, *args, **kwargs)
+
+    def create(self, request, *args, **kwargs):
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+        if tenant_id not in (None, '', 'global', 'null'):
+            from CRMSuperAdmin.tenant_module_store import save_tenant_notification
+            res = save_tenant_notification(tenant_id, self._notif_item_type(), data)
+            return Response(res, status=status.HTTP_201_CREATED)
+        return super().create(request, *args, **kwargs)
+
 
 class NotificationEventViewSet(_SuperAdminModelViewSet):
     queryset = NotificationEvent.objects.all()
