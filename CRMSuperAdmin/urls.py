@@ -8,6 +8,7 @@ from CRMSuperAdmin.extension_invoice_delivery import (
 )
 
 from django.urls import path
+from CRMSuperAdmin.quick_email import CustomerQuickEmail, SetupQuickEmailTemplates
 from CRMSuperAdmin.views import *
 from .customer_tickets import TicketActions, TicketTenants
 from partner.views import PartnerMailConfigurationCRUD
@@ -201,6 +202,8 @@ path('AccountNotesSearch/',AccountNotesSearch.as_view()),
 
 path('AccountNotesFilter/',AccountNotesFilter.as_view()),
 
+path('CustomerQuickEmail/templates/', SetupQuickEmailTemplates.as_view(), name='setup-quick-email-templates'),
+path('CustomerQuickEmail/', CustomerQuickEmail.as_view(), name='customer-quick-email'),
 path('AccountMailMasterCRUD/',AccountMailMasterCRUD.as_view()),
 
 path('UserMailConfigurationCRUD/',UserMailConfigurationCRUD.as_view()),
