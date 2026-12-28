@@ -1271,7 +1271,9 @@ path('ProductAdminAccesslistwithoutpaginaton/',ProductAdminAccesslistwithoutpagi
 path('ProductAdminAccessFilter/',ProductAdminAccessFilter.as_view()),
 path('ProductAdminDashboard/',ProductAdminDashboard.as_view()),
 path('ProductWithAdminCount/',ProductWithAdminCount.as_view()),
+path('MyProductAdminAccess/',MyProductAdminAccess.as_view()),
 
+path('PartnerOrganizationCRUD/',PartnerOrganizationCRUD.as_view()),
 path('PartnerAdminAccessCRUD/',PartnerAdminAccessCRUD.as_view()),
 path('PartnerAdminAccessListwithPagination/',PartnerAdminAccessListwithPagination.as_view()),
 path('PartnerAdminAccessSearch/',PartnerAdminAccessSearch.as_view()),
@@ -1279,6 +1281,7 @@ path('PartnerAdminAccesslistwithoutpaginaton/',PartnerAdminAccesslistwithoutpagi
 path('PartnerAdminAccessFilter/',PartnerAdminAccessFilter.as_view()),
 path('PartnerAdminDashboard/',PartnerAdminDashboard.as_view()),
 path('PartnerWithAdminCount/',PartnerWithAdminCount.as_view()),
+path('MyPartnerAdminAccess/',MyPartnerAdminAccess.as_view()),
 
 path('AccessGroupCRUD/',AccessGroupCRUD.as_view()),
 path('AccessGroupListwithPagination/',AccessGroupListwithPagination.as_view()),
@@ -1287,6 +1290,13 @@ path('AccessGrouplistwithoutpaginaton/',AccessGrouplistwithoutpaginaton.as_view(
 path('AccessGroupFilter/',AccessGroupFilter.as_view()),
 path('AccessGroupDashboard/',AccessGroupDashboard.as_view()),
 path('AccessGroupWithUserCount/',AccessGroupWithUserCount.as_view()),
+path('AccessGroupEffectivePreview/',AccessGroupEffectivePreview.as_view()),
+
+path('SuperAdminMenuCRUD/', SuperAdminMenuCRUD.as_view()),
+path('SuperAdminMenuTree/', SuperAdminMenuTree.as_view()),
+path('SuperAdminMenuSeed/', SuperAdminMenuSeed.as_view()),
+path('SuperAdminRoleCRUD/', SuperAdminRoleCRUD.as_view()),
+path('SuperAdminRolePermissionCRUD/', SuperAdminRolePermissionCRUD.as_view()),
 
 path('TicketManagementDashboard/',TicketManagementDashboard.as_view()),
 path('TicketManagementExport/',TicketManagementExport.as_view()),

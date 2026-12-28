@@ -18,6 +18,7 @@ urlpatterns = [
     path('UserAdditional/',UserAdditional.as_view()),
     path('Usersignup/',Usersignup.as_view()),
     path('InternalUsersDashboardKPI/',InternalUsersDashboardKPI.as_view(), name='internal-users-dashboard-kpi'),
+    path('RolesPermissionsDashboardKPI/',RolesPermissionsDashboardKPI.as_view(), name='roles-permissions-dashboard-kpi'),
     path('CRMUserarchive/',CRMUserarchive.as_view()),
     path('CRMUserlist/',CRMUserlist.as_view()),
     path('Userrole/',UserroleCRUD.as_view()),

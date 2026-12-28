@@ -617,6 +617,49 @@ class UserAdditional(ListAPIView):
 
 
 
+class RolesPermissionsDashboardKPI(APIView):
+    """Live KPI counts for User & Access Management > Roles & Permissions cards."""
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from django.contrib.auth.models import Group, Permission
+        from django.db.models import Count
+
+        org_id = request.query_params.get('Organization_Id')
+        roles_qs = Group.objects.filter(Is_Deleted=False)
+        users_qs = User.objects.all()
+        if org_id not in (None, '', 'all', 'All'):
+            users_qs = users_qs.filter(Organization_Id=org_id)
+
+        total_roles = roles_qs.count()
+        active_roles = total_roles
+
+        users_assigned = users_qs.filter(groups__Is_Deleted=False).distinct().count()
+        total_permissions = Permission.objects.count()
+        modules_covered = Permission.objects.values('content_type_id').distinct().count()
+
+        role_user_counts = {}
+        user_filter = {'user__Organization_Id': org_id} if org_id not in (None, '', 'all', 'All') else {}
+        for row in roles_qs.annotate(
+            u_count=Count('user', filter=Q(**user_filter) if user_filter else None, distinct=True)
+        ).values('id', 'u_count'):
+            role_user_counts[str(row['id'])] = row['u_count']
+
+        return HttpResponse(
+            JSONRenderer().render({
+                'status': True,
+                'total_roles': total_roles,
+                'active_roles': active_roles,
+                'users_assigned': users_assigned,
+                'total_permissions': total_permissions,
+                'modules_covered': modules_covered,
+                'role_user_counts': role_user_counts,
+            }),
+            content_type='application/json',
+        )
+
+
 class Usersignup(ListAPIView):
     queryset = User.objects.all()
     authentication_classes = [JWTAuthentication]
