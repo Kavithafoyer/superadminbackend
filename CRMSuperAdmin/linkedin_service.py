@@ -420,9 +420,9 @@ def publish_linkedin_post(user, commentary, link_url=None, title=None, author_ur
             Endpoint_Or_Event=url,
             Method='POST',
             Status='Success',
-            Status_Code=201,
-            Request_Summary=f'Published LinkedIn post as {resolved_author}',
-            Response_Summary=f'post_id={post_id}',
+            Message=f'Published LinkedIn post as {resolved_author} (post_id={post_id})',
+            Request_Metadata={'author_urn': resolved_author, 'title': str(title or '')[:300]},
+            Response_Metadata={'status_code': 201, 'post_id': post_id},
         )
         return True, post_id or 'published'
     except urllib.error.HTTPError as err:
@@ -440,9 +440,9 @@ def publish_linkedin_post(user, commentary, link_url=None, title=None, author_ur
             Endpoint_Or_Event=url,
             Method='POST',
             Status='Failed',
-            Status_Code=err.code,
-            Request_Summary=f'Failed LinkedIn post as {resolved_author}',
-            Error_Message=detail,
+            Message=detail,
+            Request_Metadata={'author_urn': resolved_author, 'title': str(title or '')[:300]},
+            Response_Metadata={'status_code': err.code, 'error': detail},
         )
         return False, detail
     except Exception as exc:

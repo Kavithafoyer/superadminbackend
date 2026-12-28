@@ -266,7 +266,7 @@ def _compute_usage_and_adoption(account, subscriptions, instances, licensed_seat
 
 
 def _count_open_critical_tickets(account, instances):
-    """Count open critical tickets for this account's selected tenants."""
+    """Count open critical tickets for this account's selected tenants or email."""
     instance_refs = set()
     for inst in instances:
         for val in (
@@ -278,12 +278,18 @@ def _count_open_critical_tickets(account, instances):
             if val:
                 instance_refs.add(str(val))
 
-    if not instances:
-        return 0
-    scope_filter = Q(Tenant_Id__in=instances)
-    if account.Organization_Id_id:
-        scope_filter |= Q(Tenant_Id__isnull=True, Organization_Id_id=account.Organization_Id_id,
-                          Instance__in=instance_refs)
+    account_mail = (getattr(account, "Mail", None) or "").strip()
+    if instances:
+        scope_filter = Q(Tenant_Id__in=instances)
+        if account.Organization_Id_id:
+            scope_filter |= Q(Tenant_Id__isnull=True, Organization_Id_id=account.Organization_Id_id,
+                              Instance__in=instance_refs)
+    elif account_mail:
+        scope_filter = Q(Mail_Id__iexact=account_mail)
+        if account.Organization_Id_id:
+            scope_filter &= Q(Organization_Id_id=account.Organization_Id_id)
+    else:
+        return None
 
     tickets = TicketManagement.objects.filter(
         scope_filter,
@@ -314,16 +320,19 @@ def _compute_customer_health(account, all_subscriptions, active_subscriptions, i
     payment_ok = None
     if payment_problem:
         payment_ok = False
-    elif payment_status in {"success", "paid", "completed", "successful"} or invoices.filter(
-        Payment_Status__iexact="paid"
-    ).exists():
+    elif (
+        payment_status in {"success", "paid", "completed", "successful"}
+        or invoices.filter(Payment_Status__iexact="paid").exists()
+        or renewals.filter(Payment_Status__iexact="paid").exists()
+        or all_subscriptions.filter(Q(Last_Payment_Status__iexact="paid") | Q(payment_confirmed=True)).exists()
+    ):
         payment_ok = True
 
-    subscription_ok = True if active_subscriptions else (False if all_subscriptions.exists() else None)
-    critical = _count_open_critical_tickets(account, instances) if instances else None
+    subscription_ok = bool(active_subscriptions)
+    critical = _count_open_critical_tickets(account, instances)
 
-    # Pending renewals do not establish a past outcome.
-    outcomes = {"completed": True, "renewed": True, "overdue": False, "failed": False}
+    # Latest renewal outcome (completed/renewed/active vs overdue/failed).
+    outcomes = {"completed": True, "renewed": True, "active": True, "overdue": False, "failed": False}
     renewal_ok = None
     for status in renewals.order_by("-Created_Date", "-id").values_list("Renewal_Status", flat=True):
         state = (status or "").strip().lower()
@@ -332,26 +341,28 @@ def _compute_customer_health(account, all_subscriptions, active_subscriptions, i
             break
 
     cancellation_ok = None
-    if account.Organization_Id_id and account.Organization_Name:
-        cancellation_ok = not Cancelplans.objects.filter(
-            OrganizationId_id=account.Organization_Id_id,
-            Customer_Name__iexact=account.Organization_Name,
-            Is_Deleted=False, status=False,
-        ).exists()
+    cancel_name = (account.Organization_Name or getattr(account, "Account_Name", "") or "").strip()
+    if cancel_name:
+        cancel_qs = Cancelplans.objects.filter(
+            Customer_Name__iexact=cancel_name,
+            Is_Deleted=False,
+            status=False,
+        )
+        if account.Organization_Id_id:
+            cancel_qs = cancel_qs.filter(OrganizationId_id=account.Organization_Id_id)
+        cancellation_ok = not cancel_qs.exists()
 
     factors = [
-        ("on_time_payments", "Payment standing", 35, payment_ok),
-        ("valid_subscription", "Active or trial subscription", 25, subscription_ok),
-        ("no_open_critical_tickets", "No open critical tickets", 20, critical == 0 if critical is not None else None),
-        ("renewal_history", "Last renewal completed", 10, renewal_ok),
-        ("no_pending_cancellation", "No pending cancellation", 10, cancellation_ok),
+        ("on_time_payments", "Billing", 35, payment_ok),
+        ("valid_subscription", "Subscription", 20, subscription_ok),
+        ("no_open_critical_tickets", "Support", 20, critical == 0 if critical is not None else None),
+        ("renewal_history", "Renewal", 15, renewal_ok),
+        ("no_pending_cancellation", "Continuity", 10, cancellation_ok),
     ]
     available = sum(weight for _, _, weight, passed in factors if passed is not None)
     earned = sum(weight for _, _, weight, passed in factors if passed)
-    score = earned if available else None
-    if score is None:
-        status, color = "Insufficient data", None
-    elif score >= 80:
+    score = round((earned / available) * 100) if available > 0 else 0
+    if score >= 80:
         status, color = "Healthy", "emerald"
     elif score >= 50:
         status, color = "Needs Attention", "amber"
