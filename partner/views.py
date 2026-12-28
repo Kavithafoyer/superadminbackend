@@ -33,9 +33,11 @@ def _visible_applications(request):
 
     qs = PartnerApplication.objects.filter(Is_Deleted=False)
     user = request.user
-    if not user.is_authenticated or not RecruitmentPermission().has_permission(request, PartnerApplicationCRUD):
+    if not user.is_authenticated or isinstance(user, (Partner, PartnerTeamMember)):
         return qs.filter(recruitment__isnull=True)
-    if user.is_superuser:
+    if not RecruitmentPermission().has_permission(request, PartnerApplicationCRUD):
+        return qs.filter(recruitment__isnull=True)
+    if getattr(user, 'is_superuser', False):
         return qs
     return qs.filter(Q(recruitment__isnull=True) | Q(recruitment__Campaign__Organization_Id=user.Organization_Id))
 
@@ -1688,6 +1690,10 @@ def _password_matches(partner, raw_password):
         return False
 
 
+from rest_framework_simplejwt.tokens import RefreshToken
+from .authentication import PartnerJWTAuthentication
+
+
 # POST /PartnerLogin/   {"Primary_Email": "p@x.com", "Password": "secret"}
 class PartnerLogin(APIView):
     def post(self, request, *args, **kwargs):
@@ -1710,6 +1716,12 @@ class PartnerLogin(APIView):
 
             if partner.Partner_Type:
                 output_data['role'] = partner.Partner_Type
+
+            token = RefreshToken()
+            token['partner_id'] = partner.id
+            token['token_scope'] = 'partner'
+            output_data['access'] = str(token.access_token)
+            output_data['refresh'] = str(token)
 
             output = JSONRenderer().render(output_data)
             return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
@@ -1739,6 +1751,14 @@ class PartnerTeamMemberLogin(APIView):
             serializer = PartnerTeamMemberSerializers(partner)
             output_data = serializer.data
             output_data.pop('Password', None)         # never send the password back
+
+            token = RefreshToken()
+            token['partner_team_member_id'] = partner.id
+            token['partner_id'] = partner.Partner_Id_id
+            token['token_scope'] = 'partner_team_member'
+            output_data['access'] = str(token.access_token)
+            output_data['refresh'] = str(token)
+
             output = JSONRenderer().render(output_data)
             return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
         except Exception as e:
@@ -5701,7 +5721,7 @@ def _count_by(qs, field):
 
 
 class PartnerDashboardAPIView(APIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [PartnerJWTAuthentication, JWTAuthentication]
 
     def get(self, request, *args, **kwargs):
         return self._handle(request, request.query_params)
@@ -5970,7 +5990,7 @@ class PartnerTeamMemberDashboardAPIView(APIView):
     API 3: Dashboard for Partner Team Member.
     Uses Partner_Id and PartnerTeamMember_Id in payload / query params.
     """
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [PartnerJWTAuthentication, JWTAuthentication]
 
     def _build_dashboard(self, params):
         partner_id = params.get('Partner_Id') or params.get('partner_id')

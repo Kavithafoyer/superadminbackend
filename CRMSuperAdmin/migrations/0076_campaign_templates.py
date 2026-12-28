@@ -5,6 +5,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('CRMSuperAdmin', '0075_campaign_leads'),
+        ('CRMSuperAdmin', '0072_jobalert_jobexecutionhistory_and_more'),
     ]
 
     operations = [
