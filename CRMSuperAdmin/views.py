@@ -12666,7 +12666,7 @@ class TicketManagementCRUD(ListAPIView):
                 content_type='application/json',
                 status=status.HTTP_400_BAD_REQUEST
             )
-    
+
     def get(self, request, *args, **kwargs):
 
         try:
@@ -31731,7 +31731,7 @@ class ExtensionReviewHelpful(APIView):
 
 
 
-            
+
 
 
 
@@ -42268,6 +42268,11 @@ class CustomAssetCRUD(APIView):
         try:
             data = {k: v for k, v in request.data.items()}   # avoids deepcopy error on uploaded files
             file = request.FILES.get('Asset_File')
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import create_tenant_custom_asset
+                res = create_tenant_custom_asset(tenant_id, data, file_obj=file)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             if file:
                 data.update(get_file_details(file))
                 if not data.get('Asset_Name'):
@@ -42421,8 +42426,12 @@ class CustomAssetList(ListAPIView):
 class CustomAssetwithoutpagination(APIView):
     def get(self, request, *args, **kwargs):
         try:
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import list_tenant_custom_assets
+                rows = list_tenant_custom_assets(tenant_id)
+                return HttpResponse(JSONRenderer().render(rows), content_type='application/json')
             queryset = CustomAsset.objects.filter(Is_Deleted=False)
-            tenant_id = request.query_params.get('Tenant_Id')
             if tenant_id not in (None, ''):
                 queryset = queryset.filter(Tenant_Id=tenant_id)
             queryset = queryset.order_by('-id')
@@ -42560,7 +42569,10 @@ class BrandingSettingCRUD(APIView):
     def get(self, request, *args, **kwargs):
         try:
             id_val = request.query_params.get('id')
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import get_effective_tenant_branding
+                return HttpResponse(JSONRenderer().render(get_effective_tenant_branding(tenant_id)), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             serializer = BrandingSettingSerializers(obj)
             return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
@@ -42592,7 +42604,11 @@ class BrandingSettingCRUD(APIView):
         try:
             data = get_request_data(request)
             id_val = data.get('id') or request.query_params.get('id')
-            tenant_id = data.get('Tenant_Id') or request.query_params.get('Tenant_Id')
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import save_tenant_branding
+                res = save_tenant_branding(tenant_id, data, files=request.FILES)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             _attach_branding_uploaded_assets(request, data, tenant_id=obj.Tenant_Id)
             if request.user and request.user.is_authenticated:
@@ -42636,7 +42652,11 @@ class BrandingSettingReset(APIView):
                     status=400,
                 )
             id_val = request.data.get('id')
-            tenant_id = request.data.get('Tenant_Id')
+            tenant_id = request.data.get('Tenant_Id') or request.data.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import reset_tenant_branding
+                res = reset_tenant_branding(tenant_id, prefixes)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             if id_val not in (None, ''):
                 obj = BrandingSetting.objects.get(id=id_val, Is_Deleted=False)
             elif tenant_id not in (None, ''):
@@ -42697,7 +42717,11 @@ class AuthenticationSettingCRUD(APIView):
     def get(self, request, *args, **kwargs):
         try:
             id_val = request.query_params.get('id')
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import get_effective_auth_setting
+                res = get_effective_auth_setting(tenant_id, AuthenticationSetting, AuthenticationSettingSerializers)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             serializer = AuthenticationSettingSerializers(obj)
             return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
@@ -42714,7 +42738,11 @@ class AuthenticationSettingCRUD(APIView):
         try:
             data = get_request_data(request)
             id_val = data.get('id') or request.query_params.get('id')
-            tenant_id = data.get('Tenant_Id') or request.query_params.get('Tenant_Id')
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_auth_setting
+                res = save_auth_setting(tenant_id, data, AuthenticationSetting, AuthenticationSettingSerializers)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             if request.user and request.user.is_authenticated:
                 data['Updated_By'] = request.user.id
@@ -44045,9 +44073,22 @@ class _BaseTenantConfigCRUD(APIView):
             obj = self.model.objects.create(Tenant_Id=None)
         return obj
 
+    def _setting_type_key(self):
+        return {
+            'GeneralSecuritySetting': 'general_security',
+            'SessionAccessSetting': 'session_access',
+            'DataProtectionSetting': 'data_protection',
+            'ComplianceSetting': 'compliance',
+            'SystemParameterSetting': 'system_parameters',
+        }.get(self.model.__name__, self.model.__name__.lower())
+
     def get(self, request, *args, **kwargs):
         try:
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'global', 'null') and self.model.__name__ != 'GeneralSetting':
+                from .tenant_module_store import get_effective_config_doc
+                res = get_effective_config_doc(tenant_id, self._setting_type_key(), self.model, self.serializer_class)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(tenant_id=tenant_id)
             return HttpResponse(JSONRenderer().render(self.serializer_class(obj).data), content_type='application/json')
         except Exception as e:
@@ -44060,6 +44101,10 @@ class _BaseTenantConfigCRUD(APIView):
             if tenant_id in ('', 'global', 'null'):
                 tenant_id = None
                 data['Tenant_Id'] = None
+            if tenant_id not in (None, '') and self.model.__name__ != 'GeneralSetting':
+                from .tenant_module_store import save_config_doc
+                res = save_config_doc(tenant_id, self._setting_type_key(), data, self.model, self.serializer_class)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self.model.objects.filter(id=data.get('id'), Is_Deleted=False).first() if data.get('id') else self._get_or_create_target(tenant_id=tenant_id)
             if request.user and request.user.is_authenticated:
                 data['Updated_By'] = request.user.id
@@ -44115,12 +44160,23 @@ class _BaseListCRUD(APIView):
     model = None
     serializer_class = None
 
+    def _job_type_key(self):
+        return {
+            'ScheduledJob': 'scheduled_job',
+            'JobHistory': 'job_history',
+            'JobAlert': 'job_alert',
+            'BackgroundWorker': 'worker',
+            'JobQueue': 'queue',
+        }.get(self.model.__name__, self.model.__name__.lower())
+
     def get(self, request, *args, **kwargs):
         try:
-            qs = self.model.objects.filter(Is_Deleted=False)
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
             if tenant_id not in (None, '', 'global', 'null'):
-                qs = qs.filter(Tenant_Id=tenant_id)
+                from .tenant_module_store import list_tenant_scheduler_items
+                rows = list_tenant_scheduler_items(tenant_id, self._job_type_key())
+                return HttpResponse(JSONRenderer().render(rows), content_type='application/json')
+            qs = self.model.objects.filter(Is_Deleted=False)
             status_val = request.query_params.get('status')
             if status_val:
                 qs = qs.filter(Status__iexact=status_val)
@@ -44131,6 +44187,11 @@ class _BaseListCRUD(APIView):
     def post(self, request, *args, **kwargs):
         try:
             data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_scheduler_item
+                res = save_tenant_scheduler_item(tenant_id, self._job_type_key(), data)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json', status=201)
             if request.user and request.user.is_authenticated and hasattr(self.model, 'Created_By'):
                 data.setdefault('Created_By', request.user.id)
                 data['Updated_By'] = request.user.id
@@ -44145,6 +44206,11 @@ class _BaseListCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_scheduler_item
+                res = save_tenant_scheduler_item(tenant_id, self._job_type_key(), data)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self.model.objects.get(id=data.get('id'), Is_Deleted=False)
             if request.user and request.user.is_authenticated and hasattr(self.model, 'Updated_By'):
                 data['Updated_By'] = request.user.id
@@ -44158,6 +44224,11 @@ class _BaseListCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import delete_tenant_scheduler_item
+                delete_tenant_scheduler_item(tenant_id, request.query_params.get('id'))
+                return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
             obj = self.model.objects.get(id=request.query_params.get('id'))
             obj.Is_Deleted = True
             obj.save(update_fields=['Is_Deleted'])
@@ -44303,14 +44374,49 @@ class TenantRuntimeConfig(APIView):
             tenant = self._resolve_tenant(request)
             tenant_id = tenant.id if tenant else None
 
-            branding = self._merged_config(BrandingSetting, BrandingSettingSerializer, tenant_id)
-            general = self._merged_config(GeneralSetting, GeneralSettingSerializer, tenant_id)
-            authentication = self._merged_config(AuthenticationSetting, AuthenticationSettingSerializer, tenant_id)
-            security = self._merged_config(GeneralSecuritySetting, GeneralSecuritySettingSerializer, tenant_id)
-            session_access = self._merged_config(SessionAccessSetting, SessionAccessSettingSerializer, tenant_id)
-            data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, tenant_id)
-            compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, tenant_id)
-            system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, tenant_id)
+            if tenant_id is not None:
+                from .tenant_settings import get_effective_tenant_settings
+                from .tenant_branding import get_effective_tenant_branding
+                from .tenant_module_store import get_effective_config_doc, get_effective_auth_setting
+                branding = get_effective_tenant_branding(tenant_id)
+                general = get_effective_tenant_settings(tenant_id)
+                authentication = get_effective_auth_setting(tenant_id, AuthenticationSetting, AuthenticationSettingSerializers)
+                security = get_effective_config_doc(tenant_id, 'general_security', GeneralSecuritySetting, GeneralSecuritySettingSerializer)
+                session_access = get_effective_config_doc(tenant_id, 'session_access', SessionAccessSetting, SessionAccessSettingSerializer)
+                data_protection = get_effective_config_doc(tenant_id, 'data_protection', DataProtectionSetting, DataProtectionSettingSerializer)
+                compliance = get_effective_config_doc(tenant_id, 'compliance', ComplianceSetting, ComplianceSettingSerializer)
+                system_parameters = get_effective_config_doc(tenant_id, 'system_parameters', SystemParameterSetting, SystemParameterSettingSerializer)
+            else:
+                branding = self._merged_config(BrandingSetting, BrandingSettingSerializer, None)
+                general = self._merged_config(GeneralSetting, GeneralSettingSerializer, None)
+                authentication = self._merged_config(AuthenticationSetting, AuthenticationSettingSerializer, None)
+                security = self._merged_config(GeneralSecuritySetting, GeneralSecuritySettingSerializer, None)
+                session_access = self._merged_config(SessionAccessSetting, SessionAccessSettingSerializer, None)
+                data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, None)
+                compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, None)
+                system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, None)
+
+            if isinstance(general, dict):
+                g_cfg = dict(general.get('Config_JSON') or {})
+                g_cfg.update({
+                    'platformName': general.get('Platform_Name', g_cfg.get('platformName', 'Pegatto')),
+                    'defaultLanguage': general.get('Default_Language', g_cfg.get('defaultLanguage', 'English (India)')),
+                    'defaultTimeZone': general.get('Default_Time_Zone', g_cfg.get('defaultTimeZone', 'Asia/Kolkata (IST)')),
+                    'dateFormat': general.get('Date_Format', g_cfg.get('dateFormat', 'DD MMM YYYY (02 Dec 2026)')),
+                    'timeFormat': general.get('Time_Format', g_cfg.get('timeFormat', '12 Hour (AM/PM)')),
+                    'currency': general.get('Currency', g_cfg.get('currency', 'INR (₹)')),
+                    'weekStartDay': general.get('Week_Start_Day', g_cfg.get('weekStartDay', 'Monday')),
+                    'enableLocalization': general.get('Enable_Localization', g_cfg.get('enableLocalization', True)),
+                    'allowUserProfileCustomization': general.get('Allow_User_Profile_Customization', g_cfg.get('allowUserProfileCustomization', True)),
+                    'enableThemes': general.get('Enable_Themes', g_cfg.get('enableThemes', True)),
+                    'sessionTimeout': general.get('Session_Timeout', g_cfg.get('sessionTimeout', 30)),
+                    'idleTimeout': general.get('Idle_Timeout', g_cfg.get('idleTimeout', 15)),
+                    'rememberMe': general.get('Remember_Me', g_cfg.get('rememberMe', True)),
+                    'allowConcurrentSessions': general.get('Allow_Concurrent_Sessions', g_cfg.get('allowConcurrentSessions', True)),
+                    'forcePasswordChange': general.get('Force_Password_Change', g_cfg.get('forcePasswordChange', False)),
+                    'forcePasswordDays': general.get('Password_Change_Days', g_cfg.get('forcePasswordDays', 90)),
+                })
+                general['Config_JSON'] = g_cfg
             from CRMUserAdmin.models import Userorganizationmaster
             from CRMUserAdmin.views import CRMorganizationCRUD
             org_view = CRMorganizationCRUD()
@@ -45926,6 +46032,11 @@ class IntegrationProviderCRUD(APIView):
     def post(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_integration
+                res = save_tenant_integration(tenant_id, 'provider', data)
+                return HttpResponse(JSONRenderer().render(res), content_type="application/json", status=status.HTTP_200_OK)
             # Rule 4.8: Saving a form alone must not make a provider Connected.
             if data.get('Status') == 'Connected':
                 data['Status'] = 'Disconnected'
@@ -45956,6 +46067,11 @@ class IntegrationProviderCRUD(APIView):
     def put(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_integration
+                res = save_tenant_integration(tenant_id, 'provider', data)
+                return HttpResponse(JSONRenderer().render(res), content_type="application/json", status=status.HTTP_200_OK)
             module = IntegrationProvider.objects.get(id=data['id'], Is_Deleted=False)
             if module.Status != 'Connected' and data.get('Status') == 'Connected':
                 data['Status'] = module.Status
@@ -46044,6 +46160,11 @@ class IntegrationProviderSearch(ListAPIView):
 
 class IntegrationProviderlistwithoutpaginaton(APIView):
     def get(self, request, *args, **kwargs):
+        tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+        if tenant_id not in (None, '', 'global', 'null'):
+            from .tenant_module_store import list_tenant_integrations
+            rows = list_tenant_integrations(tenant_id, 'provider')
+            return HttpResponse(JSONRenderer().render(rows), content_type='application/json', status=status.HTTP_200_OK)
         qs = IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
@@ -47970,7 +48091,7 @@ class ProductAdminAccessSearch(ListAPIView):
             module = ProductAdminAccess.objects.filter(
                 (
                     Q(Access_Scope__icontains=data) |
-                    Q(Status__icontains=data)                                                  
+                    Q(Status__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -47998,7 +48119,7 @@ class ProductAdminAccessFilter(ListAPIView):
 
             if data.get("Access_Scope"):
                 filter_data["Access_Scope__icontains"]=data.get("Access_Scope")
-        
+
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
 
@@ -48125,7 +48246,7 @@ class ProductWithAdminCount(APIView):
             )
 
 
-# 
+#
 # Partner Admin Access :-
 
 
@@ -48216,8 +48337,8 @@ class PartnerAdminAccessSearch(ListAPIView):
             data = self.request.GET.get('search')
             module = PartnerAdminAccess.objects.filter(
                 (
-                    
-                    Q(Status__icontains=data)                                                  
+
+                    Q(Status__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -48242,7 +48363,7 @@ class PartnerAdminAccessFilter(ListAPIView):
         try:
             data=request.data
             filter_data={"Is_Deleted":False}
-        
+
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
 
@@ -48624,7 +48745,7 @@ class AccessGroupFilter(ListAPIView):
         try:
             data=request.data
             filter_data={"Is_Deleted":False}
-        
+
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
 
@@ -49335,7 +49456,7 @@ class TicketManagementCRUD(ListAPIView):
                 content_type='application/json',
                 status=status.HTTP_400_BAD_REQUEST
             )
-    
+
     def get(self, request, *args, **kwargs):
         try:
             data = request.query_params
@@ -50489,7 +50610,7 @@ class SSOProviderSearch(ListAPIView):
                 (
                     Q(Provider_Name__icontains=data) |
                     Q(Provider_Type__icontains=data) |
-                    Q(Client_Secret_Reference__icontains=data)                                                  
+                    Q(Client_Secret_Reference__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -50517,7 +50638,7 @@ class SSOProviderFilter(ListAPIView):
 
             if data.get("Provider_Name"):
                 filter_data["Provider_Name__icontains"]=data.get("Provider_Name")
-        
+
             if data.get("Provider_Type"):
                 filter_data["Provider_Type__icontains"]=data.get("Provider_Type")
 
@@ -50624,7 +50745,7 @@ class AccessReviewSearch(ListAPIView):
                 (
                     Q(Review_Name__icontains=data) |
                     Q(Scope__icontains=data) |
-                    Q(Frequency__icontains=data)                                                  
+                    Q(Frequency__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -50652,7 +50773,7 @@ class AccessReviewFilter(ListAPIView):
 
             if data.get("Review_Name"):
                 filter_data["Review_Name__icontains"]=data.get("Review_Name")
-        
+
             if data.get("Scope"):
                 filter_data["Scope__icontains"]=data.get("Scope")
 
@@ -51441,7 +51562,7 @@ class CompleteAccessReview(APIView):
             "Review_Status": review.Status
         }, status=status.HTTP_200_OK)
 
-    
+
 class AccessReviewHistory(APIView):
 
     permission_classes = [IsAuthenticated]
@@ -53024,8 +53145,8 @@ class TicketAssignmentWorkflowSearch(ListAPIView):
             module = TicketAssignmentWorkflow.objects.filter(
                 (
                     Q(Workflow_Name__icontains=data) |
-                    Q(Description__icontains=data) 
-                                                                  
+                    Q(Description__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -53053,7 +53174,7 @@ class TicketAssignmentWorkflowFilter(ListAPIView):
 
             if data.get("Workflow_Name"):
                 filter_data["Workflow_Name__icontains"]=data.get("Workflow_Name")
-        
+
             if data.get("Description"):
                 filter_data["Description__icontains"]=data.get("Description")
 
@@ -53250,8 +53371,8 @@ class TicketAssignmentRuleSearch(ListAPIView):
                     Q(Rule_Name__icontains=data) |
                     Q(Category__icontains=data) |
                     Q(Priority__icontains=data) |
-                    Q(Type_Name__icontains=data) 
-                                                                  
+                    Q(Type_Name__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -53279,7 +53400,7 @@ class TicketAssignmentRuleFilter(ListAPIView):
 
             if data.get("Rule_Name"):
                 filter_data["Rule_Name__icontains"]=data.get("Rule_Name")
-        
+
             if data.get("Type_Name"):
                 filter_data["Type_Name__icontains"]=data.get("Type_Name")
 
@@ -53387,8 +53508,8 @@ class TicketEscalationRuleSearch(ListAPIView):
                     Q(Rule_Name__icontains=data) |
                     Q(Escalation_Type__icontains=data) |
                     Q(Priority__icontains=data) |
-                    Q(Escalation_Mode__icontains=data) 
-                                                                  
+                    Q(Escalation_Mode__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -53416,7 +53537,7 @@ class TicketEscalationRuleFilter(ListAPIView):
 
             if data.get("Rule_Name"):
                 filter_data["Rule_Name__icontains"]=data.get("Rule_Name")
-        
+
             if data.get("Priority"):
                 filter_data["Priority__icontains"]=data.get("Priority")
 
@@ -55958,3 +56079,157 @@ class DataRetentionPolicyEvaluateAPI(APIView):
             return self._eval(request.data or {})
         except Exception as e:
             return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _is_super_admin_user(user):
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if getattr(user, 'is_superuser', False) or getattr(user, 'is_staff', False):
+        return True
+    role = str(getattr(user, 'UserType', '') or getattr(user, 'Roll_Name', '') or '').strip().lower()
+    return role in ('super admin', 'superadmin', 'admin', 'super_admin')
+
+
+class GeneralSettingsCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        obj = GeneralSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).order_by('-id').first()
+        if not obj:
+            return HttpResponse(JSONRenderer().render({"Error": "Not found"}), content_type='application/json', status=404)
+        return HttpResponse(JSONRenderer().render(GeneralSettingSerializer(obj).data), content_type='application/json')
+
+    def _save_global(self, request, create_if_missing=False):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        data['Tenant_Id'] = None
+        for int_key in ('Session_Timeout', 'Idle_Timeout', 'Password_Change_Days'):
+            if int_key in data and data[int_key] is not None:
+                try:
+                    if int(data[int_key]) < 1:
+                        return HttpResponse(JSONRenderer().render({int_key: ["Ensure this value is greater than or equal to 1."]}), content_type='application/json', status=400)
+                except (TypeError, ValueError):
+                    return HttpResponse(JSONRenderer().render({int_key: ["A valid integer is required."]}), content_type='application/json', status=400)
+        obj = GeneralSetting.objects.filter(id=data.get('id'), Is_Deleted=False).first() if data.get('id') else GeneralSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).order_by('-id').first()
+        if obj is None and not create_if_missing:
+            obj = GeneralSetting(Tenant_Id=None)
+        if request.user and request.user.is_authenticated:
+            data['Updated_By'] = request.user.id
+            if obj is None or not obj.pk:
+                data['Created_By'] = request.user.id
+        ser = GeneralSettingSerializer(obj, data=data, partial=True)
+        if ser.is_valid():
+            saved = ser.save()
+            try:
+                import threading
+                from .tenant_settings import propagate_global_to_all_tenants
+                threading.Thread(target=propagate_global_to_all_tenants, daemon=True).start()
+            except Exception:
+                pass
+            return HttpResponse(JSONRenderer().render(GeneralSettingSerializer(saved).data), content_type='application/json', status=201 if create_if_missing and (obj is None or not obj.pk) else 200)
+        return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        return self._save_global(request, create_if_missing=True)
+
+    def put(self, request, *args, **kwargs):
+        return self._save_global(request, create_if_missing=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._save_global(request, create_if_missing=False)
+
+    def delete(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        rec_id = request.query_params.get('id') or (request.data.get('id') if isinstance(request.data, dict) else None)
+        obj = GeneralSetting.objects.filter(id=rec_id, Tenant_Id__isnull=True, Is_Deleted=False).first() if rec_id else GeneralSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).first()
+        if not obj:
+            return HttpResponse(JSONRenderer().render({"Error": "Not found"}), content_type='application/json', status=404)
+        obj.Is_Deleted = True
+        obj.save()
+        return HttpResponse(JSONRenderer().render({"Message": "Deleted"}), content_type='application/json')
+
+
+class TenantGeneralSettingsEffective(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        tenant_key = request.query_params.get('tenant') or request.query_params.get('Tenant_Id')
+        try:
+            from .tenant_settings import get_effective_tenant_settings
+            data = get_effective_tenant_settings(tenant_key)
+            return HttpResponse(JSONRenderer().render(data), content_type='application/json')
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class TenantGeneralSettingsCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        tenant_key = request.query_params.get('tenant') or request.query_params.get('Tenant_Id')
+        rec_id = request.query_params.get('id')
+        try:
+            from .tenant_settings import open_tenant_conn, get_own_tenant_row
+            profile, conn = open_tenant_conn(tenant_key)
+            try:
+                own = get_own_tenant_row(conn, record_id=rec_id)
+                if not own:
+                    return HttpResponse(JSONRenderer().render({"Error": "Not found"}), content_type='application/json', status=404)
+                own["Tenant"] = profile.tenant_name
+                return HttpResponse(JSONRenderer().render(own), content_type='application/json')
+            finally:
+                conn.close()
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def _save(self, request, force_create=False):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        tenant_key = data.get('tenant') or data.get('Tenant') or request.query_params.get('tenant') or data.get('Tenant_Id')
+        try:
+            from .tenant_settings import save_tenant_settings, get_effective_tenant_settings
+            saved, errors = save_tenant_settings(tenant_key, data, force_create=force_create)
+            if errors:
+                return HttpResponse(JSONRenderer().render(errors), content_type='application/json', status=400)
+            eff = get_effective_tenant_settings(tenant_key)
+            return HttpResponse(JSONRenderer().render(eff), content_type='application/json', status=201 if force_create else 200)
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        return self._save(request, force_create=True)
+
+    def put(self, request, *args, **kwargs):
+        return self._save(request, force_create=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._save(request, force_create=False)
+
+    def delete(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        tenant_key = request.query_params.get('tenant') or (request.data.get('tenant') if isinstance(request.data, dict) else None)
+        rec_id = request.query_params.get('id') or (request.data.get('id') if isinstance(request.data, dict) else None)
+        try:
+            from .tenant_settings import reset_tenant_settings
+            reset_tenant_settings(tenant_key, record_id=rec_id)
+            return HttpResponse(JSONRenderer().render({"Message": "Tenant settings reset to defaults"}), content_type='application/json')
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)

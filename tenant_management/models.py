@@ -291,7 +291,7 @@ class TenantLifecycleProfile(models.Model):
     product_icon = models.CharField(max_length=50, choices=PRODUCT_ICON_CHOICES, default='education')
     plan_name = models.CharField(max_length=100, default='Standard')
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Active')
-    since_date = models.DateField(default=timezone.now)
+    since_date = models.DateField(default=timezone.localdate)
     next_renewal_date = models.DateField(null=True, blank=True)
     lifecycle_stage = models.IntegerField(default=1) # 1 to 4 dots
     primary_contact_name = models.CharField(max_length=255, blank=True, null=True)
