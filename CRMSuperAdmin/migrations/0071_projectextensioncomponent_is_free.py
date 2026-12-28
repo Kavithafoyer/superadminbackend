@@ -1,14 +1,15 @@
 import CRMSuperAdmin.models
-import django.db.models.deletion
-import django.utils.timezone
 from django.conf import settings
 from django.db import migrations, models
+import django.db.models.deletion
+import django.utils.timezone
 
 
 class Migration(migrations.Migration):
 
     dependencies = [
         ('CRMSuperAdmin', '0070_merge_incident_profiles_and_invoice_tax'),
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
     operations = [

@@ -10,7 +10,7 @@ from CRMSuperAdmin.extension_invoice_delivery import (
 from django.urls import path
 from CRMSuperAdmin.quick_email import CustomerQuickEmail, SetupQuickEmailTemplates
 from CRMSuperAdmin.views import *
-from .customer_tickets import TicketActions, TicketTenants
+from .customer_tickets import ProductPurchasedCustomersAPI, TicketActions, TicketTenants
 from partner.views import PartnerMailConfigurationCRUD
 
 from .revenue_reports import RevenueReportsDashboardAPI, RevenueReportsBreakdownAPI
@@ -21,6 +21,7 @@ from .revenue_filters import RevenueReportsFiltersAPI
 
 urlpatterns=[
     path('TicketTenants/', TicketTenants.as_view()),
+    path('TicketProductCustomers/', ProductPurchasedCustomersAPI.as_view(), name='ticket-product-customers'),
     path('CustomerTickets/', TicketActions.as_view()),
     path('RevenueReportsFiltersAPI/', RevenueReportsFiltersAPI.as_view(), name='revenue-reports-filters'),
     path('RevenueReportsExportAPI/', RevenueReportsExportAPI.as_view(), name='revenue-reports-export'),
@@ -446,6 +447,7 @@ path('ModuleMasterLookups/', ModuleMasterLookupsAPIView.as_view(), name='module-
 path('ProductEditionLookups/', ProductEditionLookupsAPIView.as_view(), name='product-edition-lookups'),
 path('PlanLookups/', PlanLookupsAPIView.as_view(), name='plan-lookups'),
 path('ProductPlanEditionListWithoutPagination/', ProductPlanEditionListWithoutPagination.as_view(), name='product-plan-edition-list-without-pagination'),
+path('CustomerProductListWithoutPagination/', CustomerProductListWithoutPagination.as_view(), name='customer-product-list-without-pagination'),
 path('ProductMasterFilter/', ProductMasterFilterAPI.as_view()),
 path('ProductMasterExport/', ProductMasterExportAPI.as_view()),
 
@@ -810,6 +812,11 @@ path('RenewalDetail/', RenewalDetailAPI.as_view(), name='renewal-detail'),
 path('RenewalDetail/<int:pk>/', RenewalDetailAPI.as_view(), name='renewal-detail-pk'),
 path('RenewalPreview/', RenewalPreviewAPI.as_view(), name='renewal-preview'),
 path('RenewalProcess/', RenewalProcessAPI.as_view(), name='renewal-process'),
+path('RenewalInitiate/', RenewalProcessAPI.as_view(), name='renewal-initiate'),
+path('RenewalPaymentLink/', RenewalPaymentLinkAPI.as_view(), name='renewal-payment-link'),
+path('SubscriptionGracePeriodExtend/', SubscriptionGracePeriodExtendAPI.as_view(), name='subscription-grace-extend'),
+path('SubscriptionRenewalHistory/', SubscriptionRenewalHistoryAPI.as_view(), name='subscription-renewal-history'),
+path('SubscriptionReminderHistory/', SubscriptionReminderHistoryAPI.as_view(), name='subscription-reminder-history'),
 path('RenewalBatchProcess/', RenewalBatchProcessAPI.as_view(), name='renewal-batch-process'),
 path('RenewalModifyTerms/', RenewalModifyTermsAPI.as_view(), name='renewal-modify-terms'),
 path('RenewalQuoteGenerate/', RenewalQuoteGenerateAPI.as_view(), name='renewal-quote-generate'),
@@ -893,6 +900,9 @@ path('SecurityEventAlertCRUD/', SecurityEventAlertCRUD.as_view()),
 path('SecurityEventAlertAction/', SecurityEventAlertAction.as_view()),
 
 path('GeneralSettingCRUD/', GeneralSettingCRUD.as_view()),
+path('GeneralSettingsCRUD/', GeneralSettingsCRUD.as_view()),
+path('TenantGeneralSettingsEffective/', TenantGeneralSettingsEffective.as_view()),
+path('TenantGeneralSettingsCRUD/', TenantGeneralSettingsCRUD.as_view()),
 path('GeneralSecuritySettingCRUD/', GeneralSecuritySettingCRUD.as_view()),
 path('SessionAccessSettingCRUD/', SessionAccessSettingCRUD.as_view()),
 path('DataProtectionSettingCRUD/', DataProtectionSettingCRUD.as_view()),
@@ -905,6 +915,31 @@ path('JobHistoryAction/', JobHistoryAction.as_view()),
 path('JobAlertCRUD/', JobAlertCRUD.as_view()),
 path('JobAlertAction/', JobAlertAction.as_view()),
 path('TenantRuntimeConfig/', TenantRuntimeConfig.as_view()),
+
+# Global Feature Flags (ProductCategory pattern + tenant-wise targeting & evaluation)
+path('GlobalFeatureFlagCRUD/', GlobalFeatureFlagCRUD.as_view(), name='global-feature-flag-crud'),
+path('GlobalFeatureFlagListwithPagination/', GlobalFeatureFlagListwithPagination.as_view(), name='global-feature-flag-list-paginated'),
+path('GlobalFeatureFlagSearch/', GlobalFeatureFlagSearch.as_view(), name='global-feature-flag-search'),
+path('GlobalFeatureFlaglistwithoutpaginaton/', GlobalFeatureFlaglistwithoutpaginaton.as_view(), name='global-feature-flag-list-without-pagination'),
+path('GlobalFeatureFlagFilter/', GlobalFeatureFlagFilter.as_view(), name='global-feature-flag-filter'),
+path('GlobalFeatureFlagKPI/', GlobalFeatureFlagKPIAPI.as_view(), name='global-feature-flag-kpi'),
+path('GlobalFeatureFlagLookups/', GlobalFeatureFlagLookupsAPI.as_view(), name='global-feature-flag-lookups'),
+path('GlobalFeatureFlagExport/', GlobalFeatureFlagExportAPI.as_view(), name='global-feature-flag-export'),
+path('GlobalFeatureFlagToggle/', GlobalFeatureFlagToggleAPI.as_view(), name='global-feature-flag-toggle'),
+path('GlobalFeatureFlagTenantOverrideCRUD/', GlobalFeatureFlagTenantOverrideCRUD.as_view(), name='global-feature-flag-tenant-override-crud'),
+path('GlobalFeatureFlagEvaluate/', GlobalFeatureFlagEvaluateAPI.as_view(), name='global-feature-flag-evaluate'),
+
+# Data Retention Policies (ProductCategory pattern + tenant-wise overrides & evaluation)
+path('DataRetentionPolicyCRUD/', DataRetentionPolicyCRUD.as_view(), name='data-retention-policy-crud'),
+path('DataRetentionPolicyListwithPagination/', DataRetentionPolicyListwithPagination.as_view(), name='data-retention-policy-list-paginated'),
+path('DataRetentionPolicySearch/', DataRetentionPolicySearch.as_view(), name='data-retention-policy-search'),
+path('DataRetentionPolicylistwithoutpaginaton/', DataRetentionPolicylistwithoutpaginaton.as_view(), name='data-retention-policy-list-without-pagination'),
+path('DataRetentionPolicyFilter/', DataRetentionPolicyFilter.as_view(), name='data-retention-policy-filter'),
+path('DataRetentionPolicyKPI/', DataRetentionPolicyKPIAPI.as_view(), name='data-retention-policy-kpi'),
+path('DataRetentionPolicyLookups/', DataRetentionPolicyLookupsAPI.as_view(), name='data-retention-policy-lookups'),
+path('DataRetentionPolicyExport/', DataRetentionPolicyExportAPI.as_view(), name='data-retention-policy-export'),
+path('DataRetentionPolicyToggle/', DataRetentionPolicyToggleAPI.as_view(), name='data-retention-policy-toggle'),
+path('DataRetentionPolicyEvaluate/', DataRetentionPolicyEvaluateAPI.as_view(), name='data-retention-policy-evaluate'),
 
 # Demo Requests
 path('DemoRequestCRUD/', DemoRequestCRUD.as_view(), name='demo-request-crud'),

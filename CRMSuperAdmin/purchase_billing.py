@@ -181,9 +181,13 @@ def save_invoice_payment(payment, save, args, kwargs):
             purchase.Activation_Timeline = purchase.build_default_timeline()
             purchase.save(update_fields=['Payment_Status', 'Activation_Timeline', 'Updated_Date'])
             if fully_paid:
-                ensure_paid_subscription(purchase, invoice, payment)
-                if (purchase.Activation_Status or '').lower() != 'activated':
-                    ensure_activation_queue_for_payment_txn(payment)
+                if (purchase.Order_Type or '').lower() == 'renewal':
+                    from .services.subscription_renewal_service import complete_renewal_payment
+                    complete_renewal_payment(purchase, invoice, payment)
+                else:
+                    ensure_paid_subscription(purchase, invoice, payment)
+                    if (purchase.Activation_Status or '').lower() != 'activated':
+                        ensure_activation_queue_for_payment_txn(payment)
 
 
 def lock_funded_purchase(request):
@@ -283,11 +287,15 @@ def settle_zero_invoice(invoice, purchase):
     purchase.Payment_Status = 'Paid'
     purchase.Activation_Timeline = purchase.build_default_timeline()
     purchase.save(update_fields=['Payment_Status', 'Activation_Timeline', 'Updated_Date'])
-    ensure_paid_subscription(purchase, invoice)
-    if (purchase.Activation_Status or '').lower() != 'activated':
-        _ensure_activation_queue_request(
-            purchase=purchase, organization=purchase.Organization_Id, customer=purchase.Customer_Id,
-            customer_name=purchase.Customer_Name, product=purchase.Product_Id, product_name=purchase.Product_Name,
-            plan=purchase.Plan_Id, edition=purchase.Edition_Id, plan_edition_name=purchase.Plan_Edition_Name,
-            source_ref=invoice.Invoice_No, created_by=invoice.Created_By, updated_by=invoice.Updated_By,
-        )
+    if (purchase.Order_Type or '').lower() == 'renewal':
+        from .services.subscription_renewal_service import complete_renewal_payment
+        complete_renewal_payment(purchase, invoice)
+    else:
+        ensure_paid_subscription(purchase, invoice)
+        if (purchase.Activation_Status or '').lower() != 'activated':
+            _ensure_activation_queue_request(
+                purchase=purchase, organization=purchase.Organization_Id, customer=purchase.Customer_Id,
+                customer_name=purchase.Customer_Name, product=purchase.Product_Id, product_name=purchase.Product_Name,
+                plan=purchase.Plan_Id, edition=purchase.Edition_Id, plan_edition_name=purchase.Plan_Edition_Name,
+                source_ref=invoice.Invoice_No, created_by=invoice.Created_By, updated_by=invoice.Updated_By,
+            )

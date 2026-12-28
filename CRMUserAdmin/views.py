@@ -330,79 +330,154 @@ class UserCRUD(ListAPIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='applicatiom/json',
                                 status=status.HTTP_400_BAD_REQUEST)
 
+    def _sync_access_groups(self, user, access_group_ids):
+        if access_group_ids is None:
+            return
+        from CRMSuperAdmin.models import AccessGroup
+        valid_ids = [int(gid) for gid in access_group_ids if str(gid).isdigit()]
+        current_groups = AccessGroup.objects.filter(Users=user, Is_Deleted=False)
+        for ag in current_groups:
+            if ag.id not in valid_ids:
+                ag.Users.remove(user)
+        target_groups = AccessGroup.objects.filter(id__in=valid_ids, Is_Deleted=False)
+        for ag in target_groups:
+            ag.Users.add(user)
+
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data
+            import secrets
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            access_groups = data.pop('access_groups', None)
+            if not data.get('Organization_Id'):
+                return HttpResponse(
+                    JSONRenderer().render({"Organization_Id": ["Organization_Id is required."]}),
+                    content_type='application/json',
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             Userorganizationmaster.objects.get(id=data['Organization_Id'])
-            if data['User_Photo'] != '':
+
+            email = (data.get('email') or '').strip()
+            if not email:
+                return HttpResponse(
+                    JSONRenderer().render({"email": ["Work Email is required."]}),
+                    content_type='application/json',
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if User.objects.filter(email__iexact=email).exists():
+                return HttpResponse(
+                    JSONRenderer().render({"email": ["A user with this email already exists."]}),
+                    content_type='application/json',
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not data.get('username'):
+                data['username'] = email
+            if not data.get('User_PwdUpdatedate'):
+                data['User_PwdUpdatedate'] = timezone.localdate()
+
+            if data.get('User_Photo'):
                 decoded_data = base64.b64decode((data['User_Photo']))
-                data['User_Photo'] = ContentFile(decoded_data, name=data['User_Photo_Name'])
-                del data['User_Photo_Name']
+                data['User_Photo'] = ContentFile(decoded_data, name=data.get('User_Photo_Name') or 'avatar.png')
             else:
-                del data['User_Photo']
-                del data['User_Photo_Name']
-            validate_password(password=data['password'], user=User)
-            data['password'] = make_password(data['password'])
-            # return HttpResponse("OK")
-            return requestpost(serializer=Userserializer, data=data)
+                data.pop('User_Photo', None)
+            data.pop('User_Photo_Name', None)
+
+            raw_password = data.get('password')
+            if raw_password:
+                validate_password(password=raw_password, user=User)
+                data['password'] = make_password(raw_password)
+            else:
+                data['password'] = make_password(secrets.token_urlsafe(16))
+
+            serializer = Userserializer(data=data)
+            if not serializer.is_valid():
+                return HttpResponse(
+                    JSONRenderer().render(serializer.errors),
+                    content_type='application/json',
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user = serializer.save()
+            self._sync_access_groups(user, access_groups)
+            return HttpResponse(
+                JSONRenderer().render(Userserializer(user).data),
+                content_type='application/json',
+                status=status.HTTP_200_OK,
+            )
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
                                 status=status.HTTP_400_BAD_REQUEST)
 
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data
-            # data = request
-            if data['User_Photo'] != '':
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            access_groups = data.pop('access_groups', None)
+            if data.get('User_Photo'):
                 decoded_data = base64.b64decode((data['User_Photo']))
-                data['User_Photo'] = ContentFile(decoded_data, name=data['User_Photo_Name'])
-                del data['User_Photo_Name']
+                data['User_Photo'] = ContentFile(decoded_data, name=data.get('User_Photo_Name') or 'avatar.png')
             else:
-                del data['User_Photo']
-                del data['User_Photo_Name']
-            validate_password(password=data['password'], user=User)
-            data['password'] = make_password(data['password'])
-            return requestput(model=User, serializers=Userserializer, data=data,
-                              filterdata={'username': data['username']})
+                data.pop('User_Photo', None)
+            data.pop('User_Photo_Name', None)
+            if data.get('password'):
+                validate_password(password=data['password'], user=User)
+                data['password'] = make_password(data['password'])
+            else:
+                data.pop('password', None)
+            user = User.objects.get(id=data['id']) if data.get('id') else User.objects.get(username=data['username'])
+            serializer = Userserializer(instance=user, data=data, partial=True)
+            if not serializer.is_valid():
+                return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json',
+                                    status=status.HTTP_400_BAD_REQUEST)
+            user = serializer.save()
+            self._sync_access_groups(user, access_groups)
+            return HttpResponse(JSONRenderer().render(Userserializer(user).data), content_type='application/json',
+                                status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
-                                status=status.HTTP_417_EXPECTATION_FAILED)
+                                status=status.HTTP_400_BAD_REQUEST)
 
     def patch(self, request, *args, **kwargs):
         try:
-            data = request.data
-            # print('User_Photo' in data.keys())
-            if 'User_Photo' in data.keys():
-                if data['User_Photo'] != '':
-                    decoded_data = base64.b64decode((data['User_Photo']))
-                    data['User_Photo'] = ContentFile(decoded_data, name=data['User_Photo_Name'])
-                    del data['User_Photo_Name']
-                else:
-                    del data['User_Photo']
-                    del data['User_Photo_Name']
-            if 'password' in data.keys():
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            access_groups = data.pop('access_groups', None)
+            if data.get('User_Photo'):
+                decoded_data = base64.b64decode((data['User_Photo']))
+                data['User_Photo'] = ContentFile(decoded_data, name=data.get('User_Photo_Name') or 'avatar.png')
+            else:
+                data.pop('User_Photo', None)
+            data.pop('User_Photo_Name', None)
+            if data.get('password'):
                 validate_password(password=data['password'], user=User)
                 data['password'] = make_password(data['password'])
-            print(data)
-            filterdata = {'id': data['id']} if data.get('id') else {'username': data['username']}
-            return requestpatch(model=User, serializers=Userserializer, data=data,
-                                filterdata=filterdata)
+            else:
+                data.pop('password', None)
+            user = User.objects.get(id=data['id']) if data.get('id') else User.objects.get(username=data['username'])
+            serializer = Userserializer(instance=user, data=data, partial=True)
+            if not serializer.is_valid():
+                return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json',
+                                    status=status.HTTP_400_BAD_REQUEST)
+            user = serializer.save()
+            self._sync_access_groups(user, access_groups)
+            return HttpResponse(JSONRenderer().render(Userserializer(user).data), content_type='application/json',
+                                status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
-                                status=status.HTTP_417_EXPECTATION_FAILED)
+                                status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, *args, **kwargs):
         try:
-            data = request.data
-            # data = request
-            if data == '' or data == {}:
-                raise TypeError("Give the perfect Payload")
-            user = User.objects.get(username=data['username'])
+            data = request.data if isinstance(request.data, dict) else {}
+            user_id = request.query_params.get('id') or data.get('id')
+            username = request.query_params.get('username') or data.get('username')
+            if not user_id and not username:
+                raise TypeError("User id or username is required")
+            user = User.objects.get(id=user_id) if user_id else User.objects.get(username=username)
             serializer = Userserializer(user, data={"is_active": False}, partial=True)
             if serializer.is_valid():
                 serializer.save()
-                return HttpResponse(JSONRenderer().render({"Message": str(data['username']) + " Deleted Successfully"}),
+                return HttpResponse(JSONRenderer().render({"Message": f"{user.username} deactivated successfully"}),
                                     content_type='application/json')
+            return HttpResponse(JSONRenderer().render(serializer.errors), content_type='application/json',
+                                status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
                                 status=status.HTTP_400_BAD_REQUEST)
@@ -422,56 +497,256 @@ class UserAdditional(ListAPIView):
     # List API
     def get_queryset(self):
         try:
-            data = self.request.GET.get('is_active')
-            # print(data)
+            is_active_raw = self.request.GET.get('is_active')
             Organization_Id = self.request.GET.get('Organization_Id')
-            # data = True
-            user = User.objects.filter(is_active__exact=data, Organization_Id=Organization_Id).order_by('-date_joined')
-            return user
-        except:
+            qs = User.objects.all()
+            if Organization_Id not in (None, '', 'all', 'All'):
+                qs = qs.filter(Organization_Id=Organization_Id)
+            if is_active_raw not in (None, '', 'all', 'All'):
+                is_active_bool = str(is_active_raw).strip().lower() in ('true', '1', 'yes')
+                qs = qs.filter(is_active=is_active_bool)
+            return qs.prefetch_related('groups').order_by('-date_joined', '-id')
+        except Exception:
             return User.objects.none()
 
-    # Filter API
+    # Filter API (POST useradmin/UserAdditional/)
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data
-            # data = request
-            data1 = {"username__icontains": data['username'], "first_name__icontains": data['first_name'],
-                     "last_name__icontains": data['last_name'], "email__icontains": data['email'],
-                     "is_active": data['is_active'], "date_joined__range": data['daterange'],
-                     "Organization_Id": data['Organization_Id']}
-            return requestget(model=User, serializer=Userserializer, data=data1, page=data['page'], Operator='and')
-        except Exception as e:
-            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
-                                status=status.HTTP_417_EXPECTATION_FAILED)
+            data = request.data or {}
+            qs = User.objects.all()
+            org_id = data.get('Organization_Id')
+            if org_id not in (None, '', 'all', 'All'):
+                qs = qs.filter(Organization_Id=org_id)
 
-    # Search API
+            status_val = str(data.get('status') or '').strip().lower()
+            if status_val == 'active':
+                qs = qs.filter(is_active=True)
+            elif status_val == 'pending':
+                qs = qs.filter(is_active=False, last_login__isnull=True)
+            elif status_val == 'suspended':
+                qs = qs.filter(is_active=False, last_login__isnull=False)
+            elif data.get('is_active') not in (None, '', 'all', 'All'):
+                is_active_bool = (
+                    data.get('is_active')
+                    if isinstance(data.get('is_active'), bool)
+                    else str(data.get('is_active')).strip().lower() in ('true', '1', 'yes')
+                )
+                qs = qs.filter(is_active=is_active_bool)
+
+            role_val = str(data.get('role') or data.get('Role') or '').strip()
+            if role_val and role_val.lower() not in ('all', 'all roles'):
+                qs = qs.filter(
+                    Q(groups__name__iexact=role_val)
+                    | Q(Roll_Name__iexact=role_val)
+                    | Q(Designation__iexact=role_val)
+                ).distinct()
+
+            for field in ('username', 'first_name', 'last_name', 'email'):
+                val = str(data.get(field) or '').strip()
+                if val:
+                    qs = qs.filter(**{f'{field}__icontains': val})
+
+            if data.get('daterange'):
+                qs = qs.filter(date_joined__range=data.get('daterange'))
+
+            search_val = str(data.get('search') or '').strip()
+            if search_val:
+                qs = qs.filter(
+                    Q(username__icontains=search_val)
+                    | Q(first_name__icontains=search_val)
+                    | Q(last_name__icontains=search_val)
+                    | Q(email__icontains=search_val)
+                    | Q(UserId__icontains=search_val)
+                    | Q(Designation__icontains=search_val)
+                )
+
+            qs = qs.prefetch_related('groups').order_by('-date_joined', '-id')
+            page = int(data.get('page') or 1)
+            page_size = int(data.get('page_size') or REST_FRAMEWORK['PAGE_SIZE'])
+            startval = (page - 1) * page_size
+            endval = page * page_size
+            count = qs.count()
+            results = Userserializer(qs[startval:endval], many=True).data
+            return HttpResponse(
+                JSONRenderer().render({'count': count, 'page': page, 'results': results}),
+                content_type='application/json',
+            )
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({'Error': str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    # Search API (PUT useradmin/UserAdditional/)
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data
-            # data = request
+            data = request.data or {}
+            search_val = str(data.get('search') or '').strip()
             d = Q()
-            d |= Q(**{"username__icontains": data['search']})
-            d |= Q(**{"first_name__icontains": data['search']})
-            d |= Q(**{"last_name__icontains": data['search']})
-            d |= Q(**{"email__icontains": data['search']})
-            d &= Q(**{"is_active__exact": data['is_active']})
-            d &= Q(**{"Organization_Id": data['Organization_Id']})
-            return requestget(model=User, serializer=Userserializer, data=d, page=data['page'], Operator='or')
-            # user = User.objects.filter(Q(username__icontains=data['search']) | Q(first_name__icontains=data['search']) |
-            #                            Q(last_name__icontains=data['search']) | Q(email__icontains=data['search']),
-            #                            is_active__exact=data['is_active'])
-            # return HttpResponse(JSONRenderer().render(Userserializer(user, many=True).data),
-            #                     content_type='application/json')
-            # data = request
-            user = User.objects.filter(Q(username__icontains=data['search']) | Q(first_name__icontains=data['search']) |
-                                       Q(last_name__icontains=data['search']) | Q(email__icontains=data['search']),
-                                       is_active__exact=data['is_active'])
-            return HttpResponse(JSONRenderer().render(Userserializer(user, many=True).data),
-                                content_type='application/json')
+            if search_val:
+                d |= Q(username__icontains=search_val)
+                d |= Q(first_name__icontains=search_val)
+                d |= Q(last_name__icontains=search_val)
+                d |= Q(email__icontains=search_val)
+                d |= Q(UserId__icontains=search_val)
+            if data.get('is_active') not in (None, '', 'all', 'All'):
+                is_active_bool = (
+                    data.get('is_active')
+                    if isinstance(data.get('is_active'), bool)
+                    else str(data.get('is_active')).strip().lower() in ('true', '1', 'yes')
+                )
+                d &= Q(is_active__exact=is_active_bool)
+            if data.get('Organization_Id') not in (None, '', 'all', 'All'):
+                d &= Q(Organization_Id=data['Organization_Id'])
+            return requestget(
+                model=User,
+                serializer=Userserializer,
+                data=d,
+                page=data.get('page', 1),
+                Operator='or',
+            )
         except Exception as e:
-            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json',
-                                status=status.HTTP_417_EXPECTATION_FAILED)
+            return HttpResponse(
+                JSONRenderer().render({"Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+
+
+
+class Usersignup(ListAPIView):
+    queryset = User.objects.all()
+    authentication_classes = [JWTAuthentication]
+    serializer_class=Userserializer
+
+
+    def post(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            if 'User_Photo' in data and data['User_Photo']:
+                decoded_data = base64.b64decode((data['User_Photo']))
+                data['User_Photo'] = ContentFile(decoded_data, name=data['User_Photo_Name'])
+                print(type(data['User_Photo']))
+                del data['User_Photo_Name']
+            else:
+                data['User_Photo']=None
+            validate_password(password=data['password'], user=User)
+            data['password'] = make_password(data['password'])
+            serialize = Userserializer(data=data)
+            if serialize.is_valid():
+                serialize.save()
+            output=JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_201_CREATED)
+        except Exception as e:
+            output=JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+    def get(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            id=data['username']
+            module=User.objects.get(username=id)
+            serialize = Userserializer(module)
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_200_OK)
+        except Exception as e:
+            output=JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)      
+
+    def put(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            id=data['id']
+            module=User.objects.get(id=id)   # ponkumar changes
+            if 'User_Photo' in data and data['User_Photo']:
+                decoded_data = base64.b64decode((data['User_Photo']))
+                data['User_Photo'] = ContentFile(decoded_data, name=data['User_Photo_Name'])
+                print(type(data['User_Photo']))
+                del data['User_Photo_Name']
+            else:
+                data['User_Photo']=None
+            serialize = Userserializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_200_OK)
+        except Exception as e:
+            output=JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+        
+    def patch(self,request,*args,**kwargs):
+        try:
+            data=request.data
+            id=data['id']
+            module=User.objects.get(id=id)   # ponkumar changes
+            serialize = Userserializer(instance=module,data=data,partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_200_OK)
+        except Exception as e:
+            output=JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+        
+    def delete(self,request,*args,**kwargs):
+        try:
+            data=request.query_params
+            id=data['User_Id']
+            module = User.objects.get(User_Id=id)
+            serialize=Userserializer(module,{"Is_Deleted":True},partial=True)
+            if serialize.is_valid():
+                serialize.save()
+            output = JSONRenderer().render(serialize.data)
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_200_OK)
+        except Exception as e:
+            output = JSONRenderer().render({"Error":str(e)})
+            return HttpResponse(output,content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
+
+
+
+
+
+
+class InternalUsersDashboardKPI(APIView):
+    """Live KPI counts for User & Access Management > Internal Users cards."""
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from django.contrib.auth.models import Group
+        from CRMSuperAdmin.models import AccessGroup
+
+        org_id = request.query_params.get('Organization_Id')
+        qs = User.objects.all()
+        ag_qs = AccessGroup.objects.filter(Is_Deleted=False)
+        if org_id not in (None, '', 'all', 'All'):
+            qs = qs.filter(Organization_Id=org_id)
+            ag_qs = ag_qs.filter(Organization_Id=org_id)
+
+        total_users = qs.count()
+        active_users = qs.filter(is_active=True).count()
+        pending_approvals = qs.filter(is_active=False, last_login__isnull=True).count()
+        suspended = qs.filter(is_active=False, last_login__isnull=False).count()
+        roles_count = Group.objects.count()
+        access_groups_count = ag_qs.count()
+
+        return HttpResponse(
+            JSONRenderer().render({
+                'status': True,
+                'total_users': total_users,
+                'active_users': active_users,
+                'pending_approvals': pending_approvals,
+                'suspended': suspended,
+                'roles': roles_count,
+                'access_groups': access_groups_count,
+            }),
+            content_type='application/json',
+            status=status.HTTP_200_OK,
+        )
         
 
 # Active Users List
@@ -959,14 +1234,11 @@ class CRMUserarchive(ListAPIView):
 class CRMUserlist(ListAPIView):
     queryset =UserAdmin.objects.all()
     authentication_classes = [JWTAuthentication]
-    serializer_class = CRMUsersSerializers
+    serializer_class = Userserializers
     permission_classes = [DjangoModelPermissions]
 
     def get_queryset(self):
-        data=self.request.headers
-        print(data)
-        module =UserAdmin.objects.filter(Is_Deleted=False, Is_Archived=False).order_by('-Created_Date')
-        return module
+        return UserAdmin.objects.filter(is_active=True).order_by('-date_joined')
         # return output
 
 
@@ -3387,12 +3659,13 @@ def SendMailUser(subject, From, To, Body, Host, Port, Password):
     port = int(Port)
 
     # Use implicit SSL for port 465 and STARTTLS for other ports (e.g. 587)
+    # Explicit socket timeout prevents 504 Gateway Timeout when SMTP is unreachable
     if port == 465:
-        with smtplib.SMTP_SSL(Host, port, context=context) as server:
+        with smtplib.SMTP_SSL(Host, port, context=context, timeout=15) as server:
             server.login(From, Password)
             status = server.sendmail(From, To, mail.as_string())
     else:
-        with smtplib.SMTP(Host, port) as server:
+        with smtplib.SMTP(Host, port, timeout=15) as server:
             server.ehlo()
             server.starttls(context=context)
             server.ehlo()
@@ -4311,9 +4584,16 @@ class UserCreate(APIView):
             # -----------------------------------
             # Mail configuration
             # -----------------------------------
-            mail = UserMailConfiguration.objects.get(
-                User_Id=data['Created_by']
-            )
+            created_by_id = data.get('Created_by') or (request.user.id if request.user and request.user.is_authenticated else None)
+            mail = UserMailConfiguration.objects.filter(
+                User_Id=created_by_id
+            ).first() or UserMailConfiguration.objects.first()
+
+            if not mail:
+                return Response(
+                    {"Message": "SMTP mail configuration not found. Please configure User Mail Configuration first."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
             mailserializer = (
                 UserMailConfigurationSerializer(mail).data
@@ -4337,15 +4617,21 @@ class UserCreate(APIView):
             # -----------------------------------
             # Send mail
             # -----------------------------------
-            response = SendMailUser(
-                subject=data['mailsubject'],
-                From=mailserializer['MailId'],
-                To=data['email'],
-                Body=html,
-                Host=mailserializer['SMTPHost'],
-                Port=mailserializer['SMTPPort'],
-                Password=mailserializer['MailPassword']
-            )
+            try:
+                response = SendMailUser(
+                    subject=data.get('mailsubject') or 'Mail for registration',
+                    From=mailserializer['MailId'],
+                    To=data['email'],
+                    Body=html,
+                    Host=mailserializer['SMTPHost'],
+                    Port=mailserializer['SMTPPort'],
+                    Password=mailserializer.get('MailPassword') or data.get('MailPassword') or ''
+                )
+            except (smtplib.SMTPException, TimeoutError, OSError) as mail_err:
+                return Response(
+                    {"Message": f"SMTP mail sending failed: {str(mail_err)}"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
             if response:
 
@@ -4404,9 +4690,16 @@ def userreg(request, *args, **kwargs):
             "UserType": data['UserType'],
             "Tenant": data.get('Tenant'),
             "Created_by": data['Created_by'],
+            "groups": data.get('groups', []),
+            "user_permissions": data.get('user_permissions', []),
+            "Designation": data.get('Designation', ''),
             "role": data.get("role", "User")
         }
-        print("Decoded user data:", user)
+        if (
+            request.GET.get('format') == 'json'
+            or 'application/json' in (request.headers.get('Accept') or '')
+        ):
+            return JsonResponse({"status": True, "user": user})
         return render(request, 'Register.html', {'user': user})
     except Exception as e:
         print("Error in userreg:", str(e))
@@ -4497,6 +4790,8 @@ from django.http import Http404
 import json
 
 class UserUpdate(APIView):
+    authentication_classes = []
+    permission_classes = []
 
     def post(self, request, *args, **kwargs):
         """
@@ -4509,20 +4804,28 @@ class UserUpdate(APIView):
 
             user_data = {}
 
+            if data.get('Organization_Id'):
+                user_data['Organization_Id'] = data.get('Organization_Id')
             user_data['UserType'] = data.get('UserType')
             user_data['Url'] = data.get('Url')
-            user_data['username'] = data.get('username')
+            user_data['username'] = data.get('username') or data.get('email')
             user_data['first_name'] = data.get('firstname')
             user_data['last_name'] = data.get('lastname')
             user_data['Designation'] = data.get('Designation')
+            user_data['Roll_Name'] = data.get('role') or data.get('Designation') or 'User'
             user_data['email'] = data.get('email')
-            user_data['PhoneNo'] = data.get('phone')
-            user_data['BuildingHuseNo'] = data.get('HNo')
-            user_data['Street'] = data.get('Street')
-            user_data['Area'] = data.get('Area')
-            user_data['City'] = data.get('City')
-            user_data['State'] = data.get('State')
-            user_data['Country'] = data.get('Country')
+            user_data['PhoneNo'] = data.get('phone') or ''
+            user_data['BuildingHuseNo'] = int(data.get('HNo')) if str(data.get('HNo') or '').isdigit() else 0
+            user_data['Street'] = data.get('Street') or ''
+            user_data['Area'] = data.get('Area') or ''
+            user_data['City'] = data.get('City') or ''
+            user_data['State'] = data.get('State') or ''
+            user_data['Country'] = data.get('Country') or ''
+            if data.get('User_Photo'):
+                decoded_data = base64.b64decode(data['User_Photo'])
+                user_data['User_Photo'] = ContentFile(
+                    decoded_data, name=data.get('User_Photo_Name') or 'avatar.png'
+                )
 
             user_data['is_staff'] = False
             user_data['is_active'] = True

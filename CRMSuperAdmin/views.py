@@ -2500,6 +2500,126 @@ class ProductPlanEditionListWithoutPagination(APIView):
             )
 
 
+class CustomerProductListWithoutPagination(APIView):
+    """Return unpaginated list of active ProductMaster records linked to a Customer / Account."""
+
+    @staticmethod
+    def _resolve_account(raw_customer):
+        val = str(raw_customer).strip()
+        qs = Account.objects.filter(Is_Deleted=False)
+        if val.isdigit():
+            return qs.filter(id=int(val)).first()
+        return qs.filter(
+            Q(Account_Id__iexact=val) | Q(Organization_Name__iexact=val) | Q(Contact_Name__iexact=val)
+        ).first()
+
+    def _handle(self, params):
+        raw_customer = (
+            params.get('Customer_Id')
+            or params.get('customer_id')
+            or params.get('Account_Id')
+            or params.get('account_id')
+            or params.get('id')
+        )
+        if raw_customer is None or str(raw_customer).strip() == '':
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Customer_Id or Account_Id is required."}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        account = self._resolve_account(raw_customer)
+        if account is None:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Customer / Account not found."}),
+                content_type='application/json',
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        product_ids = set(
+            Subscriptions.objects.filter(Customer_Id=account, Is_Deleted=False, Product_Id__isnull=False)
+            .values_list('Product_Id_id', flat=True)
+        )
+        product_ids.update(
+            LicenseMaster.objects.filter(Customer_Id=account, Is_Deleted=False, Product_Id__isnull=False)
+            .values_list('Product_Id_id', flat=True)
+        )
+        product_ids.update(
+            PurchaseActivation.objects.filter(Customer_Id=account, Is_Deleted=False, Product_Id__isnull=False)
+            .values_list('Product_Id_id', flat=True)
+        )
+
+        primary_product = str(getattr(account, 'Primary_Product', '') or '').strip()
+        if primary_product:
+            product_ids.update(
+                ProductMaster.objects.filter(
+                    Q(Product_Id__iexact=primary_product)
+                    | Q(Product_Code__iexact=primary_product)
+                    | Q(Product_Name__iexact=primary_product),
+                    Is_Deleted=False,
+                ).values_list('id', flat=True)
+            )
+
+        products_qs = (
+            ProductMaster.objects.filter(id__in=product_ids, Is_Deleted=False, Is_Active=True)
+            .select_related('Category_id')
+            .order_by('id')
+        )
+
+        results = []
+        for prod in products_qs:
+            cat = getattr(prod, 'Category_id', None)
+            results.append({
+                "id": prod.id,
+                "Product_Id": prod.Product_Id,
+                "Product_Code": prod.Product_Code,
+                "Product_Name": prod.Product_Name,
+                "Description": prod.Description,
+                "Category_id": prod.Category_id_id,
+                "Category_Name": cat.Category_Name if cat else prod.Category,
+                "Current_version": prod.Current_version,
+                "Lifecycle_stage": prod.Lifecycle_stage,
+                "Status": prod.Status,
+                "Is_Active": prod.Is_Active,
+            })
+
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "customer": {
+                    "id": account.id,
+                    "Account_Id": getattr(account, 'Account_Id', None),
+                    "Organization_Name": getattr(account, 'Organization_Name', None),
+                    "Contact_Name": getattr(account, 'Contact_Name', None),
+                },
+                "count": len(results),
+                "results": results,
+            }),
+            content_type='application/json',
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
 class AddonLookupsAPIView(APIView):
     """
     Returns available Product and Tax lookups for Addon creation/editing from ProductMaster (or Userlookup fallback).
@@ -3476,6 +3596,64 @@ class SubscriptionCouponApplicableAPI(APIView):
         return self._handle(request.data or {})
 
 
+def _send_subscription_details_email(sub_obj, recipient_email=None, is_update=False, coupon_codes=None):
+    """Send subscription quote/details email to the customer's billing contact."""
+    from django.conf import settings
+    from django.core.mail import EmailMultiAlternatives
+    from django.core.validators import validate_email
+
+    recipient = str(
+        recipient_email
+        or getattr(sub_obj.Customer_Id, "Mail", None)
+        or getattr(sub_obj.Customer_Id, "Email", None)
+        or ""
+    ).strip()
+    if not recipient:
+        return False, "Recipient email address is missing."
+
+    try:
+        validate_email(recipient)
+        cur = sub_obj.Currency_Code or "INR"
+        action_label = "Updated" if is_update else "Created"
+        subject = f"Subscription {action_label}: {sub_obj.Subscription_Id} ({sub_obj.Plan_Name or 'Plan'})"
+        coupons_line = (
+            f"Applied Coupons: {', '.join(coupon_codes)}\n"
+            if coupon_codes
+            else ""
+        )
+        body = (
+            f"Hello {sub_obj.Customer_Name or 'Customer'},\n\n"
+            f"Your subscription {sub_obj.Subscription_Id} has been {action_label.lower()}.\n\n"
+            f"Subscription Name: {sub_obj.Subscription_Name or '-'}\n"
+            f"Plan: {sub_obj.Plan_Name or '-'} ({sub_obj.SubscriptionPeriod or '-'})\n"
+            f"Status: {(sub_obj.status or 'active').title()}\n"
+            f"Period: {sub_obj.start_date or '-'} to {sub_obj.end_date or '-'}\n"
+            f"Next Renewal Date: {sub_obj.Next_Renewal_Date or '-'}\n"
+            f"Quotas: {sub_obj.Base_Users or 0} Users | {sub_obj.Basestorage_Size or 0} GB Storage\n\n"
+            f"Pricing Summary:\n"
+            f"Plan Price: {cur} {float(sub_obj.UnitPrice or 0):.2f}\n"
+            f"Server Cost: {cur} {float(sub_obj.Server_cost or 0):.2f}\n"
+            f"Operation Cost: {cur} {float(sub_obj.Operation_cost or 0):.2f}\n"
+            f"Discount: -{cur} {float(sub_obj.discount or 0):.2f}\n"
+            f"{coupons_line}"
+            f"Tax ({float(sub_obj.TaxPercentage or 0):.2f}%): {cur} {float(sub_obj.TaxAmount or 0):.2f}\n"
+            f"Total Amount: {cur} {float(sub_obj.SuscriptionAmount or 0):.2f}\n\n"
+            f"Thank you,\nPegatto Team\n"
+        )
+        msg = EmailMultiAlternatives(
+            subject=subject,
+            body=body,
+            from_email=getattr(settings, "DEFAULT_FROM_EMAIL", None)
+            or getattr(settings, "EMAIL_HOST_USER", None)
+            or "noreply@pegatto.local",
+            to=[recipient],
+        )
+        msg.send(fail_silently=False)
+        return True, None
+    except Exception as exc:
+        return False, str(exc)
+
+
 class subscriptionCRUD(APIView):
     permission_classes = [IsAuthenticated]
     queryset = Subscriptions.objects.all()
@@ -3759,7 +3937,20 @@ class subscriptionCRUD(APIView):
                                 Created_By=request.user,
                                 Updated_By=request.user,
                             )
-                output = JSONRenderer().render(serializer.data)
+                email_sent = False
+                email_error = None
+                if bool(data.get('Send_Email')):
+                    coupon_list = [c.Coupon_Code for c, _ in applied_coupon_redemptions]
+                    email_sent, email_error = _send_subscription_details_email(
+                        sub_obj,
+                        recipient_email=data.get('Recipient_Email'),
+                        is_update=False,
+                        coupon_codes=coupon_list,
+                    )
+                res_payload = dict(serializer.data)
+                res_payload['email_sent'] = email_sent
+                res_payload['email_error'] = email_error
+                output = JSONRenderer().render(res_payload)
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_201_CREATED)
             output = JSONRenderer().render(serializer.errors)
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
@@ -3838,8 +4029,19 @@ class subscriptionCRUD(APIView):
 
             serializer = Subscriptionserializer(instance=module, data=data, partial=True)
             if serializer.is_valid():
-                serializer.save()
-                output = JSONRenderer().render(serializer.data)
+                sub_obj = serializer.save()
+                email_sent = False
+                email_error = None
+                if bool(data.get('Send_Email')):
+                    email_sent, email_error = _send_subscription_details_email(
+                        sub_obj,
+                        recipient_email=data.get('Recipient_Email'),
+                        is_update=True,
+                    )
+                res_payload = dict(serializer.data)
+                res_payload['email_sent'] = email_sent
+                res_payload['email_error'] = email_error
+                output = JSONRenderer().render(res_payload)
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
             err_msg = _first_serializer_error(serializer.errors)
             output = JSONRenderer().render({"Error": err_msg, "errors": serializer.errors})
@@ -7723,16 +7925,30 @@ class UserFilesandUrlsCRUD(ListAPIView):
     permission_classes = [DjangoModelPermissions]
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data
-            # ## print("data",data)
-            db=request.headers
-            if data['File'] != '':
-                decoded_data = base64.b64decode((data['File']))
-                data['File'] = ContentFile(decoded_data, name=data['FileName'])
-            file = UserFilesandUrls.objects.all().order_by('FileID').last()
-            # ## print("file",file)
-            if file != None:
-                fileid = int(file.FileID[5:]) + 1
+            data = request.data.copy()
+            if not data.get('Created_By') and getattr(request.user, 'pk', None):
+                data['Created_By'] = request.user.pk
+            if not data.get('Updated_By') and getattr(request.user, 'pk', None):
+                data['Updated_By'] = request.user.pk
+
+            raw_name = str(data.get('FileName') or 'attachment').strip()
+            if UserFilesandUrls.objects.filter(FileName=raw_name).exists():
+                import os as _os
+                stem, ext = _os.path.splitext(raw_name)
+                raw_name = f"{stem}_{timezone.now().strftime('%Y%m%d%H%M%S%f')}{ext}"
+            data['FileName'] = raw_name
+            if not str(data.get('Description') or '').strip():
+                data['Description'] = raw_name
+
+            if data.get('File', '') != '':
+                file_str = str(data['File'])
+                if 'base64,' in file_str:
+                    file_str = file_str.split('base64,', 1)[1]
+                decoded_data = base64.b64decode(file_str)
+                data['File'] = ContentFile(decoded_data, name=raw_name)
+            file = UserFilesandUrls.objects.all().order_by('id').last()
+            if file is not None and file.FileID and str(file.FileID).startswith('File') and str(file.FileID[4:]).isdigit():
+                fileid = int(file.FileID[4:]) + 1
                 data['FileID'] = "File" + str(fileid).zfill(8)
             else:
                 data['FileID'] = "File" + "00000001"
@@ -12450,7 +12666,7 @@ class TicketManagementCRUD(ListAPIView):
                 content_type='application/json',
                 status=status.HTTP_400_BAD_REQUEST
             )
-    
+
     def get(self, request, *args, **kwargs):
 
         try:
@@ -12499,6 +12715,23 @@ class TicketManagementCRUD(ListAPIView):
                 )
 
             module = TicketManagement.objects.get(id=ticket_id)
+
+            if (
+                str(module.Type_Name or '').strip().lower() == 'customer'
+                and 'Ticket_Status' in data
+                and str(data.get('Ticket_Status') or '').strip() != str(module.Ticket_Status or '').strip()
+            ):
+                uid = getattr(request.user, 'pk', None)
+                is_owner_or_lead = bool(
+                    getattr(request.user, 'is_superuser', False)
+                    or (uid and module.Assigned_To_id == uid)
+                    or (uid and getattr(module, 'Team_Lead_id', None) == uid)
+                )
+                if not is_owner_or_lead:
+                    return Response(
+                        {"Error": "You do not have permission to update this ticket's status."},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
 
             # ðŸ”¹ Handle base64 file update
             file_data = data.get('File')
@@ -12549,6 +12782,20 @@ class TicketManagementCRUD(ListAPIView):
         try:
             data = request.data
             module = TicketManagement.objects.get(id=data['id'])
+            if (
+                str(module.Type_Name or '').strip().lower() == 'customer'
+                and 'Ticket_Status' in data
+                and str(data.get('Ticket_Status') or '').strip() != str(module.Ticket_Status or '').strip()
+            ):
+                uid = getattr(request.user, 'pk', None)
+                is_owner_or_lead = bool(
+                    getattr(request.user, 'is_superuser', False)
+                    or (uid and module.Assigned_To_id == uid)
+                    or (uid and getattr(module, 'Team_Lead_id', None) == uid)
+                )
+                if not is_owner_or_lead:
+                    output = JSONRenderer().render({"Error": "You do not have permission to update this ticket's status."})
+                    return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
             serializer = TicketManagementSerializer(instance=module,data=data,partial=True)
             if serializer.is_valid():
                 serializer.save()
@@ -27127,14 +27374,15 @@ class SubscriptionAutoRenewalUpdate(APIView):
                 })
 
             billing_cycle = str(
-                subscription.SubscriptionPeriod
-            ).lower()
+                subscription.SubscriptionPeriod or ""
+            ).strip().lower().replace("-", "_").replace(" ", "_")
 
             if billing_cycle not in [
                 "monthly",
                 "quarterly",
                 "half_yearly",
-                "yearly"
+                "yearly",
+                "annual",
             ]:
                 raise ValidationError({
                     "Error": "Recurring billing cycle is required."
@@ -27167,9 +27415,20 @@ class SubscriptionAutoRenewalUpdate(APIView):
             user=user
         )
 
+        mode = (
+            "auto_debit"
+            if subscription.Auto_Renewal_Flag and bool(getattr(subscription, "Recurring_Mandate_Authorized", False))
+            else "auto_invoice" if subscription.Auto_Renewal_Flag else "manual"
+        )
         return Response({
-            "Message": "Auto-renewal updated successfully.",
+            "Message": (
+                "Auto-renewal enabled (auto-invoice + payment link; recurring mandate not authorized)."
+                if mode == "auto_invoice"
+                else "Auto-renewal updated successfully."
+            ),
             "Auto_Renewal_Flag": subscription.Auto_Renewal_Flag,
+            "Auto_Renewal_Type": mode,
+            "Recurring_Mandate_Authorized": bool(getattr(subscription, "Recurring_Mandate_Authorized", False)),
             "Data": get_subscription_data(subscription)
         }, status=status.HTTP_200_OK)
 
@@ -27785,36 +28044,11 @@ class RenewalFilterAPI(APIView):
     permission_classes = [IsAdminUser]
 
     def _handle(self, params):
-        from CRMSuperAdmin.services.subscription_lifecycle_service import (
-            _resolve_paid_subscription_ids,
-        )
         from CRMSuperAdmin.services.subscription_renewal_service import (
-            filter_subscription_renewals_qs,
-            serialize_renewal_row,
+            filter_and_serialize_renewals,
         )
 
-        qs = filter_subscription_renewals_qs(params)
-        total = qs.count()
-        try:
-            page = max(1, int(params.get("page") or 1))
-        except (TypeError, ValueError):
-            page = 1
-        try:
-            page_size = min(100, max(1, int(params.get("page_size") or 20)))
-        except (TypeError, ValueError):
-            page_size = 20
-
-        start = (page - 1) * page_size
-        items = list(qs[start : start + page_size])
-        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in items])
-        serialized = [serialize_renewal_row(s, paid_sub_ids=paid_sub_ids) for s in items]
-        payload = {
-            "status": True,
-            "count": total,
-            "page": page,
-            "page_size": page_size,
-            "results": serialized,
-        }
+        payload = filter_and_serialize_renewals(params, paginate=True)
         return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
 
     def get(self, request, *args, **kwargs):
@@ -27860,26 +28094,21 @@ class RenewalExportAPI(APIView):
     permission_classes = [IsAdminUser]
 
     def _export(self, params):
-        from CRMSuperAdmin.services.subscription_lifecycle_service import (
-            _resolve_paid_subscription_ids,
-        )
         from CRMSuperAdmin.services.subscription_renewal_service import (
-            filter_subscription_renewals_qs,
-            serialize_renewal_row,
+            filter_and_serialize_renewals,
         )
 
-        qs = list(filter_subscription_renewals_qs(params))
-        paid_sub_ids = _resolve_paid_subscription_ids([s.id for s in qs])
+        rows = filter_and_serialize_renewals(params, paginate=False)["results"]
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="subscription_renewals_schedule.csv"'
         writer = csv.writer(response)
         writer.writerow([
-            "Subscription No", "Customer Name", "Tenant Code", "Product",
-            "Plan Name", "Billing Cycle", "Renewal Date", "Days Remaining",
-            "Renewal Amount", "Currency", "Auto Renewal", "Payment Status", "Renewal Status",
+            "Subscription ID", "Customer Name", "Tenant Code", "Product",
+            "Plan", "Billing Cycle", "Renewal Date", "Days Remaining",
+            "Renewal Amount", "Currency", "Renewal Mode", "Payment Status",
+            "Renewal Status", "Purchase Order No", "Invoice No",
         ])
-        for s in qs:
-            row = serialize_renewal_row(s, paid_sub_ids=paid_sub_ids)
+        for row in rows:
             writer.writerow([
                 row["Subscription_Id"],
                 row["Customer_Name"],
@@ -27891,9 +28120,11 @@ class RenewalExportAPI(APIView):
                 "" if row["Days_Remaining"] is None else str(row["Days_Remaining"]),
                 str(row["Renewal_Amount"]),
                 row["Currency_Code"],
-                "Yes" if row["Auto_Renewal_Flag"] else "No",
-                row["Last_Payment_Status"],
+                row.get("Renewal_Mode_Label") or ("Automatic" if row["Auto_Renewal_Flag"] else "Manual"),
+                row.get("Payment_Status_Label") or row["Last_Payment_Status"],
                 row["Renewal_Status_Label"],
+                row.get("Purchase_Order_No") or "",
+                row.get("Invoice_No") or "",
             ])
         return response
 
@@ -27967,77 +28198,176 @@ class RenewalPreviewAPI(APIView):
 
 
 class RenewalProcessAPI(APIView):
-    """Steps 1-6: Execute manual renewal (payment, create SUB1002 linked to SUB1001, update validity)."""
+    """Create or reuse unified Renewal PO + PurchaseInvoice (never extends subscription until paid)."""
 
     permission_classes = [IsAdminUser]
 
     def post(self, request, *args, **kwargs):
         from CRMSuperAdmin.services.subscription_renewal_service import (
-            process_manual_renewal,
+            initiate_renewal_order,
+        )
+
+        user = get_admin_user(request)
+        data = request.data or {}
+        sub_id = data.get("Subscription_Id") or data.get("id")
+        ren_mode = str(data.get("Renewal_Mode") or "manual").strip().lower()
+        if ren_mode not in ("manual", "automatic"):
+            ren_mode = "manual"
+        res = initiate_renewal_order(sub_id, user, data, renewal_mode=ren_mode)
+        calc = res["calculation"]
+        calc_json = {k: v for k, v in calc.items() if not k.startswith("_") and k not in ("target_plan", "addons", "coupon")}
+        calc_json["target_plan_id"] = calc["target_plan"].id if calc["target_plan"] else None
+        calc_json["target_plan_name"] = calc["target_plan"].Plan_Name if calc["target_plan"] else res["subscription"].Plan_Name
+
+        sub = res["subscription"]
+        po = res["purchase_order"]
+        inv = res["purchase_invoice"]
+        ren = res["renewal"]
+
+        return Response({
+            "status": True,
+            "mode": "payment_pending",
+            "reused": res["reused"],
+            "Message": (
+                f"Existing renewal order {po.Purchase_Id} & invoice {inv.Invoice_No} reused — awaiting payment."
+                if res["reused"]
+                else f"Renewal order {po.Purchase_Id} & invoice {inv.Invoice_No} created — awaiting payment."
+            ),
+            "Data": {
+                "subscription": {
+                    "id": sub.id,
+                    "Subscription_Id": sub.Subscription_Id,
+                    "status": sub.status,
+                },
+                "purchase_order": {
+                    "id": po.id,
+                    "Purchase_Id": po.Purchase_Id,
+                    "Order_Type": po.Order_Type,
+                    "Amount": float(po.Amount or 0),
+                    "Payment_Status": po.Payment_Status,
+                    "Activation_Status": po.Activation_Status,
+                },
+                "purchase_invoice": {
+                    "id": inv.id,
+                    "Invoice_No": inv.Invoice_No,
+                    "Total_Amount": float(inv.Total_Amount or 0),
+                    "Status": inv.Status,
+                    "Due_Date": inv.Due_Date.isoformat() if inv.Due_Date else None,
+                },
+                "renewal": {
+                    "id": ren.id,
+                    "Renewal_Id": ren.Renewal_Id,
+                    "Renewal_Status": ren.Renewal_Status,
+                    "Payment_Status": ren.Payment_Status,
+                    "Renewal_Mode": ren.Renewal_Mode,
+                },
+                "calculation": calc_json,
+            },
+        }, status=status.HTTP_200_OK)
+
+
+class RenewalPaymentLinkAPI(APIView):
+    """Generate and optionally email a secure signed customer renewal checkout link."""
+
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        from CRMSuperAdmin.purchase_invoice_delivery import invoice_link_origin
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            generate_renewal_payment_link,
+        )
+
+        user = get_admin_user(request)
+        data = request.data or {}
+        sub_id = data.get("Subscription_Id") or data.get("id")
+        send_email_flag = bool(data.get("Send_Email", True))
+        origin = invoice_link_origin(request)
+        res = generate_renewal_payment_link(
+            sub_id,
+            user,
+            payload=data,
+            send_email=send_email_flag,
+            fallback_origin=origin,
+        )
+        return Response({
+            "status": True,
+            "Message": (
+                f"Payment link generated and emailed to {res['recipient_email']}."
+                if res["email_sent"]
+                else (
+                    f"Payment link generated (email failed: {res['email_error']})."
+                    if send_email_flag and res["email_error"]
+                    else "Payment link generated successfully."
+                )
+            ),
+            "Data": res,
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionGracePeriodExtendAPI(APIView):
+    """Extend a subscription's grace period (admin-only, requires days & reason, audited)."""
+
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            extend_grace_period,
             serialize_renewal_row,
         )
 
         user = get_admin_user(request)
         data = request.data or {}
         sub_id = data.get("Subscription_Id") or data.get("id")
-        res = process_manual_renewal(sub_id, user, data)
-        calc = res["calculation"]
-        calc_json = {k: v for k, v in calc.items() if not k.startswith("_") and k not in ("target_plan", "addons", "coupon")}
-
-        old_sub = res["old_subscription"]
-        new_sub = res["new_subscription"]
-        inv = res["invoice"]
-        pay = res["payment"]
-        ren = res["renewal"]
-        pinv = res.get("purchase_invoice")
-
+        sub = extend_grace_period(
+            sub_id,
+            user,
+            data.get("Extension_Days"),
+            data.get("Reason") or data.get("Remarks"),
+        )
         return Response({
             "status": True,
-            "mode": res["mode"],
-            "Message": (
-                f"Subscription {old_sub.Subscription_Id} renewed to {new_sub.Subscription_Id} successfully."
-                if new_sub
-                else f"Renewal invoice {inv.Invoice_Id} created awaiting customer payment."
-            ),
-            "Data": {
-                "old_subscription": {
-                    "id": old_sub.id,
-                    "Subscription_Id": old_sub.Subscription_Id,
-                    "status": old_sub.status,
-                    "Is_Archived": old_sub.Is_Archived,
-                },
-                "new_subscription": serialize_renewal_row(new_sub) if new_sub else None,
-                "renewal": {
-                    "id": ren.id,
-                    "Renewal_Id": ren.Renewal_Id,
-                    "Renewal_Status": ren.Renewal_Status,
-                    "Payment_Status": ren.Payment_Status,
-                },
-                "invoice": {
-                    "id": inv.id,
-                    "Invoice_Id": inv.Invoice_Id,
-                    "NetAmount": inv.NetAmount,
-                    "Payment_Status": inv.Payment_Status,
-                },
-                "purchase_invoice": {
-                    "id": pinv.id,
-                    "Invoice_No": pinv.Invoice_No,
-                    "Total_Amount": float(pinv.Total_Amount or 0),
-                    "Status": pinv.Status,
-                }
-                if pinv
-                else None,
-                "payment": {
-                    "id": pay.id,
-                    "Payment_Id": pay.Payment_Id,
-                    "paid_amount": pay.paid_amount,
-                    "Payment_Mode": pay.Payment_Mode,
-                    "status": pay.status,
-                }
-                if pay
-                else None,
-                "calculation": calc_json,
-            },
+            "Message": f"Grace period extended until {sub.Grace_Period_End_Date.isoformat()}.",
+            "Data": serialize_renewal_row(sub),
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionRenewalHistoryAPI(APIView):
+    """Retrieve renewal history for a subscription."""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            build_renewal_detail_payload,
+            resolve_subscription,
+        )
+
+        sub_id = request.query_params.get("Subscription_Id") or request.query_params.get("id")
+        sub = resolve_subscription(sub_id, lock=False)
+        payload = build_renewal_detail_payload(sub)
+        return Response({
+            "status": True,
+            "Data": payload["renewal_history"],
+        }, status=status.HTTP_200_OK)
+
+
+class SubscriptionReminderHistoryAPI(APIView):
+    """Retrieve reminder log history for a subscription."""
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.subscription_renewal_service import (
+            build_renewal_detail_payload,
+            resolve_subscription,
+        )
+
+        sub_id = request.query_params.get("Subscription_Id") or request.query_params.get("id")
+        sub = resolve_subscription(sub_id, lock=False)
+        payload = build_renewal_detail_payload(sub)
+        return Response({
+            "status": True,
+            "Data": payload["reminders"],
         }, status=status.HTTP_200_OK)
 
 
@@ -31401,7 +31731,7 @@ class ExtensionReviewHelpful(APIView):
 
 
 
-            
+
 
 
 
@@ -41938,6 +42268,11 @@ class CustomAssetCRUD(APIView):
         try:
             data = {k: v for k, v in request.data.items()}   # avoids deepcopy error on uploaded files
             file = request.FILES.get('Asset_File')
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import create_tenant_custom_asset
+                res = create_tenant_custom_asset(tenant_id, data, file_obj=file)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             if file:
                 data.update(get_file_details(file))
                 if not data.get('Asset_Name'):
@@ -42091,8 +42426,12 @@ class CustomAssetList(ListAPIView):
 class CustomAssetwithoutpagination(APIView):
     def get(self, request, *args, **kwargs):
         try:
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import list_tenant_custom_assets
+                rows = list_tenant_custom_assets(tenant_id)
+                return HttpResponse(JSONRenderer().render(rows), content_type='application/json')
             queryset = CustomAsset.objects.filter(Is_Deleted=False)
-            tenant_id = request.query_params.get('Tenant_Id')
             if tenant_id not in (None, ''):
                 queryset = queryset.filter(Tenant_Id=tenant_id)
             queryset = queryset.order_by('-id')
@@ -42230,7 +42569,10 @@ class BrandingSettingCRUD(APIView):
     def get(self, request, *args, **kwargs):
         try:
             id_val = request.query_params.get('id')
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import get_effective_tenant_branding
+                return HttpResponse(JSONRenderer().render(get_effective_tenant_branding(tenant_id)), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             serializer = BrandingSettingSerializers(obj)
             return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
@@ -42262,7 +42604,11 @@ class BrandingSettingCRUD(APIView):
         try:
             data = get_request_data(request)
             id_val = data.get('id') or request.query_params.get('id')
-            tenant_id = data.get('Tenant_Id') or request.query_params.get('Tenant_Id')
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import save_tenant_branding
+                res = save_tenant_branding(tenant_id, data, files=request.FILES)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             _attach_branding_uploaded_assets(request, data, tenant_id=obj.Tenant_Id)
             if request.user and request.user.is_authenticated:
@@ -42306,7 +42652,11 @@ class BrandingSettingReset(APIView):
                     status=400,
                 )
             id_val = request.data.get('id')
-            tenant_id = request.data.get('Tenant_Id')
+            tenant_id = request.data.get('Tenant_Id') or request.data.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import reset_tenant_branding
+                res = reset_tenant_branding(tenant_id, prefixes)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             if id_val not in (None, ''):
                 obj = BrandingSetting.objects.get(id=id_val, Is_Deleted=False)
             elif tenant_id not in (None, ''):
@@ -42367,7 +42717,11 @@ class AuthenticationSettingCRUD(APIView):
     def get(self, request, *args, **kwargs):
         try:
             id_val = request.query_params.get('id')
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import get_effective_auth_setting
+                res = get_effective_auth_setting(tenant_id, AuthenticationSetting, AuthenticationSettingSerializers)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             serializer = AuthenticationSettingSerializers(obj)
             return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
@@ -42384,7 +42738,11 @@ class AuthenticationSettingCRUD(APIView):
         try:
             data = get_request_data(request)
             id_val = data.get('id') or request.query_params.get('id')
-            tenant_id = data.get('Tenant_Id') or request.query_params.get('Tenant_Id')
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_auth_setting
+                res = save_auth_setting(tenant_id, data, AuthenticationSetting, AuthenticationSettingSerializers)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             if request.user and request.user.is_authenticated:
                 data['Updated_By'] = request.user.id
@@ -43715,9 +44073,22 @@ class _BaseTenantConfigCRUD(APIView):
             obj = self.model.objects.create(Tenant_Id=None)
         return obj
 
+    def _setting_type_key(self):
+        return {
+            'GeneralSecuritySetting': 'general_security',
+            'SessionAccessSetting': 'session_access',
+            'DataProtectionSetting': 'data_protection',
+            'ComplianceSetting': 'compliance',
+            'SystemParameterSetting': 'system_parameters',
+        }.get(self.model.__name__, self.model.__name__.lower())
+
     def get(self, request, *args, **kwargs):
         try:
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'global', 'null') and self.model.__name__ != 'GeneralSetting':
+                from .tenant_module_store import get_effective_config_doc
+                res = get_effective_config_doc(tenant_id, self._setting_type_key(), self.model, self.serializer_class)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(tenant_id=tenant_id)
             return HttpResponse(JSONRenderer().render(self.serializer_class(obj).data), content_type='application/json')
         except Exception as e:
@@ -43730,6 +44101,10 @@ class _BaseTenantConfigCRUD(APIView):
             if tenant_id in ('', 'global', 'null'):
                 tenant_id = None
                 data['Tenant_Id'] = None
+            if tenant_id not in (None, '') and self.model.__name__ != 'GeneralSetting':
+                from .tenant_module_store import save_config_doc
+                res = save_config_doc(tenant_id, self._setting_type_key(), data, self.model, self.serializer_class)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self.model.objects.filter(id=data.get('id'), Is_Deleted=False).first() if data.get('id') else self._get_or_create_target(tenant_id=tenant_id)
             if request.user and request.user.is_authenticated:
                 data['Updated_By'] = request.user.id
@@ -43785,12 +44160,23 @@ class _BaseListCRUD(APIView):
     model = None
     serializer_class = None
 
+    def _job_type_key(self):
+        return {
+            'ScheduledJob': 'scheduled_job',
+            'JobHistory': 'job_history',
+            'JobAlert': 'job_alert',
+            'BackgroundWorker': 'worker',
+            'JobQueue': 'queue',
+        }.get(self.model.__name__, self.model.__name__.lower())
+
     def get(self, request, *args, **kwargs):
         try:
-            qs = self.model.objects.filter(Is_Deleted=False)
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
             if tenant_id not in (None, '', 'global', 'null'):
-                qs = qs.filter(Tenant_Id=tenant_id)
+                from .tenant_module_store import list_tenant_scheduler_items
+                rows = list_tenant_scheduler_items(tenant_id, self._job_type_key())
+                return HttpResponse(JSONRenderer().render(rows), content_type='application/json')
+            qs = self.model.objects.filter(Is_Deleted=False)
             status_val = request.query_params.get('status')
             if status_val:
                 qs = qs.filter(Status__iexact=status_val)
@@ -43801,6 +44187,11 @@ class _BaseListCRUD(APIView):
     def post(self, request, *args, **kwargs):
         try:
             data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_scheduler_item
+                res = save_tenant_scheduler_item(tenant_id, self._job_type_key(), data)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json', status=201)
             if request.user and request.user.is_authenticated and hasattr(self.model, 'Created_By'):
                 data.setdefault('Created_By', request.user.id)
                 data['Updated_By'] = request.user.id
@@ -43815,6 +44206,11 @@ class _BaseListCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_scheduler_item
+                res = save_tenant_scheduler_item(tenant_id, self._job_type_key(), data)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self.model.objects.get(id=data.get('id'), Is_Deleted=False)
             if request.user and request.user.is_authenticated and hasattr(self.model, 'Updated_By'):
                 data['Updated_By'] = request.user.id
@@ -43828,6 +44224,11 @@ class _BaseListCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import delete_tenant_scheduler_item
+                delete_tenant_scheduler_item(tenant_id, request.query_params.get('id'))
+                return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
             obj = self.model.objects.get(id=request.query_params.get('id'))
             obj.Is_Deleted = True
             obj.save(update_fields=['Is_Deleted'])
@@ -43973,14 +44374,49 @@ class TenantRuntimeConfig(APIView):
             tenant = self._resolve_tenant(request)
             tenant_id = tenant.id if tenant else None
 
-            branding = self._merged_config(BrandingSetting, BrandingSettingSerializer, tenant_id)
-            general = self._merged_config(GeneralSetting, GeneralSettingSerializer, tenant_id)
-            authentication = self._merged_config(AuthenticationSetting, AuthenticationSettingSerializer, tenant_id)
-            security = self._merged_config(GeneralSecuritySetting, GeneralSecuritySettingSerializer, tenant_id)
-            session_access = self._merged_config(SessionAccessSetting, SessionAccessSettingSerializer, tenant_id)
-            data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, tenant_id)
-            compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, tenant_id)
-            system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, tenant_id)
+            if tenant_id is not None:
+                from .tenant_settings import get_effective_tenant_settings
+                from .tenant_branding import get_effective_tenant_branding
+                from .tenant_module_store import get_effective_config_doc, get_effective_auth_setting
+                branding = get_effective_tenant_branding(tenant_id)
+                general = get_effective_tenant_settings(tenant_id)
+                authentication = get_effective_auth_setting(tenant_id, AuthenticationSetting, AuthenticationSettingSerializers)
+                security = get_effective_config_doc(tenant_id, 'general_security', GeneralSecuritySetting, GeneralSecuritySettingSerializer)
+                session_access = get_effective_config_doc(tenant_id, 'session_access', SessionAccessSetting, SessionAccessSettingSerializer)
+                data_protection = get_effective_config_doc(tenant_id, 'data_protection', DataProtectionSetting, DataProtectionSettingSerializer)
+                compliance = get_effective_config_doc(tenant_id, 'compliance', ComplianceSetting, ComplianceSettingSerializer)
+                system_parameters = get_effective_config_doc(tenant_id, 'system_parameters', SystemParameterSetting, SystemParameterSettingSerializer)
+            else:
+                branding = self._merged_config(BrandingSetting, BrandingSettingSerializer, None)
+                general = self._merged_config(GeneralSetting, GeneralSettingSerializer, None)
+                authentication = self._merged_config(AuthenticationSetting, AuthenticationSettingSerializer, None)
+                security = self._merged_config(GeneralSecuritySetting, GeneralSecuritySettingSerializer, None)
+                session_access = self._merged_config(SessionAccessSetting, SessionAccessSettingSerializer, None)
+                data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, None)
+                compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, None)
+                system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, None)
+
+            if isinstance(general, dict):
+                g_cfg = dict(general.get('Config_JSON') or {})
+                g_cfg.update({
+                    'platformName': general.get('Platform_Name', g_cfg.get('platformName', 'Pegatto')),
+                    'defaultLanguage': general.get('Default_Language', g_cfg.get('defaultLanguage', 'English (India)')),
+                    'defaultTimeZone': general.get('Default_Time_Zone', g_cfg.get('defaultTimeZone', 'Asia/Kolkata (IST)')),
+                    'dateFormat': general.get('Date_Format', g_cfg.get('dateFormat', 'DD MMM YYYY (02 Dec 2026)')),
+                    'timeFormat': general.get('Time_Format', g_cfg.get('timeFormat', '12 Hour (AM/PM)')),
+                    'currency': general.get('Currency', g_cfg.get('currency', 'INR (₹)')),
+                    'weekStartDay': general.get('Week_Start_Day', g_cfg.get('weekStartDay', 'Monday')),
+                    'enableLocalization': general.get('Enable_Localization', g_cfg.get('enableLocalization', True)),
+                    'allowUserProfileCustomization': general.get('Allow_User_Profile_Customization', g_cfg.get('allowUserProfileCustomization', True)),
+                    'enableThemes': general.get('Enable_Themes', g_cfg.get('enableThemes', True)),
+                    'sessionTimeout': general.get('Session_Timeout', g_cfg.get('sessionTimeout', 30)),
+                    'idleTimeout': general.get('Idle_Timeout', g_cfg.get('idleTimeout', 15)),
+                    'rememberMe': general.get('Remember_Me', g_cfg.get('rememberMe', True)),
+                    'allowConcurrentSessions': general.get('Allow_Concurrent_Sessions', g_cfg.get('allowConcurrentSessions', True)),
+                    'forcePasswordChange': general.get('Force_Password_Change', g_cfg.get('forcePasswordChange', False)),
+                    'forcePasswordDays': general.get('Password_Change_Days', g_cfg.get('forcePasswordDays', 90)),
+                })
+                general['Config_JSON'] = g_cfg
             from CRMUserAdmin.models import Userorganizationmaster
             from CRMUserAdmin.views import CRMorganizationCRUD
             org_view = CRMorganizationCRUD()
@@ -44002,6 +44438,15 @@ class TenantRuntimeConfig(APIView):
             else:
                 asset_qs = asset_qs.filter(Tenant_Id__isnull=True)
 
+            from CRMSuperAdmin.services.feature_flag_service import evaluate_all_flags_for_tenant
+            from CRMSuperAdmin.services.data_retention_service import resolve_effective_policies_for_tenant
+            env_name = request.query_params.get('environment') or 'Production'
+            global_flags = evaluate_all_flags_for_tenant(tenant, environment=env_name)
+            retention_policies = DataRetentionPolicySerializer(
+                resolve_effective_policies_for_tenant(tenant),
+                many=True,
+            ).data
+
             payload = {
                 'tenant': _serialize_tenant_profile(tenant) if tenant else None,
                 'branding': branding,
@@ -44014,6 +44459,8 @@ class TenantRuntimeConfig(APIView):
                 'system_parameters': system_parameters,
                 'organization': organization,
                 'features': FeatureConfigurationSerializers(feat_qs, many=True).data,
+                'global_feature_flags': global_flags,
+                'data_retention_policies': retention_policies,
                 'custom_assets': CustomAssetSerializer(asset_qs, many=True).data,
             }
             return HttpResponse(JSONRenderer().render(payload), content_type='application/json')
@@ -45585,6 +46032,11 @@ class IntegrationProviderCRUD(APIView):
     def post(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_integration
+                res = save_tenant_integration(tenant_id, 'provider', data)
+                return HttpResponse(JSONRenderer().render(res), content_type="application/json", status=status.HTTP_200_OK)
             # Rule 4.8: Saving a form alone must not make a provider Connected.
             if data.get('Status') == 'Connected':
                 data['Status'] = 'Disconnected'
@@ -45615,6 +46067,11 @@ class IntegrationProviderCRUD(APIView):
     def put(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_integration
+                res = save_tenant_integration(tenant_id, 'provider', data)
+                return HttpResponse(JSONRenderer().render(res), content_type="application/json", status=status.HTTP_200_OK)
             module = IntegrationProvider.objects.get(id=data['id'], Is_Deleted=False)
             if module.Status != 'Connected' and data.get('Status') == 'Connected':
                 data['Status'] = module.Status
@@ -45703,6 +46160,11 @@ class IntegrationProviderSearch(ListAPIView):
 
 class IntegrationProviderlistwithoutpaginaton(APIView):
     def get(self, request, *args, **kwargs):
+        tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+        if tenant_id not in (None, '', 'global', 'null'):
+            from .tenant_module_store import list_tenant_integrations
+            rows = list_tenant_integrations(tenant_id, 'provider')
+            return HttpResponse(JSONRenderer().render(rows), content_type='application/json', status=status.HTTP_200_OK)
         qs = IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
@@ -47629,7 +48091,7 @@ class ProductAdminAccessSearch(ListAPIView):
             module = ProductAdminAccess.objects.filter(
                 (
                     Q(Access_Scope__icontains=data) |
-                    Q(Status__icontains=data)                                                  
+                    Q(Status__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -47657,7 +48119,7 @@ class ProductAdminAccessFilter(ListAPIView):
 
             if data.get("Access_Scope"):
                 filter_data["Access_Scope__icontains"]=data.get("Access_Scope")
-        
+
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
 
@@ -47784,7 +48246,7 @@ class ProductWithAdminCount(APIView):
             )
 
 
-# 
+#
 # Partner Admin Access :-
 
 
@@ -47875,8 +48337,8 @@ class PartnerAdminAccessSearch(ListAPIView):
             data = self.request.GET.get('search')
             module = PartnerAdminAccess.objects.filter(
                 (
-                    
-                    Q(Status__icontains=data)                                                  
+
+                    Q(Status__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -47901,7 +48363,7 @@ class PartnerAdminAccessFilter(ListAPIView):
         try:
             data=request.data
             filter_data={"Is_Deleted":False}
-        
+
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
 
@@ -48058,107 +48520,221 @@ class PartnerWithAdminCount(APIView):
 # Access Groups :-
 
 class AccessGroupCRUD(APIView):
-    def post(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            serialize=AccessGroupSerializer(data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+    def _get_org_id(self, request):
+        user_org = getattr(request.user, 'Organization_Id_id', None) if request.user and request.user.is_authenticated else None
+        return user_org
 
-    def get(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=AccessGroup.objects.get(id=data['id'])
-            serialize=AccessGroupSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+    def _validate_dependencies(self, module, action_label='delete'):
+        linked_teams = SupportTeam.objects.filter(
+            AccessGroup_Id=module,
+            Is_Deleted=False
+        )
+        if linked_teams.exists():
+            active_steps = TicketAssignmentWorkflowStep.objects.filter(
+                Team_Id__in=linked_teams,
+                Workflow_Id__is_active=True,
+                Workflow_Id__Is_Deleted=False
+            ).exists()
+            if active_steps:
+                raise ValidationError({
+                    'AccessGroup': f'Cannot {action_label} this Access Group because its Support Group configuration is used in active Ticket Assignment Workflows.'
+                })
 
-    def put(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            module=AccessGroup.objects.get(id=data['id'])
-            serialize=AccessGroupSerializer(instance=module,data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            team_names = list(linked_teams.values_list('Team_Name', flat=True))
+            active_tickets = TicketManagementModel.objects.filter(
+                Q(Team__iexact=module.Group_Name) | Q(Team__in=[n for n in team_names if n]),
+                Is_Deleted=False
+            ).exclude(Ticket_Status='Closed').exists()
+            if active_tickets:
+                raise ValidationError({
+                    'AccessGroup': f'Cannot {action_label} this Access Group while active tickets are assigned to it.'
+                })
 
-    def patch(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            module=AccessGroup.objects.get(id=data['id'])
-            serialize=AccessGroupSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            raise ValidationError({
+                'AccessGroup': f'Cannot {action_label} this Access Group because it is linked to active Support Group configurations in Ticket Management.'
+            })
 
-
-    def delete(self,request,*args,**kwargs):
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=AccessGroup.objects.get(id=data['id'])
-            serialize=AccessGroupSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            org_id = self._get_org_id(request)
+            if org_id and not data.get('Organization_Id'):
+                data['Organization_Id'] = org_id
+            elif org_id and int(data.get('Organization_Id')) != org_id:
+                return Response(
+                    {'Organization_Id': ['Cross-organization Access Group creation is not allowed.']},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+            serialize = AccessGroupSerializer(data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            qs = AccessGroup.objects.filter(Is_Deleted=False).select_related(
+                'Organization_Id'
+            ).prefetch_related(
+                'Users', 'Roles', 'Roles__permissions', 'Products', 'Permissions', 'Permissions__content_type'
+            )
+            org_id = self._get_org_id(request)
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            module = qs.get(id=data['id'])
+            serialize = AccessGroupSerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except AccessGroup.DoesNotExist:
+            return Response({"Error": "Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            qs = AccessGroup.objects.filter(Is_Deleted=False)
+            org_id = self._get_org_id(request)
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            module = qs.get(id=data['id'])
+            if data.get('is_active') is False and module.is_active:
+                self._validate_dependencies(module, action_label='deactivate')
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serialize = AccessGroupSerializer(instance=module, data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except AccessGroup.DoesNotExist:
+            return Response({"Error": "Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            qs = AccessGroup.objects.filter(Is_Deleted=False)
+            org_id = self._get_org_id(request)
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            module = qs.get(id=data['id'])
+            if data.get('is_active') is False and module.is_active:
+                self._validate_dependencies(module, action_label='deactivate')
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serialize = AccessGroupSerializer(instance=module, data=data, partial=True)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except AccessGroup.DoesNotExist:
+            return Response({"Error": "Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            qs = AccessGroup.objects.filter(Is_Deleted=False)
+            org_id = self._get_org_id(request)
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            module = qs.get(id=data['id'])
+            self._validate_dependencies(module, action_label='delete')
+            serialize = AccessGroupSerializer(
+                module,
+                {"Is_Deleted": True, "is_active": False, "Status": "Inactive"},
+                partial=True
+            )
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except AccessGroup.DoesNotExist:
+            return Response({"Error": "Access Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class AccessGroupListwithPagination(ListAPIView):
     queryset = AccessGroup.objects.all()
     serializer_class = AccessGroupSerializer
-    # pagination_class = CustomPagination
+
     def get_queryset(self):
         try:
-            data=self.request.headers
-            module=AccessGroup.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-            return module
+            qs = AccessGroup.objects.filter(Is_Deleted=False).select_related(
+                'Organization_Id'
+            ).prefetch_related(
+                'Users', 'Roles', 'Roles__permissions', 'Products', 'Permissions', 'Permissions__content_type'
+            ).order_by('-id')
+            org_id = getattr(self.request.user, 'Organization_Id_id', None) if self.request.user and self.request.user.is_authenticated else None
+            param_org = self.request.query_params.get('Organization_Id')
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            elif param_org not in (None, ''):
+                qs = qs.filter(Organization_Id_id=param_org)
+            return qs
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while fetching Access Groups: {str(e)}")
 
 
 class AccessGroupSearch(ListAPIView):
-    queryset=AccessGroup.objects.all()
+    queryset = AccessGroup.objects.all()
     serializer_class = AccessGroupSerializer
 
     def get_queryset(self):
         try:
-            data = self.request.GET.get('search')
-            module = AccessGroup.objects.filter(
-                (
-                    Q(Status__icontains=data)                                                  
-                ) & Q(Is_Deleted=False)
-            )
-            return module
+            data = (self.request.GET.get('search') or '').strip()
+            qs = AccessGroup.objects.filter(Is_Deleted=False).select_related(
+                'Organization_Id'
+            ).prefetch_related(
+                'Users', 'Roles', 'Roles__permissions', 'Products', 'Permissions', 'Permissions__content_type'
+            ).order_by('-id')
+            org_id = getattr(self.request.user, 'Organization_Id_id', None) if self.request.user and self.request.user.is_authenticated else None
+            param_org = self.request.query_params.get('Organization_Id')
+            if org_id:
+                qs = qs.filter(Organization_Id_id=org_id)
+            elif param_org not in (None, ''):
+                qs = qs.filter(Organization_Id_id=param_org)
+            if data:
+                qs = qs.filter(
+                    Q(Group_Name__icontains=data) |
+                    Q(Description__icontains=data)
+                )
+            return qs
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while searching Access Groups: {str(e)}")
 
 
 class AccessGrouplistwithoutpaginaton(APIView):
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = AccessGroup.objects.filter(Is_Deleted=False)
-        serialize = AccessGroupSerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+    def get(self, request, *args, **kwargs):
+        qs = AccessGroup.objects.filter(Is_Deleted=False).select_related(
+            'Organization_Id'
+        ).prefetch_related(
+            'Users', 'Roles', 'Roles__permissions', 'Products', 'Permissions', 'Permissions__content_type'
+        ).order_by('Group_Name')
+        org_id = getattr(request.user, 'Organization_Id_id', None) if request.user and request.user.is_authenticated else None
+        param_org = request.query_params.get('Organization_Id')
+        if org_id:
+            qs = qs.filter(Organization_Id_id=org_id)
+        elif param_org not in (None, ''):
+            qs = qs.filter(Organization_Id_id=param_org)
+        serialize = AccessGroupSerializer(qs, many=True)
+        return Response(serialize.data, status=status.HTTP_200_OK)
 
 
 class AccessGroupFilter(ListAPIView):
@@ -48169,7 +48745,7 @@ class AccessGroupFilter(ListAPIView):
         try:
             data=request.data
             filter_data={"Is_Deleted":False}
-        
+
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
 
@@ -48190,12 +48766,16 @@ class AccessGroupDashboard(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            organization_id = request.user.Organization_Id_id
+            organization_id = getattr(request.user, 'Organization_Id_id', None) if request.user and request.user.is_authenticated else None
+            param_org = request.query_params.get('Organization_Id')
 
             groups = AccessGroup.objects.filter(
-                Organization_Id_id=organization_id,
                 Is_Deleted=False
             )
+            if organization_id:
+                groups = groups.filter(Organization_Id_id=organization_id)
+            elif param_org not in (None, ''):
+                groups = groups.filter(Organization_Id_id=param_org)
 
             active_groups = groups.filter(
                 is_active=True
@@ -48466,7 +49046,7 @@ class AccessGroupWithUserCount(APIView):
 
 import csv
 
-from django.db.models import Q, Value, Count
+from django.db.models import Q, Value, Count, F
 from django.db.models.functions import Concat
 from django.http import HttpResponse
 
@@ -48573,6 +49153,26 @@ def TicketManagementCommonFilter(
                 **{f"{field}__icontains": value}
             )
 
+    support_team_id = data.get("SupportTeam_Id")
+    if support_team_id not in [None, "", "All", "all"]:
+        try:
+            support_team_id = int(support_team_id)
+            if support_team_id < 1:
+                raise ValueError
+        except (ValueError, TypeError):
+            raise ValidationError({
+                "SupportTeam_Id": "Valid SupportTeam ID is required"
+            })
+        team_obj = SupportTeam.objects.select_related("AccessGroup_Id").filter(
+            id=support_team_id, Is_Deleted=False
+        ).first()
+        if team_obj:
+            queryset = queryset.filter(
+                Q(Team__iexact=team_obj.resolved_team_name) | Q(Team__iexact=team_obj.Team_Name)
+            )
+        else:
+            queryset = queryset.none()
+
     # Ticket Status Filter
     ticket_status = data.get("Ticket_Status")
 
@@ -48612,6 +49212,46 @@ def TicketManagementCommonFilter(
 
         queryset = queryset.filter(
             Assigned_To=request.user
+        )
+
+    elif tab == "unassigned":
+
+        queryset = queryset.filter(
+            Assigned_To__isnull=True
+        ).exclude(
+            Ticket_Status__in=["Closed", "Fixed"]
+        )
+
+    elif tab == "awaiting_allocation":
+
+        lead_ids = list(
+            SupportTeam.objects.filter(
+                Is_Deleted=False, is_active=True
+            ).values_list("Team_Lead_id", flat=True)
+        )
+        queryset = queryset.filter(
+            Assigned_To_id__in=lead_ids
+        ).exclude(
+            Q(Team__isnull=True) | Q(Team="")
+        ).exclude(
+            Ticket_Status__in=["Closed", "Fixed"]
+        )
+
+    elif tab == "allocated":
+
+        lead_ids = list(
+            SupportTeam.objects.filter(
+                Is_Deleted=False, is_active=True
+            ).values_list("Team_Lead_id", flat=True)
+        )
+        queryset = queryset.filter(
+            Assigned_To__isnull=False
+        ).exclude(
+            Q(Team__isnull=True) | Q(Team="")
+        ).exclude(
+            Assigned_To_id__in=lead_ids
+        ).exclude(
+            Ticket_Status__in=["Closed", "Fixed"]
         )
 
     elif tab in TICKET_STATUS_MAPPING:
@@ -48663,6 +49303,8 @@ def TicketManagementCommonFilter(
             Q(Tenant_Id__tenant_name__icontains=search) |
             Q(Tenant_Id__tenant_code__icontains=search) |
             Q(Tenant_Id__subdomain__icontains=search) |
+            Q(Tenant_Id__account__Organization_Name__icontains=search) |
+            Q(Tenant_Id__account__Account_Id__icontains=search) |
 
             # Product Search
             Q(Product_Id__Product_Name__icontains=search) |
@@ -48686,6 +49328,7 @@ def TicketManagementCommonFilter(
     return queryset.select_related(
         "Organization_Id",
         "Tenant_Id",
+        "Tenant_Id__account",
         "Product_Id",
         "Partner_Id",
         "PartnerTeamMember_Id",
@@ -48813,7 +49456,7 @@ class TicketManagementCRUD(ListAPIView):
                 content_type='application/json',
                 status=status.HTTP_400_BAD_REQUEST
             )
-    
+
     def get(self, request, *args, **kwargs):
         try:
             data = request.query_params
@@ -48846,6 +49489,23 @@ class TicketManagementCRUD(ListAPIView):
                 )
 
             module = TicketManagement.objects.get(id=ticket_id)
+
+            if (
+                str(module.Type_Name or '').strip().lower() == 'customer'
+                and 'Ticket_Status' in data
+                and str(data.get('Ticket_Status') or '').strip() != str(module.Ticket_Status or '').strip()
+            ):
+                uid = getattr(request.user, 'pk', None)
+                is_owner_or_lead = bool(
+                    getattr(request.user, 'is_superuser', False)
+                    or (uid and module.Assigned_To_id == uid)
+                    or (uid and getattr(module, 'Team_Lead_id', None) == uid)
+                )
+                if not is_owner_or_lead:
+                    return Response(
+                        {"Error": "You do not have permission to update this ticket's status."},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
 
             # 🔹 Handle base64 file update
             file_data = data.get('File')
@@ -48903,6 +49563,20 @@ class TicketManagementCRUD(ListAPIView):
             data.pop("Created_Date", None)
             data.pop("TicketManagement_Id", None)
             module = TicketManagement.objects.get(id=data['id'])
+            if (
+                str(module.Type_Name or '').strip().lower() == 'customer'
+                and 'Ticket_Status' in data
+                and str(data.get('Ticket_Status') or '').strip() != str(module.Ticket_Status or '').strip()
+            ):
+                uid = getattr(request.user, 'pk', None)
+                is_owner_or_lead = bool(
+                    getattr(request.user, 'is_superuser', False)
+                    or (uid and module.Assigned_To_id == uid)
+                    or (uid and getattr(module, 'Team_Lead_id', None) == uid)
+                )
+                if not is_owner_or_lead:
+                    output = JSONRenderer().render({"Error": "You do not have permission to update this ticket's status."})
+                    return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
             serializer = TicketManagementSerializer(instance=module,data=data,partial=True)
             if serializer.is_valid():
                 serializer.save(Updated_By=request.user,Updated_Date=timezone.now())
@@ -49034,6 +49708,12 @@ class TicketManagementDashboard(APIView):
             data
         )
 
+        lead_ids = list(
+            SupportTeam.objects.filter(
+                Is_Deleted=False, is_active=True
+            ).values_list("Team_Lead_id", flat=True)
+        )
+
         counts = queryset.aggregate(
 
             Total_Tickets=Count("id"),
@@ -49087,6 +49767,25 @@ class TicketManagementDashboard(APIView):
             Escalated=Count(
                 "id",
                 filter=Q(Ticket_Status="Escalated")
+            ),
+
+            Unassigned=Count(
+                "id",
+                filter=Q(Assigned_To__isnull=True) & ~Q(Ticket_Status__in=["Closed", "Fixed"])
+            ),
+
+            Awaiting_Allocation=Count(
+                "id",
+                filter=Q(
+                    Assigned_To_id__in=lead_ids
+                ) & ~Q(Team__isnull=True) & ~Q(Team="") & ~Q(Ticket_Status__in=["Closed", "Fixed"])
+            ),
+
+            Allocated=Count(
+                "id",
+                filter=Q(
+                    Assigned_To__isnull=False
+                ) & ~Q(Team__isnull=True) & ~Q(Team="") & ~Q(Assigned_To_id__in=lead_ids) & ~Q(Ticket_Status__in=["Closed", "Fixed"])
             )
 
         )
@@ -49911,7 +50610,7 @@ class SSOProviderSearch(ListAPIView):
                 (
                     Q(Provider_Name__icontains=data) |
                     Q(Provider_Type__icontains=data) |
-                    Q(Client_Secret_Reference__icontains=data)                                                  
+                    Q(Client_Secret_Reference__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -49939,7 +50638,7 @@ class SSOProviderFilter(ListAPIView):
 
             if data.get("Provider_Name"):
                 filter_data["Provider_Name__icontains"]=data.get("Provider_Name")
-        
+
             if data.get("Provider_Type"):
                 filter_data["Provider_Type__icontains"]=data.get("Provider_Type")
 
@@ -50046,7 +50745,7 @@ class AccessReviewSearch(ListAPIView):
                 (
                     Q(Review_Name__icontains=data) |
                     Q(Scope__icontains=data) |
-                    Q(Frequency__icontains=data)                                                  
+                    Q(Frequency__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -50074,7 +50773,7 @@ class AccessReviewFilter(ListAPIView):
 
             if data.get("Review_Name"):
                 filter_data["Review_Name__icontains"]=data.get("Review_Name")
-        
+
             if data.get("Scope"):
                 filter_data["Scope__icontains"]=data.get("Scope")
 
@@ -50863,7 +51562,7 @@ class CompleteAccessReview(APIView):
             "Review_Status": review.Status
         }, status=status.HTTP_200_OK)
 
-    
+
 class AccessReviewHistory(APIView):
 
     permission_classes = [IsAuthenticated]
@@ -52149,68 +52848,100 @@ class AnalyticsReportFiltersAPI(APIView):
 # Ticket Management :-
 
 class SupportTeamCRUD(APIView):
-    def post(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            serialize=SupportTeamSerializer(data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+    def _validate_deactivation_or_delete(self, module):
+        active_tickets_exist = TicketManagementModel.objects.filter(
+            Q(Team__iexact=module.resolved_team_name) | Q(Team__iexact=module.Team_Name),
+            Is_Deleted=False
+        ).exclude(
+            Ticket_Status="Closed"
+        ).exists()
+        if active_tickets_exist:
+            raise ValidationError({
+                "SupportTeam": "Cannot deactivate or delete this support group configuration while active tickets are assigned to it."
+            })
 
-    def get(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=SupportTeam.objects.get(id=data['id'])
-            serialize=SupportTeamSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        active_workflow_steps_exist = TicketAssignmentWorkflowStep.objects.filter(
+            Team_Id=module,
+            Workflow_Id__is_active=True,
+            Workflow_Id__Is_Deleted=False
+        ).exists()
+        if active_workflow_steps_exist:
+            raise ValidationError({
+                "SupportTeam": "Cannot deactivate or delete this support group configuration because it is referenced by active assignment workflows."
+            })
 
-    def put(self,request,*args,**kwargs):
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=SupportTeam.objects.get(id=data['id'])
-            serialize=SupportTeamSerializer(instance=module,data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.data
+            serialize = SupportTeamSerializer(data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=SupportTeam.objects.get(id=data['id'])
-            serialize=SupportTeamSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = SupportTeam.objects.select_related(
+                "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+            ).prefetch_related("AccessGroup_Id__Users", "Team_Members").get(
+                id=data['id'], Is_Deleted=False
+            )
+            serialize = SupportTeamSerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-
-    def delete(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=SupportTeam.objects.get(id=data['id'])
-            serialize=SupportTeamSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.data
+            module = SupportTeam.objects.get(id=data['id'], Is_Deleted=False)
+            if data.get("is_active") is False and module.is_active:
+                self._validate_deactivation_or_delete(module)
+            serialize = SupportTeamSerializer(instance=module, data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            module = SupportTeam.objects.get(id=data['id'], Is_Deleted=False)
+            if data.get("is_active") is False and module.is_active:
+                self._validate_deactivation_or_delete(module)
+            serialize = SupportTeamSerializer(instance=module, data=data, partial=True)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = SupportTeam.objects.get(id=data['id'], Is_Deleted=False)
+            self._validate_deactivation_or_delete(module)
+            serialize = SupportTeamSerializer(module, {"Is_Deleted": True, "is_active": False}, partial=True)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            serialize.save()
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except ValidationError as e:
+            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class SupportTeamListwithPagination(ListAPIView):
@@ -52219,62 +52950,106 @@ class SupportTeamListwithPagination(ListAPIView):
     # pagination_class = CustomPagination
     def get_queryset(self):
         try:
-            data=self.request.headers
-            module=SupportTeam.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-            return module
+            return SupportTeam.objects.filter(
+                Q(Is_Deleted=False)
+            ).select_related(
+                "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+            ).prefetch_related(
+                "AccessGroup_Id__Users", "Team_Members"
+            ).order_by('-id')
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while fetching Support Groups: {str(e)}")
 
 
 class SupportTeamSearch(ListAPIView):
-    queryset=SupportTeam.objects.all()
+    queryset = SupportTeam.objects.all()
     serializer_class = SupportTeamSerializer
 
     def get_queryset(self):
         try:
-            data = self.request.GET.get('search')
-            module = SupportTeam.objects.filter(
+            data = self.request.GET.get('search', '')
+            return SupportTeam.objects.filter(
                 (
                     Q(Team_Name__icontains=data) |
+                    Q(AccessGroup_Id__Group_Name__icontains=data) |
+                    Q(Product_Id__Product_Name__icontains=data) |
                     Q(Ticket_Level__icontains=data) |
-                    Q(Description__icontains=data)                                                  
+                    Q(Description__icontains=data)
                 ) & Q(Is_Deleted=False)
-            )
-            return module
+            ).select_related(
+                "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+            ).prefetch_related(
+                "AccessGroup_Id__Users", "Team_Members"
+            ).order_by('-id')
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while searching Support Groups: {str(e)}")
 
 
 class SupportTeamlistwithoutpaginaton(APIView):
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = SupportTeam.objects.filter(Is_Deleted=False)
-        serialize = SupportTeamSerializer(module,many=True)
+    def get(self, request, *args, **kwargs):
+        module = SupportTeam.objects.filter(
+            Is_Deleted=False
+        ).select_related(
+            "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+        ).prefetch_related(
+            "AccessGroup_Id__Users", "Team_Members"
+        ).order_by('-id')
+        serialize = SupportTeamSerializer(module, many=True)
         output = JSONRenderer().render(serialize.data)
         return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
 
 
 class SupportTeamFilter(ListAPIView):
-    queryset=SupportTeam.objects.all()
-    serializer_class=SupportTeamSerializer
+    queryset = SupportTeam.objects.all()
+    serializer_class = SupportTeamSerializer
 
-    def post(self,request,*args,**kwargs):
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            filter_data={"Is_Deleted":False}
+            data = request.data
+            queryset = SupportTeam.objects.filter(Is_Deleted=False).select_related(
+                "AccessGroup_Id", "Product_Id", "Team_Lead", "Organization_Id"
+            ).prefetch_related(
+                "AccessGroup_Id__Users", "Team_Members"
+            ).order_by('-id')
 
             if data.get("Team_Name"):
-                filter_data["Team_Name__icontains"]=data.get("Team_Name")
-        
-            if data.get("Ticket_Level"):
-                filter_data["Ticket_Level__icontains"]=data.get("Ticket_Level")
+                name = data.get("Team_Name")
+                queryset = queryset.filter(
+                    Q(Team_Name__icontains=name) | Q(AccessGroup_Id__Group_Name__icontains=name)
+                )
+
+            if data.get("AccessGroup_Id") not in [None, "", "All", "all"]:
+                queryset = queryset.filter(AccessGroup_Id_id=data.get("AccessGroup_Id"))
+
+            if data.get("Product_Id") not in [None, "", "All", "all"]:
+                queryset = queryset.filter(Product_Id_id=data.get("Product_Id"))
+
+            if data.get("Team_Lead") not in [None, "", "All", "all"]:
+                queryset = queryset.filter(Team_Lead_id=data.get("Team_Lead"))
+
+            if data.get("Ticket_Level") not in [None, "", "All", "all"]:
+                queryset = queryset.filter(Ticket_Level__icontains=data.get("Ticket_Level"))
+
+            if data.get("is_active") is not None and data.get("is_active") != "":
+                val = data.get("is_active")
+                if isinstance(val, str):
+                    val = val.lower() == "true"
+                queryset = queryset.filter(is_active=bool(val))
 
             if data.get("Created_By"):
-                filter_data["Created_By"]=data.get("Created_By")
-            if data.get("fromdate") and data.get("todate"):
-                filter_data["Created_Date__date__range"]=[data.get("fromdate"),data.get("todate")]
+                queryset = queryset.filter(Created_By_id=data.get("Created_By"))
 
-            return requestget(model=SupportTeam,serializer=SupportTeamSerializer,data=filter_data,page=data.get("page",1),Operator='and')
+            if data.get("fromdate") and data.get("todate"):
+                queryset = queryset.filter(Created_Date__date__range=[data.get("fromdate"), data.get("todate")])
+
+            page = self.paginate_queryset(queryset)
+            if page is not None:
+                serialize = SupportTeamSerializer(page, many=True)
+                return self.get_paginated_response(serialize.data)
+            serialize = SupportTeamSerializer(queryset, many=True)
+            return Response(serialize.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error":str(e)}),content_type='application/json',status=status.HTTP_400_BAD_REQUEST)
@@ -52370,8 +53145,8 @@ class TicketAssignmentWorkflowSearch(ListAPIView):
             module = TicketAssignmentWorkflow.objects.filter(
                 (
                     Q(Workflow_Name__icontains=data) |
-                    Q(Description__icontains=data) 
-                                                                  
+                    Q(Description__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -52399,7 +53174,7 @@ class TicketAssignmentWorkflowFilter(ListAPIView):
 
             if data.get("Workflow_Name"):
                 filter_data["Workflow_Name__icontains"]=data.get("Workflow_Name")
-        
+
             if data.get("Description"):
                 filter_data["Description__icontains"]=data.get("Description")
 
@@ -52596,8 +53371,8 @@ class TicketAssignmentRuleSearch(ListAPIView):
                     Q(Rule_Name__icontains=data) |
                     Q(Category__icontains=data) |
                     Q(Priority__icontains=data) |
-                    Q(Type_Name__icontains=data) 
-                                                                  
+                    Q(Type_Name__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -52625,7 +53400,7 @@ class TicketAssignmentRuleFilter(ListAPIView):
 
             if data.get("Rule_Name"):
                 filter_data["Rule_Name__icontains"]=data.get("Rule_Name")
-        
+
             if data.get("Type_Name"):
                 filter_data["Type_Name__icontains"]=data.get("Type_Name")
 
@@ -52733,8 +53508,8 @@ class TicketEscalationRuleSearch(ListAPIView):
                     Q(Rule_Name__icontains=data) |
                     Q(Escalation_Type__icontains=data) |
                     Q(Priority__icontains=data) |
-                    Q(Escalation_Mode__icontains=data) 
-                                                                  
+                    Q(Escalation_Mode__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -52762,7 +53537,7 @@ class TicketEscalationRuleFilter(ListAPIView):
 
             if data.get("Rule_Name"):
                 filter_data["Rule_Name__icontains"]=data.get("Rule_Name")
-        
+
             if data.get("Priority"):
                 filter_data["Priority__icontains"]=data.get("Priority")
 
@@ -52858,11 +53633,19 @@ def GetEligibleWorkflowSteps(ticket):
         # Team Lead Validation
         Team_Id__Team_Lead__is_active=True
 
+    ).filter(
+        Q(Team_Id__AccessGroup_Id__isnull=True) |
+        Q(
+            Team_Id__AccessGroup_Id__is_active=True,
+            Team_Id__AccessGroup_Id__Is_Deleted=False,
+            Team_Id__AccessGroup_Id__Products__id=ticket.Product_Id_id,
+        )
     ).select_related(
         'Workflow_Id',
         'Team_Id',
+        'Team_Id__AccessGroup_Id',
         'Team_Id__Team_Lead'
-    ).order_by(
+    ).distinct().order_by(
         'Workflow_Id_id',
         'Step_Order'
     )
@@ -52880,6 +53663,7 @@ def GetWorkflowStepDetails(step):
 
     team = step.Team_Id
     team_lead = team.Team_Lead
+    team_name = team.resolved_team_name
 
     return {
         'WorkflowStep_Id': step.id,
@@ -52887,7 +53671,8 @@ def GetWorkflowStepDetails(step):
         'Workflow_Name': step.Workflow_Id.Workflow_Name,
         'Step_Order': step.Step_Order,
         'Team_Id': team.id,
-        'Team_Name': team.Team_Name,
+        'AccessGroup_Id': team.AccessGroup_Id_id,
+        'Team_Name': team_name,
         'Ticket_Level': team.Ticket_Level,
         'Team_Lead': {
             'id': team_lead.id,
@@ -53171,9 +53956,7 @@ class TicketEligibleTeamMembers(APIView):
 
         CheckCurrentTeamLead(request, team)
 
-        queryset = team.Team_Members.filter(
-            is_active=True
-        ).exclude(
+        queryset = team.eligible_members_qs().exclude(
             id=team.Team_Lead_id
         ).order_by('id')
 
@@ -53196,7 +53979,8 @@ class TicketEligibleTeamMembers(APIView):
             'Ticket_Id': ticket.id,
             'TicketManagement_Id': ticket.TicketManagement_Id,
             'Team_Id': team.id,
-            'Team_Name': team.Team_Name,
+            'AccessGroup_Id': team.AccessGroup_Id_id,
+            'Team_Name': team.resolved_team_name,
             'Ticket_Level': team.Ticket_Level,
 
             'Team_Lead': {
@@ -53288,7 +54072,7 @@ class TicketAssign(APIView):
         # Update Ticket Ownership
         ticket.Current_WorkflowStep = workflow_step
 
-        ticket.Team = team.Team_Name
+        ticket.Team = team.resolved_team_name
 
         ticket.Ticket_Level = team.Ticket_Level
 
@@ -53324,7 +54108,8 @@ class TicketAssign(APIView):
                 'From_WorkflowStep': previous_step,
                 'To_WorkflowStep': workflow_step.id,
                 'Team_Id': team.id,
-                'Team_Name': team.Team_Name,
+                'AccessGroup_Id': team.AccessGroup_Id_id,
+                'Team_Name': team.resolved_team_name,
                 'Ticket_Level': team.Ticket_Level,
                 'Action_By': request.user.id,
                 'Action_Source': 'Manual',
@@ -53398,9 +54183,8 @@ class TicketAllocate(APIView):
         CheckCurrentTeamLead(request, team)
 
         # Validate Team Member
-        team_member = team.Team_Members.filter(
-            id=Assigned_To,
-            is_active=True
+        team_member = team.eligible_members_qs().filter(
+            id=Assigned_To
         ).exclude(
             id=team.Team_Lead_id
         ).first()
@@ -53474,7 +54258,8 @@ class TicketAllocate(APIView):
                     ticket.Current_WorkflowStep_id,
 
                 'Team_Id': team.id,
-                'Team_Name': team.Team_Name,
+                'AccessGroup_Id': team.AccessGroup_Id_id,
+                'Team_Name': team.resolved_team_name,
                 'Ticket_Level': team.Ticket_Level,
                 'Action_By': request.user.id,
                 'Action_Source': 'Manual',
@@ -53682,7 +54467,7 @@ class TicketEscalate(APIView):
         ticket.Current_WorkflowStep = next_step
 
         # Update Team Details
-        ticket.Team = next_team.Team_Name
+        ticket.Team = next_team.resolved_team_name
 
         ticket.Ticket_Level = next_team.Ticket_Level
 
@@ -53746,13 +54531,13 @@ class TicketEscalate(APIView):
                     previous_team.id,
 
                 'From_Team_Name':
-                    previous_team.Team_Name,
+                    previous_team.resolved_team_name,
 
                 'To_Team_Id':
                     next_team.id,
 
                 'To_Team_Name':
-                    next_team.Team_Name,
+                    next_team.resolved_team_name,
 
                 'From_Ticket_Level':
                     previous_level,
@@ -54121,3 +54906,1330 @@ class TicketAssignmentHistory(APIView):
             'results': results
 
         }, status=status.HTTP_200_OK)
+
+
+# ========================================== Global Feature Flags =========================================== #
+
+def _resolve_feature_flag_obj(data):
+    """Locate a non-deleted GlobalFeatureFlag by id, Flag_Id, or Flag_Key (+ optional Tenant_Id)."""
+    from CRMSuperAdmin.services.feature_flag_service import resolve_tenant_from_params
+
+    qs = GlobalFeatureFlag.objects.filter(Is_Deleted=False).prefetch_related(
+        "Products", "Modules", "Target_Plans", "Dependent_Flags", "tenant_overrides"
+    )
+    if data.get("id"):
+        return qs.get(id=data.get("id"))
+    if data.get("Flag_Id"):
+        return qs.get(Flag_Id__iexact=str(data.get("Flag_Id")).strip())
+    key_val = data.get("Flag_Key") or data.get("Key_Code")
+    if key_val:
+        _, tenant_id = resolve_tenant_from_params(data)
+        if tenant_id is not None:
+            obj = qs.filter(Flag_Key__iexact=str(key_val).strip(), Tenant_Id=tenant_id).first()
+            if obj:
+                return obj
+        obj = qs.filter(Flag_Key__iexact=str(key_val).strip(), Tenant_Id__isnull=True).first()
+        if obj:
+            return obj
+        raise GlobalFeatureFlag.DoesNotExist("Feature flag not found.")
+    raise Exception("id, Flag_Id, or Flag_Key parameter is required")
+
+
+def _serialize_flag_with_tenant_context(flag_or_list, tenant_obj=None, tenant_id=None, environment="Production", many=False):
+    from CRMSuperAdmin.services.feature_flag_service import evaluate_flag_for_tenant
+
+    if not many:
+        data = GlobalFeatureFlagSerializers(flag_or_list).data
+        if tenant_obj is not None or tenant_id is not None:
+            data["Effective_Evaluation"] = evaluate_flag_for_tenant(
+                flag_or_list, tenant=tenant_obj, tenant_id=tenant_id, environment=environment
+            )
+        return data
+
+    items = list(flag_or_list)
+    serialized = GlobalFeatureFlagSerializer(items, many=True).data
+    if tenant_obj is not None or tenant_id is not None:
+        for flag_obj, row in zip(items, serialized):
+            row["Effective_Evaluation"] = evaluate_flag_for_tenant(
+                flag_obj, tenant=tenant_obj, tenant_id=tenant_id, environment=environment
+            )
+    return serialized
+
+
+class GlobalFeatureFlagCRUD(APIView):
+    """ProductCategory-standard CRUD for Global Feature Flags with tenant-wise scoping & overrides."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                resolve_tenant_from_params,
+                snapshot_feature_flag,
+            )
+
+            data = get_request_data(request)
+            tenant_obj, tenant_id = resolve_tenant_from_params(data)
+            is_global = str(data.get("Is_Global", "")).strip().lower() in ("true", "1", "yes")
+            if is_global:
+                data["Tenant_Id"] = None
+            elif tenant_id is not None:
+                data["Tenant_Id"] = tenant_id
+
+            if request.user and request.user.is_authenticated:
+                if hasattr(request.user, "id"):
+                    data.setdefault("Created_By", request.user.id)
+                    data.setdefault("Updated_By", request.user.id)
+
+            serialize = GlobalFeatureFlagSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                record_feature_flag_audit(
+                    obj,
+                    "created",
+                    {},
+                    snapshot_feature_flag(obj),
+                    user=request.user,
+                    tenant_id=obj.Tenant_Id,
+                    remarks=data.get("Remarks") or "Feature flag created.",
+                )
+                payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+                return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import resolve_tenant_from_params
+
+            params = request.query_params
+            obj = _resolve_feature_flag_obj(params)
+            tenant_obj, tenant_id = resolve_tenant_from_params(params)
+            env_name = params.get("Environment") or "Production"
+            payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name)
+            return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request, partial=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request, partial=True)
+
+    def _update(self, request, *, partial=False):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                resolve_tenant_from_params,
+                snapshot_feature_flag,
+            )
+
+            data = get_request_data(request)
+            obj = _resolve_feature_flag_obj(data)
+            tenant_obj, tenant_id = resolve_tenant_from_params(data)
+
+            # Tenant-level override path for Global flags when requested
+            apply_override = str(data.get("Apply_Tenant_Override", "")).strip().lower() in ("true", "1", "yes")
+            if apply_override and tenant_id is not None and obj.Tenant_Id is None:
+                if not obj.Allow_Tenant_Override:
+                    return HttpResponse(
+                        JSONRenderer().render({"Error": "Tenant-level overrides are not enabled on this feature flag."}),
+                        content_type="application/json",
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                override, created = GlobalFeatureFlagTenantOverride.objects.update_or_create(
+                    Feature_Flag=obj,
+                    Tenant_Id=tenant_id,
+                    defaults={
+                        "Tenant_Code": getattr(tenant_obj, "tenant_code", "") if tenant_obj else str(tenant_id),
+                        "Tenant_Name": getattr(tenant_obj, "tenant_name", "") if tenant_obj else "",
+                        "Is_Enabled": bool(data.get("Is_Enabled", data.get("Default_Status", obj.Default_Status))),
+                        "Override_Value": str(data.get("Override_Value", data.get("Default_Value", obj.Default_Value)) or ""),
+                        "Config_Value": data.get("Config_Value") if isinstance(data.get("Config_Value"), dict) else (obj.Config_Value or {}),
+                        "Environments": data.get("Environments") if isinstance(data.get("Environments"), list) else (obj.Environments or []),
+                        "Reason": str(data.get("Reason") or data.get("Remarks") or ""),
+                        "Is_Deleted": False,
+                        "Is_Active": True,
+                        "Updated_By": request.user if getattr(request.user, "is_authenticated", False) else None,
+                    },
+                )
+                record_feature_flag_audit(
+                    obj,
+                    "tenant_override_updated",
+                    {},
+                    {"Tenant_Id": tenant_id, "Is_Enabled": override.Is_Enabled, "Override_Value": override.Override_Value},
+                    user=request.user,
+                    tenant_id=tenant_id,
+                    remarks=override.Reason or "Tenant override saved.",
+                )
+                payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+                return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+            old_snap = snapshot_feature_flag(obj)
+            if request.user and request.user.is_authenticated:
+                data["Updated_By"] = request.user.id
+
+            serialize = GlobalFeatureFlagSerializer(instance=obj, data=data, partial=partial)
+            if serialize.is_valid():
+                updated_obj = serialize.save()
+                record_feature_flag_audit(
+                    updated_obj,
+                    "updated",
+                    old_snap,
+                    snapshot_feature_flag(updated_obj),
+                    user=request.user,
+                    tenant_id=updated_obj.Tenant_Id,
+                    remarks=data.get("Remarks") or "Feature flag updated.",
+                )
+                payload = _serialize_flag_with_tenant_context(updated_obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+                return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                snapshot_feature_flag,
+            )
+
+            params = request.query_params if (request.query_params.get("id") or request.query_params.get("Flag_Id") or request.query_params.get("Flag_Key")) else (request.data or {})
+            obj = _resolve_feature_flag_obj(params)
+            old_snap = snapshot_feature_flag(obj)
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.Status = "Archived"
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save(update_fields=["Is_Deleted", "Is_Active", "Status", "Updated_By", "Updated_Date"])
+            record_feature_flag_audit(
+                obj,
+                "deleted",
+                old_snap,
+                snapshot_feature_flag(obj),
+                user=request.user,
+                tenant_id=obj.Tenant_Id,
+                remarks="Feature flag soft-deleted.",
+            )
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully", "id": obj.id, "Flag_Id": obj.Flag_Id}), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagListwithPagination(ListAPIView):
+    queryset = GlobalFeatureFlag.objects.all()
+    serializer_class = GlobalFeatureFlagSerializer
+
+    def get_queryset(self):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, _, _ = filter_feature_flags_qs(self.request.query_params)
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, tenant_obj, tenant_id = filter_feature_flags_qs(request.query_params)
+        env_name = request.query_params.get("Environment") or "Production"
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            data = _serialize_flag_with_tenant_context(page, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+            return self.get_paginated_response(data)
+        data = _serialize_flag_with_tenant_context(qs, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+        return Response(data)
+
+
+class GlobalFeatureFlagSearch(ListAPIView):
+    queryset = GlobalFeatureFlag.objects.all()
+    serializer_class = GlobalFeatureFlagSerializer
+
+    def get_queryset(self):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, _, _ = filter_feature_flags_qs(self.request.query_params)
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, tenant_obj, tenant_id = filter_feature_flags_qs(request.query_params)
+        env_name = request.query_params.get("Environment") or "Production"
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            data = _serialize_flag_with_tenant_context(page, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+            return self.get_paginated_response(data)
+        data = _serialize_flag_with_tenant_context(qs, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+        return Response(data)
+
+
+class GlobalFeatureFlaglistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+            qs, tenant_obj, tenant_id = filter_feature_flags_qs(request.query_params)
+            env_name = request.query_params.get("Environment") or "Production"
+            data = _serialize_flag_with_tenant_context(qs, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+            return HttpResponse(JSONRenderer().render(data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagFilter(ListAPIView):
+    queryset = GlobalFeatureFlag.objects.all()
+    serializer_class = GlobalFeatureFlagSerializer
+
+    def _filter_response(self, params):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, tenant_obj, tenant_id = filter_feature_flags_qs(params)
+        env_name = params.get("Environment") or "Production"
+        total = qs.count()
+        try:
+            page = max(1, int(params.get("page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(100, max(1, int(params.get("page_size") or REST_FRAMEWORK.get("PAGE_SIZE", 20))))
+        except (TypeError, ValueError):
+            page_size = 20
+        start = (page - 1) * page_size
+        items = list(qs[start : start + page_size])
+        results = _serialize_flag_with_tenant_context(items, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+        return HttpResponse(
+            JSONRenderer().render({"count": total, "page": page, "page_size": page_size, "results": results}),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._filter_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._filter_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagKPIAPI(APIView):
+    """KPI summary cards for Global Feature Flags (tenant-aware)."""
+
+    def _build(self, params):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, tenant_obj, tenant_id = filter_feature_flags_qs(params)
+        flags = list(qs)
+        total = len(flags)
+        active = sum(1 for f in flags if f.Status == "Active" and f.Is_Active and not f.Is_Draft)
+        drafts = sum(1 for f in flags if f.Is_Draft or f.Status == "Draft")
+        percentage_rollouts = sum(1 for f in flags if f.Rollout_Strategy == "percentage")
+        prod_enabled = sum(
+            1
+            for f in flags
+            if f.Status == "Active"
+            and f.Default_Status
+            and (not f.Environments or any(str(e).lower() == "production" for e in f.Environments))
+        )
+        override_qs = GlobalFeatureFlagTenantOverride.objects.filter(Is_Deleted=False, Is_Active=True)
+        if tenant_id is not None:
+            override_qs = override_qs.filter(Tenant_Id=tenant_id)
+        tenant_overrides = override_qs.count()
+
+        payload = {
+            "status": True,
+            "tenant": _serialize_tenant_profile(tenant_obj) if tenant_obj else None,
+            "total_flags": total,
+            "active_flags": active,
+            "draft_flags": drafts,
+            "percentage_rollouts": percentage_rollouts,
+            "tenant_overrides": tenant_overrides,
+            "production_enabled": prod_enabled,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagLookupsAPI(APIView):
+    """Lookups for the Create/Edit Feature Flag wizard (Categories, Products, Modules, Plans, Tenants, Flags)."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import DEFAULT_CATEGORIES, DEFAULT_ENVIRONMENTS
+            from tenant_management.models import TenantLifecycleProfile
+
+            products = list(
+                ProductMaster.objects.filter(Is_Deleted=False, Is_Active=True).values("id", "Product_Code", "Product_Name")
+            )
+            modules = list(
+                ModuleMaster.objects.filter(Is_Deleted=False, Is_active=True).values("id", "ModuleMasterId", "Module_Code", "Module_name", "Product_Id_id")
+            )
+            plans = list(
+                Plan.objects.filter(Is_Deleted=False, Is_Active_Flg=True).values("id", "Plan_Id", "Plan_Name", "Product_id")
+            )
+            tenants = [
+                {
+                    "id": t.id,
+                    "Tenant_Code": t.tenant_code,
+                    "Tenant_Name": t.tenant_name,
+                    "Subdomain": t.subdomain,
+                    "Plan_Name": t.plan_name,
+                }
+                for t in TenantLifecycleProfile.objects.all().order_by("tenant_name")
+            ]
+            existing_flags = list(
+                GlobalFeatureFlag.objects.filter(Is_Deleted=False).values("id", "Flag_Id", "Flag_Key", "Flag_Name", "Display_Name")
+            )
+            db_cats = list(
+                GlobalFeatureFlag.objects.filter(Is_Deleted=False).values_list("Category", flat=True).distinct()
+            )
+            categories = list(dict.fromkeys([*DEFAULT_CATEGORIES, *[c for c in db_cats if c]]))
+
+            return Response({
+                "status": True,
+                "categories": categories,
+                "flag_types": [
+                    {"value": "boolean", "label": "Boolean (On/Off)"},
+                    {"value": "release", "label": "Release (Versioned)"},
+                    {"value": "configuration", "label": "Configuration (Values)"},
+                ],
+                "environments": DEFAULT_ENVIRONMENTS,
+                "rollout_strategies": [
+                    {"value": "all_tenants", "label": "All Tenants (100%)"},
+                    {"value": "percentage", "label": "Percentage Rollout"},
+                    {"value": "selected_tenants", "label": "Selected Tenants / Tenant Groups"},
+                    {"value": "by_plan", "label": "By Plan"},
+                ],
+                "products": products,
+                "modules": modules,
+                "plans": plans,
+                "tenants": tenants,
+                "dependency_flags": existing_flags,
+            }, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagExportAPI(APIView):
+    """Export filtered Global Feature Flags to CSV."""
+
+    def _export(self, params):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, _, _ = filter_feature_flags_qs(params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="global_feature_flags_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Flag ID", "Flag Name", "Display Name", "Key / Code", "Category",
+            "Scope", "Tenant ID", "Flag Type", "Default Status", "Default Value",
+            "Environments", "Rollout Strategy", "Rollout %", "Allow Override", "Status",
+        ])
+        for f in qs:
+            writer.writerow([
+                f.Flag_Id,
+                f.Flag_Name,
+                f.Display_Name,
+                f.Flag_Key,
+                f.Category,
+                "Tenant" if f.Tenant_Id is not None else "Global",
+                f.Tenant_Id or "",
+                f.Flag_Type,
+                "Enabled" if f.Default_Status else "Disabled",
+                f.Default_Value,
+                ", ".join(f.Environments or []),
+                f.Rollout_Strategy,
+                f.Rollout_Percentage,
+                "Yes" if f.Allow_Tenant_Override else "No",
+                f.Status,
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagToggleAPI(APIView):
+    """Toggle a feature flag globally or create/update a tenant-level override."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                resolve_tenant_from_params,
+                snapshot_feature_flag,
+            )
+
+            data = get_request_data(request)
+            obj = _resolve_feature_flag_obj(data)
+            tenant_obj, tenant_id = resolve_tenant_from_params(data)
+            enabled = data.get("Is_Enabled") if "Is_Enabled" in data else data.get("Default_Status")
+
+            if tenant_id is not None and obj.Tenant_Id is None:
+                if not obj.Allow_Tenant_Override:
+                    return HttpResponse(
+                        JSONRenderer().render({"Error": "Tenant-level overrides are disabled for this flag."}),
+                        content_type="application/json",
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                existing = GlobalFeatureFlagTenantOverride.objects.filter(
+                    Feature_Flag=obj, Tenant_Id=tenant_id, Is_Deleted=False
+                ).first()
+                new_state = bool(enabled) if enabled is not None else (not existing.Is_Enabled if existing else not obj.Default_Status)
+                override, _ = GlobalFeatureFlagTenantOverride.objects.update_or_create(
+                    Feature_Flag=obj,
+                    Tenant_Id=tenant_id,
+                    defaults={
+                        "Tenant_Code": getattr(tenant_obj, "tenant_code", "") if tenant_obj else str(tenant_id),
+                        "Tenant_Name": getattr(tenant_obj, "tenant_name", "") if tenant_obj else "",
+                        "Is_Enabled": new_state,
+                        "Override_Value": str(data.get("Override_Value") or ("On" if new_state else "Off")),
+                        "Reason": str(data.get("Reason") or "Toggled via API"),
+                        "Is_Active": True,
+                        "Is_Deleted": False,
+                        "Updated_By": request.user if getattr(request.user, "is_authenticated", False) else None,
+                    },
+                )
+                record_feature_flag_audit(
+                    obj,
+                    "toggled",
+                    {},
+                    {"Tenant_Id": tenant_id, "Is_Enabled": override.Is_Enabled},
+                    user=request.user,
+                    tenant_id=tenant_id,
+                    remarks=override.Reason,
+                )
+                payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+                return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+            old_snap = snapshot_feature_flag(obj)
+            new_state = bool(enabled) if enabled is not None else (not obj.Default_Status)
+            obj.Default_Status = new_state
+            if obj.Flag_Type == "boolean":
+                obj.Default_Value = "On" if new_state else "Off"
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save()
+            record_feature_flag_audit(
+                obj,
+                "toggled",
+                old_snap,
+                snapshot_feature_flag(obj),
+                user=request.user,
+                tenant_id=obj.Tenant_Id,
+                remarks="Flag toggled.",
+            )
+            payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+            return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+
+class GlobalFeatureFlagTenantOverrideCRUD(APIView):
+    """CRUD for tenant-specific overrides on Global Feature Flags."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import resolve_tenant_from_params
+
+            params = request.query_params
+            if params.get("id"):
+                obj = GlobalFeatureFlagTenantOverride.objects.get(id=params.get("id"), Is_Deleted=False)
+                return HttpResponse(JSONRenderer().render(GlobalFeatureFlagTenantOverrideSerializer(obj).data), content_type="application/json")
+            qs = GlobalFeatureFlagTenantOverride.objects.filter(Is_Deleted=False).select_related("Feature_Flag")
+            if params.get("Feature_Flag"):
+                qs = qs.filter(Feature_Flag_id=params.get("Feature_Flag"))
+            _, tenant_id = resolve_tenant_from_params(params)
+            if tenant_id is not None:
+                qs = qs.filter(Tenant_Id=tenant_id)
+            return HttpResponse(JSONRenderer().render(GlobalFeatureFlagTenantOverrideSerializer(qs, many=True).data), content_type="application/json")
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                resolve_tenant_from_params,
+            )
+
+            data = get_request_data(request)
+            tenant_obj, tenant_id = resolve_tenant_from_params(data)
+            if tenant_id is None:
+                return HttpResponse(JSONRenderer().render({"Error": "Tenant_Id or tenant_code is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            flag_id = data.get("Feature_Flag") or data.get("Flag_Id") or data.get("Flag_Key")
+            flag = _resolve_feature_flag_obj({"id": data.get("Feature_Flag"), "Flag_Id": data.get("Flag_Id"), "Flag_Key": data.get("Flag_Key")})
+            if not flag.Allow_Tenant_Override:
+                return HttpResponse(JSONRenderer().render({"Error": "Tenant-level overrides are disabled for this flag."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            override, _ = GlobalFeatureFlagTenantOverride.objects.update_or_create(
+                Feature_Flag=flag,
+                Tenant_Id=tenant_id,
+                defaults={
+                    "Tenant_Code": getattr(tenant_obj, "tenant_code", "") if tenant_obj else str(tenant_id),
+                    "Tenant_Name": getattr(tenant_obj, "tenant_name", "") if tenant_obj else "",
+                    "Is_Enabled": bool(data.get("Is_Enabled", True)),
+                    "Override_Value": str(data.get("Override_Value") or ""),
+                    "Config_Value": data.get("Config_Value") if isinstance(data.get("Config_Value"), dict) else {},
+                    "Environments": data.get("Environments") if isinstance(data.get("Environments"), list) else [],
+                    "Reason": str(data.get("Reason") or ""),
+                    "Is_Active": True,
+                    "Is_Deleted": False,
+                    "Created_By": request.user if getattr(request.user, "is_authenticated", False) else None,
+                    "Updated_By": request.user if getattr(request.user, "is_authenticated", False) else None,
+                },
+            )
+            record_feature_flag_audit(
+                flag,
+                "tenant_override_updated",
+                {},
+                {"Tenant_Id": tenant_id, "Is_Enabled": override.Is_Enabled, "Override_Value": override.Override_Value},
+                user=request.user,
+                tenant_id=tenant_id,
+                remarks=override.Reason,
+            )
+            return HttpResponse(JSONRenderer().render(GlobalFeatureFlagTenantOverrideSerializer(override).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+    def patch(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = GlobalFeatureFlagTenantOverride.objects.get(id=request.query_params.get("id"), Is_Deleted=False)
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.save(update_fields=["Is_Deleted", "Is_Active", "Updated_Date"])
+            return HttpResponse(JSONRenderer().render({"Message": "Override deleted successfully"}), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagEvaluateAPI(APIView):
+    """Evaluate one or all Global Feature Flags for a specific tenant & environment."""
+
+    def _eval(self, params):
+        from CRMSuperAdmin.services.feature_flag_service import (
+            evaluate_all_flags_for_tenant,
+            evaluate_flag_for_tenant,
+            resolve_tenant_from_params,
+        )
+
+        tenant_obj, tenant_id = resolve_tenant_from_params(params)
+        env_name = params.get("Environment") or params.get("environment") or "Production"
+        plan_id = params.get("Plan_Id") or params.get("plan_id")
+        ctx = params.get("context") if isinstance(params.get("context"), dict) else {}
+
+        if params.get("Flag_Key") or params.get("Flag_Id") or params.get("id"):
+            flag = _resolve_feature_flag_obj(params)
+            res = evaluate_flag_for_tenant(
+                flag,
+                tenant=tenant_obj,
+                tenant_id=tenant_id,
+                environment=env_name,
+                plan_id=plan_id,
+                context=ctx,
+            )
+            return Response({"status": True, "tenant_id": tenant_id, "environment": env_name, "flag": res}, status=status.HTTP_200_OK)
+
+        results = evaluate_all_flags_for_tenant(
+            tenant_obj,
+            tenant_id=tenant_id,
+            environment=env_name,
+            plan_id=plan_id,
+            context=ctx,
+        )
+        return Response({"status": True, "tenant_id": tenant_id, "environment": env_name, "count": len(results), "flags": results}, status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._eval(request.query_params)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._eval(request.data or {})
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+# ========================================== Data Retention Policies =========================================== #
+
+def _resolve_retention_policy_obj(data):
+    """Resolve non-deleted DataRetentionPolicy by id or Policy_Id."""
+    qs = DataRetentionPolicy.objects.filter(Is_Deleted=False)
+    if data.get("id"):
+        return qs.get(id=data.get("id"))
+    if data.get("Policy_Id"):
+        return qs.get(Policy_Id__iexact=str(data.get("Policy_Id")).strip())
+    raise Exception("id or Policy_Id parameter is required")
+
+
+class DataRetentionPolicyCRUD(APIView):
+    """ProductCategory-standard CRUD for Data Retention Policies with tenant-wise scoping & overrides."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                record_retention_audit,
+                resolve_tenant_from_params,
+                snapshot_retention_policy,
+            )
+
+            data = get_request_data(request)
+            _, tenant_id = resolve_tenant_from_params(data)
+            is_global = str(data.get("Is_Global", "")).strip().lower() in ("true", "1", "yes")
+            if is_global:
+                data["Tenant_Id"] = None
+            elif tenant_id is not None:
+                data["Tenant_Id"] = tenant_id
+
+            if request.user and request.user.is_authenticated and hasattr(request.user, "id"):
+                data.setdefault("Created_By", request.user.id)
+                data.setdefault("Updated_By", request.user.id)
+
+            serialize = DataRetentionPolicySerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                record_retention_audit(
+                    obj,
+                    "created",
+                    {},
+                    snapshot_retention_policy(obj),
+                    user=request.user,
+                    tenant_id=obj.Tenant_Id,
+                    remarks=data.get("Remarks") or "Data retention policy created.",
+                )
+                return HttpResponse(
+                    JSONRenderer().render(DataRetentionPolicySerializers(obj).data),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            obj = _resolve_retention_policy_obj(request.query_params)
+            return HttpResponse(
+                JSONRenderer().render(DataRetentionPolicySerializers(obj).data),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request, partial=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request, partial=True)
+
+    def _update(self, request, *, partial=False):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                record_retention_audit,
+                resolve_tenant_from_params,
+                snapshot_retention_policy,
+            )
+
+            data = get_request_data(request)
+            obj = _resolve_retention_policy_obj(data)
+            _, tenant_id = resolve_tenant_from_params(data)
+
+            # Tenant-level override of a Global retention policy
+            apply_override = str(data.get("Apply_Tenant_Override", "")).strip().lower() in ("true", "1", "yes")
+            if apply_override and tenant_id is not None and obj.Tenant_Id is None:
+                if not obj.Allow_Tenant_Override:
+                    return HttpResponse(
+                        JSONRenderer().render({"Error": "Tenant-level overrides are not allowed on this policy."}),
+                        content_type="application/json",
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                existing_ov = DataRetentionPolicy.objects.filter(
+                    Tenant_Id=tenant_id, Parent_Policy=obj, Is_Deleted=False
+                ).first()
+                override_payload = {
+                    "Policy_Name": data.get("Policy_Name") or f"{obj.Policy_Name} (Tenant Override)",
+                    "Module_Name": data.get("Module_Name") or data.get("Module") or obj.Module_Name,
+                    "Data_Type": data.get("Data_Type") or obj.Data_Type,
+                    "Description": data.get("Description", obj.Description),
+                    "Scope_Items": data.get("Scope_Items", data.get("Scope", obj.Scope_Items)),
+                    "Scope_Config": data.get("Scope_Config", obj.Scope_Config),
+                    "Retention_Period": data.get("Retention_Period", obj.Retention_Period),
+                    "Retention_Unit": data.get("Retention_Unit", obj.Retention_Unit),
+                    "Keep_Backup_After_Deletion": data.get("Keep_Backup_After_Deletion", obj.Keep_Backup_After_Deletion),
+                    "Backup_Period_Days": data.get("Backup_Period_Days", obj.Backup_Period_Days),
+                    "Post_Action": data.get("Post_Action", obj.Post_Action),
+                    "Post_Action_Config": data.get("Post_Action_Config", obj.Post_Action_Config),
+                    "Status": data.get("Status", obj.Status),
+                    "Is_Draft": data.get("Is_Draft", False),
+                    "Is_Active": data.get("Is_Active", obj.Is_Active),
+                    "Tenant_Id": tenant_id,
+                    "Parent_Policy": obj.id,
+                    "Organization_Id": obj.Organization_Id_id,
+                    "Product_Id": obj.Product_Id_id,
+                    "Module_Id": obj.Module_Id_id,
+                }
+                if request.user and request.user.is_authenticated:
+                    override_payload["Updated_By"] = request.user.id
+                    if not existing_ov:
+                        override_payload["Created_By"] = request.user.id
+                ser = DataRetentionPolicySerializer(instance=existing_ov, data=override_payload, partial=bool(existing_ov))
+                if ser.is_valid():
+                    saved_ov = ser.save()
+                    record_retention_audit(
+                        saved_ov,
+                        "tenant_override_updated" if existing_ov else "tenant_override_created",
+                        snapshot_retention_policy(existing_ov) if existing_ov else snapshot_retention_policy(obj),
+                        snapshot_retention_policy(saved_ov),
+                        user=request.user,
+                        tenant_id=tenant_id,
+                        remarks=data.get("Remarks") or f"Tenant override for global policy {obj.Policy_Id}.",
+                    )
+                    return HttpResponse(
+                        JSONRenderer().render(DataRetentionPolicySerializers(saved_ov).data),
+                        content_type="application/json",
+                        status=status.HTTP_200_OK,
+                    )
+                return HttpResponse(JSONRenderer().render(ser.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            old_snap = snapshot_retention_policy(obj)
+            if request.user and request.user.is_authenticated:
+                data["Updated_By"] = request.user.id
+            serialize = DataRetentionPolicySerializer(instance=obj, data=data, partial=partial)
+            if serialize.is_valid():
+                updated_obj = serialize.save()
+                record_retention_audit(
+                    updated_obj,
+                    "updated",
+                    old_snap,
+                    snapshot_retention_policy(updated_obj),
+                    user=request.user,
+                    tenant_id=updated_obj.Tenant_Id,
+                    remarks=data.get("Remarks") or "Data retention policy updated.",
+                )
+                return HttpResponse(
+                    JSONRenderer().render(DataRetentionPolicySerializers(updated_obj).data),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                record_retention_audit,
+                snapshot_retention_policy,
+            )
+
+            params = request.query_params if (request.query_params.get("id") or request.query_params.get("Policy_Id")) else (request.data or {})
+            obj = _resolve_retention_policy_obj(params)
+            old_snap = snapshot_retention_policy(obj)
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.Status = "Archived"
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save(update_fields=["Is_Deleted", "Is_Active", "Status", "Updated_By", "Updated_Date"])
+            record_retention_audit(
+                obj,
+                "deleted",
+                old_snap,
+                snapshot_retention_policy(obj),
+                user=request.user,
+                tenant_id=obj.Tenant_Id,
+                remarks="Data retention policy soft-deleted.",
+            )
+            return HttpResponse(
+                JSONRenderer().render({"Message": "Deleted Successfully", "id": obj.id, "Policy_Id": obj.Policy_Id}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyListwithPagination(ListAPIView):
+    queryset = DataRetentionPolicy.objects.all()
+    serializer_class = DataRetentionPolicySerializer
+
+    def get_queryset(self):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, _, _ = filter_retention_policies_qs(self.request.query_params)
+        return qs
+
+
+class DataRetentionPolicySearch(ListAPIView):
+    queryset = DataRetentionPolicy.objects.all()
+    serializer_class = DataRetentionPolicySerializer
+
+    def get_queryset(self):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, _, _ = filter_retention_policies_qs(self.request.query_params)
+        return qs
+
+
+class DataRetentionPolicylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+            qs, _, _ = filter_retention_policies_qs(request.query_params)
+            return HttpResponse(
+                JSONRenderer().render(DataRetentionPolicySerializer(qs, many=True).data),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyFilter(ListAPIView):
+    queryset = DataRetentionPolicy.objects.all()
+    serializer_class = DataRetentionPolicySerializer
+
+    def _filter(self, params):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, _, _ = filter_retention_policies_qs(params)
+        total = qs.count()
+        try:
+            page = max(1, int(params.get("page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(100, max(1, int(params.get("page_size") or REST_FRAMEWORK.get("PAGE_SIZE", 20))))
+        except (TypeError, ValueError):
+            page_size = 20
+        start = (page - 1) * page_size
+        items = list(qs[start : start + page_size])
+        results = DataRetentionPolicySerializer(items, many=True).data
+        return HttpResponse(
+            JSONRenderer().render({"count": total, "page": page, "page_size": page_size, "results": results}),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._filter(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._filter(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyKPIAPI(APIView):
+    """Summary counts for the Data Retention Policies header & cards."""
+
+    def _build(self, params):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, tenant_obj, _ = filter_retention_policies_qs(params)
+        rows = list(qs)
+        total = len(rows)
+        active = sum(1 for r in rows if r.Status == "Active" and r.Is_Active and not r.Is_Draft)
+        backup_enabled = sum(1 for r in rows if r.Keep_Backup_After_Deletion)
+        tenant_overrides = sum(1 for r in rows if r.Tenant_Id is not None)
+        modules_covered = len({r.Module_Name for r in rows if r.Module_Name})
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "tenant": _serialize_tenant_profile(tenant_obj) if tenant_obj else None,
+                "total_policies": total,
+                "active_policies": active,
+                "backup_enabled_count": backup_enabled,
+                "tenant_overrides_count": tenant_overrides,
+                "modules_covered": modules_covered,
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyLookupsAPI(APIView):
+    """Dropdown & checkbox lookups for the Data Retention Policy screen."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                DEFAULT_DATA_TYPES,
+                DEFAULT_MODULES,
+                DEFAULT_SCOPE_ITEMS,
+            )
+            from tenant_management.models import TenantLifecycleProfile
+
+            db_mods = list(DataRetentionPolicy.objects.filter(Is_Deleted=False).values_list("Module_Name", flat=True).distinct())
+            db_types = list(DataRetentionPolicy.objects.filter(Is_Deleted=False).values_list("Data_Type", flat=True).distinct())
+            tenants = [
+                {"id": t.id, "Tenant_Code": t.tenant_code, "Tenant_Name": t.tenant_name, "Subdomain": t.subdomain}
+                for t in TenantLifecycleProfile.objects.all().order_by("tenant_name")
+            ]
+            return Response({
+                "status": True,
+                "modules": list(dict.fromkeys([*DEFAULT_MODULES, *[m for m in db_mods if m]])),
+                "data_types": list(dict.fromkeys([*DEFAULT_DATA_TYPES, *[d for d in db_types if d]])),
+                "scope_items": DEFAULT_SCOPE_ITEMS,
+                "retention_units": ["Days", "Months", "Years"],
+                "post_actions": [
+                    {"value": "delete_permanently", "label": "Delete Permanently"},
+                    {"value": "archive_read_only", "label": "Archive (Read-Only)"},
+                    {"value": "anonymize_pii", "label": "Anonymize (Mask PII)"},
+                    {"value": "export_and_delete", "label": "Export & Then Delete"},
+                ],
+                "statuses": ["Active", "Inactive", "Draft", "Archived"],
+                "tenants": tenants,
+            }, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyExportAPI(APIView):
+    """Export filtered Data Retention Policies to CSV."""
+
+    def _export(self, params):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, _, _ = filter_retention_policies_qs(params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="data_retention_policies_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Policy ID", "Policy Name", "Module", "Data Type", "Scope",
+            "Tenant ID", "Retention", "Keep Backup", "Backup Days", "Post Action", "Status",
+        ])
+        for p in qs:
+            writer.writerow([
+                p.Policy_Id,
+                p.Policy_Name,
+                p.Module_Name,
+                p.Data_Type,
+                "Tenant" if p.Tenant_Id is not None else "Global",
+                p.Tenant_Id or "",
+                f"{p.Retention_Period} {p.Retention_Unit}",
+                "Yes" if p.Keep_Backup_After_Deletion else "No",
+                p.Backup_Period_Days,
+                p.Post_Action,
+                p.Status,
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyToggleAPI(APIView):
+    """Toggle Active/Inactive status of a Data Retention Policy (supports tenant override)."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                record_retention_audit,
+                resolve_tenant_from_params,
+                snapshot_retention_policy,
+            )
+
+            data = get_request_data(request)
+            obj = _resolve_retention_policy_obj(data)
+            _, tenant_id = resolve_tenant_from_params(data)
+            new_active = data.get("Is_Active")
+
+            if tenant_id is not None and obj.Tenant_Id is None and str(data.get("Apply_Tenant_Override", "")).lower() in ("true", "1", "yes"):
+                if not obj.Allow_Tenant_Override:
+                    return HttpResponse(JSONRenderer().render({"Error": "Tenant overrides disabled for this policy."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                existing_ov = DataRetentionPolicy.objects.filter(Tenant_Id=tenant_id, Parent_Policy=obj, Is_Deleted=False).first()
+                target_active = bool(new_active) if new_active is not None else (not existing_ov.Is_Active if existing_ov else not obj.Is_Active)
+                if existing_ov:
+                    existing_ov.Is_Active = target_active
+                    existing_ov.Status = "Active" if target_active else "Inactive"
+                    existing_ov.save()
+                    saved_ov = existing_ov
+                else:
+                    saved_ov = DataRetentionPolicy.objects.create(
+                        Tenant_Id=tenant_id,
+                        Parent_Policy=obj,
+                        Organization_Id=obj.Organization_Id,
+                        Policy_Name=f"{obj.Policy_Name} (Tenant {tenant_id})",
+                        Module_Name=obj.Module_Name,
+                        Data_Type=obj.Data_Type,
+                        Description=obj.Description,
+                        Scope_Items=obj.Scope_Items,
+                        Scope_Config=obj.Scope_Config,
+                        Retention_Period=obj.Retention_Period,
+                        Retention_Unit=obj.Retention_Unit,
+                        Keep_Backup_After_Deletion=obj.Keep_Backup_After_Deletion,
+                        Backup_Period_Days=obj.Backup_Period_Days,
+                        Post_Action=obj.Post_Action,
+                        Post_Action_Config=obj.Post_Action_Config,
+                        Status="Active" if target_active else "Inactive",
+                        Is_Active=target_active,
+                    )
+                record_retention_audit(saved_ov, "toggled", {}, snapshot_retention_policy(saved_ov), user=request.user, tenant_id=tenant_id, remarks="Tenant override toggled.")
+                return HttpResponse(JSONRenderer().render(DataRetentionPolicySerializers(saved_ov).data), content_type="application/json", status=status.HTTP_200_OK)
+
+            old_snap = snapshot_retention_policy(obj)
+            target_active = bool(new_active) if new_active is not None else (not obj.Is_Active)
+            obj.Is_Active = target_active
+            obj.Status = "Active" if target_active else "Inactive"
+            obj.Is_Draft = False
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save()
+            record_retention_audit(obj, "toggled", old_snap, snapshot_retention_policy(obj), user=request.user, tenant_id=obj.Tenant_Id, remarks="Policy status toggled.")
+            return HttpResponse(JSONRenderer().render(DataRetentionPolicySerializers(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+
+class DataRetentionPolicyEvaluateAPI(APIView):
+    """Return effective merged retention policies (Global + Tenant overrides) for a tenant."""
+
+    def _eval(self, params):
+        from CRMSuperAdmin.services.data_retention_service import (
+            resolve_effective_policies_for_tenant,
+            resolve_tenant_from_params,
+        )
+
+        tenant_obj, tenant_id = resolve_tenant_from_params(params)
+        module_name = params.get("Module") or params.get("Module_Name")
+        policies = resolve_effective_policies_for_tenant(tenant_obj, tenant_id=tenant_id, module_name=module_name)
+        return Response({
+            "status": True,
+            "tenant_id": tenant_id,
+            "count": len(policies),
+            "policies": DataRetentionPolicySerializer(policies, many=True).data,
+        }, status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._eval(request.query_params)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._eval(request.data or {})
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _is_super_admin_user(user):
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if getattr(user, 'is_superuser', False) or getattr(user, 'is_staff', False):
+        return True
+    role = str(getattr(user, 'UserType', '') or getattr(user, 'Roll_Name', '') or '').strip().lower()
+    return role in ('super admin', 'superadmin', 'admin', 'super_admin')
+
+
+class GeneralSettingsCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        obj = GeneralSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).order_by('-id').first()
+        if not obj:
+            return HttpResponse(JSONRenderer().render({"Error": "Not found"}), content_type='application/json', status=404)
+        return HttpResponse(JSONRenderer().render(GeneralSettingSerializer(obj).data), content_type='application/json')
+
+    def _save_global(self, request, create_if_missing=False):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        data['Tenant_Id'] = None
+        for int_key in ('Session_Timeout', 'Idle_Timeout', 'Password_Change_Days'):
+            if int_key in data and data[int_key] is not None:
+                try:
+                    if int(data[int_key]) < 1:
+                        return HttpResponse(JSONRenderer().render({int_key: ["Ensure this value is greater than or equal to 1."]}), content_type='application/json', status=400)
+                except (TypeError, ValueError):
+                    return HttpResponse(JSONRenderer().render({int_key: ["A valid integer is required."]}), content_type='application/json', status=400)
+        obj = GeneralSetting.objects.filter(id=data.get('id'), Is_Deleted=False).first() if data.get('id') else GeneralSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).order_by('-id').first()
+        if obj is None and not create_if_missing:
+            obj = GeneralSetting(Tenant_Id=None)
+        if request.user and request.user.is_authenticated:
+            data['Updated_By'] = request.user.id
+            if obj is None or not obj.pk:
+                data['Created_By'] = request.user.id
+        ser = GeneralSettingSerializer(obj, data=data, partial=True)
+        if ser.is_valid():
+            saved = ser.save()
+            try:
+                import threading
+                from .tenant_settings import propagate_global_to_all_tenants
+                threading.Thread(target=propagate_global_to_all_tenants, daemon=True).start()
+            except Exception:
+                pass
+            return HttpResponse(JSONRenderer().render(GeneralSettingSerializer(saved).data), content_type='application/json', status=201 if create_if_missing and (obj is None or not obj.pk) else 200)
+        return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        return self._save_global(request, create_if_missing=True)
+
+    def put(self, request, *args, **kwargs):
+        return self._save_global(request, create_if_missing=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._save_global(request, create_if_missing=False)
+
+    def delete(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        rec_id = request.query_params.get('id') or (request.data.get('id') if isinstance(request.data, dict) else None)
+        obj = GeneralSetting.objects.filter(id=rec_id, Tenant_Id__isnull=True, Is_Deleted=False).first() if rec_id else GeneralSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).first()
+        if not obj:
+            return HttpResponse(JSONRenderer().render({"Error": "Not found"}), content_type='application/json', status=404)
+        obj.Is_Deleted = True
+        obj.save()
+        return HttpResponse(JSONRenderer().render({"Message": "Deleted"}), content_type='application/json')
+
+
+class TenantGeneralSettingsEffective(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        tenant_key = request.query_params.get('tenant') or request.query_params.get('Tenant_Id')
+        try:
+            from .tenant_settings import get_effective_tenant_settings
+            data = get_effective_tenant_settings(tenant_key)
+            return HttpResponse(JSONRenderer().render(data), content_type='application/json')
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class TenantGeneralSettingsCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        tenant_key = request.query_params.get('tenant') or request.query_params.get('Tenant_Id')
+        rec_id = request.query_params.get('id')
+        try:
+            from .tenant_settings import open_tenant_conn, get_own_tenant_row
+            profile, conn = open_tenant_conn(tenant_key)
+            try:
+                own = get_own_tenant_row(conn, record_id=rec_id)
+                if not own:
+                    return HttpResponse(JSONRenderer().render({"Error": "Not found"}), content_type='application/json', status=404)
+                own["Tenant"] = profile.tenant_name
+                return HttpResponse(JSONRenderer().render(own), content_type='application/json')
+            finally:
+                conn.close()
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def _save(self, request, force_create=False):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        tenant_key = data.get('tenant') or data.get('Tenant') or request.query_params.get('tenant') or data.get('Tenant_Id')
+        try:
+            from .tenant_settings import save_tenant_settings, get_effective_tenant_settings
+            saved, errors = save_tenant_settings(tenant_key, data, force_create=force_create)
+            if errors:
+                return HttpResponse(JSONRenderer().render(errors), content_type='application/json', status=400)
+            eff = get_effective_tenant_settings(tenant_key)
+            return HttpResponse(JSONRenderer().render(eff), content_type='application/json', status=201 if force_create else 200)
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        return self._save(request, force_create=True)
+
+    def put(self, request, *args, **kwargs):
+        return self._save(request, force_create=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._save(request, force_create=False)
+
+    def delete(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        tenant_key = request.query_params.get('tenant') or (request.data.get('tenant') if isinstance(request.data, dict) else None)
+        rec_id = request.query_params.get('id') or (request.data.get('id') if isinstance(request.data, dict) else None)
+        try:
+            from .tenant_settings import reset_tenant_settings
+            reset_tenant_settings(tenant_key, record_id=rec_id)
+            return HttpResponse(JSONRenderer().render({"Message": "Tenant settings reset to defaults"}), content_type='application/json')
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)

@@ -181,8 +181,8 @@ CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
 # Middleware
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
-    'django_prometheus.middleware.PrometheusBeforeMiddleware',
-    'CRM.prometheus_middleware.ProductPrometheusMiddleware',
+    # 'django_prometheus.middleware.PrometheusBeforeMiddleware',
+    # 'CRM.prometheus_middleware.ProductPrometheusMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -191,7 +191,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'CRMSuperAdmin.UpdateLastActivityMiddleware.UpdateLastActivityMiddleware',
-    'django_prometheus.middleware.PrometheusAfterMiddleware',
+    # 'django_prometheus.middleware.PrometheusAfterMiddleware',
 ]
 
 USE_X_FORWARDED_FOR = True
@@ -218,13 +218,14 @@ ASGI_APPLICATION = 'CRM.asgi.application'
 
 
 # Local DB
+
 # DATABASES = {
 
 #         'default': {
-#         'NAME': 'SUPERADMINDB',
+#         'NAME': 'superadmindb',
 #         'ENGINE': 'django.db.backends.postgresql_psycopg2',
 #         'USER': 'postgres',
-#         'PASSWORD': '1213',
+#         'PASSWORD': '123',
 #         'HOST': '127.0.0.1',
 #         'PORT': '5432'
 #     }
@@ -234,6 +235,7 @@ ASGI_APPLICATION = 'CRM.asgi.application'
 
 
 # ==========================================
+
 
 DATABASES = {
     'default': {
@@ -277,7 +279,6 @@ DATABASES = {
         'PORT': config('QINTRA_DB_PORT'),
     }
 }
-
 
 
 

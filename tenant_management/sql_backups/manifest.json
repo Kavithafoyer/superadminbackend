@@ -48,5 +48,15 @@
     "file_path": "D:\\superadmin_new\\superadminbackend\\tenant_management\\sql_backups\\hrm.sql",
     "size_bytes": 1008108,
     "updated_at": "2026-12-02T11:25:25.385424+00:00"
+  },
+  "pegatto_it": {
+    "slug": "pegatto_it",
+    "product_id": 6,
+    "product_name": "Pegatto IT",
+    "original_filename": "cbs db backup.sql",
+    "stored_filename": "pegatto_it.sql",
+    "file_path": "D:\\Shajitha\\BACKEND\\SUPERADMINGITCLONEBACKEND\\superadminbackend\\tenant_management\\sql_backups\\pegatto_it.sql",
+    "size_bytes": 13906889,
+    "updated_at": "2026-12-26T17:21:34.542027+00:00"
   }
 }

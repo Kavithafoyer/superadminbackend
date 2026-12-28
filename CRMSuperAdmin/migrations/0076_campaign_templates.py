@@ -9,6 +9,8 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('CRMSuperAdmin', '0075_campaign_leads'),
+        ('CRMUserAdmin', '0002_initial'),
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
     operations = [

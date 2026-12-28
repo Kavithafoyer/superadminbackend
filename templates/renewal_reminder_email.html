@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{ subject }}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f2fb;font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,'Helvetica Neue',Arial,sans-serif;color:#1e293b;-webkit-font-smoothing:antialiased;line-height:1.5;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f2fb;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border:1px solid #e5dff5;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(98,34,204,0.08);">
+          <!-- Header -->
+          <tr>
+            <td style="padding:26px 32px;background:{{ header_bg|default:'linear-gradient(135deg,#4c1d95 0%,#6222cc 100%)' }};background-color:{{ header_color|default:'#5b21b6' }};color:#ffffff;">
+              <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#ede9fe;">Pegatto Subscriptions</div>
+              <h1 style="margin:8px 0 4px;font-size:22px;font-weight:700;letter-spacing:-0.02em;color:#ffffff;line-height:1.25;">{{ heading }}</h1>
+              <div style="font-size:13px;color:#f1f5f9;">{{ badge_label }}</div>
+            </td>
+          </tr>
+
+          <!-- Body -->
+          <tr>
+            <td style="padding:28px 32px;">
+              <p style="margin:0 0 10px;font-size:15px;font-weight:600;color:#0f172a;">Hello {{ customer_name }},</p>
+              <p style="margin:0 0 20px;font-size:14px;color:#475569;line-height:1.6;white-space:pre-line;">{{ intro_text }}</p>
+
+              <!-- Subscription Summary Card -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;font-size:13px;">
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:10px 16px;font-weight:600;color:#64748b;background:#f8fafc;width:42%;">Subscription ID</th>
+                  <td style="padding:10px 16px;color:#6222cc;font-weight:700;">{{ subscription_id }}</td>
+                </tr>
+                {% if product_name %}
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:10px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Product</th>
+                  <td style="padding:10px 16px;color:#0f172a;font-weight:500;">{{ product_name }}</td>
+                </tr>
+                {% endif %}
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:10px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Plan</th>
+                  <td style="padding:10px 16px;color:#0f172a;font-weight:500;">{{ plan_name }}</td>
+                </tr>
+                {% if billing_cycle %}
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:10px 16px;font-weight:600;color:#64748b;background:#f8fafc;">Billing Cycle</th>
+                  <td style="padding:10px 16px;color:#0f172a;">{{ billing_cycle }}</td>
+                </tr>
+                {% endif %}
+                {% if renewal_date %}
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <th scope="row" align="left" style="padding:10px 16px;font-weight:600;color:#64748b;background:#f8fafc;">{% if is_confirmed %}Next Renewal Date{% else %}Renewal Date{% endif %}</th>
+                  <td style="padding:10px 16px;color:#0f172a;font-weight:600;">{{ renewal_date }}</td>
+                </tr>
+                {% endif %}
+                {% if amount_display %}
+                <tr style="background-color:#f5f3ff;">
+                  <th scope="row" align="left" style="padding:13px 16px;font-size:13px;font-weight:700;color:#4c1d95;">{% if is_confirmed %}Amount Paid{% else %}Renewal Amount{% endif %}</th>
+                  <td align="right" style="padding:13px 16px;font-size:16px;font-weight:800;color:#6222cc;font-variant-numeric:tabular-nums;">{{ amount_display }}</td>
+                </tr>
+                {% endif %}
+              </table>
+
+              {% if custom_message %}
+              <div style="margin-top:18px;padding:12px 16px;background-color:#f8fafc;border-left:3px solid #6222cc;border-radius:6px;font-size:13px;color:#334155;line-height:1.6;white-space:pre-line;">{{ custom_message }}</div>
+              {% endif %}
+
+              {% if pay_url %}
+              <table role="presentation" cellspacing="0" cellpadding="0" style="margin:26px 0 8px;">
+                <tr>
+                  <td align="center" style="border-radius:10px;background-color:#6222cc;">
+                    <a href="{{ pay_url }}" style="display:inline-block;padding:13px 28px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;letter-spacing:0.01em;">Renew Now &rarr;</a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:8px 0 0;font-size:12px;color:#64748b;">
+                Or open this secure checkout link directly:<br>
+                <a href="{{ pay_url }}" style="color:#6222cc;word-break:break-all;">{{ pay_url }}</a>
+              </p>
+              {% endif %}
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="padding:18px 32px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;text-align:center;">
+              Sent by <strong style="color:#334155;">Pegatto Subscription Management</strong> &middot; Need help? Reply to this email or contact billing support.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+

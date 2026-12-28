@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -6,7 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from tenant_management.models import TenantLifecycleProfile
-from .models import TicketManagement
+from .models import Account, PurchaseActivation, Subscriptions, TicketManagement
 from .serializer import TicketManagementSerializer
 from .views import TicketManagement_I
 
@@ -79,3 +80,68 @@ class TicketActions(APIView):
         serializer.is_valid(raise_exception=True)
         ticket = serializer.save(Created_By=request.user, Updated_By=request.user, Updated_Date=timezone.now())
         return Response({'id': ticket.pk, 'Ticket_No': ticket.TicketManagement_Id}, status=201)
+
+
+class ProductPurchasedCustomersAPI(APIView):
+    """Return distinct customers (Accounts) who purchased/subscribed to a given Product_Id."""
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        raw_pid = str(request.query_params.get('Product_Id') or request.query_params.get('product_id') or '').strip()
+        if not raw_pid:
+            return Response({'status': True, 'count': 0, 'data': []})
+        if not raw_pid.isdigit():
+            raise ValidationError({'Product_Id': 'A numeric Product_Id is required.'})
+        product_id = int(raw_pid)
+
+        sub_cust_ids = set(
+            Subscriptions.objects.filter(
+                Product_Id_id=product_id,
+                Is_Deleted=False,
+                Customer_Id__isnull=False,
+            )
+            .filter(Q(Is_Archived=False) | Q(Is_Archived__isnull=True))
+            .values_list('Customer_Id_id', flat=True)
+        )
+        po_cust_ids = set(
+            PurchaseActivation.objects.filter(
+                Product_Id_id=product_id,
+                Is_Deleted=False,
+                Customer_Id__isnull=False,
+            ).values_list('Customer_Id_id', flat=True)
+        )
+        tenant_pairs = list(
+            TenantLifecycleProfile.objects.filter(
+                product_id=product_id,
+                account_id__isnull=False,
+                account__Is_Deleted=False,
+            ).values_list('account_id', 'id')
+        )
+        tenant_by_account = {}
+        for acc_id, tid in tenant_pairs:
+            tenant_by_account.setdefault(acc_id, tid)
+
+        customer_ids = sub_cust_ids | po_cust_ids | set(tenant_by_account.keys())
+        if not customer_ids:
+            return Response({'status': True, 'count': 0, 'data': []})
+
+        accounts_qs = Account.objects.filter(
+            id__in=customer_ids,
+            Is_Deleted=False,
+        ).order_by('Organization_Name', 'Contact_Name', 'id')
+
+        data = []
+        for acc in accounts_qs:
+            customer_name = (acc.Organization_Name or acc.Contact_Name or f'Customer #{acc.id}').strip()
+            data.append({
+                'id': acc.id,
+                'Account_Id': acc.Account_Id or f'ACC-{acc.id}',
+                'Customer_Name': customer_name,
+                'Organization_Name': acc.Organization_Name or customer_name,
+                'Contact_Name': (acc.Contact_Name or '').strip(),
+                'Mail': (acc.Mail or '').strip(),
+                'Phone_Number': (acc.Phone_Number or '').strip(),
+                'Tenant_Id': tenant_by_account.get(acc.id),
+            })
+
+        return Response({'status': True, 'count': len(data), 'data': data})

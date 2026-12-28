@@ -6779,10 +6779,134 @@ class PartnerAdminAccessSerializers(serializers.ModelSerializer):
 
 
 class AccessGroupSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = AccessGroup
         fields = '__all__'
+        extra_kwargs = {
+            'Users': {'required': False},
+            'Roles': {'required': False},
+            'Products': {'required': False},
+            'Permissions': {'required': False},
+        }
+
+    def validate(self, attrs):
+        instance = self.instance
+        org = attrs.get('Organization_Id', getattr(instance, 'Organization_Id', None))
+        group_name = attrs.get('Group_Name', getattr(instance, 'Group_Name', None))
+
+        if not group_name or not str(group_name).strip():
+            raise serializers.ValidationError({
+                'Group_Name': 'Group Name is required.'
+            })
+        group_name = str(group_name).strip()
+        attrs['Group_Name'] = group_name
+
+        if org is None:
+            raise serializers.ValidationError({
+                'Organization_Id': 'Organization is required.'
+            })
+
+        dup_qs = AccessGroup.objects.filter(
+            Organization_Id=org,
+            Group_Name__iexact=group_name,
+            Is_Deleted=False,
+        )
+        if instance is not None:
+            dup_qs = dup_qs.exclude(id=instance.id)
+        if dup_qs.exists():
+            raise serializers.ValidationError({
+                'Group_Name': f'An active Access Group named "{group_name}" already exists in this organization.'
+            })
+
+        users = attrs.get('Users')
+        if users is not None:
+            for u in users:
+                if not u.is_active:
+                    raise serializers.ValidationError({
+                        'Users': f'User "{u.get_full_name().strip() or u.username}" is inactive.'
+                    })
+                u_org_id = getattr(u, 'Organization_Id_id', None)
+                if u_org_id and u_org_id != org.id:
+                    raise serializers.ValidationError({
+                        'Users': f'User "{u.get_full_name().strip() or u.username}" belongs to a different organization.'
+                    })
+
+        products = attrs.get('Products')
+        if products is not None:
+            for prod in products:
+                if getattr(prod, 'Is_Deleted', False):
+                    raise serializers.ValidationError({
+                        'Products': f'Product "{prod.Product_Name}" is deleted.'
+                    })
+
+        is_active = attrs.get('is_active', getattr(instance, 'is_active', True))
+        if 'Status' not in attrs:
+            attrs['Status'] = 'Active' if is_active else 'Inactive'
+
+        return attrs
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+
+        users_qs = instance.Users.all().order_by('id')
+        roles_qs = instance.Roles.prefetch_related('permissions').all().order_by('id')
+        products_qs = instance.Products.all().order_by('id')
+        perms_qs = instance.Permissions.select_related('content_type').all().order_by('id')
+
+        inherited_perm_ids = set()
+        roles_details = []
+        for r in roles_qs:
+            r_perm_ids = [p.id for p in r.permissions.all()]
+            inherited_perm_ids.update(r_perm_ids)
+            roles_details.append({
+                'id': r.id,
+                'name': r.name,
+                'Permission_Ids': r_perm_ids,
+            })
+
+        users_details = [
+            {
+                'id': u.id,
+                'Name': (u.get_full_name().strip() or u.get_username()),
+                'Email': u.email,
+                'Role_Name': getattr(getattr(u, 'Role_Id', None), 'name', None) or getattr(u, 'Designation', None),
+                'is_active': u.is_active,
+            }
+            for u in users_qs
+        ]
+
+        products_details = [
+            {
+                'id': p.id,
+                'Product_Name': p.Product_Name,
+                'Product_Code': getattr(p, 'Product_Code', None),
+                'Status': getattr(p, 'Status', None),
+                'is_active': getattr(p, 'is_active', True),
+            }
+            for p in products_qs
+        ]
+
+        permissions_details = [
+            {
+                'id': perm.id,
+                'codename': perm.codename,
+                'name': perm.name,
+                'app_label': perm.content_type.app_label if perm.content_type else None,
+                'model': perm.content_type.model if perm.content_type else None,
+            }
+            for perm in perms_qs
+        ]
+
+        data['User_Count'] = len(users_details)
+        data['Role_Count'] = len(roles_details)
+        data['Product_Count'] = len(products_details)
+        data['Permission_Count'] = len(permissions_details)
+        data['Users_Details'] = users_details
+        data['Roles_Details'] = roles_details
+        data['Products_Details'] = products_details
+        data['Permissions_Details'] = permissions_details
+        data['Inherited_Permission_Ids'] = sorted(inherited_perm_ids)
+        return data
 
 class AccessGroupSerializers(serializers.ModelSerializer):
 
@@ -6871,6 +6995,18 @@ class TicketUserSerializer(serializers.ModelSerializer):
 
 
 class TicketTenantSerializer(serializers.ModelSerializer):
+    account_name = serializers.SerializerMethodField()
+    account_code = serializers.SerializerMethodField()
+
+    def get_account_name(self, obj):
+        if getattr(obj, 'account', None):
+            return obj.account.Organization_Name or obj.account.Contact_Name
+        return None
+
+    def get_account_code(self, obj):
+        if getattr(obj, 'account', None):
+            return obj.account.Account_Id
+        return None
 
     class Meta:
         model = TenantLifecycleProfile
@@ -6879,7 +7015,9 @@ class TicketTenantSerializer(serializers.ModelSerializer):
             'tenant_code',
             'tenant_name',
             'subdomain',
-            'product_name'
+            'product_name',
+            'account_name',
+            'account_code',
         ]
 
 class TicketProductSerializer(serializers.ModelSerializer):
@@ -6972,14 +7110,15 @@ class TicketManagementSerializer(serializers.ModelSerializer):
         # Customer Ticket Validation
         if ticket_type == 'Customer':
 
-            if not tenant and not (
+            requester_name = get_value('Name')
+            if not tenant and not product and not requester_name and not (
                 is_legacy_partial
                 and 'Tenant_Id' not in attrs
                 and not type_name_in_input
                 and getattr(instance, 'Tenant_Id_id', None) is None
             ):
                 raise serializers.ValidationError({
-                    'Tenant_Id': 'Tenant is required'
+                    'Tenant_Id': 'Customer or Tenant is required'
                 })
 
             if partner or partner_member:
@@ -6989,6 +7128,28 @@ class TicketManagementSerializer(serializers.ModelSerializer):
                         'for customer tickets'
                     )
                 })
+
+            assigned_to = get_value('Assigned_To')
+            next_status = str(get_value('Ticket_Status') or 'New').strip()
+            restricted_statuses = {'In Progress', 'Testing', 'Fixed'}
+            if instance is None:
+                if not assigned_to and next_status in restricted_statuses:
+                    raise serializers.ValidationError({
+                        'Ticket_Status': (
+                            'Newly created unassigned customer tickets must remain New '
+                            'and cannot start as In Progress, Testing, or Fixed.'
+                        )
+                    })
+                if not assigned_to and 'Ticket_Status' not in attrs:
+                    attrs['Ticket_Status'] = 'New'
+            else:
+                if 'Ticket_Status' in attrs and next_status in restricted_statuses and not assigned_to:
+                    raise serializers.ValidationError({
+                        'Ticket_Status': (
+                            'Cannot move an unassigned ticket to In Progress, Testing, or Fixed. '
+                            'Assign the ticket first.'
+                        )
+                    })
 
         # Partner Ticket Validation
         elif ticket_type == 'Partner':
@@ -7003,7 +7164,7 @@ class TicketManagementSerializer(serializers.ModelSerializer):
                     'Partner_Id': 'Invalid partner'
                 })
 
-            if partner.Organization_Id_id != organization.pk:
+            if partner.Organization_Id_id is not None and partner.Organization_Id_id != organization.pk:
                 raise serializers.ValidationError({
                     'Partner_Id': 'Invalid partner organization'
                 })
@@ -7144,9 +7305,15 @@ class TicketManagementSerializers(serializers.ModelSerializer):
     def get_Customer_Name(self, obj):
 
         if obj.Tenant_Id:
+            if getattr(obj.Tenant_Id, 'account', None):
+                return (
+                    obj.Tenant_Id.account.Organization_Name
+                    or obj.Tenant_Id.account.Contact_Name
+                    or obj.Tenant_Id.tenant_name
+                )
             return obj.Tenant_Id.tenant_name
 
-        return None
+        return obj.Name or None
 
     def get_Product_Name(self, obj):
 
@@ -7334,10 +7501,130 @@ class AdminActivityLogListSerializer(serializers.ModelSerializer):
 
 
 class SupportTeamSerializer(serializers.ModelSerializer):
+    Team_Name = serializers.CharField(required=False, allow_blank=True, allow_null=True, default='')
 
     class Meta:
         model = SupportTeam
         fields = '__all__'
+        validators = []
+        extra_kwargs = {
+            'Team_Members': {'required': False},
+        }
+
+    def validate(self, attrs):
+        instance = self.instance
+        org = attrs.get('Organization_Id', getattr(instance, 'Organization_Id', None))
+        access_group = attrs.get('AccessGroup_Id', getattr(instance, 'AccessGroup_Id', None))
+        product = attrs.get('Product_Id', getattr(instance, 'Product_Id', None))
+        team_lead = attrs.get('Team_Lead', getattr(instance, 'Team_Lead', None))
+        ticket_level = attrs.get('Ticket_Level', getattr(instance, 'Ticket_Level', None))
+        is_active = attrs.get('is_active', getattr(instance, 'is_active', True))
+
+        if instance is None and not access_group:
+            raise serializers.ValidationError({
+                'AccessGroup_Id': 'Access Group is required for new support group configurations.'
+            })
+
+        if access_group is not None:
+            if access_group.Is_Deleted or not access_group.is_active:
+                raise serializers.ValidationError({
+                    'AccessGroup_Id': 'Selected Access Group is inactive or deleted.'
+                })
+
+            if org and access_group.Organization_Id_id != org.id:
+                raise serializers.ValidationError({
+                    'AccessGroup_Id': 'Selected Access Group does not belong to the authorized organization.'
+                })
+
+            if product and not access_group.Products.filter(id=product.id).exists():
+                raise serializers.ValidationError({
+                    'Product_Id': 'Selected Product is not associated with the selected Access Group.'
+                })
+
+            if team_lead:
+                if not team_lead.is_active:
+                    raise serializers.ValidationError({
+                        'Team_Lead': 'Selected Team Lead user account is inactive.'
+                    })
+                if not access_group.Users.filter(id=team_lead.id, is_active=True).exists():
+                    raise serializers.ValidationError({
+                        'Team_Lead': 'Selected Team Lead must be an active member of the selected Access Group.'
+                    })
+
+            # Sync legacy Team_Name from Access Group
+            attrs['Team_Name'] = access_group.Group_Name
+
+            if is_active and org and product and ticket_level:
+                dup_qs = SupportTeam.objects.filter(
+                    Organization_Id=org,
+                    Product_Id=product,
+                    AccessGroup_Id=access_group,
+                    Ticket_Level=ticket_level,
+                    is_active=True,
+                    Is_Deleted=False,
+                )
+                if instance is not None:
+                    dup_qs = dup_qs.exclude(id=instance.id)
+                if dup_qs.exists():
+                    raise serializers.ValidationError({
+                        'AccessGroup_Id': 'An active support group configuration already exists for this Organization, Product, Access Group, and Support Level.'
+                    })
+
+        return attrs
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['Team_Name'] = instance.resolved_team_name
+
+        ag = instance.AccessGroup_Id
+        data['AccessGroup_Details'] = (
+            {
+                'id': ag.id,
+                'Group_Name': ag.Group_Name,
+                'Description': ag.Description,
+                'Status': ag.Status,
+                'is_active': ag.is_active,
+            }
+            if ag
+            else None
+        )
+
+        prod = instance.Product_Id
+        data['Product_Details'] = (
+            {
+                'id': prod.id,
+                'Product_Name': prod.Product_Name,
+                'Product_Code': getattr(prod, 'Product_Code', None),
+            }
+            if prod
+            else None
+        )
+
+        lead = instance.Team_Lead
+        data['Team_Lead_Details'] = (
+            {
+                'id': lead.id,
+                'Name': (lead.get_full_name().strip() or lead.get_username()),
+                'Email': lead.email,
+                'is_active': lead.is_active,
+            }
+            if lead
+            else None
+        )
+
+        eligible_qs = instance.eligible_members_qs().order_by('id')
+        eligible_members = [
+            {
+                'id': u.id,
+                'Name': (u.get_full_name().strip() or u.get_username()),
+                'Email': u.email,
+                'is_active': u.is_active,
+            }
+            for u in eligible_qs
+        ]
+        data['Eligible_Members'] = eligible_members
+        data['Eligible_Members_Count'] = len(eligible_members)
+        return data
 
 class SupportTeamSerializers(serializers.ModelSerializer):
 
@@ -7452,6 +7739,414 @@ class TicketEscalateSerializer(serializers.Serializer):
         max_length=2000,
         trim_whitespace=True
     )
+
+
+# ===============================================================
+# Global Feature Flags Serializers
+# ===============================================================
+def _normalize_flag_type(raw):
+    val = str(raw or "boolean").strip().lower()
+    if "release" in val or "version" in val:
+        return "release"
+    if "config" in val or "value" in val:
+        return "configuration"
+    return "boolean"
+
+
+def _normalize_rollout_strategy(raw):
+    val = str(raw or "all_tenants").strip().lower()
+    if "percent" in val:
+        return "percentage"
+    if "selected" in val or "group" in val:
+        return "selected_tenants"
+    if "plan" in val:
+        return "by_plan"
+    return "all_tenants"
+
+
+def _resolve_m2m_items(raw_items, model_cls, lookup_fields):
+    """Resolve list of integer PKs or string codes/names into (pk_list, display_names)."""
+    if raw_items is None:
+        return None, None
+    if isinstance(raw_items, str):
+        raw_items = [x.strip() for x in raw_items.split(",") if x.strip()]
+    if not isinstance(raw_items, list):
+        return [], []
+    pks = []
+    names = []
+    for item in raw_items:
+        if isinstance(item, dict):
+            item_id = item.get("id")
+            item_name = item.get("name") or item.get("label") or item.get("code")
+            if item_id and str(item_id).isdigit():
+                pks.append(int(item_id))
+            if item_name:
+                names.append(str(item_name))
+            continue
+        txt = str(item).strip()
+        if not txt:
+            continue
+        if txt.isdigit():
+            pks.append(int(txt))
+            continue
+        names.append(txt)
+        q_filter = Q()
+        for f in lookup_fields:
+            q_filter |= Q(**{f"{f}__iexact": txt})
+        match = model_cls.objects.filter(q_filter, Is_Deleted=False).first()
+        if match:
+            pks.append(match.pk)
+    return list(dict.fromkeys(pks)), list(dict.fromkeys(names))
+
+
+class GlobalFeatureFlagTenantOverrideSerializer(serializers.ModelSerializer):
+    Flag_Key = serializers.CharField(source='Feature_Flag.Flag_Key', read_only=True)
+    Flag_Name = serializers.CharField(source='Feature_Flag.Flag_Name', read_only=True)
+
+    class Meta:
+        model = GlobalFeatureFlagTenantOverride
+        fields = '__all__'
+
+
+class GlobalFeatureFlagAuditLogSerializer(serializers.ModelSerializer):
+    Changed_By_Name = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = GlobalFeatureFlagAuditLog
+        fields = '__all__'
+
+    def get_Changed_By_Name(self, obj):
+        if obj.Changed_By:
+            return getattr(obj.Changed_By, 'username', None) or getattr(obj.Changed_By, 'email', None) or str(obj.Changed_By_id)
+        return 'System'
+
+
+class GlobalFeatureFlagSerializer(serializers.ModelSerializer):
+    Product_Details = serializers.SerializerMethodField(read_only=True)
+    Module_Details = serializers.SerializerMethodField(read_only=True)
+    Target_Plan_Details = serializers.SerializerMethodField(read_only=True)
+    Dependency_Details = serializers.SerializerMethodField(read_only=True)
+    Tenant_Override_Count = serializers.SerializerMethodField(read_only=True)
+    Scope = serializers.SerializerMethodField(read_only=True)
+    Created_By_Name = serializers.SerializerMethodField(read_only=True)
+    Updated_By_Name = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = GlobalFeatureFlag
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        if hasattr(data, 'dict'):
+            data = data.dict()
+        elif hasattr(data, 'copy'):
+            data = data.copy()
+
+        # Key/Code aliases from UI
+        if not data.get('Flag_Key'):
+            for alias in ('Key_Code', 'Key', 'Code', 'flag_key', 'key'):
+                if data.get(alias):
+                    data['Flag_Key'] = data.get(alias)
+                    break
+
+        if 'Flag_Type' in data:
+            data['Flag_Type'] = _normalize_flag_type(data.get('Flag_Type'))
+        if 'Rollout_Strategy' in data:
+            data['Rollout_Strategy'] = _normalize_rollout_strategy(data.get('Rollout_Strategy'))
+            if data['Rollout_Strategy'] == 'all_tenants' and 'Rollout_Percentage' not in data:
+                data['Rollout_Percentage'] = 100
+
+        # Resolve Products (IDs or names/codes)
+        raw_products = data.get('Products') if 'Products' in data else data.get('Product_Ids')
+        if raw_products is not None:
+            pks, names = _resolve_m2m_items(raw_products, ProductMaster, ('Product_Name', 'Product_Code', 'Product_Id'))
+            data['Products'] = pks
+            if names and not data.get('Product_Names'):
+                data['Product_Names'] = names
+
+        # Resolve Modules (IDs or names/codes)
+        raw_modules = data.get('Modules') if 'Modules' in data else data.get('Module_Ids')
+        if raw_modules is not None:
+            pks, names = _resolve_m2m_items(raw_modules, ModuleMaster, ('Module_name', 'Module_Code', 'Module_key'))
+            data['Modules'] = pks
+            if names and not data.get('Module_Names'):
+                data['Module_Names'] = names
+
+        # Resolve Target Plans
+        raw_plans = data.get('Target_Plans') if 'Target_Plans' in data else data.get('Plan_Ids')
+        if raw_plans is not None:
+            pks, names = _resolve_m2m_items(raw_plans, Plan, ('Plan_Name', 'Plan_Id'))
+            data['Target_Plans'] = pks
+            if names and not data.get('Target_Plan_Names'):
+                data['Target_Plan_Names'] = names
+
+        # Resolve Dependencies
+        raw_deps = data.get('Dependent_Flags') if 'Dependent_Flags' in data else data.get('Dependency_Ids')
+        if raw_deps is not None:
+            pks, _ = _resolve_m2m_items(raw_deps, GlobalFeatureFlag, ('Flag_Key', 'Flag_Name', 'Flag_Id'))
+            data['Dependent_Flags'] = pks
+
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        is_time_bound = attrs.get('Is_Time_Bound', getattr(self.instance, 'Is_Time_Bound', False))
+        start_dt = attrs.get('Start_Date', getattr(self.instance, 'Start_Date', None))
+        end_dt = attrs.get('End_Date', getattr(self.instance, 'End_Date', None))
+        if is_time_bound and start_dt and end_dt and end_dt < start_dt:
+            raise serializers.ValidationError({'End_Date': 'End_Date must be after Start_Date for time-bound flags.'})
+
+        flag_key = attrs.get('Flag_Key', getattr(self.instance, 'Flag_Key', None))
+        tenant_id = attrs.get('Tenant_Id', getattr(self.instance, 'Tenant_Id', None))
+        if flag_key:
+            dup_qs = GlobalFeatureFlag.objects.filter(
+                Flag_Key__iexact=str(flag_key).strip(),
+                Is_Deleted=False,
+            )
+            if tenant_id is None:
+                dup_qs = dup_qs.filter(Tenant_Id__isnull=True)
+            else:
+                dup_qs = dup_qs.filter(Tenant_Id=tenant_id)
+            if self.instance and self.instance.pk:
+                dup_qs = dup_qs.exclude(pk=self.instance.pk)
+            if dup_qs.exists():
+                raise serializers.ValidationError({'Flag_Key': f"Feature flag key '{flag_key}' already exists in this scope."})
+        return attrs
+
+    def get_Product_Details(self, obj):
+        items = [{'id': p.id, 'Product_Name': p.Product_Name, 'Product_Code': p.Product_Code} for p in obj.Products.filter(Is_Deleted=False)]
+        if items:
+            return items
+        return [{'id': None, 'Product_Name': n, 'Product_Code': n} for n in (obj.Product_Names or [])]
+
+    def get_Module_Details(self, obj):
+        items = [{'id': m.id, 'Module_Name': m.Module_name, 'Module_Code': m.Module_Code} for m in obj.Modules.filter(Is_Deleted=False)]
+        if items:
+            return items
+        return [{'id': None, 'Module_Name': n, 'Module_Code': n} for n in (obj.Module_Names or [])]
+
+    def get_Target_Plan_Details(self, obj):
+        items = [{'id': p.id, 'Plan_Name': p.Plan_Name, 'Plan_Id': p.Plan_Id} for p in obj.Target_Plans.filter(Is_Deleted=False)]
+        if items:
+            return items
+        return [{'id': None, 'Plan_Name': n, 'Plan_Id': None} for n in (obj.Target_Plan_Names or [])]
+
+    def get_Dependency_Details(self, obj):
+        return [
+            {'id': d.id, 'Flag_Id': d.Flag_Id, 'Flag_Key': d.Flag_Key, 'Display_Name': d.Display_Name}
+            for d in obj.Dependent_Flags.filter(Is_Deleted=False)
+        ]
+
+    def get_Tenant_Override_Count(self, obj):
+        return obj.tenant_overrides.filter(Is_Deleted=False).count()
+
+    def get_Scope(self, obj):
+        return 'Tenant' if obj.Tenant_Id is not None else 'Global'
+
+    def get_Created_By_Name(self, obj):
+        if obj.Created_By:
+            return getattr(obj.Created_By, 'username', None) or getattr(obj.Created_By, 'email', None)
+        return None
+
+    def get_Updated_By_Name(self, obj):
+        if obj.Updated_By:
+            return getattr(obj.Updated_By, 'username', None) or getattr(obj.Updated_By, 'email', None)
+        return None
+
+
+class GlobalFeatureFlagSerializers(GlobalFeatureFlagSerializer):
+    Tenant_Overrides = serializers.SerializerMethodField(read_only=True)
+    Audit_Logs = serializers.SerializerMethodField(read_only=True)
+
+    class Meta(GlobalFeatureFlagSerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+    def get_Tenant_Overrides(self, obj):
+        return GlobalFeatureFlagTenantOverrideSerializer(
+            obj.tenant_overrides.filter(Is_Deleted=False),
+            many=True,
+        ).data
+
+    def get_Audit_Logs(self, obj):
+        return GlobalFeatureFlagAuditLogSerializer(
+            obj.audit_logs.all()[:20],
+            many=True,
+        ).data
+
+
+# ===============================================================
+# Data Retention Policy Serializers
+# ===============================================================
+POST_ACTION_LABELS = {
+    'delete_permanently': 'Delete Permanently',
+    'archive_read_only': 'Archive (Read-Only)',
+    'anonymize_pii': 'Anonymize (Mask PII)',
+    'export_and_delete': 'Export & Then Delete',
+}
+
+
+def _normalize_retention_unit(raw):
+    val = str(raw or 'Years').strip().lower()
+    if val.startswith('day'):
+        return 'Days'
+    if val.startswith('month'):
+        return 'Months'
+    return 'Years'
+
+
+def _normalize_post_action(raw):
+    val = str(raw or 'archive_read_only').strip().lower()
+    if 'anonymize' in val or 'mask' in val or 'pii' in val:
+        return 'anonymize_pii'
+    if 'export' in val:
+        return 'export_and_delete'
+    if 'archive' in val or 'read' in val:
+        return 'archive_read_only'
+    if 'delete' in val or 'permanent' in val:
+        return 'delete_permanently'
+    return 'archive_read_only'
+
+
+def build_policy_lifecycle(policy):
+    """Build the 3-step Policy Lifecycle preview shown in the Data Retention editor."""
+    period = int(getattr(policy, 'Retention_Period', 3) or 3)
+    unit = getattr(policy, 'Retention_Unit', 'Years') or 'Years'
+    keep_backup = bool(getattr(policy, 'Keep_Backup_After_Deletion', False))
+    backup_days = int(getattr(policy, 'Backup_Period_Days', 0) or 0)
+    post_action = getattr(policy, 'Post_Action', 'archive_read_only') or 'archive_read_only'
+
+    stages = [
+        {'step': 'active', 'label': f'Active (0-{period} {unit})', 'status': 'active'},
+    ]
+    if post_action == 'archive_read_only':
+        if keep_backup and backup_days > 0:
+            stages.append({'step': 'archive', 'label': f'Archive ({backup_days} Days)', 'status': 'archive'})
+        else:
+            stages.append({'step': 'archive', 'label': 'Archive (Read-Only)', 'status': 'archive'})
+        stages.append({'step': 'final', 'label': 'Delete (Permanent)', 'status': 'final'})
+    elif post_action == 'anonymize_pii':
+        if keep_backup and backup_days > 0:
+            stages.append({'step': 'backup', 'label': f'Backup ({backup_days} Days)', 'status': 'archive'})
+        stages.append({'step': 'final', 'label': 'Anonymize (Mask PII)', 'status': 'final'})
+    elif post_action == 'export_and_delete':
+        if keep_backup and backup_days > 0:
+            stages.append({'step': 'export', 'label': f'Export & Backup ({backup_days} Days)', 'status': 'archive'})
+        else:
+            stages.append({'step': 'export', 'label': 'Export Snapshot', 'status': 'archive'})
+        stages.append({'step': 'final', 'label': 'Delete (Permanent)', 'status': 'final'})
+    else:
+        if keep_backup and backup_days > 0:
+            stages.append({'step': 'backup', 'label': f'Short-Term Backup ({backup_days} Days)', 'status': 'archive'})
+        stages.append({'step': 'final', 'label': 'Delete (Permanent)', 'status': 'final'})
+    return stages
+
+
+class DataRetentionPolicyAuditLogSerializer(serializers.ModelSerializer):
+    Changed_By_Name = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = DataRetentionPolicyAuditLog
+        fields = '__all__'
+
+    def get_Changed_By_Name(self, obj):
+        if obj.Changed_By:
+            return getattr(obj.Changed_By, 'username', None) or getattr(obj.Changed_By, 'email', None) or str(obj.Changed_By_id)
+        return 'System'
+
+
+class DataRetentionPolicySerializer(serializers.ModelSerializer):
+    Retention_Display = serializers.SerializerMethodField(read_only=True)
+    Module_Data_Type = serializers.SerializerMethodField(read_only=True)
+    Post_Action_Label = serializers.SerializerMethodField(read_only=True)
+    Policy_Lifecycle = serializers.SerializerMethodField(read_only=True)
+    Scope = serializers.SerializerMethodField(read_only=True)
+    Is_Override = serializers.SerializerMethodField(read_only=True)
+    Created_By_Name = serializers.SerializerMethodField(read_only=True)
+    Updated_By_Name = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = DataRetentionPolicy
+        fields = '__all__'
+
+    def to_internal_value(self, data):
+        if hasattr(data, 'dict'):
+            data = data.dict()
+        elif hasattr(data, 'copy'):
+            data = data.copy()
+
+        if 'Module' in data and not data.get('Module_Name'):
+            data['Module_Name'] = data.get('Module')
+        if 'Scope' in data and 'Scope_Items' not in data:
+            raw_scope = data.get('Scope')
+            if isinstance(raw_scope, list):
+                data['Scope_Items'] = raw_scope
+        if 'Retention_Unit' in data:
+            data['Retention_Unit'] = _normalize_retention_unit(data.get('Retention_Unit'))
+        if 'Post_Action' in data:
+            data['Post_Action'] = _normalize_post_action(data.get('Post_Action'))
+
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        policy_name = attrs.get('Policy_Name', getattr(self.instance, 'Policy_Name', None))
+        tenant_id = attrs.get('Tenant_Id', getattr(self.instance, 'Tenant_Id', None))
+        if policy_name:
+            dup_qs = DataRetentionPolicy.objects.filter(
+                Policy_Name__iexact=str(policy_name).strip(),
+                Is_Deleted=False,
+            )
+            if tenant_id is None:
+                dup_qs = dup_qs.filter(Tenant_Id__isnull=True)
+            else:
+                dup_qs = dup_qs.filter(Tenant_Id=tenant_id)
+            if self.instance and self.instance.pk:
+                dup_qs = dup_qs.exclude(pk=self.instance.pk)
+            if dup_qs.exists():
+                raise serializers.ValidationError({'Policy_Name': f"Retention policy '{policy_name}' already exists in this scope."})
+        return attrs
+
+    def get_Retention_Display(self, obj):
+        return f"{obj.Retention_Period} {obj.Retention_Unit}"
+
+    def get_Module_Data_Type(self, obj):
+        return f"{obj.Module_Name} / {obj.Data_Type}"
+
+    def get_Post_Action_Label(self, obj):
+        return POST_ACTION_LABELS.get(obj.Post_Action, obj.Post_Action)
+
+    def get_Policy_Lifecycle(self, obj):
+        return build_policy_lifecycle(obj)
+
+    def get_Scope(self, obj):
+        return 'Tenant' if obj.Tenant_Id is not None else 'Global'
+
+    def get_Is_Override(self, obj):
+        return bool(obj.Parent_Policy_id)
+
+    def get_Created_By_Name(self, obj):
+        if obj.Created_By:
+            return getattr(obj.Created_By, 'username', None) or getattr(obj.Created_By, 'email', None)
+        return None
+
+    def get_Updated_By_Name(self, obj):
+        if obj.Updated_By:
+            return getattr(obj.Updated_By, 'username', None) or getattr(obj.Updated_By, 'email', None)
+        return None
+
+
+class DataRetentionPolicySerializers(DataRetentionPolicySerializer):
+    Audit_Logs = serializers.SerializerMethodField(read_only=True)
+
+    class Meta(DataRetentionPolicySerializer.Meta):
+        fields = '__all__'
+        depth = 1
+
+    def get_Audit_Logs(self, obj):
+        return DataRetentionPolicyAuditLogSerializer(
+            obj.audit_logs.all()[:20],
+            many=True,
+        ).data
+
+
 
 
 

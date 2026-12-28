@@ -1294,7 +1294,7 @@ class TenantExportDeletionJobListCreateAPIView(APIView):
             prefix = 'EXP' if data.get('action') == 'Export' else 'DEL'
             data['job_id'] = _generate_prefixed_code(TenantExportDeletionJob, 'job_id', prefix, 9)
         if not data.get('file_size') and data.get('action') == 'Export':
-            data['file_size'] = f"{random.uniform(0.5, 3.5):.1f} GB"
+            data['file_size'] = 'Calculating...'
         if not data.get('tenant') and data.get('tenant_name'):
             matched = TenantLifecycleProfile.objects.filter(
                 tenant_name__iexact=str(data.get('tenant_name')).strip()
@@ -1623,6 +1623,17 @@ class TenantRetentionSettingListCreateAPIView(APIView):
                 'status': request.data.get('status', 'Active'),
             }
         )
+        try:
+            from CRMSuperAdmin.tenant_module_store import sync_tenant_retention_policy
+            sync_tenant_retention_policy(
+                tenant_name,
+                retention.data_retention,
+                retention.post_retention_action,
+                retention.status,
+                request.data if isinstance(request.data, dict) else {},
+            )
+        except Exception:
+            pass
         return Response({'status': True, 'data': TenantRetentionSettingSerializer(retention).data})
 
 
