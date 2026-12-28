@@ -9,7 +9,7 @@ from CRMSuperAdmin.extension_invoice_delivery import (
 
 from django.urls import path
 from CRMSuperAdmin.views import *
-from .customer_tickets import TicketActions, TicketTenants
+from .customer_tickets import ProductPurchasedCustomersAPI, TicketActions, TicketTenants
 from partner.views import PartnerMailConfigurationCRUD
 
 from .revenue_reports import RevenueReportsDashboardAPI, RevenueReportsBreakdownAPI
@@ -20,6 +20,7 @@ from .revenue_filters import RevenueReportsFiltersAPI
 
 urlpatterns=[
     path('TicketTenants/', TicketTenants.as_view()),
+    path('TicketProductCustomers/', ProductPurchasedCustomersAPI.as_view(), name='ticket-product-customers'),
     path('CustomerTickets/', TicketActions.as_view()),
     path('RevenueReportsFiltersAPI/', RevenueReportsFiltersAPI.as_view(), name='revenue-reports-filters'),
     path('RevenueReportsExportAPI/', RevenueReportsExportAPI.as_view(), name='revenue-reports-export'),
@@ -808,6 +809,11 @@ path('RenewalDetail/', RenewalDetailAPI.as_view(), name='renewal-detail'),
 path('RenewalDetail/<int:pk>/', RenewalDetailAPI.as_view(), name='renewal-detail-pk'),
 path('RenewalPreview/', RenewalPreviewAPI.as_view(), name='renewal-preview'),
 path('RenewalProcess/', RenewalProcessAPI.as_view(), name='renewal-process'),
+path('RenewalInitiate/', RenewalProcessAPI.as_view(), name='renewal-initiate'),
+path('RenewalPaymentLink/', RenewalPaymentLinkAPI.as_view(), name='renewal-payment-link'),
+path('SubscriptionGracePeriodExtend/', SubscriptionGracePeriodExtendAPI.as_view(), name='subscription-grace-extend'),
+path('SubscriptionRenewalHistory/', SubscriptionRenewalHistoryAPI.as_view(), name='subscription-renewal-history'),
+path('SubscriptionReminderHistory/', SubscriptionReminderHistoryAPI.as_view(), name='subscription-reminder-history'),
 path('RenewalBatchProcess/', RenewalBatchProcessAPI.as_view(), name='renewal-batch-process'),
 path('RenewalModifyTerms/', RenewalModifyTermsAPI.as_view(), name='renewal-modify-terms'),
 path('RenewalQuoteGenerate/', RenewalQuoteGenerateAPI.as_view(), name='renewal-quote-generate'),

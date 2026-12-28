@@ -213,8 +213,56 @@ class PartnerWithoutPagination(APIView):
             from rest_framework.response import Response
             return Response(referral_list_options("Partner", request.user))
         try:
-            video = Partner.objects.filter(Q(Is_Deleted__exact=False)).order_by('-pk')
-            serialize = PartnerSerializers(video, many=True)
+            qs = Partner.objects.filter(Q(Is_Deleted__exact=False)).order_by('-pk')
+            product_id = (
+                request.query_params.get("Product_Id")
+                or request.query_params.get("product_id")
+                or ""
+            ).strip()
+            product_name = (
+                request.query_params.get("product")
+                or request.query_params.get("Product_Name")
+                or ""
+            ).strip()
+            if product_id or product_name:
+                target_names = set()
+                target_ids = set()
+                if product_id.isdigit():
+                    target_ids.add(int(product_id))
+                    from CRMSuperAdmin.models import ProductMaster
+                    pm = ProductMaster.objects.filter(id=int(product_id), Is_Deleted=False).first()
+                    if pm:
+                        if pm.Product_Name:
+                            target_names.add(pm.Product_Name.strip().lower())
+                        if getattr(pm, "Product_Code", None):
+                            target_names.add(pm.Product_Code.strip().lower())
+                if product_name:
+                    target_names.add(product_name.lower())
+
+                matched_partners = []
+                for p in qs:
+                    prods = p.Products if isinstance(p.Products, list) else []
+                    hit = False
+                    for item in prods:
+                        if isinstance(item, dict):
+                            item_id = item.get("id") or item.get("Product_Id")
+                            item_name = str(item.get("Product_Name") or item.get("name") or "").strip().lower()
+                            if (item_id is not None and str(item_id).isdigit() and int(item_id) in target_ids) or (item_name and item_name in target_names):
+                                hit = True
+                                break
+                        elif isinstance(item, int) and item in target_ids:
+                            hit = True
+                            break
+                        else:
+                            s = str(item).strip()
+                            if (s.isdigit() and int(s) in target_ids) or (s.lower() in target_names):
+                                hit = True
+                                break
+                    if hit:
+                        matched_partners.append(p)
+                qs = matched_partners
+
+            serialize = PartnerSerializers(qs, many=True)
             output = JSONRenderer().render(serialize.data)
             return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
         except Exception as e:

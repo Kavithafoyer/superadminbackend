@@ -218,6 +218,7 @@ ASGI_APPLICATION = 'CRM.asgi.application'
 
 
 # Local DB
+
 # DATABASES = {
 
 #         'default': {
@@ -234,6 +235,7 @@ ASGI_APPLICATION = 'CRM.asgi.application'
 
 
 # ==========================================
+
 
 DATABASES = {
     'default': {
@@ -277,6 +279,7 @@ DATABASES = {
         'PORT': config('QINTRA_DB_PORT'),
     }
 }
+
 
 
 # LOCAL DB
