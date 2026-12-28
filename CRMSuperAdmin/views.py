@@ -2620,6 +2620,302 @@ class CustomerProductListWithoutPagination(APIView):
             )
 
 
+class PlanAddonsModulesFeaturesWithoutPagination(APIView):
+    """Return unpaginated addons, modules, and features linked to a given Plan_Id."""
+
+    @staticmethod
+    def _resolve_plan(raw_plan):
+        val = str(raw_plan).strip()
+        qs = Plan.objects.filter(Is_Deleted=False).select_related('Product', 'ProductEdition_id')
+        if val.isdigit():
+            return qs.filter(id=int(val)).first() or qs.filter(Plan_Id__iexact=val).first()
+        return qs.filter(Q(Plan_Id__iexact=val) | Q(Plan_Name__iexact=val)).first()
+
+    @staticmethod
+    def _serialize_plan(plan_obj):
+        prod = getattr(plan_obj, 'Product', None)
+        ed = getattr(plan_obj, 'ProductEdition_id', None)
+        return {
+            "id": plan_obj.id,
+            "Plan_Id": plan_obj.Plan_Id,
+            "Plan_Name": plan_obj.Plan_Name,
+            "Plantype": plan_obj.Plantype,
+            "billing_cycle": plan_obj.billing_cycle,
+            "Product_id": plan_obj.Product_id,
+            "Product_Code": prod.Product_Code if prod else None,
+            "Product_Name": prod.Product_Name if prod else None,
+            "ProductEdition_id": plan_obj.ProductEdition_id_id,
+            "ProductEdition_Name": (ed.Edition_Name if ed else plan_obj.ProductEdition_Name),
+            "No_Of_Users": plan_obj.No_Of_Users,
+            "AllocatedStorage": plan_obj.AllocatedStorage,
+            "UnitPrice": plan_obj.UnitPrice,
+            "TotalAmount": plan_obj.TotalAmount,
+            "Currency_Type": plan_obj.Currency_Type,
+            "Is_Active_Flg": plan_obj.Is_Active_Flg,
+        }
+
+    @staticmethod
+    def _serialize_addon(addon):
+        cat = getattr(addon, 'Addon_Category', None)
+        return {
+            "id": addon.id,
+            "AddonMaster_Id": addon.AddonMaster_Id,
+            "Addon_Code": addon.Addon_Code,
+            "Addon_Name": addon.Addon_Name,
+            "Description": addon.Description,
+            "Category": (cat.Category_Name if cat else None) or addon.Category,
+            "Billing_Cycle": addon.Billing_Cycle,
+            "Price": addon.Price,
+            "Tax": addon.Tax,
+            "TaxPercentage": addon.TaxPercentage,
+            "TaxAmount": addon.TaxAmount,
+            "TotalAmount": addon.TotalAmount,
+            "Currency_code": addon.Currency_code,
+            "NoofUsers": addon.NoofUsers,
+            "Features": addon.Features or [],
+            "License_Model": addon.License_Model,
+            "Status": addon.Status,
+            "Is_Active": addon.Is_Active,
+        }
+
+    @staticmethod
+    def _serialize_module(mod):
+        prod = getattr(mod, 'Product_Id', None)
+        cat = getattr(mod, 'ProductCategory_id', None)
+        return {
+            "id": mod.id,
+            "ModuleMasterId": mod.ModuleMasterId,
+            "Module_Code": mod.Module_Code,
+            "Module_Name": mod.Module_name,
+            "Module_key": mod.Module_key,
+            "Module_Type": mod.Module_Type,
+            "Description": mod.Description,
+            "Product_Id": mod.Product_Id_id,
+            "Product_Name": prod.Product_Name if prod else None,
+            "Category_id": mod.ProductCategory_id_id,
+            "Category_Name": (cat.Category_Name if cat else None) or mod.ProductCategory,
+            "Route": mod.Route,
+            "Icon": mod.Icon,
+            "Status": mod.Status,
+            "Is_active": mod.Is_active,
+        }
+
+    @staticmethod
+    def _feature_entry(feat, *, is_included=True, feature_price=0.0, plan_feature_row=None, source="PlanFeature"):
+        mod = getattr(feat, 'Module_Id', None)
+        return {
+            "id": feat.id,
+            "plan_feature_id": plan_feature_row.id if plan_feature_row else None,
+            "PlanFeature_Id": plan_feature_row.PlanFeature_Id if plan_feature_row else None,
+            "Feature_Id": feat.Feature_Id,
+            "Feature_Code": feat.Feature_Code,
+            "Feature_Name": feat.Feature_Name,
+            "Description": feat.Description,
+            "Module_Id": feat.Module_Id_id,
+            "Module_Name": mod.Module_name if mod else None,
+            "Product_Id": feat.Product_Id_id,
+            "Is_Included": bool(is_included),
+            "Feature_Price": float(feature_price or 0),
+            "Is_Active": feat.Is_Active,
+            "source": source,
+        }
+
+    def _collect_features_and_module_links(self, plan):
+        features_data = []
+        seen_feature_ids = set()
+        seen_feature_names = set()
+        included_feature_ids = set()
+        included_module_ids = set()
+
+        def _record_included(feat):
+            included_feature_ids.add(feat.id)
+            if feat.Module_Id_id:
+                included_module_ids.add(feat.Module_Id_id)
+
+        # 1. Explicit PlanFeature mappings
+        pf_qs = (
+            PlanFeature.objects.filter(Plan_Id=plan, Is_Deleted=False, Is_Active=True)
+            .select_related('Feature_Id', 'Feature_Id__Module_Id', 'Feature_Id__Product_Id')
+            .order_by('id')
+        )
+        for pf in pf_qs:
+            feat = getattr(pf, 'Feature_Id', None)
+            if not feat or feat.Is_Deleted:
+                continue
+            seen_feature_ids.add(feat.id)
+            if feat.Feature_Name:
+                seen_feature_names.add(feat.Feature_Name.strip().lower())
+            if pf.Is_Included:
+                _record_included(feat)
+            features_data.append(
+                self._feature_entry(
+                    feat,
+                    is_included=pf.Is_Included,
+                    feature_price=pf.Feature_Price,
+                    plan_feature_row=pf,
+                    source="PlanFeature",
+                )
+            )
+
+        # 2. Direct Plan.Product_Feature M2M
+        m2m_qs = (
+            plan.Product_Feature.filter(Is_Deleted=False, Is_Active=True)
+            .select_related('Module_Id', 'Product_Id')
+            .order_by('id')
+        )
+        for feat in m2m_qs:
+            if feat.id in seen_feature_ids:
+                continue
+            seen_feature_ids.add(feat.id)
+            if feat.Feature_Name:
+                seen_feature_names.add(feat.Feature_Name.strip().lower())
+            _record_included(feat)
+            features_data.append(self._feature_entry(feat, source="Product_Feature"))
+
+        # 3. Legacy / inline Plan.Plan_price JSON list
+        if isinstance(plan.Plan_price, list) and plan.Plan_price:
+            catalog_by_name = {}
+            if plan.Product_id:
+                for cf in ProductFeature.objects.filter(
+                    Product_Id_id=plan.Product_id, Is_Deleted=False, Is_Active=True
+                ).select_related('Module_Id'):
+                    if cf.Feature_Name:
+                        catalog_by_name[cf.Feature_Name.strip().lower()] = cf
+
+            for item in plan.Plan_price:
+                if isinstance(item, dict):
+                    fname = str(item.get('feature_name') or item.get('name') or '').strip()
+                    fprice = item.get('price') or 0
+                else:
+                    fname = str(item or '').strip()
+                    fprice = 0
+                if not fname or fname.lower() in seen_feature_names:
+                    continue
+                seen_feature_names.add(fname.lower())
+                matched_feat = catalog_by_name.get(fname.lower())
+                if matched_feat:
+                    seen_feature_ids.add(matched_feat.id)
+                    _record_included(matched_feat)
+                    features_data.append(
+                        self._feature_entry(
+                            matched_feat,
+                            feature_price=fprice,
+                            source="Plan_price",
+                        )
+                    )
+                else:
+                    features_data.append({
+                        "id": None,
+                        "plan_feature_id": None,
+                        "PlanFeature_Id": None,
+                        "Feature_Id": None,
+                        "Feature_Code": None,
+                        "Feature_Name": fname,
+                        "Description": None,
+                        "Module_Id": None,
+                        "Module_Name": None,
+                        "Product_Id": plan.Product_id,
+                        "Is_Included": True,
+                        "Feature_Price": float(fprice or 0),
+                        "Is_Active": True,
+                        "source": "Plan_price",
+                    })
+
+        return features_data, included_feature_ids, included_module_ids
+
+    def _collect_addons(self, plan):
+        addons_qs = (
+            AddonMaster.objects.filter(Q(plan=plan) | Q(Plans=plan), Is_Deleted=False)
+            .filter(Q(Is_Active=True) | Q(Is_Active__isnull=True))
+            .select_related('Addon_Category')
+            .distinct()
+            .order_by('id')
+        )
+        return [self._serialize_addon(addon) for addon in addons_qs]
+
+    def _collect_modules(self, plan, included_feature_ids, included_module_ids):
+        mod_filter = Q()
+        if included_module_ids:
+            mod_filter |= Q(id__in=included_module_ids)
+        if included_feature_ids:
+            mod_filter |= Q(ProductFeature_id__in=included_feature_ids) | Q(owned_features__id__in=included_feature_ids)
+        if plan.ProductEdition_id_id:
+            mod_filter |= Q(Product_Edition_id=plan.ProductEdition_id_id) | Q(
+                owned_features__Edition_Ids=plan.ProductEdition_id_id
+            )
+        if not mod_filter:
+            return []
+        modules_qs = (
+            ModuleMaster.objects.filter(mod_filter, Is_Deleted=False, Is_active=True)
+            .select_related('Product_Id', 'ProductCategory_id')
+            .distinct()
+            .order_by('id')
+        )
+        return [self._serialize_module(mod) for mod in modules_qs]
+
+    def _handle(self, params):
+        raw_plan = (
+            params.get('Plan_Id')
+            or params.get('plan_id')
+            or params.get('Plan')
+            or params.get('plan')
+            or params.get('id')
+        )
+        if raw_plan is None or str(raw_plan).strip() == '':
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Plan_Id is required."}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        plan = self._resolve_plan(raw_plan)
+        if plan is None:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Plan not found."}),
+                content_type='application/json',
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        features_data, included_feature_ids, included_module_ids = self._collect_features_and_module_links(plan)
+        addons_data = self._collect_addons(plan)
+        modules_data = self._collect_modules(plan, included_feature_ids, included_module_ids)
+
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "plan": self._serialize_plan(plan),
+                "addons_count": len(addons_data),
+                "addons": addons_data,
+                "modules_count": len(modules_data),
+                "modules": modules_data,
+                "features_count": len(features_data),
+                "features": features_data,
+            }),
+            content_type='application/json',
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
 class AddonLookupsAPIView(APIView):
     """
     Returns available Product and Tax lookups for Addon creation/editing from ProductMaster (or Userlookup fallback).
