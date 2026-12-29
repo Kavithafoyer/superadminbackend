@@ -2033,6 +2033,7 @@ class Renewal(models.Model):
     Rejected_Reason = models.TextField(null=True,blank=True)
     Payment_id = models.ForeignKey(Payments,on_delete=models.CASCADE,null=True,blank=True)
     Payment_Status = models.CharField(max_length=20,default="pending",blank=True,null= True)
+    TenantSubscription_Id = models.IntegerField(default=0, blank=True, null=True)
 
     # Unified Renewal Cycle & Modern Billing Links (additive)
     RENEWAL_MODE_CHOICES = [
@@ -7204,6 +7205,7 @@ class WebhookDelivery(models.Model):
 
 # Product Admin Access :-
 
+
 class ProductAdminAccess(models.Model):
 
     # Organization and User Details
@@ -7215,6 +7217,9 @@ class ProductAdminAccess(models.Model):
     # Access Configuration
     Access_Scope = models.CharField(max_length=20,blank=True,null=True)
     Status = models.CharField(max_length=20,blank=True,null=True)
+    Effective_From = models.DateField(blank=True, null=True)
+    Effective_To = models.DateField(blank=True, null=True)
+    Remarks = models.TextField(blank=True, null=True)
     Assigned_Tenants = models.ManyToManyField('tenant_management.TenantLifecycleProfile', blank=True)
     Modules = models.ManyToManyField('ModuleMaster', blank=True)
     Permissions = models.ManyToManyField(Permission, blank=True)
@@ -7232,6 +7237,7 @@ class ProductAdminAccess(models.Model):
     class Meta:
         db_table = 'ProductAdminAccess'
 
+
 # Partner Admin Access :-
 
 class PartnerAdminAccess(models.Model):
@@ -7243,8 +7249,14 @@ class PartnerAdminAccess(models.Model):
 
     # Access Configuration
     Products = models.ManyToManyField(ProductMaster, blank=True)
+    Product_Access_Scope = models.CharField(max_length=40, default='All Assigned Products', blank=True, null=True)
+    Customer_Access_Scope = models.CharField(max_length=40, default='All Assigned Customers', blank=True, null=True)
+    Assigned_Tenants = models.ManyToManyField('tenant_management.TenantLifecycleProfile', blank=True, related_name='partner_admin_access_tenants')
     Permissions = models.ManyToManyField(Permission, blank=True)
     Portal_Privileges = models.JSONField(default=list, blank=True)
+    Effective_From = models.DateField(blank=True, null=True)
+    Effective_To = models.DateField(blank=True, null=True)
+    Remarks = models.TextField(blank=True, null=True)
 
     # Status Management
     Status = models.CharField(max_length=20,blank=True,null=True)
@@ -7262,14 +7274,22 @@ class PartnerAdminAccess(models.Model):
 
 
 class AccessGroup(models.Model):
+    ACCESS_TYPE_CHOICES = (
+        ('Existing', 'Existing User Permissions'),
+        ('Role_Based', 'Role-Based Access'),
+        ('Custom', 'Custom Access'),
+    )
+
     # Organization and Group Details
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.PROTECT)
     Group_Name = models.CharField(max_length=150)
     Description = models.TextField(blank=True, null=True)
+    Access_Type = models.CharField(max_length=30, choices=ACCESS_TYPE_CHOICES, default='Existing')
 
     # Access Configuration
     Users = models.ManyToManyField(User, related_name='access_groups', blank=True)
     Roles = models.ManyToManyField(Group, related_name='access_group_roles', blank=True)
+    SuperAdmin_Roles = models.ManyToManyField('SuperAdminRole', related_name='access_group_sa_roles', blank=True)
     Products = models.ManyToManyField(ProductMaster, related_name='access_group_products', blank=True)
     Permissions = models.ManyToManyField(Permission, related_name='access_group_permissions', blank=True)
 
@@ -7480,6 +7500,84 @@ class AccessReviewDetail(models.Model):
     class Meta:
         db_table = 'AccessReviewDetail'
 
+
+
+class SuperAdminRole(models.Model):
+    name = models.CharField(max_length=100)
+    code = models.CharField(max_length=100, unique=True, db_index=True, blank=True)
+    description = models.TextField(blank=True, null=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "sa_roles"
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            last_id = (SuperAdminRole.objects.order_by('-id').values_list('id', flat=True).first() or 0) + 1
+            candidate = f"ROL-{last_id:04d}"
+            while SuperAdminRole.objects.filter(code=candidate).exclude(pk=self.pk).exists():
+                last_id += 1
+                candidate = f"ROL-{last_id:04d}"
+            self.code = candidate
+        super().save(*args, **kwargs)
+
+
+class SuperAdminMenu(models.Model):
+    MENU_TYPE_CHOICES = (
+        ("module", "Module"),
+        ("submodule", "Sub Module"),
+        ("form", "Form"),
+    )
+
+    name = models.CharField(max_length=100)
+    code = models.CharField(max_length=100, unique=True, db_index=True, blank=True)
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="children")
+    menu_type = models.CharField(max_length=50, choices=MENU_TYPE_CHOICES)
+    icon = models.CharField(max_length=100, blank=True, null=True)
+    route = models.CharField(max_length=255, blank=True, null=True)
+    display_order = models.PositiveIntegerField(default=0)
+    description = models.TextField(blank=True, null=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "sa_menus"
+        ordering = ["display_order", "id"]
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            import re
+            slug = re.sub(r'[^a-z0-9]+', '_', (self.name or 'menu').lower()).strip('_') or 'menu'
+            candidate = slug[:90]
+            suffix = 1
+            while SuperAdminMenu.objects.filter(code=candidate).exclude(pk=self.pk).exists():
+                candidate = f"{slug[:80]}_{suffix}"
+                suffix += 1
+            self.code = candidate
+        super().save(*args, **kwargs)
+
+
+class SuperAdminRolePermission(models.Model):
+    role = models.OneToOneField(SuperAdminRole, on_delete=models.CASCADE, related_name="permissions")
+    permission_codes = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "sa_role_permissions"
+
+    def __str__(self):
+        return f"Role: {self.role.code} ({len(self.permission_codes)} permissions)"
 
 
 class AdminActivityLog(models.Model):
@@ -8114,5 +8212,8 @@ class DataRetentionPolicyAuditLog(models.Model):
 
 
 
+# product_id = models.CharField(max_length=250, blank=True, default='')
+# subscription_extended = models.BooleanField(default=False,blank=True,null=True)
+# subscription_extended_id = models.CharField(max_length=250, blank=True, null=True, default='')
 
 

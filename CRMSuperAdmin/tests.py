@@ -3396,6 +3396,351 @@ class DataRetentionPolicyTests(SimpleTestCase):
             self.assertEqual([p.id for p in merged], [10, 2])
 
 
+from django.test import SimpleTestCase
+
+
+class RenewalPaymentUpdateTests(SimpleTestCase):
+    def test_renewal_model_has_tenant_subscription_id(self):
+        from CRMSuperAdmin.models import Renewal
+
+        field = Renewal._meta.get_field("TenantSubscription_Id")
+        self.assertEqual(field.get_internal_type(), "IntegerField")
+
+    def test_sync_tenant_subscription_after_renewal_payload(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from CRMSuperAdmin.views import _sync_tenant_subscription_after_renewal
+
+        product = SimpleNamespace(id=7, Product_Code="ITCRM")
+        sub = SimpleNamespace(id=22, Subscription_Id="SUB000000022", Product_Id=product)
+        renewal = SimpleNamespace(
+            id=11,
+            TenantSubscription_Id=99,
+            Product_Id=product,
+            new_Subscription_id=None,
+        )
+        fake_resp = MagicMock(status_code=200)
+
+        with patch("CRMSuperAdmin.views._resolve_tenant_domain_for_subscription", return_value="acme"), \
+             patch("CRMSuperAdmin.views.requests.patch", return_value=fake_resp) as mock_patch:
+            res = _sync_tenant_subscription_after_renewal(renewal, sub)
+
+        self.assertEqual(res, "SUCCESS")
+        mock_patch.assert_called_once_with(
+            url="https://backend.crmfarm.app/acme/user/TenantSubscriptionCRUD/",
+            json={
+                "product_id": "ITCRM",
+                "subscription_extended": True,
+                "subscription_extended_id": "SUB000000022",
+                "id": 99,
+            },
+            timeout=10,
+        )
+
+    def test_sync_tenant_subscription_handles_network_error(self):
+        import requests as req_lib
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from CRMSuperAdmin.views import _sync_tenant_subscription_after_renewal
+
+        sub = SimpleNamespace(id=22, Subscription_Id="SUB000000022", Product_Id=None)
+        renewal = SimpleNamespace(id=11, TenantSubscription_Id=0, Product_Id=None, new_Subscription_id=None)
+
+        with patch("CRMSuperAdmin.views._resolve_tenant_domain_for_subscription", return_value="acme"), \
+             patch("CRMSuperAdmin.views.requests.patch", side_effect=req_lib.RequestException("timeout")):
+            res = _sync_tenant_subscription_after_renewal(renewal, sub)
+
+        self.assertEqual(res, "FAILED")
+
+    def test_renewal_payment_update_api_requires_identifier(self):
+        from rest_framework.test import APIRequestFactory
+        from CRMSuperAdmin.views import RenewalPaymentUpdateAPI
+
+        factory = APIRequestFactory()
+        req = factory.post("/RenewalPaymentUpdate/", {}, format="json")
+        resp = RenewalPaymentUpdateAPI.as_view()(req)
+        self.assertEqual(resp.status_code, 400)
+
+    def test_renewal_payment_update_api_processes_and_returns_200(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from rest_framework.test import APIRequestFactory
+        from CRMSuperAdmin.views import RenewalPaymentUpdateAPI
+
+        account = SimpleNamespace(id=5, Organization_Name="Acme Corp")
+        proforma = SimpleNamespace(id=15, Customer_Id=account)
+        renewal = SimpleNamespace(id=10, proformaInvoice_id_id=15, proformaInvoice_id=proforma, Customer_Id_id=5, Customer_Id=account)
+
+        factory = APIRequestFactory()
+        req = factory.post(
+            "/RenewalPaymentUpdate/",
+            {"renewal_id": 10, "payment_id": "pay_12345"},
+            format="json",
+        )
+        with patch("CRMSuperAdmin.views.Renewal.objects.filter") as mock_ren_filter, \
+             patch("CRMSuperAdmin.views._process_proforma_renewal_payment", return_value={
+                 "duplicate": False,
+                 "payment_id": "pay_12345",
+                 "proforma_status": "Paid",
+                 "renewal_status": "paid",
+                 "tenant_sync": "SUCCESS",
+             }) as mock_proc:
+            mock_ren_filter.return_value.first.return_value = renewal
+            resp = RenewalPaymentUpdateAPI.as_view()(req)
+
+        self.assertEqual(resp.status_code, 200)
+        mock_proc.assert_called_once()
+
+    def test_razorpay_webhook_crm_proforma_renewal_flow(self):
+        import hashlib
+        import hmac
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from django.test import RequestFactory
+        from CRMSuperAdmin.views import RazorpayWebhookCRM, WEBHOOK_SECRET
+
+        payload = {
+            "event": "payment_link.paid",
+            "payload": {
+                "payment": {"entity": {"id": "pay_wh_001", "amount": 1180000}},
+                "payment_link": {
+                    "entity": {
+                        "id": "plink_wh_001",
+                        "notes": {
+                            "proforma_invoice_id": "15",
+                            "account_id": "5",
+                            "renewal_id": "10",
+                        },
+                    }
+                },
+            },
+        }
+        body = json.dumps(payload).encode("utf-8")
+        sig = hmac.new(WEBHOOK_SECRET.encode("utf-8"), msg=body, digestmod=hashlib.sha256).hexdigest()
+
+        req = RequestFactory().post(
+            "/RazorpayWebhookCRM/",
+            data=body,
+            content_type="application/json",
+            HTTP_X_RAZORPAY_SIGNATURE=sig,
+        )
+
+        account = SimpleNamespace(id=5, Organization_Name="Acme Corp")
+        proforma = SimpleNamespace(id=15, Customer_Id=account)
+        renewal = SimpleNamespace(id=10, proformaInvoice_id=proforma)
+
+        with patch("CRMSuperAdmin.views.Account.objects.filter") as mock_acc, \
+             patch("CRMSuperAdmin.views.ProformaInvoice.objects.filter") as mock_prof, \
+             patch("CRMSuperAdmin.views.Renewal.objects.filter") as mock_ren, \
+             patch("CRMSuperAdmin.views._process_proforma_renewal_payment", return_value={
+                 "duplicate": False,
+                 "payment_id": "pay_wh_001",
+                 "renewal_status": "paid",
+                 "tenant_sync": "SUCCESS",
+             }) as mock_proc:
+            mock_acc.return_value.first.return_value = account
+            mock_prof.return_value.first.return_value = proforma
+            mock_ren.return_value.first.return_value = renewal
+
+            resp = RazorpayWebhookCRM.as_view()(req)
+
+        self.assertEqual(resp.status_code, 200)
+        resp_data = json.loads(resp.content)
+        self.assertEqual(resp_data["renewal_status"], "paid")
+        self.assertEqual(resp_data["tenant_sync"], "SUCCESS")
+        mock_proc.assert_called_once()
+
+
+
+class PlanAddonsModulesFeaturesWithoutPaginationTests(SimpleTestCase):
+    """Tests for PlanAddonsModulesFeaturesWithoutPagination endpoint."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = SimpleNamespace(is_authenticated=True, pk=1, id=1)
+
+    def test_url_resolves(self):
+        from CRMSuperAdmin.views import PlanAddonsModulesFeaturesWithoutPagination
+
+        url = reverse("plan-addons-modules-features-without-pagination", kwargs={"tenant_name": "default"})
+        self.assertEqual(url, "/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/")
+        self.assertEqual(resolve(url).func.view_class, PlanAddonsModulesFeaturesWithoutPagination)
+
+    def test_requires_plan_id_and_returns_404_when_missing(self):
+        import json
+        from CRMSuperAdmin.views import PlanAddonsModulesFeaturesWithoutPagination
+
+        view = PlanAddonsModulesFeaturesWithoutPagination.as_view()
+
+        req_empty = self.factory.get("/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/")
+        force_authenticate(req_empty, user=self.user)
+        resp_empty = view(req_empty, tenant_name="default")
+        self.assertEqual(resp_empty.status_code, 400)
+        self.assertFalse(json.loads(resp_empty.content)["status"])
+
+        qs_empty = MagicMock()
+        qs_empty.select_related.return_value = qs_empty
+        qs_empty.filter.return_value = qs_empty
+        qs_empty.first.return_value = None
+
+        with patch("CRMSuperAdmin.views.Plan.objects.filter", return_value=qs_empty):
+            req_nf = self.factory.post(
+                "/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/",
+                {"Plan_Id": "PLA999999"},
+                format="json",
+            )
+            force_authenticate(req_nf, user=self.user)
+            resp_nf = view(req_nf, tenant_name="default")
+            self.assertEqual(resp_nf.status_code, 404)
+            self.assertFalse(json.loads(resp_nf.content)["status"])
+
+    @patch("CRMSuperAdmin.views.ModuleMaster")
+    @patch("CRMSuperAdmin.views.AddonMaster")
+    @patch("CRMSuperAdmin.views.ProductFeature")
+    @patch("CRMSuperAdmin.views.PlanFeature")
+    @patch("CRMSuperAdmin.views.Plan")
+    def test_returns_unpaginated_addons_modules_and_features(
+        self, mock_plan_cls, mock_pf_cls, mock_feat_cls, mock_addon_cls, mock_mod_cls
+    ):
+        import json
+        from CRMSuperAdmin.views import PlanAddonsModulesFeaturesWithoutPagination
+
+        prod = SimpleNamespace(id=5, Product_Code="CRM", Product_Name="Pegatto CRM")
+        edition = SimpleNamespace(id=2, Edition_Name="Enterprise")
+        mod1 = SimpleNamespace(
+            id=11,
+            ModuleMasterId="MOD000000011",
+            Module_Code="LEADS",
+            Module_name="Leads Management",
+            Module_key="leads",
+            Module_Type="Core",
+            Description="Lead tracking",
+            Product_Id_id=5,
+            Product_Id=prod,
+            ProductCategory_id_id=None,
+            ProductCategory_id=None,
+            ProductCategory="CRM",
+            Route="/leads",
+            Icon="users",
+            Status="Active",
+            Is_active=True,
+        )
+        feat1 = SimpleNamespace(
+            id=101,
+            Feature_Id="PFT000000101",
+            Feature_Code="LEAD_SCORING",
+            Feature_Name="AI Lead Scoring",
+            Description="Score leads",
+            Module_Id_id=11,
+            Module_Id=mod1,
+            Product_Id_id=5,
+            Is_Active=True,
+            Is_Deleted=False,
+        )
+        pf_row = SimpleNamespace(
+            id=201,
+            PlanFeature_Id="PFL000000201",
+            Feature_Id=feat1,
+            Is_Included=True,
+            Feature_Price=0,
+        )
+        m2m_feat_qs = MagicMock()
+        m2m_feat_qs.filter.return_value = m2m_feat_qs
+        m2m_feat_qs.select_related.return_value = m2m_feat_qs
+        m2m_feat_qs.order_by.return_value = []
+
+        plan_obj = SimpleNamespace(
+            id=7,
+            Plan_Id="PLA00007",
+            Plan_Name="CRM Enterprise",
+            Plantype="Paid",
+            billing_cycle="monthly",
+            Product_id=5,
+            Product=prod,
+            ProductEdition_id_id=2,
+            ProductEdition_id=edition,
+            ProductEdition_Name="Enterprise",
+            No_Of_Users=25,
+            AllocatedStorage=100,
+            UnitPrice=1999.0,
+            TotalAmount=1999.0,
+            Currency_Type="INR",
+            Is_Active_Flg=True,
+            Product_Feature=m2m_feat_qs,
+            Plan_price=[{"feature_name": "WhatsApp Alerts", "price": 500}],
+        )
+
+        plan_qs = MagicMock()
+        plan_qs.select_related.return_value = plan_qs
+        plan_qs.filter.return_value = plan_qs
+        plan_qs.first.return_value = plan_obj
+        mock_plan_cls.objects.filter.return_value = plan_qs
+
+        pf_qs = MagicMock()
+        pf_qs.select_related.return_value = pf_qs
+        pf_qs.order_by.return_value = [pf_row]
+        mock_pf_cls.objects.filter.return_value = pf_qs
+
+        prod_feat_qs = MagicMock()
+        prod_feat_qs.select_related.return_value = []
+        mock_feat_cls.objects.filter.return_value = prod_feat_qs
+
+        addon_obj = SimpleNamespace(
+            id=301,
+            AddonMaster_Id="ADD000000301",
+            Addon_Code="ADD0301",
+            Addon_Name="Extra Storage 100GB",
+            Description="Additional storage",
+            Addon_Category=SimpleNamespace(Category_Name="Storage"),
+            Category="Storage",
+            Billing_Cycle="monthly",
+            Price=499.0,
+            Tax="GST 18%",
+            TaxPercentage=18.0,
+            TaxAmount=89.82,
+            TotalAmount=588.82,
+            Currency_code="INR",
+            NoofUsers=0,
+            Features=["100GB Cloud Storage"],
+            License_Model="Per Tenant",
+            Status="Published",
+            Is_Active=True,
+        )
+        addon_qs = MagicMock()
+        addon_qs.filter.return_value = addon_qs
+        addon_qs.select_related.return_value = addon_qs
+        addon_qs.distinct.return_value = addon_qs
+        addon_qs.order_by.return_value = [addon_obj]
+        mock_addon_cls.objects.filter.return_value = addon_qs
+
+        mod_qs = MagicMock()
+        mod_qs.select_related.return_value = mod_qs
+        mod_qs.distinct.return_value = mod_qs
+        mod_qs.order_by.return_value = [mod1]
+        mock_mod_cls.objects.filter.return_value = mod_qs
+
+        req = self.factory.get(
+            "/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/",
+            {"Plan_Id": "PLA00007"},
+        )
+        force_authenticate(req, user=self.user)
+        resp = PlanAddonsModulesFeaturesWithoutPagination.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertNotIn("next", body)
+        self.assertNotIn("previous", body)
+        self.assertEqual(body["plan"]["Plan_Id"], "PLA00007")
+        self.assertEqual(body["addons_count"], 1)
+        self.assertEqual(body["addons"][0]["Addon_Name"], "Extra Storage 100GB")
+        self.assertEqual(body["modules_count"], 1)
+        self.assertEqual(body["modules"][0]["Module_Name"], "Leads Management")
+        self.assertEqual(body["features_count"], 2)
+        self.assertEqual([f["Feature_Name"] for f in body["features"]], ["AI Lead Scoring", "WhatsApp Alerts"])
+
+
 
 
 

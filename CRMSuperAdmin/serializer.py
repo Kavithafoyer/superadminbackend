@@ -6784,10 +6784,197 @@ class InvoiceTaxDetailSerializers(serializers.ModelSerializer):
 
 
 class ProductAdminAccessSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = ProductAdminAccess
         fields = '__all__'
+        extra_kwargs = {
+            'Assigned_Tenants': {'required': False},
+            'Modules': {'required': False},
+            'Permissions': {'required': False},
+        }
+
+    def validate(self, attrs):
+        from django.utils import timezone
+        instance = self.instance
+        org = attrs.get('Organization_Id', getattr(instance, 'Organization_Id', None))
+        user = attrs.get('User_Id', getattr(instance, 'User_Id', None))
+        product = attrs.get('Product_Id', getattr(instance, 'Product_Id', None))
+        role = attrs.get('Role_Id', getattr(instance, 'Role_Id', None))
+        scope = attrs.get('Access_Scope', getattr(instance, 'Access_Scope', 'All Tenants')) or 'All Tenants'
+        effective_from = attrs.get('Effective_From', getattr(instance, 'Effective_From', None))
+        effective_to = attrs.get('Effective_To', getattr(instance, 'Effective_To', None))
+        is_active = attrs.get('is_active', getattr(instance, 'is_active', True))
+        status_val = attrs.get('Status', getattr(instance, 'Status', None))
+
+        if org is None:
+            raise serializers.ValidationError({'Organization_Id': 'Organization is required.'})
+        if user is None:
+            raise serializers.ValidationError({'User_Id': 'Internal User is required.'})
+        if product is None:
+            raise serializers.ValidationError({'Product_Id': 'Product is required.'})
+        if role is None:
+            raise serializers.ValidationError({'Role_Id': 'Admin Role is required.'})
+
+        if not user.is_active:
+            raise serializers.ValidationError({'User_Id': 'Inactive internal users cannot be assigned.'})
+        user_org = getattr(user, 'Organization_Id', None)
+        if user_org and user_org != org.id:
+            raise serializers.ValidationError({'User_Id': 'Selected user belongs to a different organization.'})
+
+        if getattr(role, 'Is_Deleted', False):
+            raise serializers.ValidationError({'Role_Id': 'Inactive or deleted roles cannot be assigned.'})
+        if getattr(product, 'Is_Deleted', False) or getattr(product, 'Is_Active', True) is False:
+            raise serializers.ValidationError({'Product_Id': 'Inactive or deleted products cannot be assigned.'})
+
+        if scope not in ('All Tenants', 'Selected Tenants'):
+            raise serializers.ValidationError({'Access_Scope': 'Access Scope must be "All Tenants" or "Selected Tenants".'})
+        attrs['Access_Scope'] = scope
+
+        if effective_from is None and instance is None:
+            effective_from = timezone.localdate()
+            attrs['Effective_From'] = effective_from
+
+        if effective_from and effective_to and effective_to < effective_from:
+            raise serializers.ValidationError({'Effective_To': 'Effective To cannot be earlier than Effective From.'})
+
+        assigned_tenants = attrs.get('Assigned_Tenants')
+        if scope == 'Selected Tenants':
+            if assigned_tenants is not None and len(assigned_tenants) == 0:
+                raise serializers.ValidationError({'Assigned_Tenants': 'At least one tenant must be selected when Access Scope is "Selected Tenants".'})
+            if assigned_tenants is None and (instance is None or instance.Assigned_Tenants.count() == 0):
+                raise serializers.ValidationError({'Assigned_Tenants': 'At least one tenant must be selected when Access Scope is "Selected Tenants".'})
+
+        if assigned_tenants:
+            prod_name_lower = (product.Product_Name or '').strip().lower()
+            for tenant in assigned_tenants:
+                t_prod_id = getattr(tenant, 'product_id', None)
+                t_prod_name = (getattr(tenant, 'product_name', '') or '').strip().lower()
+                if t_prod_id is not None and int(t_prod_id) != product.id:
+                    raise serializers.ValidationError({
+                        'Assigned_Tenants': f'Tenant "{getattr(tenant, "tenant_name", tenant.id)}" does not belong to {product.Product_Name}.'
+                    })
+                if t_prod_id is None and t_prod_name and t_prod_name != prod_name_lower:
+                    raise serializers.ValidationError({
+                        'Assigned_Tenants': f'Tenant "{getattr(tenant, "tenant_name", tenant.id)}" does not belong to {product.Product_Name}.'
+                    })
+
+        modules = attrs.get('Modules')
+        if modules:
+            for mod in modules:
+                m_prod_id = getattr(mod, 'Product_Id_id', None)
+                if m_prod_id and m_prod_id != product.id:
+                    raise serializers.ValidationError({
+                        'Modules': f'Module "{mod.Module_name}" does not belong to {product.Product_Name}.'
+                    })
+
+        perms = attrs.get('Permissions')
+        if perms:
+            role_perm_ids = set(role.permissions.values_list('id', flat=True))
+            invalid_perms = [p.codename for p in perms if p.id not in role_perm_ids]
+            if invalid_perms:
+                raise serializers.ValidationError({
+                    'Permissions': f'Cannot grant permissions exceeding the assigned role: {", ".join(invalid_perms[:5])}'
+                })
+
+        if is_active and status_val != 'Revoked':
+            dup_qs = ProductAdminAccess.objects.filter(
+                Organization_Id=org,
+                User_Id=user,
+                Product_Id=product,
+                Role_Id=role,
+                Is_Deleted=False,
+                is_active=True,
+            ).exclude(Status='Revoked')
+            if instance is not None:
+                dup_qs = dup_qs.exclude(id=instance.id)
+            if dup_qs.exists():
+                raise serializers.ValidationError({
+                    'User_Id': 'An active assignment already exists for this user, product, and role.'
+                })
+
+        if 'Status' not in attrs and status_val != 'Revoked':
+            attrs['Status'] = 'Active' if is_active else 'Inactive'
+
+        return attrs
+
+    def to_representation(self, instance):
+        from django.utils import timezone
+        data = super().to_representation(instance)
+
+        user = instance.User_Id
+        role = instance.Role_Id
+        prod = instance.Product_Id
+        today = timezone.localdate()
+
+        is_effective = (
+            not instance.Is_Deleted
+            and instance.is_active
+            and instance.Status != 'Revoked'
+            and getattr(user, 'is_active', False)
+            and not getattr(role, 'Is_Deleted', False)
+            and not getattr(prod, 'Is_Deleted', False)
+            and (instance.Effective_From is None or instance.Effective_From <= today)
+            and (instance.Effective_To is None or instance.Effective_To >= today)
+        )
+
+        role_perm_ids = list(role.permissions.values_list('id', flat=True)) if role else []
+        assigned_perm_ids = list(instance.Permissions.values_list('id', flat=True))
+        if assigned_perm_ids:
+            role_perm_set = set(role_perm_ids)
+            effective_perm_ids = [pid for pid in assigned_perm_ids if pid in role_perm_set]
+        else:
+            effective_perm_ids = role_perm_ids
+
+        data['User_Details'] = {
+            'id': user.id,
+            'Name': (user.get_full_name().strip() or user.get_username()),
+            'Email': user.email,
+            'is_active': user.is_active,
+        } if user else None
+
+        data['Role_Details'] = {
+            'id': role.id,
+            'Role_Name': getattr(role, 'Role_Name', None) or role.name,
+            'Permission_Ids': role_perm_ids,
+        } if role else None
+
+        data['Product_Details'] = {
+            'id': prod.id,
+            'Product_Name': prod.Product_Name,
+            'Product_Code': getattr(prod, 'Product_Code', None),
+        } if prod else None
+
+        data['Assigned_Tenants_Details'] = [
+            {
+                'id': t.id,
+                'tenant_name': getattr(t, 'tenant_name', None) or getattr(t, 'account_name', None) or f'Tenant #{t.id}',
+                'tenant_code': getattr(t, 'tenant_code', None),
+            }
+            for t in instance.Assigned_Tenants.all().order_by('id')
+        ]
+
+        data['Modules_Details'] = [
+            {
+                'id': m.id,
+                'Module_Name': getattr(m, 'Module_name', None) or f'Module #{m.id}',
+            }
+            for m in instance.Modules.all().order_by('id')
+        ]
+
+        data['Effective_Permissions'] = effective_perm_ids
+        data['Is_Currently_Effective'] = is_effective
+        data['Tenant_Count'] = (
+            'All' if instance.Access_Scope == 'All Tenants' else len(data['Assigned_Tenants_Details'])
+        )
+        data['Created_By_Name'] = (
+            (instance.Created_By.get_full_name().strip() or instance.Created_By.get_username())
+            if instance.Created_By else None
+        )
+        data['Updated_By_Name'] = (
+            (instance.Updated_By.get_full_name().strip() or instance.Updated_By.get_username())
+            if instance.Updated_By else None
+        )
+        return data
 
 class ProductAdminAccessSerializers(serializers.ModelSerializer):
 
@@ -6804,6 +6991,202 @@ class PartnerAdminAccessSerializer(serializers.ModelSerializer):
     class Meta:
         model = PartnerAdminAccess
         fields = '__all__'
+        extra_kwargs = {
+            'Organization_Id': {'required': False},
+            'Products': {'required': False},
+            'Assigned_Tenants': {'required': False},
+            'Permissions': {'required': False},
+            'Portal_Privileges': {'required': False},
+        }
+
+    def validate(self, attrs):
+        from django.utils import timezone
+        instance = getattr(self, 'instance', None)
+        partner = attrs.get('Partner_Id') or (instance.Partner_Id if instance else None)
+        user = attrs.get('User_Id') or (instance.User_Id if instance else None)
+        role = attrs.get('Role_Id') or (instance.Role_Id if instance else None)
+        is_active = attrs.get('is_active', instance.is_active if instance else True)
+        status_val = attrs.get('Status', instance.Status if instance else ('Active' if is_active else 'Inactive'))
+        product_scope = attrs.get(
+            'Product_Access_Scope',
+            instance.Product_Access_Scope if instance else 'All Assigned Products',
+        )
+        customer_scope = attrs.get(
+            'Customer_Access_Scope',
+            instance.Customer_Access_Scope if instance else 'All Assigned Customers',
+        )
+        eff_from = attrs.get('Effective_From', instance.Effective_From if instance else None)
+        eff_to = attrs.get('Effective_To', instance.Effective_To if instance else None)
+
+        if eff_from and eff_to and eff_to < eff_from:
+            raise serializers.ValidationError({'Effective_To': ['Effective To cannot be earlier than Effective From.']})
+
+        if partner and getattr(partner, 'Is_Deleted', False):
+            raise serializers.ValidationError({'Partner_Id': ['Deleted partner cannot be assigned.']})
+
+        if partner and is_active and status_val == 'Active' and str(getattr(partner, 'Status', 'Active') or 'Active').lower() != 'active':
+            raise serializers.ValidationError({'Partner_Id': ['Partner must be Active before granting user access.']})
+
+        if user and is_active and status_val == 'Active' and not getattr(user, 'is_active', True):
+            raise serializers.ValidationError({'User_Id': ['Inactive users cannot be assigned active partner access.']})
+
+        if role and getattr(role, 'Is_Deleted', False):
+            raise serializers.ValidationError({'Role_Id': ['Deleted roles cannot be assigned.']})
+
+        # Validate partner-level product scope
+        partner_product_ids = set()
+        for item in (getattr(partner, 'Products', None) or []):
+            if isinstance(item, dict) and item.get('id') is not None:
+                partner_product_ids.add(int(item['id']))
+            elif isinstance(item, (int, str)) and str(item).isdigit():
+                partner_product_ids.add(int(item))
+
+        products = attrs.get('Products')
+        if products is not None:
+            if product_scope == 'Selected Products' and len(products) == 0:
+                raise serializers.ValidationError({'Products': ['At least one product must be selected when Product Access Scope is "Selected Products".']})
+            if partner_product_ids:
+                invalid_prods = [p.Product_Name for p in products if p.id not in partner_product_ids]
+                if invalid_prods:
+                    raise serializers.ValidationError({'Products': [f'Products not assigned to this partner: {", ".join(invalid_prods)}']})
+
+        # Validate partner-level customer/tenant scope
+        partner_tenant_ids = set()
+        for item in (getattr(partner, 'Assigned_Tenants', None) or []):
+            if isinstance(item, dict) and item.get('Tenant_Id') is not None:
+                partner_tenant_ids.add(int(item['Tenant_Id']))
+            elif isinstance(item, (int, str)) and str(item).isdigit():
+                partner_tenant_ids.add(int(item))
+
+        tenants = attrs.get('Assigned_Tenants')
+        if tenants is not None:
+            if customer_scope == 'Selected Customers' and len(tenants) == 0:
+                raise serializers.ValidationError({'Assigned_Tenants': ['At least one customer must be selected when Customer Access Scope is "Selected Customers".']})
+            if partner_tenant_ids:
+                invalid_tenants = [t.tenant_name for t in tenants if t.id not in partner_tenant_ids]
+                if invalid_tenants:
+                    raise serializers.ValidationError({'Assigned_Tenants': [f'Customers not assigned to this partner: {", ".join(invalid_tenants)}']})
+
+        # Prevent privilege escalation beyond role permissions
+        perms = attrs.get('Permissions')
+        if perms is not None and role is not None:
+            role_perm_ids = set(role.permissions.values_list('id', flat=True))
+            disallowed = [p.codename for p in perms if p.id not in role_perm_ids]
+            if disallowed:
+                raise serializers.ValidationError({'Permissions': [f'Cannot grant permissions exceeding the assigned role: {", ".join(disallowed[:5])}']})
+
+        # Prevent duplicate active assignment for same partner, user, role
+        if partner and user and role and is_active and status_val != 'Revoked':
+            dup_qs = PartnerAdminAccess.objects.filter(
+                Partner_Id=partner,
+                User_Id=user,
+                Role_Id=role,
+                Is_Deleted=False,
+                is_active=True,
+            ).exclude(Status='Revoked')
+            if instance:
+                dup_qs = dup_qs.exclude(id=instance.id)
+            if dup_qs.exists():
+                raise serializers.ValidationError({'User_Id': ['An active assignment already exists for this user, partner, and role.']})
+
+        return attrs
+
+    def to_representation(self, instance):
+        from django.utils import timezone
+        data = super().to_representation(instance)
+
+        user = getattr(instance, 'User_Id', None)
+        if user:
+            full_name = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip() or getattr(user, 'username', '')
+            data['User_Details'] = {
+                'id': user.id,
+                'Name': full_name or user.email,
+                'Email': user.email,
+                'Phone': getattr(user, 'PhoneNo', None) or getattr(user, 'mobile_number', None),
+                'Designation': getattr(user, 'Designation', None),
+                'is_active': user.is_active,
+                'last_login': user.last_login.isoformat() if getattr(user, 'last_login', None) else None,
+            }
+        else:
+            data['User_Details'] = None
+
+        role = getattr(instance, 'Role_Id', None)
+        role_perm_ids = list(role.permissions.values_list('id', flat=True)) if role else []
+        if role:
+            data['Role_Details'] = {
+                'id': role.id,
+                'Role_Name': getattr(role, 'Role_Name', None) or role.name,
+                'Permission_Ids': role_perm_ids,
+            }
+        else:
+            data['Role_Details'] = None
+
+        partner = getattr(instance, 'Partner_Id', None)
+        if partner:
+            data['Partner_Details'] = {
+                'id': partner.id,
+                'Partner_Code': getattr(partner, 'Partner_Code', None) or getattr(partner, 'Partner_Id', None),
+                'Partner_Name': getattr(partner, 'Legal_Name', None) or getattr(partner, 'Trade_Name', None) or f'Partner #{partner.id}',
+                'Partner_Type': getattr(partner, 'Partner_Type', None),
+                'Status': getattr(partner, 'Status', None),
+            }
+        else:
+            data['Partner_Details'] = None
+
+        data['Products_Details'] = [
+            {
+                'id': p.id,
+                'Product_Name': p.Product_Name,
+                'Product_Code': getattr(p, 'Product_Code', None),
+                'Status': getattr(p, 'Status', None),
+            }
+            for p in instance.Products.filter(Is_Deleted=False)
+        ]
+
+        data['Assigned_Tenants_Details'] = [
+            {
+                'id': t.id,
+                'tenant_name': getattr(t, 'tenant_name', str(t.id)),
+                'tenant_code': getattr(t, 'tenant_code', None),
+                'product_id': getattr(t, 'product_id', None),
+            }
+            for t in instance.Assigned_Tenants.all()
+        ]
+
+        assigned_perm_ids = list(instance.Permissions.values_list('id', flat=True))
+        if assigned_perm_ids:
+            effective_perms = [pid for pid in assigned_perm_ids if pid in set(role_perm_ids)]
+        else:
+            effective_perms = role_perm_ids
+        data['Effective_Permissions'] = effective_perms
+
+        today = timezone.now().date()
+        date_ok = True
+        if instance.Effective_From and instance.Effective_From > today:
+            date_ok = False
+        if instance.Effective_To and instance.Effective_To < today:
+            date_ok = False
+        partner_ok = partner is not None and not getattr(partner, 'Is_Deleted', False) and str(getattr(partner, 'Status', 'Active') or 'Active').lower() == 'active'
+        user_ok = user is not None and getattr(user, 'is_active', False)
+        data['Is_Currently_Effective'] = bool(
+            instance.is_active
+            and not instance.Is_Deleted
+            and instance.Status != 'Revoked'
+            and partner_ok
+            and user_ok
+            and date_ok
+        )
+
+        created_by = getattr(instance, 'Created_By', None)
+        updated_by = getattr(instance, 'Updated_By', None)
+        data['Created_By_Name'] = (
+            f"{getattr(created_by, 'first_name', '') or ''} {getattr(created_by, 'last_name', '') or ''}".strip() or getattr(created_by, 'username', None)
+        ) if created_by else None
+        data['Updated_By_Name'] = (
+            f"{getattr(updated_by, 'first_name', '') or ''} {getattr(updated_by, 'last_name', '') or ''}".strip() or getattr(updated_by, 'username', None)
+        ) if updated_by else None
+
+        return data
 
 class PartnerAdminAccessSerializers(serializers.ModelSerializer):
 
@@ -6821,6 +7204,7 @@ class AccessGroupSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             'Users': {'required': False},
             'Roles': {'required': False},
+            'SuperAdmin_Roles': {'required': False},
             'Products': {'required': False},
             'Permissions': {'required': False},
         }
@@ -6861,11 +7245,33 @@ class AccessGroupSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError({
                         'Users': f'User "{u.get_full_name().strip() or u.username}" is inactive.'
                     })
-                u_org_id = getattr(u, 'Organization_Id_id', None)
-                if u_org_id and u_org_id != org.id:
+                u_org_val = getattr(u, 'Organization_Id', None)
+                u_org_id = getattr(u_org_val, 'id', u_org_val)
+                if u_org_id and int(u_org_id) != org.id:
                     raise serializers.ValidationError({
                         'Users': f'User "{u.get_full_name().strip() or u.username}" belongs to a different organization.'
                     })
+
+        access_type = attrs.get('Access_Type', getattr(instance, 'Access_Type', 'Existing')) or 'Existing'
+        if access_type not in ('Existing', 'Role_Based', 'Custom'):
+            raise serializers.ValidationError({'Access_Type': 'Invalid Access Type. Must be Existing, Role_Based, or Custom.'})
+        attrs['Access_Type'] = access_type
+
+        roles = attrs.get('Roles')
+        sa_roles = attrs.get('SuperAdmin_Roles')
+        effective_roles = roles if roles is not None else (list(instance.Roles.all()) if instance else [])
+        effective_sa_roles = sa_roles if sa_roles is not None else (list(instance.SuperAdmin_Roles.all()) if instance else [])
+        if access_type == 'Existing':
+            attrs['Roles'] = []
+            attrs['SuperAdmin_Roles'] = []
+            attrs['Permissions'] = []
+        elif access_type == 'Role_Based':
+            if len(effective_roles) == 0 and len(effective_sa_roles) == 0:
+                raise serializers.ValidationError({'Roles': 'At least one role must be selected for Role-Based Access.'})
+            attrs['Permissions'] = []
+        elif access_type == 'Custom':
+            attrs['Roles'] = []
+            attrs['SuperAdmin_Roles'] = []
 
         products = attrs.get('Products')
         if products is not None:
@@ -6939,9 +7345,24 @@ class AccessGroupSerializer(serializers.ModelSerializer):
         data['Permission_Count'] = len(permissions_details)
         data['Users_Details'] = users_details
         data['Roles_Details'] = roles_details
+        data['SuperAdmin_Roles_Details'] = [
+            {
+                'id': sr.id,
+                'name': sr.name,
+                'code': sr.code,
+                'permission_codes': getattr(getattr(sr, 'permissions', None), 'permission_codes', []),
+            }
+            for sr in instance.SuperAdmin_Roles.select_related('permissions').all().order_by('id')
+        ]
         data['Products_Details'] = products_details
         data['Permissions_Details'] = permissions_details
         data['Inherited_Permission_Ids'] = sorted(inherited_perm_ids)
+        if instance.Access_Type == 'Role_Based':
+            data['Effective_Group_Permission_Ids'] = sorted(inherited_perm_ids)
+        elif instance.Access_Type == 'Custom':
+            data['Effective_Group_Permission_Ids'] = sorted(p.id for p in perms_qs)
+        else:
+            data['Effective_Group_Permission_Ids'] = []
         return data
 
 class AccessGroupSerializers(serializers.ModelSerializer):
@@ -7404,10 +7825,31 @@ class SecuritySettingsSerializers(serializers.ModelSerializer):
 
 
 class LoginActivitySerializer(serializers.ModelSerializer):
+    User_Name = serializers.SerializerMethodField()
+    User_Email = serializers.SerializerMethodField()
+    User_Initials = serializers.SerializerMethodField()
 
     class Meta:
         model = LoginActivity
         fields = '__all__'
+
+    def get_User_Name(self, obj):
+        user = getattr(obj, 'User_Id', None)
+        if not user:
+            return obj.Login_Identifier or 'Unknown'
+        full = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip()
+        return full or getattr(user, 'username', None) or getattr(user, 'email', None) or obj.Login_Identifier or 'Unknown'
+
+    def get_User_Email(self, obj):
+        user = getattr(obj, 'User_Id', None)
+        return getattr(user, 'email', None) if user else obj.Login_Identifier
+
+    def get_User_Initials(self, obj):
+        name = self.get_User_Name(obj) or 'U'
+        parts = [p for p in str(name).split() if p]
+        if len(parts) >= 2:
+            return f"{parts[0][0]}{parts[1][0]}".upper()
+        return str(name)[:2].upper()
 
 class LoginActivitySerializers(serializers.ModelSerializer):
 
@@ -8183,6 +8625,78 @@ class DataRetentionPolicySerializers(DataRetentionPolicySerializer):
         ).data
 
 
+
+
+class SuperAdminMenuSerializer(serializers.ModelSerializer):
+    parent_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SuperAdminMenu
+        fields = [
+            'id', 'name', 'code', 'parent', 'parent_name', 'menu_type',
+            'icon', 'route', 'display_order', 'description', 'is_active',
+            'created_at', 'updated_at',
+        ]
+        extra_kwargs = {
+            'code': {'required': False, 'allow_blank': True},
+        }
+
+    def get_parent_name(self, obj):
+        return obj.parent.name if obj.parent else None
+
+    def validate(self, attrs):
+        instance = getattr(self, 'instance', None)
+        menu_type = attrs.get('menu_type', getattr(instance, 'menu_type', None))
+        parent = attrs.get('parent', getattr(instance, 'parent', None))
+
+        if menu_type == 'module' and parent is not None:
+            raise serializers.ValidationError({'parent': 'Top-level Module cannot have a parent menu.'})
+        if menu_type == 'submodule':
+            if parent is None:
+                raise serializers.ValidationError({'parent': 'Sub Module must have a parent Module.'})
+            if parent.menu_type != 'module':
+                raise serializers.ValidationError({'parent': 'Sub Module parent must be a Module.'})
+        if menu_type == 'form':
+            if parent is None:
+                raise serializers.ValidationError({'parent': 'Form must have a parent Module or Sub Module.'})
+            if parent.menu_type not in ('module', 'submodule'):
+                raise serializers.ValidationError({'parent': 'Form parent must be a Module or Sub Module.'})
+        if instance and parent and parent.id == instance.id:
+            raise serializers.ValidationError({'parent': 'A menu node cannot be its own parent.'})
+        return attrs
+
+
+class SuperAdminRoleSerializer(serializers.ModelSerializer):
+    permission_codes = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SuperAdminRole
+        fields = [
+            'id', 'name', 'code', 'description', 'is_active',
+            'permission_codes', 'created_at', 'updated_at',
+        ]
+        extra_kwargs = {
+            'code': {'required': False, 'allow_blank': True},
+        }
+
+    def get_permission_codes(self, obj):
+        rp = getattr(obj, 'permissions', None)
+        return rp.permission_codes if rp else []
+
+
+class SuperAdminRolePermissionSerializer(serializers.ModelSerializer):
+    role_name = serializers.SerializerMethodField()
+    role_code = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SuperAdminRolePermission
+        fields = ['id', 'role', 'role_name', 'role_code', 'permission_codes', 'created_at', 'updated_at']
+
+    def get_role_name(self, obj):
+        return obj.role.name if obj.role else None
+
+    def get_role_code(self, obj):
+        return obj.role.code if obj.role else None
 
 
 
