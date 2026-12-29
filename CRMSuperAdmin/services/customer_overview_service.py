@@ -55,6 +55,33 @@ def _subtract_months(year, month, offset):
     return total_months // 12, (total_months % 12) + 1
 
 
+def subscription_state(sub, today):
+    state = (sub.status or "").strip().lower()
+    if state in ("active", "trial"):
+        if sub.end_date and sub.end_date < today:
+            return "expired"
+        if sub.start_date and sub.start_date > today:
+            return "scheduled"
+    return state
+
+
+def is_current_subscription(sub, today):
+    return subscription_state(sub, today) in ("active", "trial")
+
+
+def subscription_seats(sub):
+    base_users = sub.Base_Users or 0
+    if base_users == 0 and sub.Plan_Id and sub.Plan_Id.No_Of_Users:
+        base_users = sub.Plan_Id.No_Of_Users
+    additional_users = sub.Additional_users or 0
+    addon_pack_users = sum(
+        (item.No_Of_Users or 0)
+        for item in sub.Addtionaluser_Id.all()
+        if not item.Is_Deleted
+    )
+    return base_users + additional_users + addon_pack_users
+
+
 def _get_customer_scope(account, product_pk=None):
     """Fetch customer subscriptions, instances, and licensed seat capacity."""
     subs_qs = (
@@ -71,24 +98,31 @@ def _get_customer_scope(account, product_pk=None):
         subs_qs = subs_qs.filter(Product_Id_id=product_pk)
         inst_qs = inst_qs.filter(product_id=product_pk)
 
-    active_subs = list(subs_qs.filter(Q(status__iexact="active") | Q(status__iexact="trial")))
+    today = timezone.localdate()
+    active_subs = [sub for sub in subs_qs if is_current_subscription(sub, today)]
 
     instances = list(inst_qs)
 
     licensed_seats = 0
+    licenses = []
     for sub in active_subs:
-        base_users = sub.Base_Users or 0
-        if base_users == 0 and sub.Plan_Id and sub.Plan_Id.No_Of_Users:
-            base_users = sub.Plan_Id.No_Of_Users
-        additional_users = sub.Additional_users or 0
-        addon_pack_users = sum(
-            (item.No_Of_Users or 0)
-            for item in sub.Addtionaluser_Id.all()
-            if not item.Is_Deleted
-        )
-        licensed_seats += base_users + additional_users + addon_pack_users
+        seats = subscription_seats(sub)
+        licensed_seats += seats
+        licenses.append({
+            "id": sub.pk,
+            "product": sub.Product_Id.Product_Name if sub.Product_Id else None,
+            "plan": sub.Plan_Name or (sub.Plan_Id.Plan_Name if sub.Plan_Id else None),
+            "seats": seats,
+            "status": sub.status,
+        })
 
-    if product_pk is None and not active_subs and not subs_qs.exists():
+    details = account.Company_Json if isinstance(account.Company_Json, dict) else {}
+    assignments = details.get("product_plans", []) if not subs_qs.exists() else []
+    if product_pk is not None:
+        assignments = [row for row in assignments if row["product_id"] == product_pk]
+    if assignments:
+        licensed_seats = sum(row["seats"] for row in assignments)
+    elif product_pk is None and not active_subs and not subs_qs.exists():
         try:
             licensed_seats = max(0, int(account.Licensed_User_Seats or 0))
         except (TypeError, ValueError):
@@ -98,6 +132,8 @@ def _get_customer_scope(account, product_pk=None):
         "all_subscriptions": subs_qs,
         "active_subscriptions": active_subs,
         "instances": instances,
+        "licenses": licenses,
+        "profile_assignments": assignments,
         "licensed_seats": licensed_seats,
     }
 
@@ -145,13 +181,13 @@ def _compute_usage_and_adoption(account, subscriptions, instances, licensed_seat
     login_label = "Student Logins" if "education" in categories else "User Logins"
 
     if instances:
-        activity_qs = UserActivity.objects.filter(
+        activity_qs = UserActivity.objects.exclude(external_user_id__isnull=True).exclude(external_user_id="").filter(
             instance__in=instances,
             created_at__gte=start_dt,
             created_at__lte=now_dt,
         )
-        active_users = activity_qs.values("external_user_id").distinct().count()
-        login_count = activity_qs.filter(action__icontains="login").count()
+        active_users = activity_qs.order_by().values("external_user_id").distinct().count()
+        login_count = activity_qs.filter(action__iexact="login").count()
         used_rows = list(activity_qs.values_list("action", "metadata"))
     else:
         active_users = 0
@@ -161,58 +197,31 @@ def _compute_usage_and_adoption(account, subscriptions, instances, licensed_seat
     active_users_pct = round((active_users / licensed_seats) * 100) if licensed_seats > 0 else 0
 
     plan_ids = [sub.Plan_Id_id for sub in subscriptions if sub.Plan_Id_id]
-    target_logins = 0
-    if plan_ids:
-        login_limit = (
-            PlanLimit.objects.filter(
-                Plan_Id_id__in=plan_ids,
-                Is_Active=True,
-                Is_Deleted=False,
-                Is_Unlimited=False,
-                Limit_Value__isnull=False,
-            )
-            .filter(Q(Limit_Code__icontains="login") | Q(Limit_Name__icontains="login"))
-            .order_by("-Limit_Value")
-            .first()
-        )
-        if login_limit and login_limit.Limit_Value:
-            target_logins = int(login_limit.Limit_Value)
+    # Capacity limits are not usage targets. Only explicitly period-scoped goals count.
+    targets = dict(PlanLimit.objects.filter(
+        Plan_Id_id__in=plan_ids, Is_Active=True, Is_Deleted=False, Is_Unlimited=False,
+        Limit_Code__iexact=f"LOGIN_TARGET_{days}D", Limit_Value__gt=0,
+    ).values_list("Plan_Id_id", "Limit_Value"))
+    complete = bool(plan_ids) and len(plan_ids) == len(subscriptions)
+    target_logins = (sum(int(targets[pk]) for pk in plan_ids)
+                     if complete and set(plan_ids) == set(targets) else 0)
+    login_pct = round(login_count * 100 / target_logins) if target_logins else 0
 
-    if target_logins <= 0 and licensed_seats > 0:
-        # Scale default expected logins proportionally with the requested window.
-        target_logins = max(1, round(licensed_seats * DEFAULT_LOGINS_PER_SEAT_PER_MONTH * (days / 30.0)))
-
-    login_pct = round((login_count / target_logins) * 100) if target_logins > 0 else 0
-
-    # Determine available key modules from ModuleMaster or included PlanFeatures.
-    module_qs = ModuleMaster.objects.filter(Is_active=True, Is_Deleted=False)
-    if categories:
-        product_q = Q()
-        for category in categories:
-            product_q |= (
-                Q(ProductCategory__icontains=category)
-                | Q(ProductCategory_id__Category_Name__icontains=category)
-            )
-        matched_modules = module_qs.filter(product_q)
-        total_modules = matched_modules.count() if matched_modules.exists() else module_qs.count()
-    else:
-        total_modules = module_qs.count()
-
-    if total_modules == 0 and plan_ids:
-        total_modules = (
-            PlanFeature.objects.filter(
-                Plan_Id_id__in=plan_ids,
-                Is_Included=True,
-                Is_Active=True,
-                Is_Deleted=False,
-            )
-            .values("Feature_Id")
-            .distinct()
-            .count()
-        )
+    # A module can include several features. Never substitute the entire catalog.
+    modules = {}
+    mapped_plans = set()
+    mappings = PlanFeature.objects.filter(
+        Plan_Id_id__in=plan_ids, Is_Included=True, Is_Active=True, Is_Deleted=False,
+        Feature_Id__Module_Id__Is_active=True, Feature_Id__Module_Id__Is_Deleted=False,
+    ).values_list("Plan_Id_id", "Feature_Id__Module_Id_id",
+                  "Feature_Id__Module_Id__Module_name", "Feature_Id__Module_Id__Module_Code",
+                  "Feature_Id__Module_Id__Module_key")
+    for plan_id, module_id, *names in mappings:
+        mapped_plans.add(plan_id)
+        modules[module_id] = {str(n).strip().lower() for n in names if n}
+    total_modules = len(modules) if complete and set(plan_ids) == mapped_plans else 0
 
     used_modules = set()
-    used_actions = set()
     for action, metadata in used_rows:
         if isinstance(metadata, dict):
             mod_name = (
@@ -223,12 +232,16 @@ def _compute_usage_and_adoption(account, subscriptions, instances, licensed_seat
             if mod_name:
                 used_modules.add(str(mod_name).strip().lower())
                 continue
-        if action:
-            used_actions.add(str(action).strip().lower())
 
-    raw_modules_used = len(used_modules) if used_modules else len(used_actions)
-    modules_used = min(raw_modules_used, total_modules) if total_modules > 0 else raw_modules_used
-    modules_pct = round((modules_used / total_modules) * 100) if total_modules > 0 else 0
+    used_modules.discard("")
+    modules_used = len(used_modules)
+    if total_modules:
+        matches = [{pk for pk, names in modules.items() if label in names} for label in used_modules]
+        if all(len(ids) == 1 for ids in matches):
+            modules_used = len(set().union(*matches))
+        else:
+            total_modules = 0
+    modules_pct = round(modules_used * 100 / total_modules) if total_modules else 0
 
     return {
         "active_users": {
@@ -253,7 +266,7 @@ def _compute_usage_and_adoption(account, subscriptions, instances, licensed_seat
 
 
 def _count_open_critical_tickets(account, instances):
-    """Count open critical tickets for this account's selected tenants."""
+    """Count open critical tickets for this account's selected tenants or email."""
     instance_refs = set()
     for inst in instances:
         for val in (
@@ -265,12 +278,18 @@ def _count_open_critical_tickets(account, instances):
             if val:
                 instance_refs.add(str(val))
 
-    if not instances:
-        return 0
-    scope_filter = Q(Tenant_Id__in=instances)
-    if account.Organization_Id_id:
-        scope_filter |= Q(Tenant_Id__isnull=True, Organization_Id_id=account.Organization_Id_id,
-                          Instance__in=instance_refs)
+    account_mail = (getattr(account, "Mail", None) or "").strip()
+    if instances:
+        scope_filter = Q(Tenant_Id__in=instances)
+        if account.Organization_Id_id:
+            scope_filter |= Q(Tenant_Id__isnull=True, Organization_Id_id=account.Organization_Id_id,
+                              Instance__in=instance_refs)
+    elif account_mail:
+        scope_filter = Q(Mail_Id__iexact=account_mail)
+        if account.Organization_Id_id:
+            scope_filter &= Q(Organization_Id_id=account.Organization_Id_id)
+    else:
+        return None
 
     tickets = TicketManagement.objects.filter(
         scope_filter,
@@ -282,85 +301,80 @@ def _count_open_critical_tickets(account, instances):
     return tickets.count()
 
 
-def _compute_customer_health(account, all_subscriptions, active_subscriptions, instances, usage_data):
-    """Compute Customer Health score (0-100), status, and 4 checklist items."""
-    adoption_pct = usage_data["active_users"]["pct"]
-    high_adoption_passed = adoption_pct >= 75
-    adoption_points = round(min(adoption_pct, 100) * 0.35)
+def _compute_customer_health(account, all_subscriptions, active_subscriptions, instances):
+    """Score business records only. Only verified passes earn points on the fixed 100-point scale."""
+    invoices = Invoice.objects.filter(Customer_Id_id=account.id, Is_Deleted=False, Is_Archived=False)
+    renewals = Renewal.objects.filter(Customer_Id_id=account.id, Is_Deleted=False)
+    latest_payment = Payments.objects.filter(
+        Customer_Id_id=account.id, Is_Deleted=False, Is_Archived=False
+    ).order_by("-Payment_Date", "-id").first()
+    payment_status = (latest_payment.status or "").strip().lower() if latest_payment else ""
+    payment_problem = (
+        payment_status in {"failed", "overdue"}
+        or invoices.filter(Q(Payment_Status__icontains="overdue") | Q(Payment_Status__icontains="failed")).exists()
+        or renewals.filter(Q(Payment_Status__icontains="overdue") | Q(Payment_Status__icontains="failed")).exists()
+        or all_subscriptions.filter(
+            Q(Last_Payment_Status__icontains="overdue") | Q(Last_Payment_Status__icontains="failed")
+        ).exists()
+    )
+    payment_ok = None
+    if payment_problem:
+        payment_ok = False
+    elif (
+        payment_status in {"success", "paid", "completed", "successful"}
+        or invoices.filter(Payment_Status__iexact="paid").exists()
+        or renewals.filter(Payment_Status__iexact="paid").exists()
+        or all_subscriptions.filter(Q(Last_Payment_Status__iexact="paid") | Q(payment_confirmed=True)).exists()
+    ):
+        payment_ok = True
 
-    open_critical_tickets = _count_open_critical_tickets(account, instances)
-    no_critical_tickets_passed = open_critical_tickets == 0
-    ticket_points = 25 if no_critical_tickets_passed else 0
+    subscription_ok = bool(active_subscriptions)
+    critical = _count_open_critical_tickets(account, instances)
 
-    has_overdue_invoice = (
-        Invoice.objects.filter(Customer_Id_id=account.id, Is_Deleted=False, Is_Archived=False)
-        .filter(Q(Payment_Status__icontains="overdue") | Q(Payment_Status__icontains="failed"))
-        .exists()
-    )
-    has_overdue_renewal = (
-        Renewal.objects.filter(Customer_Id_id=account.id, Is_Deleted=False)
-        .filter(Q(Payment_Status__icontains="overdue") | Q(Renewal_Status__icontains="overdue"))
-        .exists()
-    )
-    has_failed_sub_payment = all_subscriptions.filter(
-        Q(Last_Payment_Status__icontains="overdue") | Q(Last_Payment_Status__icontains="failed")
-    ).exists()
-    latest_payment = (
-        Payments.objects.filter(Customer_Id_id=account.id, Is_Deleted=False, Is_Archived=False)
-        .order_by("-Payment_Date", "-id")
-        .first()
-    )
-    latest_payment_failed = bool(
-        latest_payment and (latest_payment.status or "").strip().lower() == "failed"
-    )
-    on_time_payments_passed = not (
-        has_overdue_invoice or has_overdue_renewal or has_failed_sub_payment or latest_payment_failed
-    )
-    payment_points = 25 if on_time_payments_passed else 0
+    # Latest renewal outcome (completed/renewed/active vs overdue/failed).
+    outcomes = {"completed": True, "renewed": True, "active": True, "overdue": False, "failed": False}
+    renewal_ok = None
+    for status in renewals.order_by("-Created_Date", "-id").values_list("Renewal_Status", flat=True):
+        state = (status or "").strip().lower()
+        if state in outcomes:
+            renewal_ok = outcomes[state]
+            break
 
-    has_cancel_request = False
-    if account.Organization_Id_id:
-        has_cancel_request = Cancelplans.objects.filter(
-            OrganizationId_id=account.Organization_Id_id,
+    cancellation_ok = None
+    cancel_name = (account.Organization_Name or getattr(account, "Account_Name", "") or "").strip()
+    if cancel_name:
+        cancel_qs = Cancelplans.objects.filter(
+            Customer_Name__iexact=cancel_name,
             Is_Deleted=False,
             status=False,
-        ).exists()
+        )
+        if account.Organization_Id_id:
+            cancel_qs = cancel_qs.filter(OrganizationId_id=account.Organization_Id_id)
+        cancellation_ok = not cancel_qs.exists()
 
-    today = timezone.now().date()
-    has_live_subscription = any(
-        (sub.status or "").strip().lower() in ("active", "trial")
-        and (sub.end_date is None or sub.end_date >= today)
-        for sub in active_subscriptions
-    )
-    renewal_likely_passed = (
-        not has_cancel_request
-        and has_live_subscription
-        and on_time_payments_passed
-    )
-    renewal_points = 15 if renewal_likely_passed else 0
-
-    score = max(0, min(100, adoption_points + ticket_points + payment_points + renewal_points))
+    factors = [
+        ("on_time_payments", "Billing", 35, payment_ok),
+        ("valid_subscription", "Subscription", 20, subscription_ok),
+        ("no_open_critical_tickets", "Support", 20, critical == 0 if critical is not None else None),
+        ("renewal_history", "Renewal", 15, renewal_ok),
+        ("no_pending_cancellation", "Continuity", 10, cancellation_ok),
+    ]
+    available = sum(weight for _, _, weight, passed in factors if passed is not None)
+    earned = sum(weight for _, _, weight, passed in factors if passed)
+    score = round((earned / available) * 100) if available > 0 else 0
     if score >= 80:
-        health_status, health_color = "Healthy", "emerald"
-    elif score >= 60:
-        health_status, health_color = "Attention", "amber"
+        status, color = "Healthy", "emerald"
+    elif score >= 50:
+        status, color = "Needs Attention", "amber"
     else:
-        health_status, health_color = "At Risk", "rose"
-
+        status, color = "At Risk", "rose"
     return {
-        "score": score,
-        "status": health_status,
-        "color": health_color,
-        "open_critical_tickets": open_critical_tickets,
+        "score": score, "status": status, "color": color,
+        "open_critical_tickets": critical,
+        "available_weight": available,
         "checklist": [
-            {"key": "high_adoption", "label": "High Adoption", "passed": high_adoption_passed},
-            {
-                "key": "no_open_critical_tickets",
-                "label": "No Open Critical Tickets",
-                "passed": no_critical_tickets_passed,
-            },
-            {"key": "on_time_payments", "label": "On-time Payments", "passed": on_time_payments_passed},
-            {"key": "renewal_likely", "label": "Renewal Likely", "passed": renewal_likely_passed},
+            {"key": key, "label": label, "weight": weight, "passed": passed}
+            for key, label, weight, passed in factors
         ],
     }
 
@@ -392,7 +406,7 @@ def _compute_usage_trend(instances, licensed_seats, days=DEFAULT_PERIOD_DAYS, mo
     counts_by_month = {}
     if instances:
         rows = (
-            UserActivity.objects.filter(
+            UserActivity.objects.exclude(external_user_id__isnull=True).exclude(external_user_id="").filter(
                 instance__in=instances,
                 created_at__gte=range_start,
                 created_at__lte=range_end,
@@ -424,14 +438,14 @@ def _compute_usage_trend(instances, licensed_seats, days=DEFAULT_PERIOD_DAYS, mo
     prev_start = cur_start - timedelta(days=days)
     if instances:
         cur_users = (
-            UserActivity.objects.filter(instance__in=instances, created_at__gte=cur_start, created_at__lte=now_dt)
-            .values("external_user_id")
+            UserActivity.objects.exclude(external_user_id__isnull=True).exclude(external_user_id="").filter(instance__in=instances, created_at__gte=cur_start, created_at__lte=now_dt)
+            .order_by().values("external_user_id")
             .distinct()
             .count()
         )
         prev_users = (
-            UserActivity.objects.filter(instance__in=instances, created_at__gte=prev_start, created_at__lt=cur_start)
-            .values("external_user_id")
+            UserActivity.objects.exclude(external_user_id__isnull=True).exclude(external_user_id="").filter(instance__in=instances, created_at__gte=prev_start, created_at__lt=cur_start)
+            .order_by().values("external_user_id")
             .distinct()
             .count()
         )
@@ -441,12 +455,13 @@ def _compute_usage_trend(instances, licensed_seats, days=DEFAULT_PERIOD_DAYS, mo
 
     if prev_users > 0:
         growth_pct = round(((cur_users - prev_users) / prev_users) * 100)
-    elif cur_users > 0:
-        growth_pct = 100
     else:
-        growth_pct = 0
+        growth_pct = None
 
-    if growth_pct > 0:
+    if growth_pct is None:
+        direction = "up" if cur_users else "flat"
+        growth_label = "New activity since previous period" if cur_users else "No comparison available"
+    elif growth_pct > 0:
         direction = "up"
         growth_label = f"+{growth_pct}% vs. previous period"
     elif growth_pct < 0:
@@ -482,7 +497,6 @@ def build_customer_usage_health_overview(account, product_pk=None, days=DEFAULT_
         all_subscriptions=scope["all_subscriptions"],
         active_subscriptions=scope["active_subscriptions"],
         instances=scope["instances"],
-        usage_data=usage_and_adoption,
     )
     usage_trend = _compute_usage_trend(
         instances=scope["instances"],
@@ -505,6 +519,18 @@ def build_customer_usage_health_overview(account, product_pk=None, days=DEFAULT_
         "customer_name": customer_name,
         "product_id": product_pk,
         "period_days": days,
+        "linked_tenants": len(scope["instances"]),
+        "licenses": scope["licenses"],
+        "account_assignment": (
+            {"product": ", ".join(row["product"] for row in scope["profile_assignments"]),
+             "plan": ", ".join(row["plan"] for row in scope["profile_assignments"]),
+             "seats": scope["licensed_seats"]} if scope["profile_assignments"] else
+            {"product": account.Primary_Product, "plan": account.Subscribed_Plan,
+             "seats": scope["licensed_seats"]}
+            if product_pk is None and not scope["all_subscriptions"].exists()
+            and (account.Primary_Product or account.Subscribed_Plan or scope["licensed_seats"])
+            else None
+        ),
         "usage_and_adoption": usage_and_adoption,
         "customer_health": customer_health,
         "usage_trend": usage_trend,

@@ -42,8 +42,9 @@ class NotificationConditionSerializer(serializers.ModelSerializer):
 
 
 class NotificationRecipientSerializer(serializers.ModelSerializer):
-    username = serializers.CharField(source='user.username', read_only=True)
-    email = serializers.EmailField(source='user.email', read_only=True)
+    username = serializers.CharField(source='user.username', read_only=True, default=None)
+    email = serializers.EmailField(source='user.email', read_only=True, default=None)
+    role_name = serializers.CharField(source='role.Role_Name', read_only=True, default=None)
 
     class Meta:
         model = NotificationRecipient
@@ -51,9 +52,50 @@ class NotificationRecipientSerializer(serializers.ModelSerializer):
 
 
 class NotificationTemplateSerializer(serializers.ModelSerializer):
+    event_code = serializers.CharField(source='event.event_code', read_only=True, default=None)
+    event_name = serializers.CharField(source='event.event_name', read_only=True, default=None)
+    recipients = NotificationRecipientSerializer(many=True, read_only=True)
+
     class Meta:
         model = NotificationTemplate
         fields = '__all__'
+
+    def _extract_recipients(self, data):
+        if not hasattr(data, 'get'):
+            return None
+        if 'recipients' in data and isinstance(data.get('recipients'), list):
+            return data.get('recipients')
+        if 'recipient_ids' in data and isinstance(data.get('recipient_ids'), list):
+            return [{'user': uid} for uid in data.get('recipient_ids') if uid not in (None, '')]
+        return None
+
+    def _sync_recipients(self, template_obj, raw_recipients):
+        if raw_recipients is None:
+            return
+        template_obj.recipients.all().delete()
+        for idx, rec in enumerate(raw_recipients, start=1):
+            payload = dict(rec) if isinstance(rec, dict) else {'user': rec}
+            payload['template'] = template_obj.pk
+            if template_obj.event_id and not payload.get('event'):
+                payload['event'] = template_obj.event_id
+            payload.setdefault('recipient_type', 'TO')
+            payload.setdefault('step_number', idx)
+            payload.setdefault('is_active', True)
+            rec_ser = NotificationRecipientSerializer(data=payload)
+            rec_ser.is_valid(raise_exception=True)
+            rec_ser.save()
+
+    def create(self, validated_data):
+        raw_recipients = self._extract_recipients(getattr(self, 'initial_data', {}))
+        instance = super().create(validated_data)
+        self._sync_recipients(instance, raw_recipients)
+        return instance
+
+    def update(self, instance, validated_data):
+        raw_recipients = self._extract_recipients(getattr(self, 'initial_data', {}))
+        instance = super().update(instance, validated_data)
+        self._sync_recipients(instance, raw_recipients)
+        return instance
 
 
 class NotificationWorkflowSerializer(serializers.ModelSerializer):

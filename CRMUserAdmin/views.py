@@ -53,7 +53,7 @@ from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.renderers import JSONRenderer
 from rest_framework import status
-from rest_framework.permissions import DjangoModelPermissions, IsAuthenticated
+from rest_framework.permissions import AllowAny, DjangoModelPermissions, IsAuthenticated
 
 # from rest_framework_jwt.authentication import JSONWebTokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -1277,14 +1277,11 @@ class CRMUserarchive(ListAPIView):
 class CRMUserlist(ListAPIView):
     queryset =UserAdmin.objects.all()
     authentication_classes = [JWTAuthentication]
-    serializer_class = CRMUsersSerializers
+    serializer_class = Userserializers
     permission_classes = [DjangoModelPermissions]
 
     def get_queryset(self):
-        data=self.request.headers
-        print(data)
-        module =UserAdmin.objects.filter(Is_Deleted=False, Is_Archived=False).order_by('-Created_Date')
-        return module
+        return UserAdmin.objects.filter(is_active=True).order_by('-date_joined')
         # return output
 
 
@@ -1926,6 +1923,32 @@ class CRMBusinessHourslist(ListAPIView):
         # output = JSONRenderer().render(serializer.data)
         # return HttpResponse(output, content_type='application/json')
         return module
+
+
+class BusinessHoursDropdownList(APIView):
+    """Unpaginated dropdown list for Business_Hours model."""
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            qs = Business_Hours.objects.filter(Is_Deleted=False).order_by('-id')
+            search = (request.query_params.get('search') or '').strip()
+            if search:
+                qs = qs.filter(Businesshours_Id__icontains=search)
+            results = Business_HoursSerialzers(qs, many=True).data
+            return HttpResponse(
+                JSONRenderer().render({'status': True, 'count': len(results), 'results': results}),
+                content_type='application/json',
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({'status': False, 'Error': str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
 
 
@@ -6967,6 +6990,9 @@ class LoginAPI(APIView):
             )
         except Exception:
             pass
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
     def post(self, request, *args, **kwargs):
         user_agent_string = request.META.get('HTTP_USER_AGENT', '')

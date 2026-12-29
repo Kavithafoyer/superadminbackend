@@ -216,35 +216,63 @@ class CustomerUsageHealthAnalyticsTests(SimpleTestCase):
         mock_payments,
         mock_cancel,
     ):
-        account = SimpleNamespace(id=12, Organization_Id_id=4)
-        all_subs = MagicMock()
-        all_subs.filter.return_value.exists.return_value = False
-        active_subs = [SimpleNamespace(status="active", end_date=None)]
-        usage_data = {"active_users": {"pct": 80}}
-
-        # Case 1: All healthy
-        mock_critical_tickets.return_value = 0
-        mock_invoice.objects.filter.return_value.filter.return_value.exists.return_value = False
-        mock_renewal.objects.filter.return_value.filter.return_value.exists.return_value = False
-        mock_payments.objects.filter.return_value.order_by.return_value.first.return_value = SimpleNamespace(status="success")
+        account = SimpleNamespace(id=12, Organization_Id_id=4, Organization_Name="Example")
+        subs = MagicMock()
+        subs.filter.return_value.exists.return_value = False
+        invoices = mock_invoice.objects.filter.return_value
+        invoices.filter.return_value.exists.return_value = False
+        renewals = mock_renewal.objects.filter.return_value
+        renewals.filter.return_value.exists.return_value = False
+        history = renewals.order_by.return_value.values_list
+        history.return_value = ["pending", "completed"]
+        latest = mock_payments.objects.filter.return_value.order_by.return_value.first
+        latest.return_value = SimpleNamespace(status="success")
         mock_cancel.objects.filter.return_value.exists.return_value = False
+        mock_critical_tickets.return_value = 0
 
-        healthy = _compute_customer_health(account, all_subs, active_subs, [], usage_data)
-        self.assertEqual(healthy["score"], 93)
-        self.assertEqual(healthy["status"], "Healthy")
-        self.assertTrue(all(item["passed"] for item in healthy["checklist"]))
+        def evaluate():
+            return _compute_customer_health(account, subs, [object()], [object()])
 
-        # Case 2: Open critical ticket & overdue invoice
+        self.assertEqual(evaluate()["score"], 100)
         mock_critical_tickets.return_value = 2
-        mock_invoice.objects.filter.return_value.filter.return_value.exists.return_value = True
+        self.assertEqual(evaluate()["score"], 80)
+        invoices.filter.return_value.exists.return_value = True
+        self.assertEqual(evaluate()["score"], 45)
+        self.assertEqual(evaluate()["status"], "At Risk")
+        history.return_value = ["overdue"]
+        mock_cancel.objects.filter.return_value.exists.return_value = True
+        self.assertEqual(evaluate()["score"], 25)
+        history.return_value = []
+        self.assertEqual(evaluate()["score"], 25)
+        latest.return_value = None
+        invoices.filter.return_value.exists.return_value = False
+        subs.exists.return_value = False
+        account.Organization_Name = None
+        mock_critical_tickets.return_value = 0
+        history.return_value = ["completed"]
+        partial = evaluate()
+        self.assertEqual(partial["available_weight"], 55)
+        self.assertEqual(partial["score"], 55)
+        self.assertEqual(partial["status"], "Needs Attention")
+        history.return_value = []
+        self.assertEqual(_compute_customer_health(account, subs, [object()], [])["score"], 25)
+        missing = _compute_customer_health(account, subs, [], [])
+        self.assertIsNone(missing["score"])
+        self.assertTrue(all(item["passed"] is None for item in missing["checklist"]))
 
-        at_risk = _compute_customer_health(account, all_subs, active_subs, [], usage_data)
-        self.assertEqual(at_risk["score"], 28)
-        self.assertEqual(at_risk["status"], "At Risk")
-        checklist_map = {item["key"]: item["passed"] for item in at_risk["checklist"]}
-        self.assertFalse(checklist_map["no_open_critical_tickets"])
-        self.assertFalse(checklist_map["on_time_payments"])
-        self.assertFalse(checklist_map["renewal_likely"])
+    def test_zero_activity_preserves_business_health(self):
+        from CRMSuperAdmin.services import customer_overview_service as service
+
+        account = SimpleNamespace(id=1, Account_Id="A1", Organization_Name="Example")
+        scope = dict(all_subscriptions=MagicMock(), active_subscriptions=[], instances=[],
+                     licensed_seats=0, licenses=[], profile_assignments=[])
+        with patch.object(service, "_get_customer_scope", return_value=scope), \
+             patch.object(service, "_compute_usage_and_adoption", return_value={"active_users": {"current": 0}}), \
+             patch.object(service, "_compute_usage_trend", return_value={}), \
+             patch.object(service, "_compute_customer_health", return_value={"score": 80}) as health:
+            result = service.build_customer_usage_health_overview(account)
+        self.assertEqual(result["customer_health"]["score"], 80)
+        self.assertNotIn("usage_data", health.call_args.kwargs)
 
     @patch("CRMSuperAdmin.services.customer_overview_service.UserActivity")
     def test_usage_trend_returns_12_months_and_growth(self, mock_ua):
@@ -3027,6 +3055,692 @@ class SubscriptionRenewalManagementTests(SimpleTestCase):
             self.assertEqual(summary["failed_count"], 1)
             self.assertEqual(summary["succeeded"][0]["new_subscription_no"], "SUB00000002")
             self.assertIn("Already renewed", summary["failed"][0]["error"])
+
+
+class GlobalFeatureFlagTests(SimpleTestCase):
+    """Tests for Global Feature Flags (ProductCategory URL/view standard, tenant-wise targeting & evaluation)."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.admin_user = SimpleNamespace(
+            is_authenticated=True,
+            is_staff=True,
+            is_superuser=True,
+            pk=1,
+            id=1,
+            username="superadmin",
+            email="superadmin@pegatto.local",
+        )
+
+    def test_feature_flag_urls_resolve(self):
+        from CRMSuperAdmin.views import (
+            GlobalFeatureFlagCRUD,
+            GlobalFeatureFlagEvaluateAPI,
+            GlobalFeatureFlagExportAPI,
+            GlobalFeatureFlagFilter,
+            GlobalFeatureFlagKPIAPI,
+            GlobalFeatureFlagListwithPagination,
+            GlobalFeatureFlagLookupsAPI,
+            GlobalFeatureFlagSearch,
+            GlobalFeatureFlagTenantOverrideCRUD,
+            GlobalFeatureFlagToggleAPI,
+            GlobalFeatureFlaglistwithoutpaginaton,
+        )
+
+        expected = [
+            ("global-feature-flag-crud", GlobalFeatureFlagCRUD),
+            ("global-feature-flag-list-paginated", GlobalFeatureFlagListwithPagination),
+            ("global-feature-flag-search", GlobalFeatureFlagSearch),
+            ("global-feature-flag-list-without-pagination", GlobalFeatureFlaglistwithoutpaginaton),
+            ("global-feature-flag-filter", GlobalFeatureFlagFilter),
+            ("global-feature-flag-kpi", GlobalFeatureFlagKPIAPI),
+            ("global-feature-flag-lookups", GlobalFeatureFlagLookupsAPI),
+            ("global-feature-flag-export", GlobalFeatureFlagExportAPI),
+            ("global-feature-flag-toggle", GlobalFeatureFlagToggleAPI),
+            ("global-feature-flag-tenant-override-crud", GlobalFeatureFlagTenantOverrideCRUD),
+            ("global-feature-flag-evaluate", GlobalFeatureFlagEvaluateAPI),
+        ]
+        for route_name, view_cls in expected:
+            url = reverse(route_name, kwargs={"tenant_name": "default"})
+            self.assertEqual(resolve(url).func.view_class, view_cls)
+
+    def test_serializer_normalizes_wizard_payload_and_validates_dates(self):
+        from CRMSuperAdmin.serializer import GlobalFeatureFlagSerializer
+
+        with (
+            patch("CRMSuperAdmin.serializer.ProductMaster.objects.filter") as prod_mock,
+            patch("CRMSuperAdmin.serializer.ModuleMaster.objects.filter") as mod_mock,
+            patch("CRMSuperAdmin.serializer.GlobalFeatureFlag.objects.filter") as dup_mock,
+            patch("rest_framework.relations.PrimaryKeyRelatedField.to_internal_value", side_effect=lambda v: v),
+        ):
+            prod_mock.return_value.first.return_value = SimpleNamespace(pk=3)
+            mod_mock.return_value.first.return_value = SimpleNamespace(pk=7)
+            dup_mock.return_value.exists.return_value = False
+            dup_mock.return_value.filter.return_value.exists.return_value = False
+
+            ser = GlobalFeatureFlagSerializer(data={
+                "Flag_Name": "AI_LEAD_SCORING",
+                "Display_Name": "AI Lead Scoring",
+                "Description": "Enable AI-based lead scoring to prioritize high-potential leads in CRM.",
+                "Category": "AI / Analytics",
+                "Products": ["CRM", "Education"],
+                "Modules": ["Leads", "Analytics"],
+                "Flag_Type": "Boolean (On/Off)",
+                "Default_Status": True,
+                "Default_Value": "On",
+                "Key_Code": "ai.lead.scoring",
+                "Environments": ["Production", "UAT"],
+                "Rollout_Strategy": "Percentage Rollout",
+                "Rollout_Percentage": 50,
+                "Allow_Tenant_Override": True,
+                "Audit_Log_Changes": True,
+                "Tenant_Id": 5,
+            })
+            self.assertTrue(ser.is_valid(), ser.errors)
+            self.assertEqual(ser.validated_data["Flag_Key"], "ai.lead.scoring")
+            self.assertEqual(ser.validated_data["Flag_Type"], "boolean")
+            self.assertEqual(ser.validated_data["Rollout_Strategy"], "percentage")
+            self.assertEqual(ser.validated_data["Rollout_Percentage"], 50)
+            self.assertEqual(ser.validated_data["Tenant_Id"], 5)
+            self.assertEqual(ser.validated_data["Products"], [3])
+            self.assertEqual(ser.validated_data["Modules"], [7])
+            self.assertEqual(ser.validated_data["Product_Names"], ["CRM", "Education"])
+            self.assertEqual(ser.validated_data["Module_Names"], ["Leads", "Analytics"])
+
+            bad_ser = GlobalFeatureFlagSerializer(data={
+                "Flag_Name": "TIME_BOUND_FLAG",
+                "Display_Name": "Time Bound Flag",
+                "Key_Code": "time.bound.flag",
+                "Is_Time_Bound": True,
+                "Start_Date": "2026-12-25T00:00:00Z",
+                "End_Date": "2026-12-20T00:00:00Z",
+            })
+            self.assertFalse(bad_ser.is_valid())
+            self.assertIn("End_Date", bad_ser.errors)
+
+    def test_filter_feature_flags_queryset_compiles_tenant_scopes(self):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        with patch(
+            "CRMSuperAdmin.services.feature_flag_service.resolve_tenant_from_params",
+            return_value=(SimpleNamespace(id=5, tenant_name="Google"), 5),
+        ):
+            for scope in ("", "global", "tenant"):
+                qs, _, tid = filter_feature_flags_qs({
+                    "Tenant_Id": 5,
+                    "scope": scope,
+                    "Category": "AI / Analytics",
+                    "Flag_Type": "boolean",
+                    "Rollout_Strategy": "percentage",
+                    "Status": "Active",
+                    "search": "lead",
+                })
+                self.assertEqual(tid, 5)
+                self.assertTrue(len(str(qs.query)) > 0)
+
+    def test_tenant_wise_evaluation_overrides_environments_dependencies_and_rules(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from CRMSuperAdmin.services.feature_flag_service import evaluate_flag_for_tenant
+
+        tenant_google = SimpleNamespace(id=5, tenant_code="TEN-005", tenant_name="Google", subdomain="google", plan_name="Enterprise")
+        tenant_other = SimpleNamespace(id=9, tenant_code="TEN-009", tenant_name="Acme", subdomain="acme", plan_name="Starter")
+
+        empty_m2m = MagicMock()
+        empty_m2m.filter.return_value = []
+        empty_overrides = MagicMock()
+        empty_overrides.filter.return_value.first.return_value = None
+
+        # 1. Environment & selected_tenants targeting
+        flag_targeted = SimpleNamespace(
+            id=1,
+            Flag_Id="FLG000000001",
+            Tenant_Id=None,
+            Flag_Key="ai.lead.scoring",
+            Flag_Name="AI_LEAD_SCORING",
+            Display_Name="AI Lead Scoring",
+            Flag_Type="boolean",
+            Category="AI / Analytics",
+            Status="Active",
+            Is_Draft=False,
+            Is_Active=True,
+            Is_Deleted=False,
+            Default_Status=True,
+            Default_Value="On",
+            Config_Value={},
+            Environments=["Production", "UAT"],
+            Rollout_Strategy="selected_tenants",
+            Rollout_Percentage=100,
+            Target_Tenants=["Google"],
+            Target_Plans=empty_m2m,
+            Target_Plan_Names=[],
+            Allow_Tenant_Override=True,
+            Is_Time_Bound=False,
+            Start_Date=None,
+            End_Date=None,
+            Dependent_Flags=empty_m2m,
+            Rules_Config=[],
+            tenant_overrides=empty_overrides,
+        )
+
+        eval_google_prod = evaluate_flag_for_tenant(flag_targeted, tenant=tenant_google, environment="Production")
+        eval_google_staging = evaluate_flag_for_tenant(flag_targeted, tenant=tenant_google, environment="Staging")
+        eval_other_prod = evaluate_flag_for_tenant(flag_targeted, tenant=tenant_other, environment="Production")
+
+        self.assertTrue(eval_google_prod["Effective_Enabled"])
+        self.assertFalse(eval_google_staging["Effective_Enabled"])
+        self.assertEqual(eval_google_staging["Source"], "environment_excluded")
+        self.assertFalse(eval_other_prod["Effective_Enabled"])
+        self.assertEqual(eval_other_prod["Source"], "not_in_selected_tenants")
+
+        # 2. Tenant-level override wins when Allow_Tenant_Override=True
+        override_mock = MagicMock()
+        override_mock.filter.return_value.first.return_value = SimpleNamespace(
+            id=77,
+            Tenant_Id=9,
+            Is_Enabled=True,
+            Override_Value="Beta-On",
+            Config_Value={"threshold": 0.8},
+            Environments=[],
+            Reason="Early access for Acme",
+        )
+        flag_targeted.tenant_overrides = override_mock
+        eval_other_override = evaluate_flag_for_tenant(flag_targeted, tenant=tenant_other, environment="Production")
+        self.assertTrue(eval_other_override["Effective_Enabled"])
+        self.assertTrue(eval_other_override["Has_Tenant_Override"])
+        self.assertEqual(eval_other_override["Effective_Value"], "Beta-On")
+        self.assertEqual(eval_other_override["Source"], "tenant_override")
+
+        # 3. Time-bound expiry blocks evaluation
+        flag_targeted.tenant_overrides = empty_overrides
+        flag_targeted.Is_Time_Bound = True
+        flag_targeted.End_Date = timezone.now() - timedelta(days=1)
+        eval_expired = evaluate_flag_for_tenant(flag_targeted, tenant=tenant_google, environment="Production")
+        self.assertFalse(eval_expired["Effective_Enabled"])
+        self.assertEqual(eval_expired["Source"], "expired_window")
+
+        # 4. Dependency blocking
+        disabled_dep = SimpleNamespace(**{**flag_targeted.__dict__, "id": 2, "Flag_Key": "crm.base", "Is_Time_Bound": False, "Default_Status": False})
+        deps_mock = MagicMock()
+        deps_mock.filter.return_value = [disabled_dep]
+        flag_with_dep = SimpleNamespace(**{
+            **flag_targeted.__dict__,
+            "id": 3,
+            "Is_Time_Bound": False,
+            "Rollout_Strategy": "all_tenants",
+            "Dependent_Flags": deps_mock,
+        })
+        eval_dep_blocked = evaluate_flag_for_tenant(flag_with_dep, tenant=tenant_google, environment="Production")
+        self.assertFalse(eval_dep_blocked["Effective_Enabled"])
+        self.assertEqual(eval_dep_blocked["Source"], "blocked_by_dependency:crm.base")
+
+        # 5. Rule evaluation
+        flag_rule = SimpleNamespace(**{
+            **flag_targeted.__dict__,
+            "id": 4,
+            "Is_Time_Bound": False,
+            "Rollout_Strategy": "all_tenants",
+            "Rules_Config": [{"name": "enterprise_v2", "attribute": "plan", "operator": "eq", "value": "Enterprise", "serve_value": "v2.0", "active": True}],
+        })
+        eval_rule = evaluate_flag_for_tenant(flag_rule, tenant=tenant_google, environment="Production")
+        self.assertTrue(eval_rule["Effective_Enabled"])
+        self.assertEqual(eval_rule["Effective_Value"], "v2.0")
+        self.assertEqual(eval_rule["Source"], "rule:enterprise_v2")
+
+
+class DataRetentionPolicyTests(SimpleTestCase):
+    """Tests for Data Retention Policies (ProductCategory standard, tenant-wise overrides, lifecycle)."""
+
+    def test_retention_policy_urls_resolve(self):
+        from CRMSuperAdmin.views import (
+            DataRetentionPolicyCRUD,
+            DataRetentionPolicyEvaluateAPI,
+            DataRetentionPolicyExportAPI,
+            DataRetentionPolicyFilter,
+            DataRetentionPolicyKPIAPI,
+            DataRetentionPolicyListwithPagination,
+            DataRetentionPolicyLookupsAPI,
+            DataRetentionPolicySearch,
+            DataRetentionPolicyToggleAPI,
+            DataRetentionPolicylistwithoutpaginaton,
+        )
+
+        expected = [
+            ("data-retention-policy-crud", DataRetentionPolicyCRUD),
+            ("data-retention-policy-list-paginated", DataRetentionPolicyListwithPagination),
+            ("data-retention-policy-search", DataRetentionPolicySearch),
+            ("data-retention-policy-list-without-pagination", DataRetentionPolicylistwithoutpaginaton),
+            ("data-retention-policy-filter", DataRetentionPolicyFilter),
+            ("data-retention-policy-kpi", DataRetentionPolicyKPIAPI),
+            ("data-retention-policy-lookups", DataRetentionPolicyLookupsAPI),
+            ("data-retention-policy-export", DataRetentionPolicyExportAPI),
+            ("data-retention-policy-toggle", DataRetentionPolicyToggleAPI),
+            ("data-retention-policy-evaluate", DataRetentionPolicyEvaluateAPI),
+        ]
+        for route_name, view_cls in expected:
+            url = reverse(route_name, kwargs={"tenant_name": "default"})
+            self.assertEqual(resolve(url).func.view_class, view_cls)
+
+    def test_serializer_normalizes_form_and_builds_lifecycle(self):
+        from CRMSuperAdmin.models import DataRetentionPolicy
+        from CRMSuperAdmin.serializer import DataRetentionPolicySerializer, build_policy_lifecycle
+
+        with patch("CRMSuperAdmin.serializer.DataRetentionPolicy.objects.filter") as dup_mock:
+            dup_mock.return_value.exists.return_value = False
+            dup_mock.return_value.filter.return_value.exists.return_value = False
+
+            ser = DataRetentionPolicySerializer(data={
+                "Policy_Name": "New Retention Policy",
+                "Module": "Platform",
+                "Data_Type": "General",
+                "Description": "Custom data retention policy.",
+                "Scope": ["Student Master (Profile, Enrollment, Status)"],
+                "Retention_Period": 3,
+                "Retention_Unit": "Years",
+                "Keep_Backup_After_Deletion": True,
+                "Backup_Period_Days": 30,
+                "Post_Action": "Archive (Read-Only)",
+                "Tenant_Id": 5,
+            })
+            self.assertTrue(ser.is_valid(), ser.errors)
+            self.assertEqual(ser.validated_data["Module_Name"], "Platform")
+            self.assertEqual(ser.validated_data["Post_Action"], "archive_read_only")
+            self.assertEqual(ser.validated_data["Scope_Items"], ["Student Master (Profile, Enrollment, Status)"])
+            self.assertEqual(ser.validated_data["Tenant_Id"], 5)
+
+        self.assertEqual(DataRetentionPolicy.compute_retention_days(3, "Years"), 1095)
+        self.assertEqual(DataRetentionPolicy.compute_retention_days(6, "Months"), 180)
+        self.assertEqual(DataRetentionPolicy.compute_retention_days(45, "Days"), 45)
+
+        sample = SimpleNamespace(
+            Retention_Period=3,
+            Retention_Unit="Years",
+            Keep_Backup_After_Deletion=True,
+            Backup_Period_Days=30,
+            Post_Action="archive_read_only",
+        )
+        lifecycle = build_policy_lifecycle(sample)
+        self.assertEqual([s["label"] for s in lifecycle], ["Active (0-3 Years)", "Archive (30 Days)", "Delete (Permanent)"])
+
+    def test_filter_queryset_compiles_tenant_scopes(self):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        with patch(
+            "CRMSuperAdmin.services.data_retention_service.resolve_tenant_from_params",
+            return_value=(SimpleNamespace(id=5, tenant_name="Google"), 5),
+        ):
+            for scope in ("", "global", "tenant"):
+                qs, _, tid = filter_retention_policies_qs({
+                    "Tenant_Id": 5,
+                    "scope": scope,
+                    "Module": "Education",
+                    "Status": "Active",
+                    "search": "Student",
+                })
+                self.assertEqual(tid, 5)
+                self.assertTrue(len(str(qs.query)) > 0)
+
+    def test_tenant_effective_policy_override_precedence(self):
+        from CRMSuperAdmin.services.data_retention_service import resolve_effective_policies_for_tenant
+
+        global_edu = SimpleNamespace(id=1, Tenant_Id=None, Parent_Policy_id=None, Module_Name="Education", Data_Type="Student", Retention_Period=7)
+        global_crm = SimpleNamespace(id=2, Tenant_Id=None, Parent_Policy_id=None, Module_Name="CRM", Data_Type="Leads & Activities", Retention_Period=3)
+        tenant_edu_ov = SimpleNamespace(id=10, Tenant_Id=5, Parent_Policy_id=1, Module_Name="Education", Data_Type="Student", Retention_Period=5)
+
+        qs_mock = MagicMock()
+        qs_mock.filter.return_value = qs_mock
+        qs_mock.order_by.return_value = [tenant_edu_ov, global_crm, global_edu]
+
+        with patch("CRMSuperAdmin.services.data_retention_service.DataRetentionPolicy.objects.filter", return_value=qs_mock):
+            merged = resolve_effective_policies_for_tenant(tenant_id=5)
+            self.assertEqual([p.id for p in merged], [10, 2])
+
+
+from django.test import SimpleTestCase
+
+
+class RenewalPaymentUpdateTests(SimpleTestCase):
+    def test_renewal_model_has_tenant_subscription_id(self):
+        from CRMSuperAdmin.models import Renewal
+
+        field = Renewal._meta.get_field("TenantSubscription_Id")
+        self.assertEqual(field.get_internal_type(), "IntegerField")
+
+    def test_sync_tenant_subscription_after_renewal_payload(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from CRMSuperAdmin.views import _sync_tenant_subscription_after_renewal
+
+        product = SimpleNamespace(id=7, Product_Code="ITCRM")
+        sub = SimpleNamespace(id=22, Subscription_Id="SUB000000022", Product_Id=product)
+        renewal = SimpleNamespace(
+            id=11,
+            TenantSubscription_Id=99,
+            Product_Id=product,
+            new_Subscription_id=None,
+        )
+        fake_resp = MagicMock(status_code=200)
+
+        with patch("CRMSuperAdmin.views._resolve_tenant_domain_for_subscription", return_value="acme"), \
+             patch("CRMSuperAdmin.views.requests.patch", return_value=fake_resp) as mock_patch:
+            res = _sync_tenant_subscription_after_renewal(renewal, sub)
+
+        self.assertEqual(res, "SUCCESS")
+        mock_patch.assert_called_once_with(
+            url="https://backend.crmfarm.app/acme/user/TenantSubscriptionCRUD/",
+            json={
+                "product_id": "ITCRM",
+                "subscription_extended": True,
+                "subscription_extended_id": "SUB000000022",
+                "id": 99,
+            },
+            timeout=10,
+        )
+
+    def test_sync_tenant_subscription_handles_network_error(self):
+        import requests as req_lib
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from CRMSuperAdmin.views import _sync_tenant_subscription_after_renewal
+
+        sub = SimpleNamespace(id=22, Subscription_Id="SUB000000022", Product_Id=None)
+        renewal = SimpleNamespace(id=11, TenantSubscription_Id=0, Product_Id=None, new_Subscription_id=None)
+
+        with patch("CRMSuperAdmin.views._resolve_tenant_domain_for_subscription", return_value="acme"), \
+             patch("CRMSuperAdmin.views.requests.patch", side_effect=req_lib.RequestException("timeout")):
+            res = _sync_tenant_subscription_after_renewal(renewal, sub)
+
+        self.assertEqual(res, "FAILED")
+
+    def test_renewal_payment_update_api_requires_identifier(self):
+        from rest_framework.test import APIRequestFactory
+        from CRMSuperAdmin.views import RenewalPaymentUpdateAPI
+
+        factory = APIRequestFactory()
+        req = factory.post("/RenewalPaymentUpdate/", {}, format="json")
+        resp = RenewalPaymentUpdateAPI.as_view()(req)
+        self.assertEqual(resp.status_code, 400)
+
+    def test_renewal_payment_update_api_processes_and_returns_200(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from rest_framework.test import APIRequestFactory
+        from CRMSuperAdmin.views import RenewalPaymentUpdateAPI
+
+        account = SimpleNamespace(id=5, Organization_Name="Acme Corp")
+        proforma = SimpleNamespace(id=15, Customer_Id=account)
+        renewal = SimpleNamespace(id=10, proformaInvoice_id_id=15, proformaInvoice_id=proforma, Customer_Id_id=5, Customer_Id=account)
+
+        factory = APIRequestFactory()
+        req = factory.post(
+            "/RenewalPaymentUpdate/",
+            {"renewal_id": 10, "payment_id": "pay_12345"},
+            format="json",
+        )
+        with patch("CRMSuperAdmin.views.Renewal.objects.filter") as mock_ren_filter, \
+             patch("CRMSuperAdmin.views._process_proforma_renewal_payment", return_value={
+                 "duplicate": False,
+                 "payment_id": "pay_12345",
+                 "proforma_status": "Paid",
+                 "renewal_status": "paid",
+                 "tenant_sync": "SUCCESS",
+             }) as mock_proc:
+            mock_ren_filter.return_value.first.return_value = renewal
+            resp = RenewalPaymentUpdateAPI.as_view()(req)
+
+        self.assertEqual(resp.status_code, 200)
+        mock_proc.assert_called_once()
+
+    def test_razorpay_webhook_crm_proforma_renewal_flow(self):
+        import hashlib
+        import hmac
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from django.test import RequestFactory
+        from CRMSuperAdmin.views import RazorpayWebhookCRM, WEBHOOK_SECRET
+
+        payload = {
+            "event": "payment_link.paid",
+            "payload": {
+                "payment": {"entity": {"id": "pay_wh_001", "amount": 1180000}},
+                "payment_link": {
+                    "entity": {
+                        "id": "plink_wh_001",
+                        "notes": {
+                            "proforma_invoice_id": "15",
+                            "account_id": "5",
+                            "renewal_id": "10",
+                        },
+                    }
+                },
+            },
+        }
+        body = json.dumps(payload).encode("utf-8")
+        sig = hmac.new(WEBHOOK_SECRET.encode("utf-8"), msg=body, digestmod=hashlib.sha256).hexdigest()
+
+        req = RequestFactory().post(
+            "/RazorpayWebhookCRM/",
+            data=body,
+            content_type="application/json",
+            HTTP_X_RAZORPAY_SIGNATURE=sig,
+        )
+
+        account = SimpleNamespace(id=5, Organization_Name="Acme Corp")
+        proforma = SimpleNamespace(id=15, Customer_Id=account)
+        renewal = SimpleNamespace(id=10, proformaInvoice_id=proforma)
+
+        with patch("CRMSuperAdmin.views.Account.objects.filter") as mock_acc, \
+             patch("CRMSuperAdmin.views.ProformaInvoice.objects.filter") as mock_prof, \
+             patch("CRMSuperAdmin.views.Renewal.objects.filter") as mock_ren, \
+             patch("CRMSuperAdmin.views._process_proforma_renewal_payment", return_value={
+                 "duplicate": False,
+                 "payment_id": "pay_wh_001",
+                 "renewal_status": "paid",
+                 "tenant_sync": "SUCCESS",
+             }) as mock_proc:
+            mock_acc.return_value.first.return_value = account
+            mock_prof.return_value.first.return_value = proforma
+            mock_ren.return_value.first.return_value = renewal
+
+            resp = RazorpayWebhookCRM.as_view()(req)
+
+        self.assertEqual(resp.status_code, 200)
+        resp_data = json.loads(resp.content)
+        self.assertEqual(resp_data["renewal_status"], "paid")
+        self.assertEqual(resp_data["tenant_sync"], "SUCCESS")
+        mock_proc.assert_called_once()
+
+
+
+class PlanAddonsModulesFeaturesWithoutPaginationTests(SimpleTestCase):
+    """Tests for PlanAddonsModulesFeaturesWithoutPagination endpoint."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = SimpleNamespace(is_authenticated=True, pk=1, id=1)
+
+    def test_url_resolves(self):
+        from CRMSuperAdmin.views import PlanAddonsModulesFeaturesWithoutPagination
+
+        url = reverse("plan-addons-modules-features-without-pagination", kwargs={"tenant_name": "default"})
+        self.assertEqual(url, "/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/")
+        self.assertEqual(resolve(url).func.view_class, PlanAddonsModulesFeaturesWithoutPagination)
+
+    def test_requires_plan_id_and_returns_404_when_missing(self):
+        import json
+        from CRMSuperAdmin.views import PlanAddonsModulesFeaturesWithoutPagination
+
+        view = PlanAddonsModulesFeaturesWithoutPagination.as_view()
+
+        req_empty = self.factory.get("/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/")
+        force_authenticate(req_empty, user=self.user)
+        resp_empty = view(req_empty, tenant_name="default")
+        self.assertEqual(resp_empty.status_code, 400)
+        self.assertFalse(json.loads(resp_empty.content)["status"])
+
+        qs_empty = MagicMock()
+        qs_empty.select_related.return_value = qs_empty
+        qs_empty.filter.return_value = qs_empty
+        qs_empty.first.return_value = None
+
+        with patch("CRMSuperAdmin.views.Plan.objects.filter", return_value=qs_empty):
+            req_nf = self.factory.post(
+                "/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/",
+                {"Plan_Id": "PLA999999"},
+                format="json",
+            )
+            force_authenticate(req_nf, user=self.user)
+            resp_nf = view(req_nf, tenant_name="default")
+            self.assertEqual(resp_nf.status_code, 404)
+            self.assertFalse(json.loads(resp_nf.content)["status"])
+
+    @patch("CRMSuperAdmin.views.ModuleMaster")
+    @patch("CRMSuperAdmin.views.AddonMaster")
+    @patch("CRMSuperAdmin.views.ProductFeature")
+    @patch("CRMSuperAdmin.views.PlanFeature")
+    @patch("CRMSuperAdmin.views.Plan")
+    def test_returns_unpaginated_addons_modules_and_features(
+        self, mock_plan_cls, mock_pf_cls, mock_feat_cls, mock_addon_cls, mock_mod_cls
+    ):
+        import json
+        from CRMSuperAdmin.views import PlanAddonsModulesFeaturesWithoutPagination
+
+        prod = SimpleNamespace(id=5, Product_Code="CRM", Product_Name="Pegatto CRM")
+        edition = SimpleNamespace(id=2, Edition_Name="Enterprise")
+        mod1 = SimpleNamespace(
+            id=11,
+            ModuleMasterId="MOD000000011",
+            Module_Code="LEADS",
+            Module_name="Leads Management",
+            Module_key="leads",
+            Module_Type="Core",
+            Description="Lead tracking",
+            Product_Id_id=5,
+            Product_Id=prod,
+            ProductCategory_id_id=None,
+            ProductCategory_id=None,
+            ProductCategory="CRM",
+            Route="/leads",
+            Icon="users",
+            Status="Active",
+            Is_active=True,
+        )
+        feat1 = SimpleNamespace(
+            id=101,
+            Feature_Id="PFT000000101",
+            Feature_Code="LEAD_SCORING",
+            Feature_Name="AI Lead Scoring",
+            Description="Score leads",
+            Module_Id_id=11,
+            Module_Id=mod1,
+            Product_Id_id=5,
+            Is_Active=True,
+            Is_Deleted=False,
+        )
+        pf_row = SimpleNamespace(
+            id=201,
+            PlanFeature_Id="PFL000000201",
+            Feature_Id=feat1,
+            Is_Included=True,
+            Feature_Price=0,
+        )
+        m2m_feat_qs = MagicMock()
+        m2m_feat_qs.filter.return_value = m2m_feat_qs
+        m2m_feat_qs.select_related.return_value = m2m_feat_qs
+        m2m_feat_qs.order_by.return_value = []
+
+        plan_obj = SimpleNamespace(
+            id=7,
+            Plan_Id="PLA00007",
+            Plan_Name="CRM Enterprise",
+            Plantype="Paid",
+            billing_cycle="monthly",
+            Product_id=5,
+            Product=prod,
+            ProductEdition_id_id=2,
+            ProductEdition_id=edition,
+            ProductEdition_Name="Enterprise",
+            No_Of_Users=25,
+            AllocatedStorage=100,
+            UnitPrice=1999.0,
+            TotalAmount=1999.0,
+            Currency_Type="INR",
+            Is_Active_Flg=True,
+            Product_Feature=m2m_feat_qs,
+            Plan_price=[{"feature_name": "WhatsApp Alerts", "price": 500}],
+        )
+
+        plan_qs = MagicMock()
+        plan_qs.select_related.return_value = plan_qs
+        plan_qs.filter.return_value = plan_qs
+        plan_qs.first.return_value = plan_obj
+        mock_plan_cls.objects.filter.return_value = plan_qs
+
+        pf_qs = MagicMock()
+        pf_qs.select_related.return_value = pf_qs
+        pf_qs.order_by.return_value = [pf_row]
+        mock_pf_cls.objects.filter.return_value = pf_qs
+
+        prod_feat_qs = MagicMock()
+        prod_feat_qs.select_related.return_value = []
+        mock_feat_cls.objects.filter.return_value = prod_feat_qs
+
+        addon_obj = SimpleNamespace(
+            id=301,
+            AddonMaster_Id="ADD000000301",
+            Addon_Code="ADD0301",
+            Addon_Name="Extra Storage 100GB",
+            Description="Additional storage",
+            Addon_Category=SimpleNamespace(Category_Name="Storage"),
+            Category="Storage",
+            Billing_Cycle="monthly",
+            Price=499.0,
+            Tax="GST 18%",
+            TaxPercentage=18.0,
+            TaxAmount=89.82,
+            TotalAmount=588.82,
+            Currency_code="INR",
+            NoofUsers=0,
+            Features=["100GB Cloud Storage"],
+            License_Model="Per Tenant",
+            Status="Published",
+            Is_Active=True,
+        )
+        addon_qs = MagicMock()
+        addon_qs.filter.return_value = addon_qs
+        addon_qs.select_related.return_value = addon_qs
+        addon_qs.distinct.return_value = addon_qs
+        addon_qs.order_by.return_value = [addon_obj]
+        mock_addon_cls.objects.filter.return_value = addon_qs
+
+        mod_qs = MagicMock()
+        mod_qs.select_related.return_value = mod_qs
+        mod_qs.distinct.return_value = mod_qs
+        mod_qs.order_by.return_value = [mod1]
+        mock_mod_cls.objects.filter.return_value = mod_qs
+
+        req = self.factory.get(
+            "/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/",
+            {"Plan_Id": "PLA00007"},
+        )
+        force_authenticate(req, user=self.user)
+        resp = PlanAddonsModulesFeaturesWithoutPagination.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertNotIn("next", body)
+        self.assertNotIn("previous", body)
+        self.assertEqual(body["plan"]["Plan_Id"], "PLA00007")
+        self.assertEqual(body["addons_count"], 1)
+        self.assertEqual(body["addons"][0]["Addon_Name"], "Extra Storage 100GB")
+        self.assertEqual(body["modules_count"], 1)
+        self.assertEqual(body["modules"][0]["Module_Name"], "Leads Management")
+        self.assertEqual(body["features_count"], 2)
+        self.assertEqual([f["Feature_Name"] for f in body["features"]], ["AI Lead Scoring", "WhatsApp Alerts"])
+
+
 
 
 

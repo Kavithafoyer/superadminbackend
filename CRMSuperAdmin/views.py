@@ -2500,6 +2500,422 @@ class ProductPlanEditionListWithoutPagination(APIView):
             )
 
 
+class CustomerProductListWithoutPagination(APIView):
+    """Return unpaginated list of active ProductMaster records linked to a Customer / Account."""
+
+    @staticmethod
+    def _resolve_account(raw_customer):
+        val = str(raw_customer).strip()
+        qs = Account.objects.filter(Is_Deleted=False)
+        if val.isdigit():
+            return qs.filter(id=int(val)).first()
+        return qs.filter(
+            Q(Account_Id__iexact=val) | Q(Organization_Name__iexact=val) | Q(Contact_Name__iexact=val)
+        ).first()
+
+    def _handle(self, params):
+        raw_customer = (
+            params.get('Customer_Id')
+            or params.get('customer_id')
+            or params.get('Account_Id')
+            or params.get('account_id')
+            or params.get('id')
+        )
+        if raw_customer is None or str(raw_customer).strip() == '':
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Customer_Id or Account_Id is required."}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        account = self._resolve_account(raw_customer)
+        if account is None:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Customer / Account not found."}),
+                content_type='application/json',
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        product_ids = set(
+            Subscriptions.objects.filter(Customer_Id=account, Is_Deleted=False, Product_Id__isnull=False)
+            .values_list('Product_Id_id', flat=True)
+        )
+        product_ids.update(
+            LicenseMaster.objects.filter(Customer_Id=account, Is_Deleted=False, Product_Id__isnull=False)
+            .values_list('Product_Id_id', flat=True)
+        )
+        product_ids.update(
+            PurchaseActivation.objects.filter(Customer_Id=account, Is_Deleted=False, Product_Id__isnull=False)
+            .values_list('Product_Id_id', flat=True)
+        )
+
+        primary_product = str(getattr(account, 'Primary_Product', '') or '').strip()
+        if primary_product:
+            product_ids.update(
+                ProductMaster.objects.filter(
+                    Q(Product_Id__iexact=primary_product)
+                    | Q(Product_Code__iexact=primary_product)
+                    | Q(Product_Name__iexact=primary_product),
+                    Is_Deleted=False,
+                ).values_list('id', flat=True)
+            )
+
+        products_qs = (
+            ProductMaster.objects.filter(id__in=product_ids, Is_Deleted=False, Is_Active=True)
+            .select_related('Category_id')
+            .order_by('id')
+        )
+
+        results = []
+        for prod in products_qs:
+            cat = getattr(prod, 'Category_id', None)
+            results.append({
+                "id": prod.id,
+                "Product_Id": prod.Product_Id,
+                "Product_Code": prod.Product_Code,
+                "Product_Name": prod.Product_Name,
+                "Description": prod.Description,
+                "Category_id": prod.Category_id_id,
+                "Category_Name": cat.Category_Name if cat else prod.Category,
+                "Current_version": prod.Current_version,
+                "Lifecycle_stage": prod.Lifecycle_stage,
+                "Status": prod.Status,
+                "Is_Active": prod.Is_Active,
+            })
+
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "customer": {
+                    "id": account.id,
+                    "Account_Id": getattr(account, 'Account_Id', None),
+                    "Organization_Name": getattr(account, 'Organization_Name', None),
+                    "Contact_Name": getattr(account, 'Contact_Name', None),
+                },
+                "count": len(results),
+                "results": results,
+            }),
+            content_type='application/json',
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class PlanAddonsModulesFeaturesWithoutPagination(APIView):
+    """Return unpaginated addons, modules, and features linked to a given Plan_Id."""
+
+    @staticmethod
+    def _resolve_plan(raw_plan):
+        val = str(raw_plan).strip()
+        qs = Plan.objects.filter(Is_Deleted=False).select_related('Product', 'ProductEdition_id')
+        if val.isdigit():
+            return qs.filter(id=int(val)).first() or qs.filter(Plan_Id__iexact=val).first()
+        return qs.filter(Q(Plan_Id__iexact=val) | Q(Plan_Name__iexact=val)).first()
+
+    @staticmethod
+    def _serialize_plan(plan_obj):
+        prod = getattr(plan_obj, 'Product', None)
+        ed = getattr(plan_obj, 'ProductEdition_id', None)
+        return {
+            "id": plan_obj.id,
+            "Plan_Id": plan_obj.Plan_Id,
+            "Plan_Name": plan_obj.Plan_Name,
+            "Plantype": plan_obj.Plantype,
+            "billing_cycle": plan_obj.billing_cycle,
+            "Product_id": plan_obj.Product_id,
+            "Product_Code": prod.Product_Code if prod else None,
+            "Product_Name": prod.Product_Name if prod else None,
+            "ProductEdition_id": plan_obj.ProductEdition_id_id,
+            "ProductEdition_Name": (ed.Edition_Name if ed else plan_obj.ProductEdition_Name),
+            "No_Of_Users": plan_obj.No_Of_Users,
+            "AllocatedStorage": plan_obj.AllocatedStorage,
+            "UnitPrice": plan_obj.UnitPrice,
+            "TotalAmount": plan_obj.TotalAmount,
+            "Currency_Type": plan_obj.Currency_Type,
+            "Is_Active_Flg": plan_obj.Is_Active_Flg,
+        }
+
+    @staticmethod
+    def _serialize_addon(addon):
+        cat = getattr(addon, 'Addon_Category', None)
+        return {
+            "id": addon.id,
+            "AddonMaster_Id": addon.AddonMaster_Id,
+            "Addon_Code": addon.Addon_Code,
+            "Addon_Name": addon.Addon_Name,
+            "Description": addon.Description,
+            "Category": (cat.Category_Name if cat else None) or addon.Category,
+            "Billing_Cycle": addon.Billing_Cycle,
+            "Price": addon.Price,
+            "Tax": addon.Tax,
+            "TaxPercentage": addon.TaxPercentage,
+            "TaxAmount": addon.TaxAmount,
+            "TotalAmount": addon.TotalAmount,
+            "Currency_code": addon.Currency_code,
+            "NoofUsers": addon.NoofUsers,
+            "Features": addon.Features or [],
+            "License_Model": addon.License_Model,
+            "Status": addon.Status,
+            "Is_Active": addon.Is_Active,
+        }
+
+    @staticmethod
+    def _serialize_module(mod):
+        prod = getattr(mod, 'Product_Id', None)
+        cat = getattr(mod, 'ProductCategory_id', None)
+        return {
+            "id": mod.id,
+            "ModuleMasterId": mod.ModuleMasterId,
+            "Module_Code": mod.Module_Code,
+            "Module_Name": mod.Module_name,
+            "Module_key": mod.Module_key,
+            "Module_Type": mod.Module_Type,
+            "Description": mod.Description,
+            "Product_Id": mod.Product_Id_id,
+            "Product_Name": prod.Product_Name if prod else None,
+            "Category_id": mod.ProductCategory_id_id,
+            "Category_Name": (cat.Category_Name if cat else None) or mod.ProductCategory,
+            "Route": mod.Route,
+            "Icon": mod.Icon,
+            "Status": mod.Status,
+            "Is_active": mod.Is_active,
+        }
+
+    @staticmethod
+    def _feature_entry(feat, *, is_included=True, feature_price=0.0, plan_feature_row=None, source="PlanFeature"):
+        mod = getattr(feat, 'Module_Id', None)
+        return {
+            "id": feat.id,
+            "plan_feature_id": plan_feature_row.id if plan_feature_row else None,
+            "PlanFeature_Id": plan_feature_row.PlanFeature_Id if plan_feature_row else None,
+            "Feature_Id": feat.Feature_Id,
+            "Feature_Code": feat.Feature_Code,
+            "Feature_Name": feat.Feature_Name,
+            "Description": feat.Description,
+            "Module_Id": feat.Module_Id_id,
+            "Module_Name": mod.Module_name if mod else None,
+            "Product_Id": feat.Product_Id_id,
+            "Is_Included": bool(is_included),
+            "Feature_Price": float(feature_price or 0),
+            "Is_Active": feat.Is_Active,
+            "source": source,
+        }
+
+    def _collect_features_and_module_links(self, plan):
+        features_data = []
+        seen_feature_ids = set()
+        seen_feature_names = set()
+        included_feature_ids = set()
+        included_module_ids = set()
+
+        def _record_included(feat):
+            included_feature_ids.add(feat.id)
+            if feat.Module_Id_id:
+                included_module_ids.add(feat.Module_Id_id)
+
+        # 1. Explicit PlanFeature mappings
+        pf_qs = (
+            PlanFeature.objects.filter(Plan_Id=plan, Is_Deleted=False, Is_Active=True)
+            .select_related('Feature_Id', 'Feature_Id__Module_Id', 'Feature_Id__Product_Id')
+            .order_by('id')
+        )
+        for pf in pf_qs:
+            feat = getattr(pf, 'Feature_Id', None)
+            if not feat or feat.Is_Deleted:
+                continue
+            seen_feature_ids.add(feat.id)
+            if feat.Feature_Name:
+                seen_feature_names.add(feat.Feature_Name.strip().lower())
+            if pf.Is_Included:
+                _record_included(feat)
+            features_data.append(
+                self._feature_entry(
+                    feat,
+                    is_included=pf.Is_Included,
+                    feature_price=pf.Feature_Price,
+                    plan_feature_row=pf,
+                    source="PlanFeature",
+                )
+            )
+
+        # 2. Direct Plan.Product_Feature M2M
+        m2m_qs = (
+            plan.Product_Feature.filter(Is_Deleted=False, Is_Active=True)
+            .select_related('Module_Id', 'Product_Id')
+            .order_by('id')
+        )
+        for feat in m2m_qs:
+            if feat.id in seen_feature_ids:
+                continue
+            seen_feature_ids.add(feat.id)
+            if feat.Feature_Name:
+                seen_feature_names.add(feat.Feature_Name.strip().lower())
+            _record_included(feat)
+            features_data.append(self._feature_entry(feat, source="Product_Feature"))
+
+        # 3. Legacy / inline Plan.Plan_price JSON list
+        if isinstance(plan.Plan_price, list) and plan.Plan_price:
+            catalog_by_name = {}
+            if plan.Product_id:
+                for cf in ProductFeature.objects.filter(
+                    Product_Id_id=plan.Product_id, Is_Deleted=False, Is_Active=True
+                ).select_related('Module_Id'):
+                    if cf.Feature_Name:
+                        catalog_by_name[cf.Feature_Name.strip().lower()] = cf
+
+            for item in plan.Plan_price:
+                if isinstance(item, dict):
+                    fname = str(item.get('feature_name') or item.get('name') or '').strip()
+                    fprice = item.get('price') or 0
+                else:
+                    fname = str(item or '').strip()
+                    fprice = 0
+                if not fname or fname.lower() in seen_feature_names:
+                    continue
+                seen_feature_names.add(fname.lower())
+                matched_feat = catalog_by_name.get(fname.lower())
+                if matched_feat:
+                    seen_feature_ids.add(matched_feat.id)
+                    _record_included(matched_feat)
+                    features_data.append(
+                        self._feature_entry(
+                            matched_feat,
+                            feature_price=fprice,
+                            source="Plan_price",
+                        )
+                    )
+                else:
+                    features_data.append({
+                        "id": None,
+                        "plan_feature_id": None,
+                        "PlanFeature_Id": None,
+                        "Feature_Id": None,
+                        "Feature_Code": None,
+                        "Feature_Name": fname,
+                        "Description": None,
+                        "Module_Id": None,
+                        "Module_Name": None,
+                        "Product_Id": plan.Product_id,
+                        "Is_Included": True,
+                        "Feature_Price": float(fprice or 0),
+                        "Is_Active": True,
+                        "source": "Plan_price",
+                    })
+
+        return features_data, included_feature_ids, included_module_ids
+
+    def _collect_addons(self, plan):
+        addons_qs = (
+            AddonMaster.objects.filter(Q(plan=plan) | Q(Plans=plan), Is_Deleted=False)
+            .filter(Q(Is_Active=True) | Q(Is_Active__isnull=True))
+            .select_related('Addon_Category')
+            .distinct()
+            .order_by('id')
+        )
+        return [self._serialize_addon(addon) for addon in addons_qs]
+
+    def _collect_modules(self, plan, included_feature_ids, included_module_ids):
+        mod_filter = Q()
+        if included_module_ids:
+            mod_filter |= Q(id__in=included_module_ids)
+        if included_feature_ids:
+            mod_filter |= Q(ProductFeature_id__in=included_feature_ids) | Q(owned_features__id__in=included_feature_ids)
+        if plan.ProductEdition_id_id:
+            mod_filter |= Q(Product_Edition_id=plan.ProductEdition_id_id) | Q(
+                owned_features__Edition_Ids=plan.ProductEdition_id_id
+            )
+        if not mod_filter:
+            return []
+        modules_qs = (
+            ModuleMaster.objects.filter(mod_filter, Is_Deleted=False, Is_active=True)
+            .select_related('Product_Id', 'ProductCategory_id')
+            .distinct()
+            .order_by('id')
+        )
+        return [self._serialize_module(mod) for mod in modules_qs]
+
+    def _handle(self, params):
+        raw_plan = (
+            params.get('Plan_Id')
+            or params.get('plan_id')
+            or params.get('Plan')
+            or params.get('plan')
+            or params.get('id')
+        )
+        if raw_plan is None or str(raw_plan).strip() == '':
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Plan_Id is required."}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        plan = self._resolve_plan(raw_plan)
+        if plan is None:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": "Plan not found."}),
+                content_type='application/json',
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        features_data, included_feature_ids, included_module_ids = self._collect_features_and_module_links(plan)
+        addons_data = self._collect_addons(plan)
+        modules_data = self._collect_modules(plan, included_feature_ids, included_module_ids)
+
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "plan": self._serialize_plan(plan),
+                "addons_count": len(addons_data),
+                "addons": addons_data,
+                "modules_count": len(modules_data),
+                "modules": modules_data,
+                "features_count": len(features_data),
+                "features": features_data,
+            }),
+            content_type='application/json',
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.query_params)
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._handle(request.data or {})
+        except Exception as e:
+            return HttpResponse(
+                JSONRenderer().render({"status": False, "Error": str(e)}),
+                content_type='application/json',
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
 class AddonLookupsAPIView(APIView):
     """
     Returns available Product and Tax lookups for Addon creation/editing from ProductMaster (or Userlookup fallback).
@@ -3969,7 +4385,9 @@ class subscriptionlist(ListAPIView):
     permission_classes = [DjangoModelPermissions]
 
     def get_queryset(self):
-        module = Subscriptions.objects.filter(Is_Deleted=False, Is_Archived=False).order_by('-id')
+        module = (Subscriptions.objects.filter(Is_Deleted=False).exclude(Is_Archived=True)
+                  .select_related('Plan_Id', 'Customer_Id', 'Product_Id')
+                  .prefetch_related('Addtionaluser_Id').order_by('-id'))
         customer_id = self.request.query_params.get('customer_id') or self.request.query_params.get('Account_Id')
         if customer_id and str(customer_id).lower() != 'all':
             clean_cid = str(customer_id).strip()
@@ -5677,6 +6095,63 @@ class AddsubscriptionrequestCRUDPost(ListAPIView):
             return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 ##--------------AccountCRUD created by kavi on 25.03.2026
+def _customer_tax_fields(data):
+    import re
+    gst = str(data.get('GST_No') or '').strip().upper()
+    pan = str(data.pop('PAN_No', '') or '').strip().upper()
+    if not re.fullmatch(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]', gst):
+        return 'Enter a valid 15-character GST number.'
+    if not re.fullmatch(r'[A-Z]{5}[0-9]{4}[A-Z]', pan) or gst[2:12] != pan:
+        return 'Enter the PAN associated with this GST number.'
+    data['GST_No'] = gst
+    data['PAN_No'] = pan
+    if isinstance(data.get('Company_Json'), dict):
+        data['Company_Json'].pop('PAN_No', None)
+
+
+def _account_product_plans(data, account=None):
+    """Validate profile assignments without creating or changing billed subscriptions."""
+    from .models import Plan, Subscriptions
+    rows = data.pop("product_plans", None)
+    managed = account is not None and Subscriptions.objects.filter(
+        Customer_Id=account, Is_Deleted=False
+    ).exclude(Is_Archived=True).exists()
+    if managed:
+        if rows is not None:
+            return "Manage products through the customer's subscriptions."
+        for field in ("Product_Id", "Primary_Product", "Subscribed_Plan", "Licensed_User_Seats", "Annual_Contract_ARR"):
+            data.pop(field, None)
+        return
+    if rows is None:
+        return
+    if not isinstance(rows, list) or not rows or len(rows) > 100:
+        return "Select one to 100 products."
+    if not all(isinstance(row, dict) and type(row.get("plan_id")) is int
+               and type(row.get("product_id")) is int for row in rows):
+        return "Choose a product and plan for each row."
+    if len({row["product_id"] for row in rows}) != len(rows):
+        return "Select each product only once."
+    plans = Plan.objects.select_related("Product").filter(
+        Is_Deleted=False, Is_Active_Flg=True, Product__Is_Deleted=False
+    ).exclude(Is_Archived=True).in_bulk([row["plan_id"] for row in rows])
+    assignments = []
+    for row in rows:
+        plan = plans.get(row["plan_id"])
+        if not plan or plan.Product_id != row["product_id"] or plan.No_Of_Users is None:
+            return "Select an available plan with seats for the selected product."
+        assignments.append({"product_id": plan.Product_id, "plan_id": plan.pk,
+                            "product": plan.Product.Product_Name, "plan": plan.Plan_Name,
+                            "seats": int(plan.No_Of_Users)})
+    details = getattr(account, "Company_Json", None) or {}
+    if not isinstance(details, dict):
+        return "Check the existing company details before updating products."
+    first = assignments[0]
+    data.update(Company_Json={**details, "product_plans": assignments},
+                Product_Id=first["product_id"], Primary_Product=first["product"],
+                Subscribed_Plan=first["plan"],
+                Licensed_User_Seats=str(sum(row["seats"] for row in assignments)))
+
+
 class AccountCRUD(APIView):
     queryset = Account.objects.all()
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -5691,6 +6166,9 @@ class AccountCRUD(APIView):
                     {"status": False, "message": "Account details are required."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            error = _customer_tax_fields(data) or _account_product_plans(data)
+            if error:
+                return Response({'status': False, 'message': error}, status=400)
             data['Account_Id'] = 'ACC' + str(ID(Account, AccountSerializer, "Account_Id"))
             if not data.get('Created_Date'):
                 data['Created_Date'] = str(timezone.now().date())
@@ -5855,6 +6333,9 @@ class AccountCRUD(APIView):
             else:
                 module = Account.objects.get(Is_Deleted=False, Account_Id=id)
 
+            error = _customer_tax_fields(data) or _account_product_plans(data, module)
+            if error:
+                return Response({'status': False, 'message': error}, status=400)
             old_data = AccountSerializers(module, context={'request': request}).data
             data['Updated_Date'] = str(timezone.now().date())
 
@@ -6248,8 +6729,19 @@ def _load_account_contract_maps(accounts):
     if not account_ids:
         return subs_by_customer, renewals_by_customer
 
+    from django.db.models import Exists, OuterRef
+    from .models import Invoice, Payments
+    paid_invoices = Invoice.objects.filter(
+        Customer_Id_id=OuterRef('Customer_Id_id'), Subscription_Id_id=OuterRef('pk'),
+        Is_Deleted=False, Payment_Status__iexact='paid',
+    ).exclude(Is_Archived=True)
+    paid_transactions = Payments.objects.filter(
+        Customer_Id_id=OuterRef('Customer_Id_id'), Subscription_Id_id=OuterRef('pk'),
+        Is_Deleted=False, status__iexact='success', paid_amount__gte=OuterRef('SuscriptionAmount'),
+    ).exclude(Is_Archived=True)
     for sub in (
         Subscriptions.objects.select_related('Product_Id', 'Plan_Id')
+        .annotate(payment_confirmed=Exists(paid_invoices) | Exists(paid_transactions))
         .prefetch_related('Addtionaluser_Id')
         .filter(Customer_Id_id__in=account_ids, Is_Deleted=False)
         .exclude(Is_Archived=True)
@@ -6259,7 +6751,7 @@ def _load_account_contract_maps(accounts):
             subs_by_customer.setdefault(sub.Customer_Id_id, []).append(sub)
 
     for ren in (
-        Renewal.objects.select_related('Product_Id')
+        Renewal.objects.select_related('Product_Id', 'RequestedPlan_Id')
         .filter(Customer_Id_id__in=account_ids, Is_Deleted=False)
         .order_by('-id')
     ):
@@ -6269,51 +6761,57 @@ def _load_account_contract_maps(accounts):
     return subs_by_customer, renewals_by_customer
 
 
+def _billing_multiplier(period):
+    import re
+    text = re.sub(r'[-_ ]+', '', (period or '').lower())
+    if text in ('semiannual', 'semiannually', 'halfyearly', '6months', '6month'):
+        return 2
+    if text in ('quarter', 'quarterly', '3months', '3month'):
+        return 4
+    if text in ('annual', 'annually', 'yearly', 'year', '1year', '12months', '12month'):
+        return 1
+    if text in ('monthly', 'month', '1month', '1months'):
+        return 12
+    return None
+
+
 def _derive_account_contract_summary(acc, subs_by_customer, renewals_by_customer, today):
     """Derive ARR, seats, product, plan, renewal date, and status from Subscriptions/Renewals/Account."""
     thirty_days_later = today + timedelta(days=30)
     cust_subs = subs_by_customer.get(acc.id, [])
-    active_subs = [
-        s for s in cust_subs
-        if (s.status or '').strip().lower() == 'active'
-    ]
-    primary_sub = active_subs[0] if active_subs else (cust_subs[0] if cust_subs else None)
+    from .services.customer_overview_service import is_current_subscription, subscription_seats
+    current = [sub for sub in cust_subs if is_current_subscription(sub, today)]
+    active_subs = [sub for sub in current if (sub.status or '').lower() == 'active']
+    primary_sub = (active_subs or current or [None])[0]
     latest_ren = renewals_by_customer.get(acc.id)
 
-    arr_val = 0.0
-    for s in active_subs:
-        amt = float(s.SuscriptionAmount or 0.0)
-        if amt <= 0 or s.is_trial:
+    from decimal import Decimal
+    revenue = Decimal('0')
+    review = False
+    review_reasons = set()
+    for sub in active_subs:
+        amount = Decimal(str(sub.SuscriptionAmount or 0))
+        if sub.is_trial or not amount.is_finite() or amount <= 0:
             continue
-        period = (s.SubscriptionPeriod or '').strip().lower()
-        cycle = (
-            s.Plan_Id.billing_cycle if s.Plan_Id and s.Plan_Id.billing_cycle else ''
-        ).strip().lower()
-        frequency = period or cycle
-        if any(word in frequency for word in ('semi', 'half', '6 month')):
-            multiplier = 2
-        elif 'quarter' in frequency or '3 month' in frequency:
-            multiplier = 4
-        elif any(word in frequency for word in ('year', 'annual', '12 month')):
-            multiplier = 1
-        else:
-            multiplier = 12
-        arr_val += amt * multiplier
-
-    licensed_seats = 0
-    for s in cust_subs:
-        if (s.status or '').strip().lower() not in ('active', 'trial'):
+        period = _billing_multiplier(sub.SubscriptionPeriod)
+        cycle = _billing_multiplier(sub.Plan_Id.billing_cycle if sub.Plan_Id else '')
+        # The signed subscription period takes precedence over a plan default.
+        if period and cycle and period != cycle:
+            review_reasons.add('Subscription and plan billing periods differ')
+        payment = (sub.Last_Payment_Status or '').strip().lower()
+        if payment not in ('paid', 'success', 'succeeded') and not (
+            not payment and getattr(sub, 'payment_confirmed', False)
+        ):
+            review_reasons.add('Payment unconfirmed, excluded from ARR')
             continue
-        base_users = s.Base_Users or 0
-        if base_users == 0 and s.Plan_Id and s.Plan_Id.No_Of_Users:
-            base_users = s.Plan_Id.No_Of_Users
-        additional_users = s.Additional_users or 0
-        addon_pack_users = sum(
-            (item.No_Of_Users or 0)
-            for item in s.Addtionaluser_Id.all()
-            if not item.Is_Deleted
-        )
-        licensed_seats += base_users + additional_users + addon_pack_users
+        multiple = period or cycle
+        if not multiple or (sub.Currency_Code or 'INR').upper() != 'INR':
+            review_reasons.add('Check billing period or currency, excluded from ARR')
+            continue
+        revenue += amount * multiple
+    arr_val = float(revenue.quantize(Decimal('0.01')))
+    licensed_seats = sum(subscription_seats(sub) for sub in current)
+    review = bool(review_reasons)
 
     raw_status = (
         acc.Account_Status or getattr(acc, 'Client_Status', None)
@@ -6330,7 +6828,7 @@ def _derive_account_contract_summary(acc, subs_by_customer, renewals_by_customer
         if primary_sub
         else None
     )
-    if not primary_sub:
+    if not cust_subs:
         from datetime import date
         import math
         import re
@@ -6406,6 +6904,16 @@ def _derive_account_contract_summary(acc, subs_by_customer, renewals_by_customer
 
     return {
         'arr': arr_val,
+        'arr_review': review,
+        'arr_review_reason': '. '.join(sorted(review_reasons)),
+        'has_current_subscription': bool(current),
+        'products': sorted({sub.Product_Id.Product_Name.strip() for sub in current
+                            if sub.Product_Id and sub.Product_Id.Product_Name}),
+        'plans': sorted({
+            (sub.Plan_Name or (sub.Plan_Id.Plan_Name if sub.Plan_Id else '')).strip()
+            for sub in current
+            if (sub.Plan_Name or (sub.Plan_Id.Plan_Name if sub.Plan_Id else '')).strip()
+        }),
         'licensed_seats': licensed_seats,
         'status': status_name,
         'product': prod_name or acc.Primary_Product or '',
@@ -6435,6 +6943,7 @@ def _filter_accounts_by_product(qs, product_filter):
         Q(Product_Id__Product_Name__icontains=product_filter)
         | Q(Product_Id__Product_Code__icontains=product_filter)
         | Q(Primary_Product__icontains=product_filter)
+        | Q(Company_Json__product_plans__contains=[{'product': product_filter}])
         | Q(id__in=matching_sub_ids)
     )
 
@@ -6509,7 +7018,7 @@ class AccountExportAPI(APIView):
 
             accounts = list(module)
             subs_by_customer, renewals_by_customer = _load_account_contract_maps(accounts)
-            today = timezone.now().date()
+            today = timezone.localdate()
 
             # 4. Configure HTTP CSV response with timestamped filename
             timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
@@ -6631,43 +7140,47 @@ class CustomerKpiAnalyticsAPI(APIView):
             accounts = list(qs)
             total_customers = len(accounts)
             subs_by_customer, renewals_by_customer = _load_account_contract_maps(accounts)
-            today = timezone.now().date()
+            today = timezone.localdate()
 
             active_count = 0
             expiring_count = 0
             overdue_count = 0
             total_arr = 0.0
 
-            product_counts = {
-                'Education': 0,
-                'IT Services': 0,
-                'Retail': 0,
-                'Real Estate': 0,
-                'People (HRMS)': 0,
-            }
+            from .services.customer_adoption import eligible_for_adoption, product_adoption
+            account_metrics = {}
 
             for acc in accounts:
                 summary = _derive_account_contract_summary(
                     acc, subs_by_customer, renewals_by_customer, today
                 )
                 status_name = summary['status']
+                account_products = summary['products'] or ([summary['product']] if summary['product'] else [])
+                account_plans = summary['plans'] or ([summary['plan']] if summary['plan'] else [])
+                has_contracts = bool(subs_by_customer.get(acc.pk))
+                if has_contracts:
+                    account_products = summary['products']
+                    account_plans = summary['plans']
+                else:
+                    assignments = (acc.Company_Json or {}).get('product_plans', []) if isinstance(acc.Company_Json, dict) else []
+                    if assignments:
+                        account_products = [entry['product'] for entry in assignments]
+                        account_plans = [entry['plan'] for entry in assignments]
+                account_metrics[str(acc.pk)] = {
+                    'adoption_eligible': eligible_for_adoption(summary, has_contracts, today),
+                    'arr': summary['arr'], 'arr_review': summary['arr_review'],
+                    'arr_review_reason': summary['arr_review_reason'],
+                    'has_contracts': has_contracts,
+                    'status': status_name, 'licensed_seats': summary['licensed_seats'],
+                    'next_renewal': summary['next_renewal'],
+                    'products': account_products,
+                    'plans': account_plans,
+                }
                 if status_name in ('Active', 'Expiring', 'Overdue'):
                     total_arr += summary['arr']
 
                 if status_name == 'Active':
                     active_count += 1
-                    prod_name = summary['product'] or 'Unassigned'
-
-                    matched_category = None
-                    for std_cat in list(product_counts.keys()):
-                        if std_cat.lower() in prod_name.lower():
-                            matched_category = std_cat
-                            break
-
-                    if matched_category:
-                        product_counts[matched_category] += 1
-                    else:
-                        product_counts[prod_name] = product_counts.get(prod_name, 0) + 1
                 elif status_name == 'Expiring':
                     expiring_count += 1
                 elif status_name == 'Overdue':
@@ -6683,20 +7196,13 @@ class CustomerKpiAnalyticsAPI(APIView):
             expiring_pct = round((expiring_count / total_customers * 100), 1) if total_customers > 0 else 0.0
             overdue_pct = round((overdue_count / total_customers * 100), 1) if total_customers > 0 else 0.0
 
-            active_base = active_count if active_count > 0 else 1
-            product_adoption = [
-                {
-                    "label": label,
-                    "count": count,
-                    "pct": round((count / active_base) * 100)
-                }
-                for label, count in product_counts.items()
-            ]
+            adoption_count, adoption_rows = product_adoption(account_metrics)
 
             payload = {
                 "total_customers": total_customers,
                 "other_customers": total_customers - active_count - expiring_count - overdue_count,
                 "active_customers": active_count,
+                "adoption_customers": adoption_count,
                 "expiring_customers": expiring_count,
                 "overdue_customers": overdue_count,
                 "total_arr": round(total_arr, 2),
@@ -6710,7 +7216,8 @@ class CustomerKpiAnalyticsAPI(APIView):
                     "expiring": {"count": expiring_count, "pct": expiring_pct},
                     "overdue": {"count": overdue_count, "pct": overdue_pct},
                 },
-                "product_adoption": product_adoption,
+                "product_adoption": adoption_rows,
+                "account_metrics": account_metrics,
             }
 
             return Response({
@@ -7560,6 +8067,12 @@ class SubscriptionInsightsAPI(APIView):
 
 class TrackEventAPI(APIView):
     def post(self, request, *args, **kwargs):
+        if "X-Pegatto-Source" in request.headers:
+            from .services.product_events import record_product_event
+            record_product_event(request)
+            return Response({"message": "Tracked successfully"})
+        if not request.user or not request.user.is_authenticated or not getattr(request.user, "is_staff", False):
+            return Response({"error": "Product authentication required"}, status=403)
         data = request.data
         external_user_id = data.get("user_id")
         instance_id = data.get("instance_id")
@@ -10578,6 +11091,16 @@ def RazorpayMailServiceFunction(Bill_id):
         payment_link_id = None
 
         if total > 0:
+            linked_renewal = Renewal.objects.filter(
+                proformaInvoice_id=proforma,
+                Is_Deleted=False
+            ).order_by("-id").first()
+            notes = {
+                "proforma_invoice_id": str(proforma.id),
+                "account_id": str(account.id),
+            }
+            if linked_renewal:
+                notes["renewal_id"] = str(linked_renewal.id)
 
             link = client.payment_link.create({
                 "amount": int(total * 100),
@@ -10590,10 +11113,7 @@ def RazorpayMailServiceFunction(Bill_id):
                 "notify": {
                     "email": False
                 },
-                "notes": {
-                    "proforma_invoice_id": str(proforma.id),
-                    "account_id": str(account.id)
-                }
+                "notes": notes
             })
 
             payment_link = link.get("short_url")
@@ -10710,6 +11230,166 @@ from django.utils.decorators import method_decorator
 
 WEBHOOK_SECRET = "foyerrazerpay"   # same value you give in Razorpay
 
+def _sync_tenant_subscription_after_renewal(renewal, subscription):
+    """Sync product_id, subscription_extended, and subscription_extended_id to user-side TenantSubscription."""
+    tenant = _resolve_tenant_domain_for_subscription(subscription) if subscription else None
+    if not tenant:
+        return "SKIPPED"
+
+    product_obj = getattr(renewal, "Product_Id", None) or (
+        getattr(subscription, "Product_Id", None) if subscription else None
+    )
+    product_id = (
+        getattr(product_obj, "Product_Code", None)
+        or (str(product_obj.id) if product_obj else "")
+    )
+    extended_sub = getattr(renewal, "new_Subscription_id", None) or subscription
+    subscription_extended_id = str(
+        getattr(extended_sub, "Subscription_Id", "")
+        or getattr(extended_sub, "id", "")
+        or ""
+    )
+
+    payload = {
+        "product_id": product_id,
+        "subscription_extended": True,
+        "subscription_extended_id": subscription_extended_id,
+    }
+    if getattr(renewal, "TenantSubscription_Id", None):
+        payload["id"] = renewal.TenantSubscription_Id
+
+    try:
+        response = requests.patch(
+            url=f"https://backend.crmfarm.app/{tenant}/user/TenantSubscriptionCRUD/",
+            json=payload,
+            timeout=10,
+        )
+        if response.status_code in (200, 201):
+            return "SUCCESS"
+        logger.warning(
+            "TenantSubscriptionCRUD sync returned %s for renewal %s: %s",
+            response.status_code,
+            getattr(renewal, "id", None),
+            response.text[:300],
+        )
+        return "FAILED"
+    except Exception as exc:
+        logger.warning(
+            "TenantSubscriptionCRUD sync error for renewal %s: %s",
+            getattr(renewal, "id", None),
+            exc,
+        )
+        return "FAILED"
+
+
+def _process_proforma_renewal_payment(
+    proforma,
+    account,
+    *,
+    payment_id,
+    amount=None,
+    payment_link_id=None,
+    signature="",
+    renewal=None,
+    actor=None,
+):
+    """Record payment for a renewal ProformaInvoice, mark Renewal paid, and sync TenantSubscription."""
+    if payment_id and Payments.objects.filter(Transaction_No=payment_id).exists():
+        return {"duplicate": True, "payment_id": payment_id, "tenant_sync": "SKIPPED"}
+
+    subscription = (
+        (getattr(renewal, "new_Subscription_id", None) or getattr(renewal, "old_Subscription_id", None))
+        if renewal
+        else None
+    ) or proforma.Subscription_Id
+
+    total = float(proforma.NetAmount or 0)
+    paid_amt = float(amount) if amount is not None else total
+    resolved_actor = actor or proforma.Updated_By or proforma.Created_By
+
+    with transaction.atomic():
+        payment_auto_id = "PAY" + str(ID(Payments, Paymentsserializer, "Payment_Id"))
+        payment_obj = Payments.objects.create(
+            Organization_Id=proforma.Organization_Id,
+            Subscription_Id=subscription,
+            Product_Id=getattr(subscription, "Product_Id", None) if subscription else None,
+            Invoice_Id=proforma.Invoice_id,
+            PerformanceInvoice_id=proforma,
+            Payment_Id=payment_auto_id,
+            Payment_Mode="RAZORPAY",
+            Payment_details="Renewal payment via Razorpay",
+            Transaction_No=payment_id or payment_auto_id,
+            razorpay_order_id=payment_link_id,
+            razorpay_payment_id=payment_id,
+            razorpay_signature=signature,
+            Customer_Name=account.Organization_Name if account else "",
+            Customer_Id=account,
+            InvoiceFor="Renewal",
+            InvoiceAmount=float(proforma.ProformaInvoiceAmount or 0),
+            TaxAmount=float(proforma.TaxAmount or 0),
+            NetAmount=total,
+            grossAmount=total,
+            paid_amount=paid_amt,
+            status="Paid",
+            Created_By=resolved_actor,
+            Updated_By=resolved_actor,
+        )
+
+        paid_total = sum(
+            float(p.paid_amount or 0)
+            for p in Payments.objects.filter(PerformanceInvoice_id=proforma, Is_Deleted=False)
+        )
+        fully_paid = paid_total >= total
+        proforma.Payment_Status = "Paid" if fully_paid else "Unpaid"
+        if fully_paid:
+            proforma.ProformaInvoice_Status = "Paid"
+        proforma.Updated_Date = timezone.now()
+        proforma.save(update_fields=["Payment_Status", "ProformaInvoice_Status", "Updated_Date"])
+
+        if not renewal:
+            renewal = Renewal.objects.filter(
+                proformaInvoice_id=proforma, Is_Deleted=False
+            ).order_by("-id").first()
+
+        if fully_paid and renewal:
+            renewal.Payment_id = payment_obj
+            renewal.Payment_Status = "paid"
+            renewal.Renewal_Status = "paid"
+            renewal.Renewed_Date = timezone.now()
+            if resolved_actor:
+                renewal.Updated_By = resolved_actor
+            renewal.Updated_Date = timezone.now()
+            renewal.save(
+                update_fields=[
+                    "Payment_id",
+                    "Payment_Status",
+                    "Renewal_Status",
+                    "Renewed_Date",
+                    "Updated_By",
+                    "Updated_Date",
+                ]
+            )
+
+        if fully_paid and subscription:
+            subscription.Last_Payment_Status = "paid"
+            subscription.Renewal_Date = timezone.localdate()
+            subscription.Updated_Date = timezone.now()
+            subscription.save(update_fields=["Last_Payment_Status", "Renewal_Date", "Updated_Date"])
+
+    tenant_sync_status = "SKIPPED"
+    if fully_paid and (renewal or subscription):
+        tenant_sync_status = _sync_tenant_subscription_after_renewal(renewal, subscription)
+
+    return {
+        "duplicate": False,
+        "payment_id": payment_obj.Transaction_No,
+        "payment_db_id": payment_obj.id,
+        "proforma_status": proforma.Payment_Status,
+        "renewal_status": renewal.Renewal_Status if renewal else None,
+        "tenant_sync": tenant_sync_status,
+    }
+
+
 @method_decorator(csrf_exempt, name='dispatch')
 class RazorpayWebhookCRM(APIView):
 
@@ -10750,16 +11430,55 @@ class RazorpayWebhookCRM(APIView):
             print("NOTES:", notes)
 
             invoice_id = notes.get("invoice_id")
+            proforma_invoice_id = notes.get("proforma_invoice_id")
+            renewal_id = notes.get("renewal_id")
             account_id = notes.get("account_id")
 
-            if not invoice_id or not account_id:
+            if not account_id or (not invoice_id and not proforma_invoice_id):
                 return JsonResponse({"error": "Missing notes data"}, status=400)
 
-            # ================= FETCH =================
-            invoice = Invoice.objects.filter(id=invoice_id, Is_Deleted=False).first()
             account = Account.objects.filter(id=account_id, Is_Deleted=False).first()
+            if not account:
+                return JsonResponse({"error": "Invalid data"}, status=400)
 
-            if not invoice or not account:
+            # ================= PROFORMA / RENEWAL BRANCH =================
+            if proforma_invoice_id and not invoice_id:
+                proforma = ProformaInvoice.objects.filter(
+                    id=proforma_invoice_id, Is_Deleted=False
+                ).first()
+                if not proforma:
+                    return JsonResponse({"error": "Invalid data"}, status=400)
+
+                linked_renewal = (
+                    Renewal.objects.filter(id=renewal_id, Is_Deleted=False).first()
+                    if renewal_id
+                    else Renewal.objects.filter(proformaInvoice_id=proforma, Is_Deleted=False).order_by("-id").first()
+                )
+                result = _process_proforma_renewal_payment(
+                    proforma,
+                    account,
+                    payment_id=payment_id,
+                    amount=amount,
+                    payment_link_id=payment_link_id,
+                    signature=signature,
+                    renewal=linked_renewal,
+                )
+                if result.get("duplicate"):
+                    print("DUPLICATE PAYMENT")
+                    return JsonResponse({"message": "Already recorded"}, status=200)
+
+                print("========== WEBHOOK SUCCESS ==========")
+                return JsonResponse({
+                    "message": "Payment recorded successfully",
+                    "payment_id": payment_id,
+                    "renewal_status": result.get("renewal_status"),
+                    "tenant_sync": result.get("tenant_sync"),
+                })
+
+            # ================= EXISTING INVOICE BRANCH =================
+            invoice = Invoice.objects.filter(id=invoice_id, Is_Deleted=False).first()
+
+            if not invoice:
                 return JsonResponse({"error": "Invalid data"}, status=400)
 
             # ================= DUPLICATE CHECK =================
@@ -10832,6 +11551,74 @@ class RazorpayWebhookCRM(APIView):
         except Exception as e:
             print("WEBHOOK ERROR:", str(e))
             return JsonResponse({"error": str(e)}, status=500)
+
+
+class RenewalPaymentUpdateAPI(APIView):
+    """POST API to mark a renewal payment as paid and sync TenantSubscription on the user side."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            renewal_id = data.get("renewal_id") or data.get("Renewal_Id") or data.get("id")
+            proforma_invoice_id = data.get("proforma_invoice_id") or data.get("proformaInvoice_id")
+            payment_id = data.get("payment_id") or data.get("razorpay_payment_id")
+            payment_link_id = data.get("payment_link_id") or data.get("razorpay_order_id")
+            signature = data.get("razorpay_signature") or ""
+            amount = data.get("amount")
+
+            renewal = None
+            if renewal_id:
+                renewal = Renewal.objects.filter(id=renewal_id, Is_Deleted=False).first()
+                if not renewal:
+                    renewal = Renewal.objects.filter(Renewal_Id=str(renewal_id), Is_Deleted=False).first()
+
+            proforma = None
+            if proforma_invoice_id:
+                proforma = ProformaInvoice.objects.filter(id=proforma_invoice_id, Is_Deleted=False).first()
+            elif renewal and renewal.proformaInvoice_id_id:
+                proforma = renewal.proformaInvoice_id
+
+            if not renewal and not proforma:
+                return JsonResponse(
+                    {"status": False, "message": "renewal_id or proforma_invoice_id is required."},
+                    status=400,
+                )
+
+            if not proforma:
+                return JsonResponse(
+                    {"status": False, "message": "ProformaInvoice not found for renewal."},
+                    status=404,
+                )
+
+            if not renewal:
+                renewal = Renewal.objects.filter(
+                    proformaInvoice_id=proforma, Is_Deleted=False
+                ).order_by("-id").first()
+
+            account = (renewal.Customer_Id if renewal and renewal.Customer_Id_id else None) or proforma.Customer_Id
+            if not account:
+                return JsonResponse(
+                    {"status": False, "message": "Customer account not found."},
+                    status=404,
+                )
+
+            result = _process_proforma_renewal_payment(
+                proforma,
+                account,
+                payment_id=payment_id,
+                amount=amount,
+                payment_link_id=payment_link_id,
+                signature=signature,
+                renewal=renewal,
+            )
+
+            return JsonResponse({
+                "status": True,
+                "message": "Already recorded" if result.get("duplicate") else "Renewal payment updated successfully.",
+                "data": result,
+            }, status=200)
+        except Exception as e:
+            return JsonResponse({"status": False, "error": str(e)}, status=500)
 
 
 #==========================================================#
@@ -12449,7 +13236,7 @@ class TicketManagementCRUD(ListAPIView):
                 content_type='application/json',
                 status=status.HTTP_400_BAD_REQUEST
             )
-    
+
     def get(self, request, *args, **kwargs):
 
         try:
@@ -16095,7 +16882,7 @@ class CustomerOverviewAnalyticsAPI(APIView):
 
             org_name = getattr(acc, 'Organization_Name', None) or (acc.Organization_Id.Organization_Name if getattr(acc, 'Organization_Id', None) else None) or acc.Contact_Name or "Customer"
             industry_name = acc.Industry or ''
-            today = timezone.now().date()
+            today = timezone.localdate()
             subs_by_customer, renewals = _load_account_contract_maps([acc])
             summary = _derive_account_contract_summary(acc, subs_by_customer, renewals, today)
             subs = subs_by_customer.get(acc.pk, [])
@@ -16124,47 +16911,45 @@ class CustomerOverviewAnalyticsAPI(APIView):
             renewal_date = summary['next_renewal']
             days_left = (renewal_date - today).days if renewal_date else None
             renewal_status = summary['status']
+            licenses = {item["id"]: item for item in usage["licenses"]}
             payment_status = (renewal_obj.Payment_Status if renewal_obj else None) or (
-                subs[0].Last_Payment_Status if subs else None
+                next((sub.Last_Payment_Status for sub in subs if sub.pk in licenses), None)
             )
 
             invoices = Invoice.objects.filter(Customer_Id=acc, Is_Deleted=False)
             total_invoices = invoices.count()
             total_invoiced_amt = sum(float(inv.NetAmount or 0.0) for inv in invoices)
 
+            # Use the same dated, non-archived licenses as Usage & Adoption.
+            from .services.customer_overview_service import subscription_state
             subscribed_products = []
-            addon_names = []
-            if subs:
-                for s in subs:
-                    prod_name = s.Product_Id.Product_Name if getattr(s, 'Product_Id', None) else (acc_primary_product or '')
-                    plan_name = getattr(s, 'Plan_Name', None) or (s.Plan_Id.Plan_Name if getattr(s, 'Plan_Id', None) else None) or acc_subscribed_plan or ''
-                    sub_status = str(getattr(s, 'status', None) or acc_status or "Active").capitalize()
-                    subscribed_products.append({
-                        "name": prod_name,
-                        "edition": plan_name,
-                        "status": sub_status
-                    })
-                    if hasattr(s, 'AllocatedAddons'):
-                        for a in s.AllocatedAddons.all():
-                            if getattr(a, 'Addon_Name', None):
-                                addon_names.append(a.Addon_Name)
-            elif purchases_qs.exists():
-                for p in purchases_qs:
-                    subscribed_products.append({
-                        "name": p.Product_Name or (p.Product_Id.Product_Name if p.Product_Id else ''),
-                        "edition": p.Plan_Edition_Name or (p.Plan_Id.Plan_Name if p.Plan_Id else ''),
-                        "status": p.Activation_Status or "Active",
-                    })
-                    for a in p.Allocated_Addons.all():
-                        if getattr(a, 'Addon_Name', None) and a.Addon_Name not in addon_names:
-                            addon_names.append(a.Addon_Name)
-
-            if not subscribed_products and (acc_primary_product or acc_subscribed_plan):
-                subscribed_products.append({
-                    "name": acc_primary_product or '',
-                    "edition": acc_subscribed_plan or '',
-                    "status": str(acc_status),
-                })
+            scheduled_products = []
+            addon_names = set()
+            for sub in subs:
+                state = subscription_state(sub, today)
+                current = licenses.get(sub.pk)
+                if current is None and state != "scheduled":
+                    continue
+                row = {
+                    "id": sub.pk,
+                    "name": (sub.Product_Id.Product_Name if sub.Product_Id else None) or "",
+                    "edition": sub.Plan_Name or (sub.Plan_Id.Plan_Name if sub.Plan_Id else "") or "",
+                    "start_date": sub.start_date,
+                    "end_date": sub.end_date,
+                    "status": state.title() if current else "Scheduled",
+                }
+                if current:
+                    row["seats"] = current["seats"]
+                    subscribed_products.append(row)
+                    addon_names.update(a.Addon_Name for a in sub.AllocatedAddons.all() if a.Addon_Name)
+                else:
+                    scheduled_products.append(row)
+            scheduled_products.sort(key=lambda item: item["start_date"])
+            if not subs:
+                for purchase in purchases_qs.prefetch_related("Allocated_Addons"):
+                    addon_names.update(a.Addon_Name for a in purchase.Allocated_Addons.all() if a.Addon_Name)
+            if subs and not licenses:
+                acc_primary_product = acc_subscribed_plan = ""
 
             health = usage['customer_health']
             trend = usage['usage_trend']
@@ -16174,6 +16959,9 @@ class CustomerOverviewAnalyticsAPI(APIView):
                 "customer_name": org_name,
                 "industry": industry_name,
                 "kpis": {
+                    "arr_review": summary["arr_review"],
+                    "arr_review_reason": summary["arr_review_reason"],
+                    "arr_source": "subscriptions" if subs_by_customer.get(acc.id) else "account",
                     "arr": arr_val,
                     "arr_formatted": f"\u20b9{int(arr_val):,}",
                     "arr_display": arr_display,
@@ -16189,7 +16977,9 @@ class CustomerOverviewAnalyticsAPI(APIView):
                     "tenants_count": acc.tenant_lifecycle_profiles.count(),
                 },
                 "subscribed_products": subscribed_products,
-                "addons": addon_names,
+                "scheduled_products": scheduled_products,
+                "account_assignment": usage["account_assignment"],
+                "addons": sorted(addon_names),
                 "usage_and_adoption": {**adoption, "daily_active_logins": adoption["logins"]},
                 "customer_health": health,
                 "usage_trend": trend,
@@ -31511,7 +32301,7 @@ class ExtensionReviewHelpful(APIView):
 
 
 
-            
+
 
 
 
@@ -33603,7 +34393,7 @@ class CommunicationTemplateCRUD(APIView):
                     Html_Enabled=source.Html_Enabled,
                     Approval_Status=source.Approval_Status,
                     Provider_Template_Id=source.Provider_Template_Id,
-                    Status=source.Status,
+                    Status=source.effective_status,
                     Is_Active=source.Status == 'Active',
                     Created_By=request.user,
                     Updated_By=request.user,
@@ -33677,7 +34467,8 @@ def _filtered_templates_qs(request):
         qs = qs.filter(Channel__iexact=str(channel).strip())
     tpl_status = params.get('status') or data.get('status') or params.get('Status') or data.get('Status')
     if tpl_status:
-        qs = qs.filter(Status__iexact=str(tpl_status).strip())
+        from .campaign_templates import filter_template_status
+        qs = filter_template_status(qs, tpl_status)
     category = params.get('category') or data.get('category') or params.get('Category') or data.get('Category')
     if category:
         qs = qs.filter(Category__icontains=str(category).strip())
@@ -33745,7 +34536,7 @@ class CommunicationTemplateExportAPI(APIView):
         writer = csv.writer(response)
         writer.writerow(["Template ID", "Template Name", "Channel", "Category", "Approval Status", "Status"])
         for obj in qs:
-            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.Status or ""])
+            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.effective_status or ""])
         return response
 
     def get(self, request, *args, **kwargs):
@@ -38333,6 +39124,13 @@ class DemoRequestExportAPI(APIView):
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
+def _imported_recipient_name(contexts, email):
+    """An explicitly reviewed file name applies only to this delivery."""
+    context = contexts.get(email.lower())
+    value = context.get('imported_name') if isinstance(context, dict) else None
+    return ' '.join(value.split()) if isinstance(value, str) else ''
+
+
 def _collect_campaign_recipients(data, campaign, user):
     from django.core.validators import validate_email as django_validate_email
     from django.core.exceptions import ValidationError as DjangoValidationError
@@ -38346,31 +39144,25 @@ def _collect_campaign_recipients(data, campaign, user):
 
     from .campaign_leads import allowed_audience, directory
     audience = allowed_audience(campaign)
+    contacts = {}
     for field, source in [('lead_ids', 'leads'), ('account_ids', 'customers'), ('partner_ids', 'partners')]:
         if not data.get(field):
             continue
         if audience and source != audience:
             raise ValueError('Selected recipients do not match this campaign audience.')
         ids = serializers.ListField(child=serializers.IntegerField(min_value=1)).run_validation(data[field])
-        emails = {pk: (email or '').strip() for pk, _, email in directory(user, source, ids)}
+        selected = {row['id']: row for row in directory(user, source, ids)}
+        emails = {pk: row['email'] for pk, row in selected.items()}
         if any(not emails.get(pk) for pk in ids):
             raise ValueError("A selected recipient is unavailable. Refresh the directory.")
         raw_emails.extend(emails[pk] for pk in ids)
+        for pk in ids:
+            contacts.setdefault(emails[pk].lower(), selected[pk])
 
-    seen = set()
-    valid_emails = []
-    invalid_emails = []
-    for email in raw_emails:
-        key = email.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        try:
-            django_validate_email(email)
-            valid_emails.append(email)
-        except DjangoValidationError:
-            invalid_emails.append(email)
-    return valid_emails, invalid_emails
+    from .campaign_templates import validate_campaign_emails
+    valid_emails, rejected = validate_campaign_emails(raw_emails)
+    invalid_emails = [f"{item['email']} ({item['reason']})" for item in rejected]
+    return valid_emails, invalid_emails, contacts
 
 
 def _build_campaign_register_url(campaign, data, tenant_name=None):
@@ -38397,20 +39189,12 @@ def _build_campaign_mail_content(campaign, data, tenant_name=None):
         return subject, custom_body.replace("{{register_url}}", register_url), register_url
 
     notes_html = f"<p>{campaign.Campaign_Notes}</p>" if campaign.Campaign_Notes else ""
-    cta_html = (
-        f'<p style="margin-top:20px;">'
-        f'<a href="{register_url}" style="display:inline-block;padding:10px 20px;'
-        f'background:#6d28d9;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;">'
-        f'Register Now</a></p>'
-        f'<p style="font-size:12px;color:#64748b;">Or open: <a href="{register_url}">{register_url}</a></p>'
-    )
     body = (
         f"<h3>{campaign.Campaign_Name}</h3>"
         f"<p><strong>Product:</strong> {product_name}</p>"
         f"<p><strong>Objective:</strong> {campaign.Objective}</p>"
         f"<p><strong>Campaign Period:</strong> {campaign.Start_Date} to {campaign.End_Date}</p>"
         f"{notes_html}"
-        f"{cta_html}"
     )
     return subject, body, register_url
 
@@ -38474,8 +39258,40 @@ def _send_campaign_email(user, campaign, recipients, subject, body, cc=None, att
                         fail_silently=False,
                     )
             sent.append(recipient)
+            try:
+                from .whatsapp_service import _org_instance
+                CommunicationMessage.objects.create(
+                    Organization_Id=_org_instance(user),
+                    Channel='Email',
+                    Message_Type='Campaign',
+                    Recipient_Type='Contact',
+                    Recipients=[recipient],
+                    Subject=final_subject[:300] if final_subject else '',
+                    Message_Body=final_body or '',
+                    Sent_At=timezone.now(),
+                    Delivery_Status='Accepted',
+                    Created_By=user if getattr(user, 'is_authenticated', False) else None,
+                )
+            except Exception:
+                pass
         except Exception as exc:
             failed.append({"email": recipient, "error": str(exc)})
+            try:
+                from .whatsapp_service import _org_instance
+                CommunicationMessage.objects.create(
+                    Organization_Id=_org_instance(user),
+                    Channel='Email',
+                    Message_Type='Campaign',
+                    Recipient_Type='Contact',
+                    Recipients=[recipient],
+                    Subject=(subject or '')[:300],
+                    Message_Body=body or '',
+                    Delivery_Status='Failed',
+                    Error_Message=str(exc),
+                    Created_By=user if getattr(user, 'is_authenticated', False) else None,
+                )
+            except Exception:
+                pass
     return sent, failed
 
 
@@ -38503,7 +39319,7 @@ class CampaignSendMailAPI(APIView):
             if not _campaign_is_open_for_registration(campaign):
                 return Response({"Error": "This campaign is closed for registration."}, status=400)
 
-            recipients, invalid_emails = _collect_campaign_recipients(data, campaign, request.user)
+            recipients, invalid_emails, contacts = _collect_campaign_recipients(data, campaign, request.user)
             if 'preview_emails' in data and set(data['preview_emails']) != {e.lower() for e in recipients}:
                 return Response({'Error': 'Recipient details changed. Reopen the email dialog and review recipients.'}, status=409)
             if invalid_emails:
@@ -38521,6 +39337,8 @@ class CampaignSendMailAPI(APIView):
             base_ctx = {
                 'campaign_name': campaign.Campaign_Name,
                 'campaign_id': campaign.Campaign_ID,
+                'objective': campaign.Objective,
+                'target_audience': campaign.Target_Audience,
                 'product_name': product_name,
                 'start_date': str(campaign.Start_Date or ''),
                 'end_date': str(campaign.End_Date or ''),
@@ -38533,8 +39351,12 @@ class CampaignSendMailAPI(APIView):
             for r_email in recipients:
                 key = r_email.lower()
                 r_ctx = {**base_ctx, 'email': r_email}
-                if isinstance(extra_contexts.get(key), dict):
-                    r_ctx.update({k: extra_contexts[key][k] for k in ('name', 'company_name', 'partner_name') if k in extra_contexts[key]})
+                contact = contacts.get(key, extra_contexts.get(key))
+                if isinstance(contact, dict):
+                    r_ctx.update({k: contact[k] for k in ('name', 'company_name', 'partner_name') if contact.get(k)})
+                    r_ctx['name'] = _imported_recipient_name(extra_contexts, key) or r_ctx.get('name', '')
+                    if str(r_ctx.get('name', '')).lower() == key:
+                        r_ctx['name'] = ''
                     if str(r_ctx.get('name') or '').strip() and not r_ctx.get('first_name'):
                         parts = str(r_ctx['name']).split(None, 1)
                         r_ctx['first_name'] = parts[0]
@@ -38546,6 +39368,9 @@ class CampaignSendMailAPI(APIView):
                 request.user, campaign, recipients, subject, body,
                 cc=data.get("cc"), attachments=attachments, recipient_contexts=recipient_contexts,
             )
+            if sent and not campaign.Mail_Sent:
+                campaign.Mail_Sent = True
+                campaign.save(update_fields=['Mail_Sent'])
 
             return Response({
                 "status": True,
@@ -38558,6 +39383,303 @@ class CampaignSendMailAPI(APIView):
             }, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class WhatsAppConfigAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from .whatsapp_service import serialize_whatsapp_config
+        return Response(serialize_whatsapp_config(request.user), status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        from .whatsapp_service import save_whatsapp_config
+        data = request.data or {}
+        try:
+            saved = save_whatsapp_config(
+                request.user,
+                data.get('phone_number_id'),
+                data.get('graph_api_version'),
+                data.get('token') or data.get('access_token'),
+                waba_id=data.get('waba_id'),
+            )
+            return Response(saved, status=status.HTTP_200_OK)
+        except ValueError as err:
+            return Response({'Error': str(err)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+
+class WhatsAppTestAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from .whatsapp_service import send_whatsapp_message, test_whatsapp_connection
+
+        data = request.data or {}
+        action = str(data.get('action') or 'verify').strip().lower()
+        if action == 'verify':
+            ok, info = test_whatsapp_connection(request.user)
+            return Response(info, status=status.HTTP_200_OK if ok else status.HTTP_400_BAD_REQUEST)
+
+        if action == 'send_test':
+            phone = str(data.get('phone') or '').strip()
+            template_name = str(data.get('template_name') or '').strip() or None
+            language_code = str(data.get('language_code') or 'en_US').strip()
+            message = str(data.get('message') or 'Hello from Pegatto CRM WhatsApp test.').strip()
+            ok, result = send_whatsapp_message(
+                request.user,
+                phone,
+                body_text=message,
+                template_name=template_name,
+                language_code=language_code,
+            )
+            if ok:
+                return Response({'status': True, 'phone': phone, 'message_id': result}, status=status.HTTP_200_OK)
+            return Response({'status': False, 'Error': result}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({'Error': "Invalid action. Use 'verify' or 'send_test'."}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CampaignSendWhatsAppAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from urllib.parse import urlencode
+        from .campaign_leads import directory
+        from .whatsapp_service import get_whatsapp_config, normalize_whatsapp_phone, render_whatsapp_text, send_whatsapp_message
+
+        data = request.data or {}
+        pk = data.get('id')
+        campaign_id = data.get('Campaign_ID')
+        if not pk and not campaign_id:
+            return Response({'Error': 'id or Campaign_ID is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        qs = _growth_records(Campaign, request.user).select_related('Product_Id')
+        campaign = qs.filter(pk=pk).first() if pk else qs.filter(Campaign_ID=campaign_id).first()
+        if not campaign:
+            return Response({'Error': 'Campaign not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        channels = [str(ch).strip().lower() for ch in (campaign.Channels or [])]
+        if 'whatsapp' not in channels:
+            return Response({'Error': "WhatsApp is not enabled in this campaign's Channels."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _campaign_is_open_for_registration(campaign):
+            return Response({'Error': 'This campaign is closed for registration.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        message_text = str(data.get('message') or '').strip()
+        template_name = str(data.get('template_name') or '').strip() or None
+        language_code = str(data.get('language_code') or 'en_US').strip()
+        if not message_text and not template_name:
+            return Response({'Error': 'Enter a WhatsApp message.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cfg = get_whatsapp_config(request.user)
+        if not cfg['phone_number_id'] or not cfg['access_token']:
+            return Response({'Error': 'WhatsApp credentials are not configured. Update Phone Number ID and Token in WhatsApp Settings.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        contacts_by_phone = {}
+        for source, key in (('leads', 'lead_ids'), ('customers', 'account_ids'), ('partners', 'partner_ids')):
+            ids = [int(i) for i in (data.get(key) or []) if str(i).isdigit()]
+            if ids:
+                for item in directory(request.user, source, ids):
+                    phone = normalize_whatsapp_phone(item.get('phone'))
+                    if phone:
+                        contacts_by_phone.setdefault(phone, item)
+
+        invalid_phones = []
+        for raw_phone in (data.get('recipients') or []):
+            phone = normalize_whatsapp_phone(raw_phone)
+            if not phone:
+                invalid_phones.append(str(raw_phone))
+            else:
+                contacts_by_phone.setdefault(phone, {'phone': phone, 'name': ''})
+
+        if invalid_phones:
+            return Response({'Error': f"Invalid phone number(s): {', '.join(invalid_phones)}"}, status=status.HTTP_400_BAD_REQUEST)
+        if not contacts_by_phone:
+            return Response({'Error': 'Select at least one recipient with a valid phone number.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        origin = str(data.get('register_base_url') or request.headers.get('Origin') or '').rstrip('/')
+        tenant_name = kwargs.get('tenant_name') or getattr(request, 'tenant_name', None)
+        params = {'campaign': campaign.Campaign_ID}
+        if tenant_name:
+            params['tenant'] = tenant_name
+        register_url = f'{origin}/campaign-register?{urlencode(params)}' if origin else f'/campaign-register?{urlencode(params)}'
+        product_name = campaign.Product or (campaign.Product_Id.Product_Name if campaign.Product_Id else 'Pegatto')
+        extra_contexts = data.get('recipient_contexts') if isinstance(data.get('recipient_contexts'), dict) else {}
+
+        base_ctx = {
+            'campaign_name': campaign.Campaign_Name,
+            'product_name': product_name,
+            'start_date': str(campaign.Start_Date or ''),
+            'end_date': str(campaign.End_Date or ''),
+            'register_url': register_url,
+        }
+        sent, failed = [], []
+        for phone, item in contacts_by_phone.items():
+            extra = extra_contexts.get(phone) or extra_contexts.get('+' + phone) or {}
+            ctx = {**base_ctx, 'name': (extra.get('name') if isinstance(extra, dict) else None) or item.get('name') or 'there',
+                   'company_name': item.get('company_name') or '', 'partner_name': item.get('partner_name') or ''}
+            rendered = render_whatsapp_text(message_text, ctx)
+            ok, result = send_whatsapp_message(
+                request.user,
+                phone,
+                rendered,
+                config=cfg,
+                template_name=template_name,
+                language_code=language_code,
+            )
+            if ok:
+                sent.append({'phone': phone, 'message_id': result})
+            else:
+                failed.append({'phone': phone, 'error': result})
+
+        return Response({
+            'status': True,
+            'Campaign_ID': campaign.Campaign_ID,
+            'register_url': register_url,
+            'sent_count': len(sent),
+            'failed_count': len(failed),
+            'sent': sent,
+            'failed': failed,
+        }, status=status.HTTP_200_OK)
+
+
+class CampaignAttachmentLimitsAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from .campaign_templates import attachment_limits
+        return Response({**attachment_limits(request.user.Organization_Id),
+                         'can_edit': bool(request.user.is_superuser)})
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from .campaign_templates import ATTACHMENT_KEY, validate_limits
+        if not request.user.is_superuser:
+            return Response({'Error': 'Administrator access required.'}, status=403)
+        try:
+            limits = validate_limits(request.data if isinstance(request.data, dict) else {})
+        except ValueError as exc:
+            return Response({'Error': str(exc)}, status=400)
+        with transaction.atomic():
+            org = get_object_or_404(Userorganizationmaster.objects.select_for_update(),
+                                    pk=request.user.Organization_Id)
+            org.Config_JSON = {**(org.Config_JSON or {}), ATTACHMENT_KEY: limits}
+            org.save(update_fields=['Config_JSON'])
+        return Response({**limits, 'can_edit': True})
+
+
+class LinkedInConfigAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from .linkedin_service import serialize_linkedin_config
+        return Response(serialize_linkedin_config(request.user), status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        from .linkedin_service import save_linkedin_config
+        data = request.data or {}
+        try:
+            saved = save_linkedin_config(
+                request.user,
+                data.get('client_id') or data.get('api_key'),
+                client_secret=data.get('client_secret') or data.get('secret_key'),
+                access_token=data.get('token') or data.get('access_token'),
+                refresh_token=data.get('refresh_token'),
+                author_urn=data.get('author_urn'),
+                metadata=data,
+                account_email=data.get('account_email'),
+            )
+            return Response(saved, status=status.HTTP_200_OK)
+        except ValueError as err:
+            return Response({'Error': str(err)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+
+class LinkedInTestAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from .linkedin_service import refresh_linkedin_access_token, test_linkedin_connection
+        data = request.data or {}
+        action = str(data.get('action') or 'verify').strip().lower()
+        if action == 'refresh':
+            ok, result = refresh_linkedin_access_token(request.user)
+            return Response({'status': ok, 'message': 'Token refreshed' if ok else result}, status=status.HTTP_200_OK if ok else status.HTTP_400_BAD_REQUEST)
+        ok, info = test_linkedin_connection(request.user)
+        return Response(info, status=status.HTTP_200_OK if ok else status.HTTP_400_BAD_REQUEST)
+
+
+class CampaignSendLinkedInAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        from urllib.parse import urlencode
+        from .linkedin_service import get_linkedin_config, publish_linkedin_post
+        from .whatsapp_service import render_whatsapp_text
+
+        data = request.data or {}
+        pk = data.get('id')
+        campaign_id = data.get('Campaign_ID')
+        if not pk and not campaign_id:
+            return Response({'Error': 'id or Campaign_ID is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        qs = _growth_records(Campaign, request.user).select_related('Product_Id')
+        campaign = qs.filter(pk=pk).first() if pk else qs.filter(Campaign_ID=campaign_id).first()
+        if not campaign:
+            return Response({'Error': 'Campaign not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        channels = [str(ch).strip().lower() for ch in (campaign.Channels or [])]
+        if 'linkedin' not in channels:
+            return Response({'Error': "LinkedIn is not enabled in this campaign's Channels."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _campaign_is_open_for_registration(campaign):
+            return Response({'Error': 'This campaign is closed for registration.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        message_text = str(data.get('message') or '').strip()
+        if not message_text:
+            return Response({'Error': 'Enter a LinkedIn post message.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cfg = get_linkedin_config(request.user)
+        if not cfg['access_token']:
+            return Response({'Error': 'LinkedIn credentials are not configured. Update Client ID and Access Token in LinkedIn Settings.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        origin = str(data.get('register_base_url') or request.headers.get('Origin') or '').rstrip('/')
+        tenant_name = kwargs.get('tenant_name') or getattr(request, 'tenant_name', None)
+        params = {'campaign': campaign.Campaign_ID}
+        if tenant_name:
+            params['tenant'] = tenant_name
+        register_url = f'{origin}/campaign-register?{urlencode(params)}' if origin else f'/campaign-register?{urlencode(params)}'
+        product_name = campaign.Product or (campaign.Product_Id.Product_Name if campaign.Product_Id else 'Pegatto')
+
+        ctx = {
+            'campaign_name': campaign.Campaign_Name,
+            'product_name': product_name,
+            'start_date': str(campaign.Start_Date or ''),
+            'end_date': str(campaign.End_Date or ''),
+            'register_url': register_url,
+        }
+        rendered = render_whatsapp_text(message_text, ctx)
+        include_link = bool(data.get('include_link', True))
+        ok, result = publish_linkedin_post(
+            request.user,
+            rendered,
+            link_url=register_url if include_link else None,
+            title=str(data.get('title') or campaign.Campaign_Name),
+            author_urn=data.get('author_urn'),
+            config=cfg,
+        )
+        if not ok:
+            return Response({'status': False, 'Error': result}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({
+            'status': True,
+            'Campaign_ID': campaign.Campaign_ID,
+            'post_id': result,
+            'register_url': register_url,
+        }, status=status.HTTP_200_OK)
 
 
 def _public_campaign_lookup(identifier):
@@ -38737,6 +39859,8 @@ class CampaignCRUD(APIView):
             from .campaign_templates import get_campaign_template_mappings, sync_campaign_template_mappings
             data = _prepare_product_payload(_growth_payload(request.data, request.user), 'Product')
             module = _get_active_object(Campaign, data, 'Campaign_ID', user=request.user)
+            if module.Mail_Sent:
+                return json_response({"Error": "This campaign cannot be edited after campaign emails have been sent."}, status.HTTP_400_BAD_REQUEST)
             rule_err = _validate_campaign_rules(data)
             if rule_err:
                 return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -38766,6 +39890,8 @@ class CampaignCRUD(APIView):
             from .campaign_templates import get_campaign_template_mappings, sync_campaign_template_mappings
             data = _prepare_product_payload(_growth_payload(request.data, request.user), 'Product')
             module = _get_active_object(Campaign, data, 'Campaign_ID', user=request.user)
+            if module.Mail_Sent:
+                return json_response({"Error": "This campaign cannot be edited after campaign emails have been sent."}, status.HTTP_400_BAD_REQUEST)
             rule_err = _validate_campaign_rules(data, instance=module)
             if rule_err:
                 return HttpResponse(JSONRenderer().render(rule_err), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -39151,22 +40277,24 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
                 Q(Organization_Id_id=campaign.Organization_Id) | Q(Organization_Id__isnull=True)
             )
         return partners.only('id', 'Partner_Id', 'Trade_Name', 'Legal_Name',
-                             'Primary_Contact_Name', 'Primary_Email')
+                             'Primary_Contact_Name', 'Primary_Email', 'Primary_Phone')
 
     def get(self, request, *args, **kwargs):
         code = request.query_params.get('Recruitment_Campaign_ID')
         campaign = self.campaigns().filter(Recruitment_Campaign_ID=code).first()
         if not campaign:
             return Response({'Error': 'Campaign not found.'}, status=404)
+        from .campaign_leads import directory_contact
         return Response([
-            {'id': p.pk, 'name': p.Trade_Name or p.Legal_Name or p.Primary_Contact_Name or p.Partner_Id or str(p.pk),
-             'email': (p.Primary_Email or '').strip()}
+            directory_contact(p.pk, p.Primary_Email, p.Primary_Contact_Name, p.Legal_Name or p.Trade_Name,
+                              p.Trade_Name or p.Legal_Name or p.Primary_Contact_Name or p.Partner_Id,
+                              phone=p.Primary_Phone)
             for p in self.partners(campaign).order_by('Trade_Name', 'Legal_Name', 'pk')
         ])
 
     def post(self, request, *args, **kwargs):
         from urllib.parse import urlencode
-        from django.utils.html import escape, format_html
+        from django.utils.html import format_html
 
         form = RecruitmentInvitation(data=request.data, context={'request': request})
         form.is_valid(raise_exception=True)
@@ -39190,11 +40318,10 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
         if custom_html:
             body = sanitize_html(custom_html).replace('{{register_url}}', link)
         else:
-            body = format_html(
-                '<p>{}</p><p><a href="{}" style="display:inline-block;padding:12px 20px;'
-                'background:#6222cc;color:white;border-radius:6px;text-decoration:none">Register Now</a></p>'
-                '<p>Registration link: {}</p>', escape(data.get('message') or ''), link, link,
-            ).replace('\n', '<br>')
+            message = (data.get('message') or '').strip()
+            if not message:
+                return Response({'Error': 'Enter an email message.'}, status=400)
+            body = format_html('<p>{}</p>', message).replace('\n', '<br>')
         selected = data['partners']
         if not selected and not data['manual_emails']:
             return Response({'Error': 'Select a partner or enter a partner email address.'}, status=400)
@@ -39206,6 +40333,7 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
         base_ctx = {
             'campaign_name': campaign.Campaign_Name,
             'campaign_id': campaign.Recruitment_Campaign_ID,
+            'campaign_period': campaign.Period_Label,
             'start_date': str(campaign.Start_Date or ''),
             'end_date': str(campaign.End_Date or ''),
             'target_region': campaign.Target_Region or 'Global',
@@ -39216,15 +40344,16 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
         for item in selected:
             partner = records.get(item['id'])
             email = (partner.Primary_Email or '').strip() if partner else ''
-            if not email or email != item['email']:
+            if not email or email.lower() != item['email'].lower():
                 return Response({'Error': 'Partner details changed. Reopen the dialog and select partners again.'}, status=400)
             recipients.setdefault(email.lower(), email)
             p_name = partner.Trade_Name or partner.Legal_Name or partner.Primary_Contact_Name or partner.Partner_Id or ''
-            parts = str(partner.Primary_Contact_Name or p_name).split(None, 1)
+            name = _imported_recipient_name(extra_contexts, email) or partner.Primary_Contact_Name or p_name
+            parts = str(name).split(None, 1)
             recipient_contexts[email.lower()] = {
                 **base_ctx,
                 'email': email,
-                'name': partner.Primary_Contact_Name or p_name,
+                'name': name,
                 'first_name': parts[0] if parts else '',
                 'last_name': parts[1] if len(parts) > 1 else '',
                 'partner_name': p_name,
@@ -39238,11 +40367,19 @@ class PartnerRecruitmentSendMail(PartnerRecruitmentCampaignMixin, APIView):
                 'name': (extra_contexts[email.lower()].get('name') if isinstance(extra_contexts.get(email.lower()), dict) else ''),
             })
         recipients = list(recipients.values())
+        from .campaign_templates import validate_campaign_emails
+        recipients, rejected_emails = validate_campaign_emails(recipients)
+        if rejected_emails:
+            details = ', '.join(f"{item['email']} ({item['reason']})" for item in rejected_emails)
+            return Response({'Error': f'Invalid or dummy recipient email(s): {details}'}, status=400)
         attachments = resolve_template_attachments(campaign, 'partner_recruitment')
         sent, failed = _send_campaign_email(
             request.user, campaign, recipients, data['subject'], body,
             attachments=attachments, recipient_contexts=recipient_contexts,
         )
+        if sent and not campaign.Mail_Sent:
+            campaign.Mail_Sent = True
+            campaign.save(update_fields=['Mail_Sent'])
         return Response({'sent_count': len(sent), 'failed_count': len(failed),
                          'failed': failed, 'register_url': link})
 
@@ -39390,6 +40527,8 @@ class PartnerRecruitmentCampaignCRUD(PartnerRecruitmentCampaignMixin, APIView):
     def _update(self, request, partial):
         from .campaign_templates import sync_campaign_template_mappings
         module = self._get_campaign(request, for_update=True)
+        if module.Mail_Sent:
+            return json_response({"Error": "This campaign cannot be edited after campaign emails have been sent."}, status.HTTP_400_BAD_REQUEST)
         serialize = PartnerRecruitmentCampaignSerializer(instance=module, data=request.data, partial=partial)
         if serialize.is_valid():
             instance = serialize.save(Updated_By=request.user)
@@ -39431,10 +40570,11 @@ class PartnerRecruitmentCampaignListwithPagination(PartnerRecruitmentCampaignMix
         page_items = list(getattr(getattr(self, 'paginator', None), 'page', []) or [])
         enriched = [_recruitment_serialize_item(inst, row) for inst, row in zip(page_items, data)] if len(page_items) == len(data) else data
         response = super().get_paginated_response(enriched)
-        response.data['status_counts'] = self.filtered(self.filters(), include_status=False).aggregate(
-            All=Count('id'), Running=Count('id', filter=Q(Status='Running')),
-            Planned=Count('id', filter=Q(Status='Planned')), Completed=Count('id', filter=Q(Status='Completed')),
-        )
+        counts = dict.fromkeys(('Running', 'Planned', 'Completed'), 0)
+        campaigns = self.filtered(self.filters(), include_status=False)
+        counts.update(campaigns.order_by().values('Status').annotate(total=Count('id')).values_list('Status', 'total'))
+        counts['All'] = sum(counts.values())
+        response.data['status_counts'] = counts
         return response
 
 
@@ -39565,6 +40705,162 @@ class PartnerRecruitmentCampaignExportAPI(PartnerRecruitmentCampaignMixin, APIVi
                 _recruitment_metric(obj, 'Onboarded'), _recruitment_metric(obj, 'Certified'),
                 f'{_recruitment_conversion(obj)}%', obj.Status,
             ])
+
+
+class PartnerRecruitmentSendWhatsAppAPI(PartnerRecruitmentCampaignMixin, APIView):
+    def post(self, request, *args, **kwargs):
+        from urllib.parse import urlencode
+        from .whatsapp_service import get_whatsapp_config, normalize_whatsapp_phone, render_whatsapp_text, send_whatsapp_message
+
+        data = request.data or {}
+        code = data.get('Recruitment_Campaign_ID')
+        campaign = self.campaigns().filter(Recruitment_Campaign_ID=code).first()
+        if not campaign:
+            return Response({'Error': 'Campaign not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if not _recruitment_open(campaign):
+            return Response({'Error': 'Use a running live campaign within its registration dates.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not any(str(ch).strip().lower() == 'whatsapp' for ch in (campaign.Channels or [])):
+            return Response({'Error': 'Enable WhatsApp for this campaign.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        message_text = str(data.get('message') or '').strip()
+        template_name = str(data.get('template_name') or '').strip() or None
+        language_code = str(data.get('language_code') or 'en_US').strip()
+        if not message_text and not template_name:
+            return Response({'Error': 'Enter a WhatsApp message.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cfg = get_whatsapp_config(request.user)
+        if not cfg['phone_number_id'] or not cfg['access_token']:
+            return Response({'Error': 'WhatsApp credentials are not configured. Update Phone Number ID and Token in WhatsApp Settings.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        contacts_by_phone = {}
+        partner_ids = [int(item['id']) for item in (data.get('partners') or []) if isinstance(item, dict) and str(item.get('id', '')).isdigit()]
+        if partner_ids:
+            partners = Partner.objects.filter(pk__in=partner_ids, Is_Deleted=False)
+            if not self.request.user.is_superuser:
+                partners = partners.filter(Q(Organization_Id_id=campaign.Organization_Id) | Q(Organization_Id__isnull=True))
+            for p in partners:
+                phone = normalize_whatsapp_phone(p.Primary_Phone)
+                if phone:
+                    contacts_by_phone.setdefault(phone, {
+                        'name': p.Primary_Contact_Name or p.Trade_Name or p.Legal_Name or '',
+                        'company_name': p.Legal_Name or p.Trade_Name or '',
+                        'partner_name': p.Trade_Name or p.Legal_Name or '',
+                    })
+
+        invalid_phones = []
+        for raw_phone in (data.get('manual_phones') or []):
+            phone = normalize_whatsapp_phone(raw_phone)
+            if not phone:
+                invalid_phones.append(str(raw_phone))
+            else:
+                contacts_by_phone.setdefault(phone, {'name': '', 'company_name': '', 'partner_name': ''})
+
+        if invalid_phones:
+            return Response({'Error': f"Invalid phone number(s): {', '.join(invalid_phones)}"}, status=status.HTTP_400_BAD_REQUEST)
+        if not contacts_by_phone:
+            return Response({'Error': 'Select at least one partner or enter a valid phone number.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        origin = str(data.get('register_base_url') or request.headers.get('Origin') or '').rstrip('/')
+        tenant_name = kwargs.get('tenant_name') or getattr(request, 'tenant_name', None)
+        params = {'recruitment': code}
+        if tenant_name:
+            params['tenant'] = tenant_name
+        register_url = f'{origin}/campaign-register?{urlencode(params)}' if origin else f'/campaign-register?{urlencode(params)}'
+        extra_contexts = data.get('recipient_contexts') if isinstance(data.get('recipient_contexts'), dict) else {}
+
+        base_ctx = {
+            'campaign_name': campaign.Campaign_Name,
+            'start_date': str(campaign.Start_Date or ''),
+            'end_date': str(campaign.End_Date or ''),
+            'register_url': register_url,
+        }
+        sent, failed = [], []
+        for phone, item in contacts_by_phone.items():
+            extra = extra_contexts.get(phone) or extra_contexts.get('+' + phone) or {}
+            ctx = {**base_ctx, 'name': (extra.get('name') if isinstance(extra, dict) else None) or item.get('name') or 'there',
+                   'company_name': item.get('company_name') or '', 'partner_name': item.get('partner_name') or ''}
+            rendered = render_whatsapp_text(message_text, ctx)
+            ok, result = send_whatsapp_message(
+                request.user,
+                phone,
+                rendered,
+                config=cfg,
+                template_name=template_name,
+                language_code=language_code,
+            )
+            if ok:
+                sent.append({'phone': phone, 'message_id': result})
+            else:
+                failed.append({'phone': phone, 'error': result})
+
+        return Response({
+            'status': True,
+            'Recruitment_Campaign_ID': code,
+            'register_url': register_url,
+            'sent_count': len(sent),
+            'failed_count': len(failed),
+            'sent': sent,
+            'failed': failed,
+        }, status=status.HTTP_200_OK)
+
+
+class PartnerRecruitmentSendLinkedInAPI(PartnerRecruitmentCampaignMixin, APIView):
+    def post(self, request, *args, **kwargs):
+        from urllib.parse import urlencode
+        from .linkedin_service import get_linkedin_config, publish_linkedin_post
+        from .whatsapp_service import render_whatsapp_text
+
+        data = request.data or {}
+        code = data.get('Recruitment_Campaign_ID')
+        campaign = self.campaigns().filter(Recruitment_Campaign_ID=code).first() if code else None
+        if not campaign:
+            return Response({'Error': 'Recruitment campaign not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        channels = [str(ch).strip().lower() for ch in (campaign.Channels or [])]
+        if 'linkedin' not in channels:
+            return Response({'Error': "LinkedIn is not enabled in this campaign's Channels."}, status=status.HTTP_400_BAD_REQUEST)
+
+        message_text = str(data.get('message') or '').strip()
+        if not message_text:
+            return Response({'Error': 'Enter a LinkedIn post message.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cfg = get_linkedin_config(request.user)
+        if not cfg['access_token']:
+            return Response({'Error': 'LinkedIn credentials are not configured. Update Client ID and Access Token in LinkedIn Settings.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        origin = str(data.get('register_base_url') or request.headers.get('Origin') or '').rstrip('/')
+        tenant_name = kwargs.get('tenant_name') or getattr(request, 'tenant_name', None)
+        params = {'campaign': campaign.Recruitment_Campaign_ID}
+        if tenant_name:
+            params['tenant'] = tenant_name
+        link = f'{origin}/partner-register?{urlencode(params)}' if origin else f'/partner-register?{urlencode(params)}'
+
+        ctx = {
+            'campaign_name': campaign.Campaign_Name,
+            'campaign_id': campaign.Recruitment_Campaign_ID,
+            'start_date': str(campaign.Start_Date or ''),
+            'end_date': str(campaign.End_Date or ''),
+            'register_url': link,
+        }
+        rendered = render_whatsapp_text(message_text, ctx)
+        include_link = bool(data.get('include_link', True))
+        ok, result = publish_linkedin_post(
+            request.user,
+            rendered,
+            link_url=link if include_link else None,
+            title=str(data.get('title') or campaign.Campaign_Name),
+            author_urn=data.get('author_urn'),
+            config=cfg,
+        )
+        if not ok:
+            return Response({'status': False, 'Error': result}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({
+            'status': True,
+            'Recruitment_Campaign_ID': campaign.Recruitment_Campaign_ID,
+            'post_id': result,
+            'register_url': link,
+        }, status=status.HTTP_200_OK)
 
 
 # ========================================== ReferralTracking =========================================== #
@@ -41542,6 +42838,11 @@ class CustomAssetCRUD(APIView):
         try:
             data = {k: v for k, v in request.data.items()}   # avoids deepcopy error on uploaded files
             file = request.FILES.get('Asset_File')
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import create_tenant_custom_asset
+                res = create_tenant_custom_asset(tenant_id, data, file_obj=file)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             if file:
                 data.update(get_file_details(file))
                 if not data.get('Asset_Name'):
@@ -41695,8 +42996,12 @@ class CustomAssetList(ListAPIView):
 class CustomAssetwithoutpagination(APIView):
     def get(self, request, *args, **kwargs):
         try:
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import list_tenant_custom_assets
+                rows = list_tenant_custom_assets(tenant_id)
+                return HttpResponse(JSONRenderer().render(rows), content_type='application/json')
             queryset = CustomAsset.objects.filter(Is_Deleted=False)
-            tenant_id = request.query_params.get('Tenant_Id')
             if tenant_id not in (None, ''):
                 queryset = queryset.filter(Tenant_Id=tenant_id)
             queryset = queryset.order_by('-id')
@@ -41834,7 +43139,10 @@ class BrandingSettingCRUD(APIView):
     def get(self, request, *args, **kwargs):
         try:
             id_val = request.query_params.get('id')
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import get_effective_tenant_branding
+                return HttpResponse(JSONRenderer().render(get_effective_tenant_branding(tenant_id)), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             serializer = BrandingSettingSerializers(obj)
             return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
@@ -41866,7 +43174,11 @@ class BrandingSettingCRUD(APIView):
         try:
             data = get_request_data(request)
             id_val = data.get('id') or request.query_params.get('id')
-            tenant_id = data.get('Tenant_Id') or request.query_params.get('Tenant_Id')
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import save_tenant_branding
+                res = save_tenant_branding(tenant_id, data, files=request.FILES)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             _attach_branding_uploaded_assets(request, data, tenant_id=obj.Tenant_Id)
             if request.user and request.user.is_authenticated:
@@ -41910,7 +43222,11 @@ class BrandingSettingReset(APIView):
                     status=400,
                 )
             id_val = request.data.get('id')
-            tenant_id = request.data.get('Tenant_Id')
+            tenant_id = request.data.get('Tenant_Id') or request.data.get('tenant')
+            if tenant_id not in (None, '', 'null', 'global'):
+                from .tenant_branding import reset_tenant_branding
+                res = reset_tenant_branding(tenant_id, prefixes)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             if id_val not in (None, ''):
                 obj = BrandingSetting.objects.get(id=id_val, Is_Deleted=False)
             elif tenant_id not in (None, ''):
@@ -41971,7 +43287,11 @@ class AuthenticationSettingCRUD(APIView):
     def get(self, request, *args, **kwargs):
         try:
             id_val = request.query_params.get('id')
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import get_effective_auth_setting
+                res = get_effective_auth_setting(tenant_id, AuthenticationSetting, AuthenticationSettingSerializers)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             serializer = AuthenticationSettingSerializers(obj)
             return HttpResponse(JSONRenderer().render(serializer.data), content_type='application/json')
@@ -41988,7 +43308,11 @@ class AuthenticationSettingCRUD(APIView):
         try:
             data = get_request_data(request)
             id_val = data.get('id') or request.query_params.get('id')
-            tenant_id = data.get('Tenant_Id') or request.query_params.get('Tenant_Id')
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_auth_setting
+                res = save_auth_setting(tenant_id, data, AuthenticationSetting, AuthenticationSettingSerializers)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(id_val=id_val, tenant_id=tenant_id)
             if request.user and request.user.is_authenticated:
                 data['Updated_By'] = request.user.id
@@ -43319,9 +44643,22 @@ class _BaseTenantConfigCRUD(APIView):
             obj = self.model.objects.create(Tenant_Id=None)
         return obj
 
+    def _setting_type_key(self):
+        return {
+            'GeneralSecuritySetting': 'general_security',
+            'SessionAccessSetting': 'session_access',
+            'DataProtectionSetting': 'data_protection',
+            'ComplianceSetting': 'compliance',
+            'SystemParameterSetting': 'system_parameters',
+        }.get(self.model.__name__, self.model.__name__.lower())
+
     def get(self, request, *args, **kwargs):
         try:
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'global', 'null') and self.model.__name__ != 'GeneralSetting':
+                from .tenant_module_store import get_effective_config_doc
+                res = get_effective_config_doc(tenant_id, self._setting_type_key(), self.model, self.serializer_class)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self._get_or_create_target(tenant_id=tenant_id)
             return HttpResponse(JSONRenderer().render(self.serializer_class(obj).data), content_type='application/json')
         except Exception as e:
@@ -43334,6 +44671,10 @@ class _BaseTenantConfigCRUD(APIView):
             if tenant_id in ('', 'global', 'null'):
                 tenant_id = None
                 data['Tenant_Id'] = None
+            if tenant_id not in (None, '') and self.model.__name__ != 'GeneralSetting':
+                from .tenant_module_store import save_config_doc
+                res = save_config_doc(tenant_id, self._setting_type_key(), data, self.model, self.serializer_class)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self.model.objects.filter(id=data.get('id'), Is_Deleted=False).first() if data.get('id') else self._get_or_create_target(tenant_id=tenant_id)
             if request.user and request.user.is_authenticated:
                 data['Updated_By'] = request.user.id
@@ -43389,12 +44730,23 @@ class _BaseListCRUD(APIView):
     model = None
     serializer_class = None
 
+    def _job_type_key(self):
+        return {
+            'ScheduledJob': 'scheduled_job',
+            'JobHistory': 'job_history',
+            'JobAlert': 'job_alert',
+            'BackgroundWorker': 'worker',
+            'JobQueue': 'queue',
+        }.get(self.model.__name__, self.model.__name__.lower())
+
     def get(self, request, *args, **kwargs):
         try:
-            qs = self.model.objects.filter(Is_Deleted=False)
-            tenant_id = request.query_params.get('Tenant_Id')
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
             if tenant_id not in (None, '', 'global', 'null'):
-                qs = qs.filter(Tenant_Id=tenant_id)
+                from .tenant_module_store import list_tenant_scheduler_items
+                rows = list_tenant_scheduler_items(tenant_id, self._job_type_key())
+                return HttpResponse(JSONRenderer().render(rows), content_type='application/json')
+            qs = self.model.objects.filter(Is_Deleted=False)
             status_val = request.query_params.get('status')
             if status_val:
                 qs = qs.filter(Status__iexact=status_val)
@@ -43404,7 +44756,12 @@ class _BaseListCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_scheduler_item
+                res = save_tenant_scheduler_item(tenant_id, self._job_type_key(), data)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json', status=201)
             if request.user and request.user.is_authenticated and hasattr(self.model, 'Created_By'):
                 data.setdefault('Created_By', request.user.id)
                 data['Updated_By'] = request.user.id
@@ -43418,7 +44775,12 @@ class _BaseListCRUD(APIView):
 
     def patch(self, request, *args, **kwargs):
         try:
-            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_scheduler_item
+                res = save_tenant_scheduler_item(tenant_id, self._job_type_key(), data)
+                return HttpResponse(JSONRenderer().render(res), content_type='application/json')
             obj = self.model.objects.get(id=data.get('id'), Is_Deleted=False)
             if request.user and request.user.is_authenticated and hasattr(self.model, 'Updated_By'):
                 data['Updated_By'] = request.user.id
@@ -43432,6 +44794,11 @@ class _BaseListCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
+            tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import delete_tenant_scheduler_item
+                delete_tenant_scheduler_item(tenant_id, request.query_params.get('id'))
+                return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully"}), content_type='application/json')
             obj = self.model.objects.get(id=request.query_params.get('id'))
             obj.Is_Deleted = True
             obj.save(update_fields=['Is_Deleted'])
@@ -43577,14 +44944,49 @@ class TenantRuntimeConfig(APIView):
             tenant = self._resolve_tenant(request)
             tenant_id = tenant.id if tenant else None
 
-            branding = self._merged_config(BrandingSetting, BrandingSettingSerializer, tenant_id)
-            general = self._merged_config(GeneralSetting, GeneralSettingSerializer, tenant_id)
-            authentication = self._merged_config(AuthenticationSetting, AuthenticationSettingSerializer, tenant_id)
-            security = self._merged_config(GeneralSecuritySetting, GeneralSecuritySettingSerializer, tenant_id)
-            session_access = self._merged_config(SessionAccessSetting, SessionAccessSettingSerializer, tenant_id)
-            data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, tenant_id)
-            compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, tenant_id)
-            system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, tenant_id)
+            if tenant_id is not None:
+                from .tenant_settings import get_effective_tenant_settings
+                from .tenant_branding import get_effective_tenant_branding
+                from .tenant_module_store import get_effective_config_doc, get_effective_auth_setting
+                branding = get_effective_tenant_branding(tenant_id)
+                general = get_effective_tenant_settings(tenant_id)
+                authentication = get_effective_auth_setting(tenant_id, AuthenticationSetting, AuthenticationSettingSerializers)
+                security = get_effective_config_doc(tenant_id, 'general_security', GeneralSecuritySetting, GeneralSecuritySettingSerializer)
+                session_access = get_effective_config_doc(tenant_id, 'session_access', SessionAccessSetting, SessionAccessSettingSerializer)
+                data_protection = get_effective_config_doc(tenant_id, 'data_protection', DataProtectionSetting, DataProtectionSettingSerializer)
+                compliance = get_effective_config_doc(tenant_id, 'compliance', ComplianceSetting, ComplianceSettingSerializer)
+                system_parameters = get_effective_config_doc(tenant_id, 'system_parameters', SystemParameterSetting, SystemParameterSettingSerializer)
+            else:
+                branding = self._merged_config(BrandingSetting, BrandingSettingSerializer, None)
+                general = self._merged_config(GeneralSetting, GeneralSettingSerializer, None)
+                authentication = self._merged_config(AuthenticationSetting, AuthenticationSettingSerializer, None)
+                security = self._merged_config(GeneralSecuritySetting, GeneralSecuritySettingSerializer, None)
+                session_access = self._merged_config(SessionAccessSetting, SessionAccessSettingSerializer, None)
+                data_protection = self._merged_config(DataProtectionSetting, DataProtectionSettingSerializer, None)
+                compliance = self._merged_config(ComplianceSetting, ComplianceSettingSerializer, None)
+                system_parameters = self._merged_config(SystemParameterSetting, SystemParameterSettingSerializer, None)
+
+            if isinstance(general, dict):
+                g_cfg = dict(general.get('Config_JSON') or {})
+                g_cfg.update({
+                    'platformName': general.get('Platform_Name', g_cfg.get('platformName', 'Pegatto')),
+                    'defaultLanguage': general.get('Default_Language', g_cfg.get('defaultLanguage', 'English (India)')),
+                    'defaultTimeZone': general.get('Default_Time_Zone', g_cfg.get('defaultTimeZone', 'Asia/Kolkata (IST)')),
+                    'dateFormat': general.get('Date_Format', g_cfg.get('dateFormat', 'DD MMM YYYY (02 Dec 2026)')),
+                    'timeFormat': general.get('Time_Format', g_cfg.get('timeFormat', '12 Hour (AM/PM)')),
+                    'currency': general.get('Currency', g_cfg.get('currency', 'INR (₹)')),
+                    'weekStartDay': general.get('Week_Start_Day', g_cfg.get('weekStartDay', 'Monday')),
+                    'enableLocalization': general.get('Enable_Localization', g_cfg.get('enableLocalization', True)),
+                    'allowUserProfileCustomization': general.get('Allow_User_Profile_Customization', g_cfg.get('allowUserProfileCustomization', True)),
+                    'enableThemes': general.get('Enable_Themes', g_cfg.get('enableThemes', True)),
+                    'sessionTimeout': general.get('Session_Timeout', g_cfg.get('sessionTimeout', 30)),
+                    'idleTimeout': general.get('Idle_Timeout', g_cfg.get('idleTimeout', 15)),
+                    'rememberMe': general.get('Remember_Me', g_cfg.get('rememberMe', True)),
+                    'allowConcurrentSessions': general.get('Allow_Concurrent_Sessions', g_cfg.get('allowConcurrentSessions', True)),
+                    'forcePasswordChange': general.get('Force_Password_Change', g_cfg.get('forcePasswordChange', False)),
+                    'forcePasswordDays': general.get('Password_Change_Days', g_cfg.get('forcePasswordDays', 90)),
+                })
+                general['Config_JSON'] = g_cfg
             from CRMUserAdmin.models import Userorganizationmaster
             from CRMUserAdmin.views import CRMorganizationCRUD
             org_view = CRMorganizationCRUD()
@@ -43606,6 +45008,15 @@ class TenantRuntimeConfig(APIView):
             else:
                 asset_qs = asset_qs.filter(Tenant_Id__isnull=True)
 
+            from CRMSuperAdmin.services.feature_flag_service import evaluate_all_flags_for_tenant
+            from CRMSuperAdmin.services.data_retention_service import resolve_effective_policies_for_tenant
+            env_name = request.query_params.get('environment') or 'Production'
+            global_flags = evaluate_all_flags_for_tenant(tenant, environment=env_name)
+            retention_policies = DataRetentionPolicySerializer(
+                resolve_effective_policies_for_tenant(tenant),
+                many=True,
+            ).data
+
             payload = {
                 'tenant': _serialize_tenant_profile(tenant) if tenant else None,
                 'branding': branding,
@@ -43618,6 +45029,8 @@ class TenantRuntimeConfig(APIView):
                 'system_parameters': system_parameters,
                 'organization': organization,
                 'features': FeatureConfigurationSerializers(feat_qs, many=True).data,
+                'global_feature_flags': global_flags,
+                'data_retention_policies': retention_policies,
                 'custom_assets': CustomAssetSerializer(asset_qs, many=True).data,
             }
             return HttpResponse(JSONRenderer().render(payload), content_type='application/json')
@@ -45189,6 +46602,11 @@ class IntegrationProviderCRUD(APIView):
     def post(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_integration
+                res = save_tenant_integration(tenant_id, 'provider', data)
+                return HttpResponse(JSONRenderer().render(res), content_type="application/json", status=status.HTTP_200_OK)
             # Rule 4.8: Saving a form alone must not make a provider Connected.
             if data.get('Status') == 'Connected':
                 data['Status'] = 'Disconnected'
@@ -45219,6 +46637,11 @@ class IntegrationProviderCRUD(APIView):
     def put(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
+            tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
+            if tenant_id not in (None, '', 'global', 'null'):
+                from .tenant_module_store import save_tenant_integration
+                res = save_tenant_integration(tenant_id, 'provider', data)
+                return HttpResponse(JSONRenderer().render(res), content_type="application/json", status=status.HTTP_200_OK)
             module = IntegrationProvider.objects.get(id=data['id'], Is_Deleted=False)
             if module.Status != 'Connected' and data.get('Status') == 'Connected':
                 data['Status'] = module.Status
@@ -45307,6 +46730,11 @@ class IntegrationProviderSearch(ListAPIView):
 
 class IntegrationProviderlistwithoutpaginaton(APIView):
     def get(self, request, *args, **kwargs):
+        tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
+        if tenant_id not in (None, '', 'global', 'null'):
+            from .tenant_module_store import list_tenant_integrations
+            rows = list_tenant_integrations(tenant_id, 'provider')
+            return HttpResponse(JSONRenderer().render(rows), content_type='application/json', status=status.HTTP_200_OK)
         qs = IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
@@ -45767,7 +47195,7 @@ class CommunicationTemplateCRUD(APIView):
                     Html_Enabled=source.Html_Enabled,
                     Approval_Status=source.Approval_Status,
                     Provider_Template_Id=source.Provider_Template_Id,
-                    Status=source.Status,
+                    Status=source.effective_status,
                     Is_Active=source.Status == 'Active',
                     Created_By=request.user,
                     Updated_By=request.user,
@@ -45841,7 +47269,8 @@ def _filtered_templates_qs(request):
         qs = qs.filter(Channel__iexact=str(channel).strip())
     tpl_status = params.get('status') or data.get('status') or params.get('Status') or data.get('Status')
     if tpl_status:
-        qs = qs.filter(Status__iexact=str(tpl_status).strip())
+        from .campaign_templates import filter_template_status
+        qs = filter_template_status(qs, tpl_status)
     category = params.get('category') or data.get('category') or params.get('Category') or data.get('Category')
     if category:
         qs = qs.filter(Category__icontains=str(category).strip())
@@ -45909,7 +47338,7 @@ class CommunicationTemplateExportAPI(APIView):
         writer = csv.writer(response)
         writer.writerow(["Template ID", "Template Name", "Channel", "Category", "Approval Status", "Status"])
         for obj in qs:
-            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.Status or ""])
+            writer.writerow([obj.Template_Id or "", obj.Template_Name or "", obj.Channel or "", obj.Category or "", obj.Approval_Status or "", obj.effective_status or ""])
         return response
 
     def get(self, request, *args, **kwargs):
@@ -47367,7 +48796,7 @@ class ProductAdminAccessFilter(ListAPIView):
 
             if data.get("Access_Scope"):
                 filter_data["Access_Scope__icontains"]=data.get("Access_Scope")
-        
+
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
 
@@ -48444,7 +49873,7 @@ class AccessGroupFilter(ListAPIView):
         try:
             data=request.data
             filter_data={"Is_Deleted":False}
-        
+
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
 
@@ -49265,7 +50694,7 @@ class TicketManagementCRUD(ListAPIView):
                 content_type='application/json',
                 status=status.HTTP_400_BAD_REQUEST
             )
-    
+
     def get(self, request, *args, **kwargs):
         try:
             data = request.query_params
@@ -50535,7 +51964,7 @@ class SSOProviderSearch(ListAPIView):
                 (
                     Q(Provider_Name__icontains=data) |
                     Q(Provider_Type__icontains=data) |
-                    Q(Client_Secret_Reference__icontains=data)                                                  
+                    Q(Client_Secret_Reference__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -50563,7 +51992,7 @@ class SSOProviderFilter(ListAPIView):
 
             if data.get("Provider_Name"):
                 filter_data["Provider_Name__icontains"]=data.get("Provider_Name")
-        
+
             if data.get("Provider_Type"):
                 filter_data["Provider_Type__icontains"]=data.get("Provider_Type")
 
@@ -50670,7 +52099,7 @@ class AccessReviewSearch(ListAPIView):
                 (
                     Q(Review_Name__icontains=data) |
                     Q(Scope__icontains=data) |
-                    Q(Frequency__icontains=data)                                                  
+                    Q(Frequency__icontains=data)
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -50698,7 +52127,7 @@ class AccessReviewFilter(ListAPIView):
 
             if data.get("Review_Name"):
                 filter_data["Review_Name__icontains"]=data.get("Review_Name")
-        
+
             if data.get("Scope"):
                 filter_data["Scope__icontains"]=data.get("Scope")
 
@@ -51487,7 +52916,7 @@ class CompleteAccessReview(APIView):
             "Review_Status": review.Status
         }, status=status.HTTP_200_OK)
 
-    
+
 class AccessReviewHistory(APIView):
 
     permission_classes = [IsAuthenticated]
@@ -53073,8 +54502,8 @@ class TicketAssignmentWorkflowSearch(ListAPIView):
             module = TicketAssignmentWorkflow.objects.filter(
                 (
                     Q(Workflow_Name__icontains=data) |
-                    Q(Description__icontains=data) 
-                                                                  
+                    Q(Description__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -53102,7 +54531,7 @@ class TicketAssignmentWorkflowFilter(ListAPIView):
 
             if data.get("Workflow_Name"):
                 filter_data["Workflow_Name__icontains"]=data.get("Workflow_Name")
-        
+
             if data.get("Description"):
                 filter_data["Description__icontains"]=data.get("Description")
 
@@ -53299,8 +54728,8 @@ class TicketAssignmentRuleSearch(ListAPIView):
                     Q(Rule_Name__icontains=data) |
                     Q(Category__icontains=data) |
                     Q(Priority__icontains=data) |
-                    Q(Type_Name__icontains=data) 
-                                                                  
+                    Q(Type_Name__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -53328,7 +54757,7 @@ class TicketAssignmentRuleFilter(ListAPIView):
 
             if data.get("Rule_Name"):
                 filter_data["Rule_Name__icontains"]=data.get("Rule_Name")
-        
+
             if data.get("Type_Name"):
                 filter_data["Type_Name__icontains"]=data.get("Type_Name")
 
@@ -53436,8 +54865,8 @@ class TicketEscalationRuleSearch(ListAPIView):
                     Q(Rule_Name__icontains=data) |
                     Q(Escalation_Type__icontains=data) |
                     Q(Priority__icontains=data) |
-                    Q(Escalation_Mode__icontains=data) 
-                                                                  
+                    Q(Escalation_Mode__icontains=data)
+
                 ) & Q(Is_Deleted=False)
             )
             return module
@@ -53465,7 +54894,7 @@ class TicketEscalationRuleFilter(ListAPIView):
 
             if data.get("Rule_Name"):
                 filter_data["Rule_Name__icontains"]=data.get("Rule_Name")
-        
+
             if data.get("Priority"):
                 filter_data["Priority__icontains"]=data.get("Priority")
 
@@ -54834,6 +56263,1333 @@ class TicketAssignmentHistory(APIView):
             'results': results
 
         }, status=status.HTTP_200_OK)
+
+
+# ========================================== Global Feature Flags =========================================== #
+
+def _resolve_feature_flag_obj(data):
+    """Locate a non-deleted GlobalFeatureFlag by id, Flag_Id, or Flag_Key (+ optional Tenant_Id)."""
+    from CRMSuperAdmin.services.feature_flag_service import resolve_tenant_from_params
+
+    qs = GlobalFeatureFlag.objects.filter(Is_Deleted=False).prefetch_related(
+        "Products", "Modules", "Target_Plans", "Dependent_Flags", "tenant_overrides"
+    )
+    if data.get("id"):
+        return qs.get(id=data.get("id"))
+    if data.get("Flag_Id"):
+        return qs.get(Flag_Id__iexact=str(data.get("Flag_Id")).strip())
+    key_val = data.get("Flag_Key") or data.get("Key_Code")
+    if key_val:
+        _, tenant_id = resolve_tenant_from_params(data)
+        if tenant_id is not None:
+            obj = qs.filter(Flag_Key__iexact=str(key_val).strip(), Tenant_Id=tenant_id).first()
+            if obj:
+                return obj
+        obj = qs.filter(Flag_Key__iexact=str(key_val).strip(), Tenant_Id__isnull=True).first()
+        if obj:
+            return obj
+        raise GlobalFeatureFlag.DoesNotExist("Feature flag not found.")
+    raise Exception("id, Flag_Id, or Flag_Key parameter is required")
+
+
+def _serialize_flag_with_tenant_context(flag_or_list, tenant_obj=None, tenant_id=None, environment="Production", many=False):
+    from CRMSuperAdmin.services.feature_flag_service import evaluate_flag_for_tenant
+
+    if not many:
+        data = GlobalFeatureFlagSerializers(flag_or_list).data
+        if tenant_obj is not None or tenant_id is not None:
+            data["Effective_Evaluation"] = evaluate_flag_for_tenant(
+                flag_or_list, tenant=tenant_obj, tenant_id=tenant_id, environment=environment
+            )
+        return data
+
+    items = list(flag_or_list)
+    serialized = GlobalFeatureFlagSerializer(items, many=True).data
+    if tenant_obj is not None or tenant_id is not None:
+        for flag_obj, row in zip(items, serialized):
+            row["Effective_Evaluation"] = evaluate_flag_for_tenant(
+                flag_obj, tenant=tenant_obj, tenant_id=tenant_id, environment=environment
+            )
+    return serialized
+
+
+class GlobalFeatureFlagCRUD(APIView):
+    """ProductCategory-standard CRUD for Global Feature Flags with tenant-wise scoping & overrides."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                resolve_tenant_from_params,
+                snapshot_feature_flag,
+            )
+
+            data = get_request_data(request)
+            tenant_obj, tenant_id = resolve_tenant_from_params(data)
+            is_global = str(data.get("Is_Global", "")).strip().lower() in ("true", "1", "yes")
+            if is_global:
+                data["Tenant_Id"] = None
+            elif tenant_id is not None:
+                data["Tenant_Id"] = tenant_id
+
+            if request.user and request.user.is_authenticated:
+                if hasattr(request.user, "id"):
+                    data.setdefault("Created_By", request.user.id)
+                    data.setdefault("Updated_By", request.user.id)
+
+            serialize = GlobalFeatureFlagSerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                record_feature_flag_audit(
+                    obj,
+                    "created",
+                    {},
+                    snapshot_feature_flag(obj),
+                    user=request.user,
+                    tenant_id=obj.Tenant_Id,
+                    remarks=data.get("Remarks") or "Feature flag created.",
+                )
+                payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+                return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import resolve_tenant_from_params
+
+            params = request.query_params
+            obj = _resolve_feature_flag_obj(params)
+            tenant_obj, tenant_id = resolve_tenant_from_params(params)
+            env_name = params.get("Environment") or "Production"
+            payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name)
+            return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request, partial=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request, partial=True)
+
+    def _update(self, request, *, partial=False):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                resolve_tenant_from_params,
+                snapshot_feature_flag,
+            )
+
+            data = get_request_data(request)
+            obj = _resolve_feature_flag_obj(data)
+            tenant_obj, tenant_id = resolve_tenant_from_params(data)
+
+            # Tenant-level override path for Global flags when requested
+            apply_override = str(data.get("Apply_Tenant_Override", "")).strip().lower() in ("true", "1", "yes")
+            if apply_override and tenant_id is not None and obj.Tenant_Id is None:
+                if not obj.Allow_Tenant_Override:
+                    return HttpResponse(
+                        JSONRenderer().render({"Error": "Tenant-level overrides are not enabled on this feature flag."}),
+                        content_type="application/json",
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                override, created = GlobalFeatureFlagTenantOverride.objects.update_or_create(
+                    Feature_Flag=obj,
+                    Tenant_Id=tenant_id,
+                    defaults={
+                        "Tenant_Code": getattr(tenant_obj, "tenant_code", "") if tenant_obj else str(tenant_id),
+                        "Tenant_Name": getattr(tenant_obj, "tenant_name", "") if tenant_obj else "",
+                        "Is_Enabled": bool(data.get("Is_Enabled", data.get("Default_Status", obj.Default_Status))),
+                        "Override_Value": str(data.get("Override_Value", data.get("Default_Value", obj.Default_Value)) or ""),
+                        "Config_Value": data.get("Config_Value") if isinstance(data.get("Config_Value"), dict) else (obj.Config_Value or {}),
+                        "Environments": data.get("Environments") if isinstance(data.get("Environments"), list) else (obj.Environments or []),
+                        "Reason": str(data.get("Reason") or data.get("Remarks") or ""),
+                        "Is_Deleted": False,
+                        "Is_Active": True,
+                        "Updated_By": request.user if getattr(request.user, "is_authenticated", False) else None,
+                    },
+                )
+                record_feature_flag_audit(
+                    obj,
+                    "tenant_override_updated",
+                    {},
+                    {"Tenant_Id": tenant_id, "Is_Enabled": override.Is_Enabled, "Override_Value": override.Override_Value},
+                    user=request.user,
+                    tenant_id=tenant_id,
+                    remarks=override.Reason or "Tenant override saved.",
+                )
+                payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+                return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+            old_snap = snapshot_feature_flag(obj)
+            if request.user and request.user.is_authenticated:
+                data["Updated_By"] = request.user.id
+
+            serialize = GlobalFeatureFlagSerializer(instance=obj, data=data, partial=partial)
+            if serialize.is_valid():
+                updated_obj = serialize.save()
+                record_feature_flag_audit(
+                    updated_obj,
+                    "updated",
+                    old_snap,
+                    snapshot_feature_flag(updated_obj),
+                    user=request.user,
+                    tenant_id=updated_obj.Tenant_Id,
+                    remarks=data.get("Remarks") or "Feature flag updated.",
+                )
+                payload = _serialize_flag_with_tenant_context(updated_obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+                return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                snapshot_feature_flag,
+            )
+
+            params = request.query_params if (request.query_params.get("id") or request.query_params.get("Flag_Id") or request.query_params.get("Flag_Key")) else (request.data or {})
+            obj = _resolve_feature_flag_obj(params)
+            old_snap = snapshot_feature_flag(obj)
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.Status = "Archived"
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save(update_fields=["Is_Deleted", "Is_Active", "Status", "Updated_By", "Updated_Date"])
+            record_feature_flag_audit(
+                obj,
+                "deleted",
+                old_snap,
+                snapshot_feature_flag(obj),
+                user=request.user,
+                tenant_id=obj.Tenant_Id,
+                remarks="Feature flag soft-deleted.",
+            )
+            return HttpResponse(JSONRenderer().render({"Message": "Deleted Successfully", "id": obj.id, "Flag_Id": obj.Flag_Id}), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagListwithPagination(ListAPIView):
+    queryset = GlobalFeatureFlag.objects.all()
+    serializer_class = GlobalFeatureFlagSerializer
+
+    def get_queryset(self):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, _, _ = filter_feature_flags_qs(self.request.query_params)
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, tenant_obj, tenant_id = filter_feature_flags_qs(request.query_params)
+        env_name = request.query_params.get("Environment") or "Production"
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            data = _serialize_flag_with_tenant_context(page, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+            return self.get_paginated_response(data)
+        data = _serialize_flag_with_tenant_context(qs, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+        return Response(data)
+
+
+class GlobalFeatureFlagSearch(ListAPIView):
+    queryset = GlobalFeatureFlag.objects.all()
+    serializer_class = GlobalFeatureFlagSerializer
+
+    def get_queryset(self):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, _, _ = filter_feature_flags_qs(self.request.query_params)
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, tenant_obj, tenant_id = filter_feature_flags_qs(request.query_params)
+        env_name = request.query_params.get("Environment") or "Production"
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            data = _serialize_flag_with_tenant_context(page, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+            return self.get_paginated_response(data)
+        data = _serialize_flag_with_tenant_context(qs, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+        return Response(data)
+
+
+class GlobalFeatureFlaglistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+            qs, tenant_obj, tenant_id = filter_feature_flags_qs(request.query_params)
+            env_name = request.query_params.get("Environment") or "Production"
+            data = _serialize_flag_with_tenant_context(qs, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+            return HttpResponse(JSONRenderer().render(data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagFilter(ListAPIView):
+    queryset = GlobalFeatureFlag.objects.all()
+    serializer_class = GlobalFeatureFlagSerializer
+
+    def _filter_response(self, params):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, tenant_obj, tenant_id = filter_feature_flags_qs(params)
+        env_name = params.get("Environment") or "Production"
+        total = qs.count()
+        try:
+            page = max(1, int(params.get("page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(100, max(1, int(params.get("page_size") or REST_FRAMEWORK.get("PAGE_SIZE", 20))))
+        except (TypeError, ValueError):
+            page_size = 20
+        start = (page - 1) * page_size
+        items = list(qs[start : start + page_size])
+        results = _serialize_flag_with_tenant_context(items, tenant_obj=tenant_obj, tenant_id=tenant_id, environment=env_name, many=True)
+        return HttpResponse(
+            JSONRenderer().render({"count": total, "page": page, "page_size": page_size, "results": results}),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._filter_response(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._filter_response(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagKPIAPI(APIView):
+    """KPI summary cards for Global Feature Flags (tenant-aware)."""
+
+    def _build(self, params):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, tenant_obj, tenant_id = filter_feature_flags_qs(params)
+        flags = list(qs)
+        total = len(flags)
+        active = sum(1 for f in flags if f.Status == "Active" and f.Is_Active and not f.Is_Draft)
+        drafts = sum(1 for f in flags if f.Is_Draft or f.Status == "Draft")
+        percentage_rollouts = sum(1 for f in flags if f.Rollout_Strategy == "percentage")
+        prod_enabled = sum(
+            1
+            for f in flags
+            if f.Status == "Active"
+            and f.Default_Status
+            and (not f.Environments or any(str(e).lower() == "production" for e in f.Environments))
+        )
+        override_qs = GlobalFeatureFlagTenantOverride.objects.filter(Is_Deleted=False, Is_Active=True)
+        if tenant_id is not None:
+            override_qs = override_qs.filter(Tenant_Id=tenant_id)
+        tenant_overrides = override_qs.count()
+
+        payload = {
+            "status": True,
+            "tenant": _serialize_tenant_profile(tenant_obj) if tenant_obj else None,
+            "total_flags": total,
+            "active_flags": active,
+            "draft_flags": drafts,
+            "percentage_rollouts": percentage_rollouts,
+            "tenant_overrides": tenant_overrides,
+            "production_enabled": prod_enabled,
+        }
+        return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagLookupsAPI(APIView):
+    """Lookups for the Create/Edit Feature Flag wizard (Categories, Products, Modules, Plans, Tenants, Flags)."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import DEFAULT_CATEGORIES, DEFAULT_ENVIRONMENTS
+            from tenant_management.models import TenantLifecycleProfile
+
+            products = list(
+                ProductMaster.objects.filter(Is_Deleted=False, Is_Active=True).values("id", "Product_Code", "Product_Name")
+            )
+            modules = list(
+                ModuleMaster.objects.filter(Is_Deleted=False, Is_active=True).values("id", "ModuleMasterId", "Module_Code", "Module_name", "Product_Id_id")
+            )
+            plans = list(
+                Plan.objects.filter(Is_Deleted=False, Is_Active_Flg=True).values("id", "Plan_Id", "Plan_Name", "Product_id")
+            )
+            tenants = [
+                {
+                    "id": t.id,
+                    "Tenant_Code": t.tenant_code,
+                    "Tenant_Name": t.tenant_name,
+                    "Subdomain": t.subdomain,
+                    "Plan_Name": t.plan_name,
+                }
+                for t in TenantLifecycleProfile.objects.all().order_by("tenant_name")
+            ]
+            existing_flags = list(
+                GlobalFeatureFlag.objects.filter(Is_Deleted=False).values("id", "Flag_Id", "Flag_Key", "Flag_Name", "Display_Name")
+            )
+            db_cats = list(
+                GlobalFeatureFlag.objects.filter(Is_Deleted=False).values_list("Category", flat=True).distinct()
+            )
+            categories = list(dict.fromkeys([*DEFAULT_CATEGORIES, *[c for c in db_cats if c]]))
+
+            return Response({
+                "status": True,
+                "categories": categories,
+                "flag_types": [
+                    {"value": "boolean", "label": "Boolean (On/Off)"},
+                    {"value": "release", "label": "Release (Versioned)"},
+                    {"value": "configuration", "label": "Configuration (Values)"},
+                ],
+                "environments": DEFAULT_ENVIRONMENTS,
+                "rollout_strategies": [
+                    {"value": "all_tenants", "label": "All Tenants (100%)"},
+                    {"value": "percentage", "label": "Percentage Rollout"},
+                    {"value": "selected_tenants", "label": "Selected Tenants / Tenant Groups"},
+                    {"value": "by_plan", "label": "By Plan"},
+                ],
+                "products": products,
+                "modules": modules,
+                "plans": plans,
+                "tenants": tenants,
+                "dependency_flags": existing_flags,
+            }, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagExportAPI(APIView):
+    """Export filtered Global Feature Flags to CSV."""
+
+    def _export(self, params):
+        from CRMSuperAdmin.services.feature_flag_service import filter_feature_flags_qs
+
+        qs, _, _ = filter_feature_flags_qs(params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="global_feature_flags_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Flag ID", "Flag Name", "Display Name", "Key / Code", "Category",
+            "Scope", "Tenant ID", "Flag Type", "Default Status", "Default Value",
+            "Environments", "Rollout Strategy", "Rollout %", "Allow Override", "Status",
+        ])
+        for f in qs:
+            writer.writerow([
+                f.Flag_Id,
+                f.Flag_Name,
+                f.Display_Name,
+                f.Flag_Key,
+                f.Category,
+                "Tenant" if f.Tenant_Id is not None else "Global",
+                f.Tenant_Id or "",
+                f.Flag_Type,
+                "Enabled" if f.Default_Status else "Disabled",
+                f.Default_Value,
+                ", ".join(f.Environments or []),
+                f.Rollout_Strategy,
+                f.Rollout_Percentage,
+                "Yes" if f.Allow_Tenant_Override else "No",
+                f.Status,
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagToggleAPI(APIView):
+    """Toggle a feature flag globally or create/update a tenant-level override."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                resolve_tenant_from_params,
+                snapshot_feature_flag,
+            )
+
+            data = get_request_data(request)
+            obj = _resolve_feature_flag_obj(data)
+            tenant_obj, tenant_id = resolve_tenant_from_params(data)
+            enabled = data.get("Is_Enabled") if "Is_Enabled" in data else data.get("Default_Status")
+
+            if tenant_id is not None and obj.Tenant_Id is None:
+                if not obj.Allow_Tenant_Override:
+                    return HttpResponse(
+                        JSONRenderer().render({"Error": "Tenant-level overrides are disabled for this flag."}),
+                        content_type="application/json",
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                existing = GlobalFeatureFlagTenantOverride.objects.filter(
+                    Feature_Flag=obj, Tenant_Id=tenant_id, Is_Deleted=False
+                ).first()
+                new_state = bool(enabled) if enabled is not None else (not existing.Is_Enabled if existing else not obj.Default_Status)
+                override, _ = GlobalFeatureFlagTenantOverride.objects.update_or_create(
+                    Feature_Flag=obj,
+                    Tenant_Id=tenant_id,
+                    defaults={
+                        "Tenant_Code": getattr(tenant_obj, "tenant_code", "") if tenant_obj else str(tenant_id),
+                        "Tenant_Name": getattr(tenant_obj, "tenant_name", "") if tenant_obj else "",
+                        "Is_Enabled": new_state,
+                        "Override_Value": str(data.get("Override_Value") or ("On" if new_state else "Off")),
+                        "Reason": str(data.get("Reason") or "Toggled via API"),
+                        "Is_Active": True,
+                        "Is_Deleted": False,
+                        "Updated_By": request.user if getattr(request.user, "is_authenticated", False) else None,
+                    },
+                )
+                record_feature_flag_audit(
+                    obj,
+                    "toggled",
+                    {},
+                    {"Tenant_Id": tenant_id, "Is_Enabled": override.Is_Enabled},
+                    user=request.user,
+                    tenant_id=tenant_id,
+                    remarks=override.Reason,
+                )
+                payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+                return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+
+            old_snap = snapshot_feature_flag(obj)
+            new_state = bool(enabled) if enabled is not None else (not obj.Default_Status)
+            obj.Default_Status = new_state
+            if obj.Flag_Type == "boolean":
+                obj.Default_Value = "On" if new_state else "Off"
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save()
+            record_feature_flag_audit(
+                obj,
+                "toggled",
+                old_snap,
+                snapshot_feature_flag(obj),
+                user=request.user,
+                tenant_id=obj.Tenant_Id,
+                remarks="Flag toggled.",
+            )
+            payload = _serialize_flag_with_tenant_context(obj, tenant_obj=tenant_obj, tenant_id=tenant_id)
+            return HttpResponse(JSONRenderer().render(payload), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+
+class GlobalFeatureFlagTenantOverrideCRUD(APIView):
+    """CRUD for tenant-specific overrides on Global Feature Flags."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import resolve_tenant_from_params
+
+            params = request.query_params
+            if params.get("id"):
+                obj = GlobalFeatureFlagTenantOverride.objects.get(id=params.get("id"), Is_Deleted=False)
+                return HttpResponse(JSONRenderer().render(GlobalFeatureFlagTenantOverrideSerializer(obj).data), content_type="application/json")
+            qs = GlobalFeatureFlagTenantOverride.objects.filter(Is_Deleted=False).select_related("Feature_Flag")
+            if params.get("Feature_Flag"):
+                qs = qs.filter(Feature_Flag_id=params.get("Feature_Flag"))
+            _, tenant_id = resolve_tenant_from_params(params)
+            if tenant_id is not None:
+                qs = qs.filter(Tenant_Id=tenant_id)
+            return HttpResponse(JSONRenderer().render(GlobalFeatureFlagTenantOverrideSerializer(qs, many=True).data), content_type="application/json")
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.feature_flag_service import (
+                record_feature_flag_audit,
+                resolve_tenant_from_params,
+            )
+
+            data = get_request_data(request)
+            tenant_obj, tenant_id = resolve_tenant_from_params(data)
+            if tenant_id is None:
+                return HttpResponse(JSONRenderer().render({"Error": "Tenant_Id or tenant_code is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            flag_id = data.get("Feature_Flag") or data.get("Flag_Id") or data.get("Flag_Key")
+            flag = _resolve_feature_flag_obj({"id": data.get("Feature_Flag"), "Flag_Id": data.get("Flag_Id"), "Flag_Key": data.get("Flag_Key")})
+            if not flag.Allow_Tenant_Override:
+                return HttpResponse(JSONRenderer().render({"Error": "Tenant-level overrides are disabled for this flag."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            override, _ = GlobalFeatureFlagTenantOverride.objects.update_or_create(
+                Feature_Flag=flag,
+                Tenant_Id=tenant_id,
+                defaults={
+                    "Tenant_Code": getattr(tenant_obj, "tenant_code", "") if tenant_obj else str(tenant_id),
+                    "Tenant_Name": getattr(tenant_obj, "tenant_name", "") if tenant_obj else "",
+                    "Is_Enabled": bool(data.get("Is_Enabled", True)),
+                    "Override_Value": str(data.get("Override_Value") or ""),
+                    "Config_Value": data.get("Config_Value") if isinstance(data.get("Config_Value"), dict) else {},
+                    "Environments": data.get("Environments") if isinstance(data.get("Environments"), list) else [],
+                    "Reason": str(data.get("Reason") or ""),
+                    "Is_Active": True,
+                    "Is_Deleted": False,
+                    "Created_By": request.user if getattr(request.user, "is_authenticated", False) else None,
+                    "Updated_By": request.user if getattr(request.user, "is_authenticated", False) else None,
+                },
+            )
+            record_feature_flag_audit(
+                flag,
+                "tenant_override_updated",
+                {},
+                {"Tenant_Id": tenant_id, "Is_Enabled": override.Is_Enabled, "Override_Value": override.Override_Value},
+                user=request.user,
+                tenant_id=tenant_id,
+                remarks=override.Reason,
+            )
+            return HttpResponse(JSONRenderer().render(GlobalFeatureFlagTenantOverrideSerializer(override).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+    def patch(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            obj = GlobalFeatureFlagTenantOverride.objects.get(id=request.query_params.get("id"), Is_Deleted=False)
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.save(update_fields=["Is_Deleted", "Is_Active", "Updated_Date"])
+            return HttpResponse(JSONRenderer().render({"Message": "Override deleted successfully"}), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class GlobalFeatureFlagEvaluateAPI(APIView):
+    """Evaluate one or all Global Feature Flags for a specific tenant & environment."""
+
+    def _eval(self, params):
+        from CRMSuperAdmin.services.feature_flag_service import (
+            evaluate_all_flags_for_tenant,
+            evaluate_flag_for_tenant,
+            resolve_tenant_from_params,
+        )
+
+        tenant_obj, tenant_id = resolve_tenant_from_params(params)
+        env_name = params.get("Environment") or params.get("environment") or "Production"
+        plan_id = params.get("Plan_Id") or params.get("plan_id")
+        ctx = params.get("context") if isinstance(params.get("context"), dict) else {}
+
+        if params.get("Flag_Key") or params.get("Flag_Id") or params.get("id"):
+            flag = _resolve_feature_flag_obj(params)
+            res = evaluate_flag_for_tenant(
+                flag,
+                tenant=tenant_obj,
+                tenant_id=tenant_id,
+                environment=env_name,
+                plan_id=plan_id,
+                context=ctx,
+            )
+            return Response({"status": True, "tenant_id": tenant_id, "environment": env_name, "flag": res}, status=status.HTTP_200_OK)
+
+        results = evaluate_all_flags_for_tenant(
+            tenant_obj,
+            tenant_id=tenant_id,
+            environment=env_name,
+            plan_id=plan_id,
+            context=ctx,
+        )
+        return Response({"status": True, "tenant_id": tenant_id, "environment": env_name, "count": len(results), "flags": results}, status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._eval(request.query_params)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._eval(request.data or {})
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+# ========================================== Data Retention Policies =========================================== #
+
+def _resolve_retention_policy_obj(data):
+    """Resolve non-deleted DataRetentionPolicy by id or Policy_Id."""
+    qs = DataRetentionPolicy.objects.filter(Is_Deleted=False)
+    if data.get("id"):
+        return qs.get(id=data.get("id"))
+    if data.get("Policy_Id"):
+        return qs.get(Policy_Id__iexact=str(data.get("Policy_Id")).strip())
+    raise Exception("id or Policy_Id parameter is required")
+
+
+class DataRetentionPolicyCRUD(APIView):
+    """ProductCategory-standard CRUD for Data Retention Policies with tenant-wise scoping & overrides."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                record_retention_audit,
+                resolve_tenant_from_params,
+                snapshot_retention_policy,
+            )
+
+            data = get_request_data(request)
+            _, tenant_id = resolve_tenant_from_params(data)
+            is_global = str(data.get("Is_Global", "")).strip().lower() in ("true", "1", "yes")
+            if is_global:
+                data["Tenant_Id"] = None
+            elif tenant_id is not None:
+                data["Tenant_Id"] = tenant_id
+
+            if request.user and request.user.is_authenticated and hasattr(request.user, "id"):
+                data.setdefault("Created_By", request.user.id)
+                data.setdefault("Updated_By", request.user.id)
+
+            serialize = DataRetentionPolicySerializer(data=data)
+            if serialize.is_valid():
+                obj = serialize.save()
+                record_retention_audit(
+                    obj,
+                    "created",
+                    {},
+                    snapshot_retention_policy(obj),
+                    user=request.user,
+                    tenant_id=obj.Tenant_Id,
+                    remarks=data.get("Remarks") or "Data retention policy created.",
+                )
+                return HttpResponse(
+                    JSONRenderer().render(DataRetentionPolicySerializers(obj).data),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            obj = _resolve_retention_policy_obj(request.query_params)
+            return HttpResponse(
+                JSONRenderer().render(DataRetentionPolicySerializers(obj).data),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self._update(request, partial=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update(request, partial=True)
+
+    def _update(self, request, *, partial=False):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                record_retention_audit,
+                resolve_tenant_from_params,
+                snapshot_retention_policy,
+            )
+
+            data = get_request_data(request)
+            obj = _resolve_retention_policy_obj(data)
+            _, tenant_id = resolve_tenant_from_params(data)
+
+            # Tenant-level override of a Global retention policy
+            apply_override = str(data.get("Apply_Tenant_Override", "")).strip().lower() in ("true", "1", "yes")
+            if apply_override and tenant_id is not None and obj.Tenant_Id is None:
+                if not obj.Allow_Tenant_Override:
+                    return HttpResponse(
+                        JSONRenderer().render({"Error": "Tenant-level overrides are not allowed on this policy."}),
+                        content_type="application/json",
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                existing_ov = DataRetentionPolicy.objects.filter(
+                    Tenant_Id=tenant_id, Parent_Policy=obj, Is_Deleted=False
+                ).first()
+                override_payload = {
+                    "Policy_Name": data.get("Policy_Name") or f"{obj.Policy_Name} (Tenant Override)",
+                    "Module_Name": data.get("Module_Name") or data.get("Module") or obj.Module_Name,
+                    "Data_Type": data.get("Data_Type") or obj.Data_Type,
+                    "Description": data.get("Description", obj.Description),
+                    "Scope_Items": data.get("Scope_Items", data.get("Scope", obj.Scope_Items)),
+                    "Scope_Config": data.get("Scope_Config", obj.Scope_Config),
+                    "Retention_Period": data.get("Retention_Period", obj.Retention_Period),
+                    "Retention_Unit": data.get("Retention_Unit", obj.Retention_Unit),
+                    "Keep_Backup_After_Deletion": data.get("Keep_Backup_After_Deletion", obj.Keep_Backup_After_Deletion),
+                    "Backup_Period_Days": data.get("Backup_Period_Days", obj.Backup_Period_Days),
+                    "Post_Action": data.get("Post_Action", obj.Post_Action),
+                    "Post_Action_Config": data.get("Post_Action_Config", obj.Post_Action_Config),
+                    "Status": data.get("Status", obj.Status),
+                    "Is_Draft": data.get("Is_Draft", False),
+                    "Is_Active": data.get("Is_Active", obj.Is_Active),
+                    "Tenant_Id": tenant_id,
+                    "Parent_Policy": obj.id,
+                    "Organization_Id": obj.Organization_Id_id,
+                    "Product_Id": obj.Product_Id_id,
+                    "Module_Id": obj.Module_Id_id,
+                }
+                if request.user and request.user.is_authenticated:
+                    override_payload["Updated_By"] = request.user.id
+                    if not existing_ov:
+                        override_payload["Created_By"] = request.user.id
+                ser = DataRetentionPolicySerializer(instance=existing_ov, data=override_payload, partial=bool(existing_ov))
+                if ser.is_valid():
+                    saved_ov = ser.save()
+                    record_retention_audit(
+                        saved_ov,
+                        "tenant_override_updated" if existing_ov else "tenant_override_created",
+                        snapshot_retention_policy(existing_ov) if existing_ov else snapshot_retention_policy(obj),
+                        snapshot_retention_policy(saved_ov),
+                        user=request.user,
+                        tenant_id=tenant_id,
+                        remarks=data.get("Remarks") or f"Tenant override for global policy {obj.Policy_Id}.",
+                    )
+                    return HttpResponse(
+                        JSONRenderer().render(DataRetentionPolicySerializers(saved_ov).data),
+                        content_type="application/json",
+                        status=status.HTTP_200_OK,
+                    )
+                return HttpResponse(JSONRenderer().render(ser.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+            old_snap = snapshot_retention_policy(obj)
+            if request.user and request.user.is_authenticated:
+                data["Updated_By"] = request.user.id
+            serialize = DataRetentionPolicySerializer(instance=obj, data=data, partial=partial)
+            if serialize.is_valid():
+                updated_obj = serialize.save()
+                record_retention_audit(
+                    updated_obj,
+                    "updated",
+                    old_snap,
+                    snapshot_retention_policy(updated_obj),
+                    user=request.user,
+                    tenant_id=updated_obj.Tenant_Id,
+                    remarks=data.get("Remarks") or "Data retention policy updated.",
+                )
+                return HttpResponse(
+                    JSONRenderer().render(DataRetentionPolicySerializers(updated_obj).data),
+                    content_type="application/json",
+                    status=status.HTTP_200_OK,
+                )
+            return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                record_retention_audit,
+                snapshot_retention_policy,
+            )
+
+            params = request.query_params if (request.query_params.get("id") or request.query_params.get("Policy_Id")) else (request.data or {})
+            obj = _resolve_retention_policy_obj(params)
+            old_snap = snapshot_retention_policy(obj)
+            obj.Is_Deleted = True
+            obj.Is_Active = False
+            obj.Status = "Archived"
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save(update_fields=["Is_Deleted", "Is_Active", "Status", "Updated_By", "Updated_Date"])
+            record_retention_audit(
+                obj,
+                "deleted",
+                old_snap,
+                snapshot_retention_policy(obj),
+                user=request.user,
+                tenant_id=obj.Tenant_Id,
+                remarks="Data retention policy soft-deleted.",
+            )
+            return HttpResponse(
+                JSONRenderer().render({"Message": "Deleted Successfully", "id": obj.id, "Policy_Id": obj.Policy_Id}),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyListwithPagination(ListAPIView):
+    queryset = DataRetentionPolicy.objects.all()
+    serializer_class = DataRetentionPolicySerializer
+
+    def get_queryset(self):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, _, _ = filter_retention_policies_qs(self.request.query_params)
+        return qs
+
+
+class DataRetentionPolicySearch(ListAPIView):
+    queryset = DataRetentionPolicy.objects.all()
+    serializer_class = DataRetentionPolicySerializer
+
+    def get_queryset(self):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, _, _ = filter_retention_policies_qs(self.request.query_params)
+        return qs
+
+
+class DataRetentionPolicylistwithoutpaginaton(APIView):
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+            qs, _, _ = filter_retention_policies_qs(request.query_params)
+            return HttpResponse(
+                JSONRenderer().render(DataRetentionPolicySerializer(qs, many=True).data),
+                content_type="application/json",
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyFilter(ListAPIView):
+    queryset = DataRetentionPolicy.objects.all()
+    serializer_class = DataRetentionPolicySerializer
+
+    def _filter(self, params):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, _, _ = filter_retention_policies_qs(params)
+        total = qs.count()
+        try:
+            page = max(1, int(params.get("page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(100, max(1, int(params.get("page_size") or REST_FRAMEWORK.get("PAGE_SIZE", 20))))
+        except (TypeError, ValueError):
+            page_size = 20
+        start = (page - 1) * page_size
+        items = list(qs[start : start + page_size])
+        results = DataRetentionPolicySerializer(items, many=True).data
+        return HttpResponse(
+            JSONRenderer().render({"count": total, "page": page, "page_size": page_size, "results": results}),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._filter(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._filter(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyKPIAPI(APIView):
+    """Summary counts for the Data Retention Policies header & cards."""
+
+    def _build(self, params):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, tenant_obj, _ = filter_retention_policies_qs(params)
+        rows = list(qs)
+        total = len(rows)
+        active = sum(1 for r in rows if r.Status == "Active" and r.Is_Active and not r.Is_Draft)
+        backup_enabled = sum(1 for r in rows if r.Keep_Backup_After_Deletion)
+        tenant_overrides = sum(1 for r in rows if r.Tenant_Id is not None)
+        modules_covered = len({r.Module_Name for r in rows if r.Module_Name})
+        return HttpResponse(
+            JSONRenderer().render({
+                "status": True,
+                "tenant": _serialize_tenant_profile(tenant_obj) if tenant_obj else None,
+                "total_policies": total,
+                "active_policies": active,
+                "backup_enabled_count": backup_enabled,
+                "tenant_overrides_count": tenant_overrides,
+                "modules_covered": modules_covered,
+            }),
+            content_type="application/json",
+            status=status.HTTP_200_OK,
+        )
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._build(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._build(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyLookupsAPI(APIView):
+    """Dropdown & checkbox lookups for the Data Retention Policy screen."""
+
+    def get(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                DEFAULT_DATA_TYPES,
+                DEFAULT_MODULES,
+                DEFAULT_SCOPE_ITEMS,
+            )
+            from tenant_management.models import TenantLifecycleProfile
+
+            db_mods = list(DataRetentionPolicy.objects.filter(Is_Deleted=False).values_list("Module_Name", flat=True).distinct())
+            db_types = list(DataRetentionPolicy.objects.filter(Is_Deleted=False).values_list("Data_Type", flat=True).distinct())
+            tenants = [
+                {"id": t.id, "Tenant_Code": t.tenant_code, "Tenant_Name": t.tenant_name, "Subdomain": t.subdomain}
+                for t in TenantLifecycleProfile.objects.all().order_by("tenant_name")
+            ]
+            return Response({
+                "status": True,
+                "modules": list(dict.fromkeys([*DEFAULT_MODULES, *[m for m in db_mods if m]])),
+                "data_types": list(dict.fromkeys([*DEFAULT_DATA_TYPES, *[d for d in db_types if d]])),
+                "scope_items": DEFAULT_SCOPE_ITEMS,
+                "retention_units": ["Days", "Months", "Years"],
+                "post_actions": [
+                    {"value": "delete_permanently", "label": "Delete Permanently"},
+                    {"value": "archive_read_only", "label": "Archive (Read-Only)"},
+                    {"value": "anonymize_pii", "label": "Anonymize (Mask PII)"},
+                    {"value": "export_and_delete", "label": "Export & Then Delete"},
+                ],
+                "statuses": ["Active", "Inactive", "Draft", "Archived"],
+                "tenants": tenants,
+            }, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyExportAPI(APIView):
+    """Export filtered Data Retention Policies to CSV."""
+
+    def _export(self, params):
+        from CRMSuperAdmin.services.data_retention_service import filter_retention_policies_qs
+
+        qs, _, _ = filter_retention_policies_qs(params)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="data_retention_policies_export.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Policy ID", "Policy Name", "Module", "Data Type", "Scope",
+            "Tenant ID", "Retention", "Keep Backup", "Backup Days", "Post Action", "Status",
+        ])
+        for p in qs:
+            writer.writerow([
+                p.Policy_Id,
+                p.Policy_Name,
+                p.Module_Name,
+                p.Data_Type,
+                "Tenant" if p.Tenant_Id is not None else "Global",
+                p.Tenant_Id or "",
+                f"{p.Retention_Period} {p.Retention_Unit}",
+                "Yes" if p.Keep_Backup_After_Deletion else "No",
+                p.Backup_Period_Days,
+                p.Post_Action,
+                p.Status,
+            ])
+        return response
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._export(request.query_params)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._export(request.data or {})
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+
+class DataRetentionPolicyToggleAPI(APIView):
+    """Toggle Active/Inactive status of a Data Retention Policy (supports tenant override)."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            from CRMSuperAdmin.services.data_retention_service import (
+                record_retention_audit,
+                resolve_tenant_from_params,
+                snapshot_retention_policy,
+            )
+
+            data = get_request_data(request)
+            obj = _resolve_retention_policy_obj(data)
+            _, tenant_id = resolve_tenant_from_params(data)
+            new_active = data.get("Is_Active")
+
+            if tenant_id is not None and obj.Tenant_Id is None and str(data.get("Apply_Tenant_Override", "")).lower() in ("true", "1", "yes"):
+                if not obj.Allow_Tenant_Override:
+                    return HttpResponse(JSONRenderer().render({"Error": "Tenant overrides disabled for this policy."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+                existing_ov = DataRetentionPolicy.objects.filter(Tenant_Id=tenant_id, Parent_Policy=obj, Is_Deleted=False).first()
+                target_active = bool(new_active) if new_active is not None else (not existing_ov.Is_Active if existing_ov else not obj.Is_Active)
+                if existing_ov:
+                    existing_ov.Is_Active = target_active
+                    existing_ov.Status = "Active" if target_active else "Inactive"
+                    existing_ov.save()
+                    saved_ov = existing_ov
+                else:
+                    saved_ov = DataRetentionPolicy.objects.create(
+                        Tenant_Id=tenant_id,
+                        Parent_Policy=obj,
+                        Organization_Id=obj.Organization_Id,
+                        Policy_Name=f"{obj.Policy_Name} (Tenant {tenant_id})",
+                        Module_Name=obj.Module_Name,
+                        Data_Type=obj.Data_Type,
+                        Description=obj.Description,
+                        Scope_Items=obj.Scope_Items,
+                        Scope_Config=obj.Scope_Config,
+                        Retention_Period=obj.Retention_Period,
+                        Retention_Unit=obj.Retention_Unit,
+                        Keep_Backup_After_Deletion=obj.Keep_Backup_After_Deletion,
+                        Backup_Period_Days=obj.Backup_Period_Days,
+                        Post_Action=obj.Post_Action,
+                        Post_Action_Config=obj.Post_Action_Config,
+                        Status="Active" if target_active else "Inactive",
+                        Is_Active=target_active,
+                    )
+                record_retention_audit(saved_ov, "toggled", {}, snapshot_retention_policy(saved_ov), user=request.user, tenant_id=tenant_id, remarks="Tenant override toggled.")
+                return HttpResponse(JSONRenderer().render(DataRetentionPolicySerializers(saved_ov).data), content_type="application/json", status=status.HTTP_200_OK)
+
+            old_snap = snapshot_retention_policy(obj)
+            target_active = bool(new_active) if new_active is not None else (not obj.Is_Active)
+            obj.Is_Active = target_active
+            obj.Status = "Active" if target_active else "Inactive"
+            obj.Is_Draft = False
+            if request.user and request.user.is_authenticated:
+                obj.Updated_By = request.user
+            obj.save()
+            record_retention_audit(obj, "toggled", old_snap, snapshot_retention_policy(obj), user=request.user, tenant_id=obj.Tenant_Id, remarks="Policy status toggled.")
+            return HttpResponse(JSONRenderer().render(DataRetentionPolicySerializers(obj).data), content_type="application/json", status=status.HTTP_200_OK)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+
+class DataRetentionPolicyEvaluateAPI(APIView):
+    """Return effective merged retention policies (Global + Tenant overrides) for a tenant."""
+
+    def _eval(self, params):
+        from CRMSuperAdmin.services.data_retention_service import (
+            resolve_effective_policies_for_tenant,
+            resolve_tenant_from_params,
+        )
+
+        tenant_obj, tenant_id = resolve_tenant_from_params(params)
+        module_name = params.get("Module") or params.get("Module_Name")
+        policies = resolve_effective_policies_for_tenant(tenant_obj, tenant_id=tenant_id, module_name=module_name)
+        return Response({
+            "status": True,
+            "tenant_id": tenant_id,
+            "count": len(policies),
+            "policies": DataRetentionPolicySerializer(policies, many=True).data,
+        }, status=status.HTTP_200_OK)
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return self._eval(request.query_params)
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return self._eval(request.data or {})
+        except Exception as e:
+            return Response({"status": False, "Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _is_super_admin_user(user):
+    if not user or not getattr(user, 'is_authenticated', False):
+        return False
+    if getattr(user, 'is_superuser', False) or getattr(user, 'is_staff', False):
+        return True
+    role = str(getattr(user, 'UserType', '') or getattr(user, 'Roll_Name', '') or '').strip().lower()
+    return role in ('super admin', 'superadmin', 'admin', 'super_admin')
+
+
+class GeneralSettingsCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        obj = GeneralSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).order_by('-id').first()
+        if not obj:
+            return HttpResponse(JSONRenderer().render({"Error": "Not found"}), content_type='application/json', status=404)
+        return HttpResponse(JSONRenderer().render(GeneralSettingSerializer(obj).data), content_type='application/json')
+
+    def _save_global(self, request, create_if_missing=False):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        data['Tenant_Id'] = None
+        for int_key in ('Session_Timeout', 'Idle_Timeout', 'Password_Change_Days'):
+            if int_key in data and data[int_key] is not None:
+                try:
+                    if int(data[int_key]) < 1:
+                        return HttpResponse(JSONRenderer().render({int_key: ["Ensure this value is greater than or equal to 1."]}), content_type='application/json', status=400)
+                except (TypeError, ValueError):
+                    return HttpResponse(JSONRenderer().render({int_key: ["A valid integer is required."]}), content_type='application/json', status=400)
+        obj = GeneralSetting.objects.filter(id=data.get('id'), Is_Deleted=False).first() if data.get('id') else GeneralSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).order_by('-id').first()
+        if obj is None and not create_if_missing:
+            obj = GeneralSetting(Tenant_Id=None)
+        if request.user and request.user.is_authenticated:
+            data['Updated_By'] = request.user.id
+            if obj is None or not obj.pk:
+                data['Created_By'] = request.user.id
+        ser = GeneralSettingSerializer(obj, data=data, partial=True)
+        if ser.is_valid():
+            saved = ser.save()
+            try:
+                import threading
+                from .tenant_settings import propagate_global_to_all_tenants
+                threading.Thread(target=propagate_global_to_all_tenants, daemon=True).start()
+            except Exception:
+                pass
+            return HttpResponse(JSONRenderer().render(GeneralSettingSerializer(saved).data), content_type='application/json', status=201 if create_if_missing and (obj is None or not obj.pk) else 200)
+        return HttpResponse(JSONRenderer().render(ser.errors), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        return self._save_global(request, create_if_missing=True)
+
+    def put(self, request, *args, **kwargs):
+        return self._save_global(request, create_if_missing=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._save_global(request, create_if_missing=False)
+
+    def delete(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        rec_id = request.query_params.get('id') or (request.data.get('id') if isinstance(request.data, dict) else None)
+        obj = GeneralSetting.objects.filter(id=rec_id, Tenant_Id__isnull=True, Is_Deleted=False).first() if rec_id else GeneralSetting.objects.filter(Tenant_Id__isnull=True, Is_Deleted=False).first()
+        if not obj:
+            return HttpResponse(JSONRenderer().render({"Error": "Not found"}), content_type='application/json', status=404)
+        obj.Is_Deleted = True
+        obj.save()
+        return HttpResponse(JSONRenderer().render({"Message": "Deleted"}), content_type='application/json')
+
+
+class TenantGeneralSettingsEffective(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        tenant_key = request.query_params.get('tenant') or request.query_params.get('Tenant_Id')
+        try:
+            from .tenant_settings import get_effective_tenant_settings
+            data = get_effective_tenant_settings(tenant_key)
+            return HttpResponse(JSONRenderer().render(data), content_type='application/json')
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+class TenantGeneralSettingsCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        tenant_key = request.query_params.get('tenant') or request.query_params.get('Tenant_Id')
+        rec_id = request.query_params.get('id')
+        try:
+            from .tenant_settings import open_tenant_conn, get_own_tenant_row
+            profile, conn = open_tenant_conn(tenant_key)
+            try:
+                own = get_own_tenant_row(conn, record_id=rec_id)
+                if not own:
+                    return HttpResponse(JSONRenderer().render({"Error": "Not found"}), content_type='application/json', status=404)
+                own["Tenant"] = profile.tenant_name
+                return HttpResponse(JSONRenderer().render(own), content_type='application/json')
+            finally:
+                conn.close()
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def _save(self, request, force_create=False):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        tenant_key = data.get('tenant') or data.get('Tenant') or request.query_params.get('tenant') or data.get('Tenant_Id')
+        try:
+            from .tenant_settings import save_tenant_settings, get_effective_tenant_settings
+            saved, errors = save_tenant_settings(tenant_key, data, force_create=force_create)
+            if errors:
+                return HttpResponse(JSONRenderer().render(errors), content_type='application/json', status=400)
+            eff = get_effective_tenant_settings(tenant_key)
+            return HttpResponse(JSONRenderer().render(eff), content_type='application/json', status=201 if force_create else 200)
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+    def post(self, request, *args, **kwargs):
+        return self._save(request, force_create=True)
+
+    def put(self, request, *args, **kwargs):
+        return self._save(request, force_create=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._save(request, force_create=False)
+
+    def delete(self, request, *args, **kwargs):
+        if not _is_super_admin_user(request.user):
+            return HttpResponse(JSONRenderer().render({"Error": "Super Admin access required"}), content_type='application/json', status=403)
+        tenant_key = request.query_params.get('tenant') or (request.data.get('tenant') if isinstance(request.data, dict) else None)
+        rec_id = request.query_params.get('id') or (request.data.get('id') if isinstance(request.data, dict) else None)
+        try:
+            from .tenant_settings import reset_tenant_settings
+            reset_tenant_settings(tenant_key, record_id=rec_id)
+            return HttpResponse(JSONRenderer().render({"Message": "Tenant settings reset to defaults"}), content_type='application/json')
+        except ValueError as ve:
+            return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
 
 
 # ============================================================================

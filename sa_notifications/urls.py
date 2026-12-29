@@ -36,6 +36,7 @@ from sa_notifications.views import (
     AutoTaskRulelistwithoutpaginaton,
     NotificationConditionViewSet,
     NotificationEventViewSet,
+    NotificationEventlistwithoutpaginaton,
     NotificationFeedView,
     NotificationMarkAllReadView,
     NotificationMarkReadView,
@@ -309,6 +310,7 @@ workflow_urlpatterns = [
     path('SLARuleEvaluate/', SLARuleEvaluate.as_view(), name='sla-rule-evaluate'),
 
     path('NotificationWorkflowSave/', NotificationWorkflowSaveAPI.as_view(), name='notification-workflow-save'),
+    path('NotificationEventlistwithoutpaginaton/', NotificationEventlistwithoutpaginaton.as_view(), name='notification-event-list-without-pagination'),
 ]
 
 urlpatterns = [

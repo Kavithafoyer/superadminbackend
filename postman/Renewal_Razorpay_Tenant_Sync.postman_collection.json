@@ -1,0 +1,196 @@
+{
+  "info": {
+    "name": "Renewal Request -> Razorpay -> TenantSubscription Sync",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "End-to-end Postman collection for receiving a user renewal request, generating a Proforma Invoice & Razorpay payment link, processing the Razorpay webhook (or direct POST update), checking renewal status, and syncing TenantSubscription on the user side."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{superadmin_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "superadmin_base_url", "value": "http://localhost:8000", "type": "string" },
+    { "key": "user_backend_base_url", "value": "https://backend.crmfarm.app", "type": "string" },
+    { "key": "tenant", "value": "default", "type": "string" },
+    { "key": "superadmin_token", "value": "", "type": "string" },
+    { "key": "razorpay_webhook_secret", "value": "foyerrazerpay", "type": "string" },
+    { "key": "razorpay_signature", "value": "", "type": "string" },
+    { "key": "user_id", "value": "1", "type": "string" },
+    { "key": "customer_id", "value": "1", "type": "string" },
+    { "key": "subscription_id", "value": "1", "type": "string" },
+    { "key": "subscription_code", "value": "SUB000000001", "type": "string" },
+    { "key": "product_id", "value": "1", "type": "string" },
+    { "key": "product_code", "value": "ITCRM", "type": "string" },
+    { "key": "plan_id", "value": "1", "type": "string" },
+    { "key": "tenant_subscription_id", "value": "1", "type": "string" },
+    { "key": "renewal_id", "value": "1", "type": "string" },
+    { "key": "proforma_invoice_id", "value": "1", "type": "string" },
+    { "key": "razorpay_payment_id", "value": "pay_test_000001", "type": "string" },
+    { "key": "razorpay_payment_link_id", "value": "plink_test_000001", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Create Renewal Request (POST /renewalCRUDPost/)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  const res = pm.response.json();",
+              "  if (res && res.id) {",
+              "    pm.collectionVariables.set('renewal_id', String(res.id));",
+              "  }",
+              "} catch (e) {}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"old_Subscription_id\": {{subscription_id}},\n  \"Product_Id\": {{product_id}},\n  \"Customer_Id\": {{customer_id}},\n  \"Customer_Name\": \"Acme Corp\",\n  \"RequestedPlan_Id\": {{plan_id}},\n  \"Requestedusers\": 25,\n  \"Requested_By\": \"admin@acme.com\",\n  \"PlangrossAmount\": 10000.0,\n  \"PlanTaxAmount\": 1800.0,\n  \"PlanNetAmount\": 11800.0,\n  \"Tax\": \"GST\",\n  \"TaxPercentage\": 18.0,\n  \"TaxAmount\": 1800.0,\n  \"TenantSubscription_Id\": {{tenant_subscription_id}},\n  \"Created_By\": {{user_id}},\n  \"Updated_By\": {{user_id}},\n  \"Renewal_Status\": \"pending\",\n  \"Payment_Status\": \"pending\"\n}"
+        },
+        "url": {
+          "raw": "{{superadmin_base_url}}/renewalCRUDPost/",
+          "host": ["{{superadmin_base_url}}"],
+          "path": ["renewalCRUDPost", ""]
+        }
+      }
+    },
+    {
+      "name": "2. Generate Proforma & Razorpay Link (POST /GeneratePaymentBill/)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "try {",
+              "  const res = pm.response.json();",
+              "  if (res && res.proforma_invoice_id) {",
+              "    pm.collectionVariables.set('proforma_invoice_id', String(res.proforma_invoice_id));",
+              "  }",
+              "  if (res && res.payment_link_id) {",
+              "    pm.collectionVariables.set('razorpay_payment_link_id', String(res.payment_link_id));",
+              "  }",
+              "} catch (e) {}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": {{renewal_id}},\n  \"source\": \"renewal\"\n}"
+        },
+        "url": {
+          "raw": "{{superadmin_base_url}}/GeneratePaymentBill/",
+          "host": ["{{superadmin_base_url}}"],
+          "path": ["GeneratePaymentBill", ""]
+        }
+      }
+    },
+    {
+      "name": "3. Check Renewal Status (GET /RenewalStatusAPI/)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{superadmin_base_url}}/RenewalStatusAPI/?renewal_id={{renewal_id}}",
+          "host": ["{{superadmin_base_url}}"],
+          "path": ["RenewalStatusAPI", ""],
+          "query": [
+            { "key": "renewal_id", "value": "{{renewal_id}}" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "4. Razorpay Webhook — Payment Paid (POST /RazorpayWebhookCRM/)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const rawBody = pm.variables.replaceIn(pm.request.body.raw);",
+              "const secret = pm.collectionVariables.get('razorpay_webhook_secret') || 'foyerrazerpay';",
+              "const sig = CryptoJS.HmacSHA256(rawBody, secret).toString(CryptoJS.enc.Hex);",
+              "pm.collectionVariables.set('razorpay_signature', sig);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Razorpay-Signature", "value": "{{razorpay_signature}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"event\": \"payment_link.paid\",\n  \"payload\": {\n    \"payment\": {\n      \"entity\": {\n        \"id\": \"{{razorpay_payment_id}}\",\n        \"amount\": 1180000\n      }\n    },\n    \"payment_link\": {\n      \"entity\": {\n        \"id\": \"{{razorpay_payment_link_id}}\",\n        \"notes\": {\n          \"proforma_invoice_id\": \"{{proforma_invoice_id}}\",\n          \"account_id\": \"{{customer_id}}\",\n          \"renewal_id\": \"{{renewal_id}}\"\n        }\n      }\n    }\n  }\n}"
+        },
+        "url": {
+          "raw": "{{superadmin_base_url}}/RazorpayWebhookCRM/",
+          "host": ["{{superadmin_base_url}}"],
+          "path": ["RazorpayWebhookCRM", ""]
+        }
+      }
+    },
+    {
+      "name": "5. Direct Renewal Payment Update (POST /RenewalPaymentUpdate/)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"renewal_id\": {{renewal_id}},\n  \"proforma_invoice_id\": {{proforma_invoice_id}},\n  \"payment_id\": \"{{razorpay_payment_id}}\",\n  \"payment_link_id\": \"{{razorpay_payment_link_id}}\",\n  \"amount\": 11800.0,\n  \"razorpay_signature\": \"\"\n}"
+        },
+        "url": {
+          "raw": "{{superadmin_base_url}}/RenewalPaymentUpdate/",
+          "host": ["{{superadmin_base_url}}"],
+          "path": ["RenewalPaymentUpdate", ""]
+        }
+      }
+    },
+    {
+      "name": "6. User-Side TenantSubscription Update (PATCH TenantSubscriptionCRUD)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": {{tenant_subscription_id}},\n  \"product_id\": \"{{product_code}}\",\n  \"subscription_extended\": true,\n  \"subscription_extended_id\": \"{{subscription_code}}\"\n}"
+        },
+        "url": {
+          "raw": "{{user_backend_base_url}}/{{tenant}}/user/TenantSubscriptionCRUD/",
+          "host": ["{{user_backend_base_url}}"],
+          "path": ["{{tenant}}", "user", "TenantSubscriptionCRUD", ""]
+        }
+      }
+    }
+  ]
+}

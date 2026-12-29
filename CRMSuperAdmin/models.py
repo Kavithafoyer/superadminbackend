@@ -273,7 +273,8 @@ class Account(models.Model):
     Location = models.CharField(max_length=1000, null=True, blank=True)
     Latitude = models.CharField(max_length=1000, null=True, blank=True)
     Longitude = models.CharField(max_length=1000, null=True, blank=True)
-    GST_No = models.CharField(max_length=1000, null=True, blank=True)
+    GST_No = models.CharField(max_length=15, null=True)
+    PAN_No = models.CharField(max_length=10, null=True)
     Payment_Terms = models.CharField(max_length=1000, null=True, blank=True)
     Organization_Name = models.CharField(max_length=1000, null=True, blank=True)
     Address = models.JSONField(null=True, blank=True, max_length=1000)
@@ -2032,6 +2033,7 @@ class Renewal(models.Model):
     Rejected_Reason = models.TextField(null=True,blank=True)
     Payment_id = models.ForeignKey(Payments,on_delete=models.CASCADE,null=True,blank=True)
     Payment_Status = models.CharField(max_length=20,default="pending",blank=True,null= True)
+    TenantSubscription_Id = models.IntegerField(default=0, blank=True, null=True)
 
     # Unified Renewal Cycle & Modern Billing Links (additive)
     RENEWAL_MODE_CHOICES = [
@@ -5001,6 +5003,19 @@ class GeneralSetting(models.Model):
     Time_Format = models.CharField(max_length=50, default='12 Hour (AM/PM)')
     Currency = models.CharField(max_length=50, default='INR (₹)')
     Week_Start_Day = models.CharField(max_length=30, default='Monday')
+    Enable_Multi_Tenant = models.BooleanField(default=True)
+    Enable_Self_Registration = models.BooleanField(default=True)
+    Enable_Localization = models.BooleanField(default=True)
+    Allow_User_Profile_Customization = models.BooleanField(default=True)
+    Enable_Themes = models.BooleanField(default=True)
+    Show_Product_Announcements = models.BooleanField(default=True)
+    Enable_Auto_Updates = models.BooleanField(default=True)
+    Session_Timeout = models.IntegerField(default=30)
+    Idle_Timeout = models.IntegerField(default=15)
+    Remember_Me = models.BooleanField(default=True)
+    Allow_Concurrent_Sessions = models.BooleanField(default=True)
+    Force_Password_Change = models.BooleanField(default=False)
+    Password_Change_Days = models.IntegerField(default=90)
     Config_JSON = models.JSONField(default=dict, null=True, blank=True)
     Is_Deleted = models.BooleanField(default=False, null=True, blank=True)
     Created_By = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='gensetting_created')
@@ -5945,7 +5960,8 @@ class Campaign(models.Model):
     Target_Leads = models.PositiveIntegerField(default=0, blank=True, null=True)
     Channels = models.JSONField(default=list)
     Channel_Templates = models.JSONField(default=dict, blank=True)
-    Status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Draft')
+    Mail_Sent = models.BooleanField(default=False)
+    Status = models.CharField(max_length=50, default='Draft')
     Campaign_Notes = models.TextField(blank=True, null=True)
     Created_At = models.DateTimeField(auto_now_add=True)
     Updated_At = models.DateTimeField(auto_now=True)
@@ -6018,8 +6034,9 @@ class PartnerRecruitmentCampaign(models.Model):
     Target_Region = models.CharField(max_length=250, blank=True)
     Channels = models.JSONField(default=list, blank=True)
     Channel_Templates = models.JSONField(default=dict, blank=True)
+    Mail_Sent = models.BooleanField(default=False)
     Period_Label = models.CharField(max_length=100, blank=True)
-    Status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Planned')
+    Status = models.CharField(max_length=30, default='Planned')
     Reach = models.PositiveIntegerField(default=0)
     Signups = models.PositiveIntegerField(default=0)
     Qualified = models.PositiveIntegerField(default=0)
@@ -6691,6 +6708,7 @@ class IntegrationCredential(models.Model):
     Integration_Id = models.ForeignKey(IntegrationProvider, on_delete=models.CASCADE, related_name='credentials')
     App_Id = models.CharField(max_length=250, blank=True, null=True)
     Phone_Instance_Id = models.CharField(max_length=250, blank=True, null=True)
+    Waba_Id = models.CharField(max_length=250, blank=True, null=True)
     Access_Token = models.TextField(blank=True, null=True)
     Verify_Token = models.CharField(max_length=500, blank=True, null=True)
     Api_Key = models.CharField(max_length=500, blank=True, null=True)
@@ -6788,9 +6806,19 @@ class CommunicationTemplate(models.Model):
     STATUS_CHOICES = (
         ('Active', 'Active'),
         ('Inactive', 'Inactive'),
+        ('Draft', 'Draft'),
     )
 
     Template_Id = models.CharField(max_length=50, unique=True, default=CommunicationTemplate_I)
+
+    @property
+    def effective_status(self):
+        # Earlier campaign editors saved drafts as Inactive with a metadata flag.
+        if (self.Module in ('campaign', 'partner_recruitment') and self.Status == 'Inactive'
+                and isinstance(self.Channel_Metadata, dict) and self.Channel_Metadata.get('email_draft') == 'true'):
+            return 'Draft'
+        return self.Status
+
     Organization_Id = models.ForeignKey(Userorganizationmaster, on_delete=models.CASCADE, related_name='communication_templates', blank=True, null=True)
     Module = models.CharField(max_length=40, choices=MODULE_CHOICES, default='communication', db_index=True)
     Template_Name = models.CharField(max_length=200)
@@ -7814,5 +7842,375 @@ class TicketEscalationRule(models.Model):
     def __str__(self):
         return self.Rule_Name
 
+
+# ---------------------------------------------------------------
+# Global Feature Flags (Settings & Master Data -> Platform Configuration)
+# ---------------------------------------------------------------
+def GlobalFeatureFlag_I():
+    return _generate_prefixed_code(GlobalFeatureFlag, 'Flag_Id', 'FLG', 9)
+
+
+class GlobalFeatureFlag(models.Model):
+    FLAG_TYPE_CHOICES = (
+        ('boolean', 'Boolean (On/Off)'),
+        ('release', 'Release (Versioned)'),
+        ('configuration', 'Configuration (Values)'),
+    )
+    ROLLOUT_STRATEGY_CHOICES = (
+        ('all_tenants', 'All Tenants (100%)'),
+        ('percentage', 'Percentage Rollout'),
+        ('selected_tenants', 'Selected Tenants / Tenant Groups'),
+        ('by_plan', 'By Plan'),
+    )
+    STATUS_CHOICES = (
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+        ('Draft', 'Draft'),
+        ('Archived', 'Archived'),
+    )
+
+    Flag_Id = models.CharField(max_length=50, unique=True, default=GlobalFeatureFlag_I)
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+        related_name='global_feature_flags',
+    )
+
+    # Tab 1: General Details
+    Flag_Name = models.CharField(max_length=150)
+    Display_Name = models.CharField(max_length=200)
+    Description = models.CharField(max_length=250, blank=True, default='')
+    Category = models.CharField(max_length=100, default='General')
+    Products = models.ManyToManyField(ProductMaster, blank=True, related_name='feature_flags')
+    Modules = models.ManyToManyField(ModuleMaster, blank=True, related_name='feature_flags')
+    Product_Names = models.JSONField(default=list, blank=True)
+    Module_Names = models.JSONField(default=list, blank=True)
+
+    # Tab 1: Flag Type & Default Behavior
+    Flag_Type = models.CharField(max_length=30, choices=FLAG_TYPE_CHOICES, default='boolean')
+    Default_Status = models.BooleanField(default=True)
+    Default_Value = models.CharField(max_length=255, blank=True, default='On')
+    Config_Value = models.JSONField(default=dict, blank=True, null=True)
+    Flag_Key = models.CharField(max_length=150, db_index=True)
+
+    # Tab 1: Environment Settings
+    Environments = models.JSONField(default=list, blank=True)
+
+    # Tab 1 & 2: Rollout Strategy & Targeting
+    Rollout_Strategy = models.CharField(max_length=30, choices=ROLLOUT_STRATEGY_CHOICES, default='all_tenants')
+    Rollout_Percentage = models.PositiveIntegerField(
+        default=100,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+    Target_Tenants = models.JSONField(default=list, blank=True)
+    Target_Tenant_Groups = models.JSONField(default=list, blank=True)
+    Target_Plans = models.ManyToManyField(Plan, blank=True, related_name='feature_flags')
+    Target_Plan_Names = models.JSONField(default=list, blank=True)
+    Target_Roles = models.JSONField(default=list, blank=True)
+    Environment_Overrides = models.JSONField(default=dict, blank=True)
+
+    # Tab 1: Advanced Options
+    Allow_Tenant_Override = models.BooleanField(default=False)
+    Audit_Log_Changes = models.BooleanField(default=True)
+    Is_Time_Bound = models.BooleanField(default=False)
+    Start_Date = models.DateTimeField(null=True, blank=True)
+    End_Date = models.DateTimeField(null=True, blank=True)
+    Notify_Owner = models.BooleanField(default=False)
+    Owner_Name = models.CharField(max_length=150, blank=True, default='')
+    Owner_Email = models.EmailField(blank=True, null=True)
+    Notification_Channels = models.JSONField(default=list, blank=True)
+
+    # Tab 3: Rules & Conditions
+    Rules_Config = models.JSONField(default=list, blank=True)
+
+    # Tab 4: Dependencies
+    Dependent_Flags = models.ManyToManyField('self', symmetrical=False, blank=True, related_name='required_by_flags')
+    Dependencies_Config = models.JSONField(default=list, blank=True)
+
+    # Tab 5: Review & Status
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active')
+    Is_Draft = models.BooleanField(default=False)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False, db_index=True)
+
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_global_feature_flags',
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='updated_global_feature_flags',
+    )
+    Updated_Date = models.DateTimeField(auto_now=True, blank=True, null=True)
+
+    class Meta:
+        db_table = 'GlobalFeatureFlag'
+        ordering = ['-id']
+
+    def save(self, *args, **kwargs):
+        if not self.Flag_Id:
+            self.Flag_Id = GlobalFeatureFlag_I()
+        if not self.Flag_Key and self.Flag_Name:
+            self.Flag_Key = self.Flag_Name.strip().lower().replace(' ', '.').replace('_', '.')
+        if self.Is_Draft:
+            self.Status = 'Draft'
+            self.Is_Active = False
+        elif self.Status in ('Inactive', 'Archived'):
+            self.Is_Active = False
+        elif self.Status == 'Active':
+            self.Is_Active = True
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.Flag_Name} ({self.Flag_Key})"
+
+
+class GlobalFeatureFlagTenantOverride(models.Model):
+    Feature_Flag = models.ForeignKey(
+        GlobalFeatureFlag,
+        on_delete=models.CASCADE,
+        related_name='tenant_overrides',
+    )
+    Tenant_Id = models.IntegerField(db_index=True)
+    Tenant_Code = models.CharField(max_length=100, blank=True, default='')
+    Tenant_Name = models.CharField(max_length=255, blank=True, default='')
+    Is_Enabled = models.BooleanField(default=True)
+    Override_Value = models.CharField(max_length=255, blank=True, default='')
+    Config_Value = models.JSONField(default=dict, blank=True, null=True)
+    Environments = models.JSONField(default=list, blank=True)
+    Reason = models.TextField(blank=True, default='')
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False, db_index=True)
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_feature_flag_overrides',
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='updated_feature_flag_overrides',
+    )
+    Updated_Date = models.DateTimeField(auto_now=True, blank=True, null=True)
+
+    class Meta:
+        db_table = 'GlobalFeatureFlagTenantOverride'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f"{self.Feature_Flag.Flag_Key} -> Tenant {self.Tenant_Id}"
+
+
+class GlobalFeatureFlagAuditLog(models.Model):
+    Feature_Flag = models.ForeignKey(
+        GlobalFeatureFlag,
+        on_delete=models.CASCADE,
+        related_name='audit_logs',
+    )
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Action = models.CharField(max_length=50)
+    Old_Data = models.JSONField(default=dict, blank=True)
+    New_Data = models.JSONField(default=dict, blank=True)
+    Remarks = models.TextField(blank=True, default='')
+    Changed_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='feature_flag_audit_logs',
+    )
+    Changed_At = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'GlobalFeatureFlagAuditLog'
+        ordering = ['-Changed_At', '-id']
+
+    def __str__(self):
+        return f"{self.Feature_Flag.Flag_Key} [{self.Action}]"
+
+
+# ---------------------------------------------------------------
+# Data Retention Policies (Settings & Master Data -> Data Retention)
+# ---------------------------------------------------------------
+def DataRetentionPolicy_I():
+    return _generate_prefixed_code(DataRetentionPolicy, 'Policy_Id', 'DRP', 9)
+
+
+class DataRetentionPolicy(models.Model):
+    RETENTION_UNIT_CHOICES = (
+        ('Days', 'Days'),
+        ('Months', 'Months'),
+        ('Years', 'Years'),
+    )
+    POST_ACTION_CHOICES = (
+        ('delete_permanently', 'Delete Permanently'),
+        ('archive_read_only', 'Archive (Read-Only)'),
+        ('anonymize_pii', 'Anonymize (Mask PII)'),
+        ('export_and_delete', 'Export & Then Delete'),
+    )
+    STATUS_CHOICES = (
+        ('Active', 'Active'),
+        ('Inactive', 'Inactive'),
+        ('Draft', 'Draft'),
+        ('Archived', 'Archived'),
+    )
+
+    Policy_Id = models.CharField(max_length=50, unique=True, default=DataRetentionPolicy_I)
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Organization_Id = models.ForeignKey(
+        Userorganizationmaster,
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+        related_name='data_retention_policies',
+    )
+    Parent_Policy = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tenant_overrides',
+    )
+
+    # Tab 1: Policy Details
+    Policy_Name = models.CharField(max_length=200)
+    Module_Name = models.CharField(max_length=120, default='Platform')
+    Product_Id = models.ForeignKey(
+        ProductMaster,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='retention_policies',
+    )
+    Module_Id = models.ForeignKey(
+        ModuleMaster,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='retention_policies',
+    )
+    Data_Type = models.CharField(max_length=120, default='General')
+    Description = models.CharField(max_length=250, blank=True, default='')
+
+    # Tab 2: Scope & Data
+    Scope_Items = models.JSONField(default=list, blank=True)
+    Scope_Config = models.JSONField(default=dict, blank=True)
+
+    # Tab 3: Retention Settings
+    Retention_Period = models.PositiveIntegerField(default=3, validators=[MinValueValidator(1)])
+    Retention_Unit = models.CharField(max_length=20, choices=RETENTION_UNIT_CHOICES, default='Years')
+    Retention_Days = models.PositiveIntegerField(default=1095)
+    Keep_Backup_After_Deletion = models.BooleanField(default=True)
+    Backup_Period_Days = models.PositiveIntegerField(default=30, validators=[MinValueValidator(0)])
+
+    # Tab 4: Post Action (After retention period)
+    Post_Action = models.CharField(max_length=40, choices=POST_ACTION_CHOICES, default='archive_read_only')
+    Post_Action_Config = models.JSONField(default=dict, blank=True)
+
+    # Tab 5: Review, Tenant Override & Lifecycle Status
+    Allow_Tenant_Override = models.BooleanField(default=True)
+    Legal_Hold_Exempt = models.BooleanField(default=False)
+    Status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Active')
+    Is_Draft = models.BooleanField(default=False)
+    Is_Active = models.BooleanField(default=True)
+    Is_Deleted = models.BooleanField(default=False, db_index=True)
+
+    Created_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_data_retention_policies',
+    )
+    Created_Date = models.DateTimeField(default=timezone.now, blank=True, null=True)
+    Updated_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='updated_data_retention_policies',
+    )
+    Updated_Date = models.DateTimeField(auto_now=True, blank=True, null=True)
+
+    class Meta:
+        db_table = 'DataRetentionPolicy'
+        ordering = ['-id']
+
+    @staticmethod
+    def compute_retention_days(period, unit):
+        p = max(1, int(period or 1))
+        u = str(unit or 'Years').strip().lower()
+        if u.startswith('day'):
+            return p
+        if u.startswith('month'):
+            return p * 30
+        return p * 365
+
+    def save(self, *args, **kwargs):
+        if not self.Policy_Id:
+            self.Policy_Id = DataRetentionPolicy_I()
+        self.Retention_Days = self.compute_retention_days(self.Retention_Period, self.Retention_Unit)
+        if not self.Keep_Backup_After_Deletion:
+            self.Backup_Period_Days = 0
+        if self.Is_Draft:
+            self.Status = 'Draft'
+            self.Is_Active = False
+        elif self.Status in ('Inactive', 'Archived'):
+            self.Is_Active = False
+        elif self.Status == 'Active':
+            self.Is_Active = True
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.Policy_Name} ({self.Module_Name} / {self.Data_Type})"
+
+
+class DataRetentionPolicyAuditLog(models.Model):
+    Retention_Policy = models.ForeignKey(
+        DataRetentionPolicy,
+        on_delete=models.CASCADE,
+        related_name='audit_logs',
+    )
+    Tenant_Id = models.IntegerField(null=True, blank=True, db_index=True)
+    Action = models.CharField(max_length=50)
+    Old_Data = models.JSONField(default=dict, blank=True)
+    New_Data = models.JSONField(default=dict, blank=True)
+    Remarks = models.TextField(blank=True, default='')
+    Changed_By = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='retention_policy_audit_logs',
+    )
+    Changed_At = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'DataRetentionPolicyAuditLog'
+        ordering = ['-Changed_At', '-id']
+
+    def __str__(self):
+        return f"{self.Retention_Policy.Policy_Id} [{self.Action}]"
+
+
+
+# product_id = models.CharField(max_length=250, blank=True, default='')
+# subscription_extended = models.BooleanField(default=False,blank=True,null=True)
+# subscription_extended_id = models.CharField(max_length=250, blank=True, null=True, default='')
 
 

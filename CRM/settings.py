@@ -181,8 +181,8 @@ CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
 # Middleware
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
-    'django_prometheus.middleware.PrometheusBeforeMiddleware',
-    'CRM.prometheus_middleware.ProductPrometheusMiddleware',
+    # 'django_prometheus.middleware.PrometheusBeforeMiddleware',
+    # 'CRM.prometheus_middleware.ProductPrometheusMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -191,7 +191,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'CRMSuperAdmin.UpdateLastActivityMiddleware.UpdateLastActivityMiddleware',
-    'django_prometheus.middleware.PrometheusAfterMiddleware',
+    # 'django_prometheus.middleware.PrometheusAfterMiddleware',
 ]
 
 USE_X_FORWARDED_FOR = True
@@ -222,7 +222,7 @@ ASGI_APPLICATION = 'CRM.asgi.application'
 # DATABASES = {
 
 #         'default': {
-#         'NAME': 'superadmin_pegatto',
+#         'NAME': 'superadmindb',
 #         'ENGINE': 'django.db.backends.postgresql_psycopg2',
 #         'USER': 'postgres',
 #         'PASSWORD': '123',
@@ -289,7 +289,7 @@ DATABASES = {
 #         "ENGINE":"django.db.backends.postgresql_psycopg2",
 #         "NAME":"SUPERADMINDB",
 #         "USER":"postgres",
-#         "PASSWORD":"1213",
+#         "PASSWORD":"Foyer@123",
 #         "HOST":"localhost",
 #         "PORT":"5432"
 #         }
@@ -375,6 +375,7 @@ JWT_AUTH = {
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
+        'partner.authentication.PartnerJWTAuthentication',
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
     'DEFAULT_PAGINATION_CLASS': 'CRM.pagination.FlexiblePageNumberPagination',

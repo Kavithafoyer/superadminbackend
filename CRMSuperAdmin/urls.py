@@ -8,6 +8,7 @@ from CRMSuperAdmin.extension_invoice_delivery import (
 )
 
 from django.urls import path
+from CRMSuperAdmin.quick_email import CustomerQuickEmail, SetupQuickEmailTemplates
 from CRMSuperAdmin.views import *
 from .customer_tickets import ProductPurchasedCustomersAPI, TicketActions, TicketTenants
 from partner.views import PartnerMailConfigurationCRUD
@@ -202,6 +203,8 @@ path('AccountNotesSearch/',AccountNotesSearch.as_view()),
 
 path('AccountNotesFilter/',AccountNotesFilter.as_view()),
 
+path('CustomerQuickEmail/templates/', SetupQuickEmailTemplates.as_view(), name='setup-quick-email-templates'),
+path('CustomerQuickEmail/', CustomerQuickEmail.as_view(), name='customer-quick-email'),
 path('AccountMailMasterCRUD/',AccountMailMasterCRUD.as_view()),
 
 path('UserMailConfigurationCRUD/',UserMailConfigurationCRUD.as_view()),
@@ -269,6 +272,7 @@ path('AdditionalAddonUpdate/',AdditionalAddonUpdate.as_view()),
 path('CRMRazorpayFeeMail/',CRMRazorpayFeeMail.as_view()),
 
 path('RazorpayWebhookCRM/',RazorpayWebhookCRM.as_view()),
+path('RenewalPaymentUpdate/',RenewalPaymentUpdateAPI.as_view()),
 
 path('UserActivityCRUD/',UserActivityCRUD.as_view()),
 
@@ -444,6 +448,8 @@ path('ModuleMasterLookups/', ModuleMasterLookupsAPIView.as_view(), name='module-
 path('ProductEditionLookups/', ProductEditionLookupsAPIView.as_view(), name='product-edition-lookups'),
 path('PlanLookups/', PlanLookupsAPIView.as_view(), name='plan-lookups'),
 path('ProductPlanEditionListWithoutPagination/', ProductPlanEditionListWithoutPagination.as_view(), name='product-plan-edition-list-without-pagination'),
+path('CustomerProductListWithoutPagination/', CustomerProductListWithoutPagination.as_view(), name='customer-product-list-without-pagination'),
+path('PlanAddonsModulesFeaturesWithoutPagination/', PlanAddonsModulesFeaturesWithoutPagination.as_view(), name='plan-addons-modules-features-without-pagination'),
 path('ProductMasterFilter/', ProductMasterFilterAPI.as_view()),
 path('ProductMasterExport/', ProductMasterExportAPI.as_view()),
 
@@ -896,6 +902,9 @@ path('SecurityEventAlertCRUD/', SecurityEventAlertCRUD.as_view()),
 path('SecurityEventAlertAction/', SecurityEventAlertAction.as_view()),
 
 path('GeneralSettingCRUD/', GeneralSettingCRUD.as_view()),
+path('GeneralSettingsCRUD/', GeneralSettingsCRUD.as_view()),
+path('TenantGeneralSettingsEffective/', TenantGeneralSettingsEffective.as_view()),
+path('TenantGeneralSettingsCRUD/', TenantGeneralSettingsCRUD.as_view()),
 path('GeneralSecuritySettingCRUD/', GeneralSecuritySettingCRUD.as_view()),
 path('SessionAccessSettingCRUD/', SessionAccessSettingCRUD.as_view()),
 path('DataProtectionSettingCRUD/', DataProtectionSettingCRUD.as_view()),
@@ -908,6 +917,31 @@ path('JobHistoryAction/', JobHistoryAction.as_view()),
 path('JobAlertCRUD/', JobAlertCRUD.as_view()),
 path('JobAlertAction/', JobAlertAction.as_view()),
 path('TenantRuntimeConfig/', TenantRuntimeConfig.as_view()),
+
+# Global Feature Flags (ProductCategory pattern + tenant-wise targeting & evaluation)
+path('GlobalFeatureFlagCRUD/', GlobalFeatureFlagCRUD.as_view(), name='global-feature-flag-crud'),
+path('GlobalFeatureFlagListwithPagination/', GlobalFeatureFlagListwithPagination.as_view(), name='global-feature-flag-list-paginated'),
+path('GlobalFeatureFlagSearch/', GlobalFeatureFlagSearch.as_view(), name='global-feature-flag-search'),
+path('GlobalFeatureFlaglistwithoutpaginaton/', GlobalFeatureFlaglistwithoutpaginaton.as_view(), name='global-feature-flag-list-without-pagination'),
+path('GlobalFeatureFlagFilter/', GlobalFeatureFlagFilter.as_view(), name='global-feature-flag-filter'),
+path('GlobalFeatureFlagKPI/', GlobalFeatureFlagKPIAPI.as_view(), name='global-feature-flag-kpi'),
+path('GlobalFeatureFlagLookups/', GlobalFeatureFlagLookupsAPI.as_view(), name='global-feature-flag-lookups'),
+path('GlobalFeatureFlagExport/', GlobalFeatureFlagExportAPI.as_view(), name='global-feature-flag-export'),
+path('GlobalFeatureFlagToggle/', GlobalFeatureFlagToggleAPI.as_view(), name='global-feature-flag-toggle'),
+path('GlobalFeatureFlagTenantOverrideCRUD/', GlobalFeatureFlagTenantOverrideCRUD.as_view(), name='global-feature-flag-tenant-override-crud'),
+path('GlobalFeatureFlagEvaluate/', GlobalFeatureFlagEvaluateAPI.as_view(), name='global-feature-flag-evaluate'),
+
+# Data Retention Policies (ProductCategory pattern + tenant-wise overrides & evaluation)
+path('DataRetentionPolicyCRUD/', DataRetentionPolicyCRUD.as_view(), name='data-retention-policy-crud'),
+path('DataRetentionPolicyListwithPagination/', DataRetentionPolicyListwithPagination.as_view(), name='data-retention-policy-list-paginated'),
+path('DataRetentionPolicySearch/', DataRetentionPolicySearch.as_view(), name='data-retention-policy-search'),
+path('DataRetentionPolicylistwithoutpaginaton/', DataRetentionPolicylistwithoutpaginaton.as_view(), name='data-retention-policy-list-without-pagination'),
+path('DataRetentionPolicyFilter/', DataRetentionPolicyFilter.as_view(), name='data-retention-policy-filter'),
+path('DataRetentionPolicyKPI/', DataRetentionPolicyKPIAPI.as_view(), name='data-retention-policy-kpi'),
+path('DataRetentionPolicyLookups/', DataRetentionPolicyLookupsAPI.as_view(), name='data-retention-policy-lookups'),
+path('DataRetentionPolicyExport/', DataRetentionPolicyExportAPI.as_view(), name='data-retention-policy-export'),
+path('DataRetentionPolicyToggle/', DataRetentionPolicyToggleAPI.as_view(), name='data-retention-policy-toggle'),
+path('DataRetentionPolicyEvaluate/', DataRetentionPolicyEvaluateAPI.as_view(), name='data-retention-policy-evaluate'),
 
 # Demo Requests
 path('DemoRequestCRUD/', DemoRequestCRUD.as_view(), name='demo-request-crud'),
@@ -927,6 +961,13 @@ path('CampaignFilter/', CampaignFilter.as_view(), name='campaign-filter'),
 path('CampaignKPI/', CampaignKPIAPI.as_view(), name='campaign-kpi'),
 path('CampaignExport/', CampaignExportAPI.as_view(), name='campaign-export'),
 path('CampaignSendMail/', CampaignSendMailAPI.as_view(), name='campaign-send-mail'),
+path('CampaignSendWhatsApp/', CampaignSendWhatsAppAPI.as_view(), name='campaign-send-whatsapp'),
+path('WhatsAppConfig/', WhatsAppConfigAPI.as_view(), name='whatsapp-config'),
+path('WhatsAppTest/', WhatsAppTestAPI.as_view(), name='whatsapp-test'),
+path('CampaignSendLinkedIn/', CampaignSendLinkedInAPI.as_view(), name='campaign-send-linkedin'),
+path('CampaignAttachmentLimits/', CampaignAttachmentLimitsAPI.as_view(), name='campaign-attachment-limits'),
+path('LinkedInConfig/', LinkedInConfigAPI.as_view(), name='linkedin-config'),
+path('LinkedInTest/', LinkedInTestAPI.as_view(), name='linkedin-test'),
 path('CampaignPublicInfo/', CampaignPublicInfoAPI.as_view(), name='campaign-public-info'),
 path('CampaignRegister/', CampaignRegisterAPI.as_view(), name='campaign-register'),
 path('CampaignDirectory/', CampaignDirectoryAPI.as_view(), name='campaign-directory'),
@@ -935,6 +976,8 @@ path('CampaignRegistrations/', CampaignRegistrationsAPI.as_view(), name='campaig
 # Partner Recruitment
 path('PartnerRecruitmentCampaignLeads/', PartnerCampaignLeadsAPI.as_view()),
 path('PartnerRecruitmentCampaignSendMail/', PartnerRecruitmentSendMail.as_view()),
+path('PartnerRecruitmentCampaignSendWhatsApp/', PartnerRecruitmentSendWhatsAppAPI.as_view()),
+path('PartnerRecruitmentCampaignSendLinkedIn/', PartnerRecruitmentSendLinkedInAPI.as_view()),
 path('PartnerRecruitmentRegister/', PartnerRecruitmentRegister.as_view()),
 path('PartnerRecruitmentCampaignCRUD/', PartnerRecruitmentCampaignCRUD.as_view(), name='partner-recruitment-campaign-crud'),
 path('PartnerRecruitmentCampaignListwithPagination/', PartnerRecruitmentCampaignListwithPagination.as_view(), name='partner-recruitment-campaign-list-paginated'),

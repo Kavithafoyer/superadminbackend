@@ -39,6 +39,7 @@ urlpatterns = [
     path('Userlookupsearch/',Userlookupsearch.as_view()),
     path('CRMBusinessHours/',CRMBusinessHoursCRUD.as_view()),
     path('CRMBusinessHourslist/',CRMBusinessHourslist.as_view()),
+    path('BusinessHoursDropdownList/', BusinessHoursDropdownList.as_view(), name='business-hours-dropdown-list'),
     path('CRMorganizationCRUD/',CRMorganizationCRUD.as_view()),
     path('TaskuserCRUD/',TaskuserCRUD.as_view()),
     path('Taskuserlist/',Taskuserlist.as_view()),
