@@ -71,22 +71,59 @@ def KycRecord_Id_I():
 
 
 class KycRecord(models.Model):
+    PARTNER_TYPE_CHOICES = [
+        ('INDIVIDUAL', 'Individual'),
+        ('PROPRIETORSHIP', 'Proprietorship'),
+        ('PARTNERSHIP', 'Partnership'),
+        ('LLP', 'LLP'),
+        ('PVT_LTD', 'Pvt Ltd'),
+    ]
+
+    ID_PROOF_TYPE_CHOICES = [
+        ('AADHAAR', 'Masked Aadhaar'),
+        ('PASSPORT', 'Passport'),
+        ('VOTER_ID', 'Voter ID'),
+        ('DRIVING_LICENCE', 'Driving Licence'),
+    ]
+
     KycRecord_id = models.CharField(max_length=64, default=KycRecord_Id_I, blank=True, null=True)
     partner_org_id = models.CharField(max_length=64, default='org-cloudcraft-01', blank=True, null=True)
     partner_name = models.CharField(max_length=255, blank=True, null=True)
+    partner_type = models.CharField(max_length=32, choices=PARTNER_TYPE_CHOICES, blank=True, null=True)
+    country = models.CharField(max_length=64, default='India', blank=True, null=True)
+
+    # Tax & Registration IDs
     pan_number = models.CharField(max_length=32, blank=True, null=True)
+    is_gst_registered = models.BooleanField(default=False, blank=True, null=True)
     gst_number = models.CharField(max_length=32, blank=True, null=True)
-    cin_number = models.CharField(max_length=32, blank=True, null=True)
+    cin_number = models.CharField(max_length=32, blank=True, null=True)  # CIN / LLPIN for Pvt Ltd & LLP
+    udyam_number = models.CharField(max_length=32, blank=True, null=True)  # Optional MSME (Udyam)
+    foreign_tax_id = models.CharField(max_length=64, blank=True, null=True)  # For non-India partners
+
+    # Signatory / Photo ID (store only masked last 4 digits for Aadhaar)
+    id_proof_type = models.CharField(max_length=32, choices=ID_PROOF_TYPE_CHOICES, blank=True, null=True)
+    id_proof_number = models.CharField(max_length=64, blank=True, null=True)
+    is_signatory_director = models.BooleanField(default=True, blank=True, null=True)  # If False, auth letter required
+    address_proof_type = models.CharField(max_length=64, blank=True, null=True)
+
+    # Bank / Payout details
+    bank_account_holder_name = models.CharField(max_length=255, blank=True, null=True)
+    bank_account_number = models.CharField(max_length=64, blank=True, null=True)
+    bank_ifsc_code = models.CharField(max_length=32, blank=True, null=True)
+    bank_name = models.CharField(max_length=128, blank=True, null=True)
+
     status = models.CharField(max_length=32, blank=True, null=True)
     documents = models.JSONField(default=list, blank=True, null=True)
     reviewer_remarks = models.TextField(blank=True, null=True)
     verified_at = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True, blank=True, null=True)
+    updated_at = models.DateTimeField(auto_now=True, blank=True, null=True)
     Is_Deleted = models.BooleanField(default=False, blank=True, null=True)
     Lead_Id = models.ForeignKey('CRMSuperAdmin.Leads', on_delete=models.CASCADE, blank=True, null=True)
 
     class Meta:
         db_table = 'KycRecord'
+
 
 
 def PartnerInvitation_Id_I():
