@@ -12,6 +12,7 @@ urlpatterns = [
     path('login/',LoginAPI.as_view()),
     path('logout/',LogoutAPI.as_view()),
     path('session-status/',SessionStatusAPI.as_view()),
+    path('security-flags/',SecurityFlagsAPI.as_view()),
     path('UserCRUD/',UserCRUD.as_view()),
     path('UserCRUD_GET/',UserCRUD_GET.as_view()),
     path('UserCRUD_mailid/',UserCRUD_mailid.as_view()),
