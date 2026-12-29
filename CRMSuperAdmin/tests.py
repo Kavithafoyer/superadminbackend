@@ -216,35 +216,63 @@ class CustomerUsageHealthAnalyticsTests(SimpleTestCase):
         mock_payments,
         mock_cancel,
     ):
-        account = SimpleNamespace(id=12, Organization_Id_id=4)
-        all_subs = MagicMock()
-        all_subs.filter.return_value.exists.return_value = False
-        active_subs = [SimpleNamespace(status="active", end_date=None)]
-        usage_data = {"active_users": {"pct": 80}}
-
-        # Case 1: All healthy
-        mock_critical_tickets.return_value = 0
-        mock_invoice.objects.filter.return_value.filter.return_value.exists.return_value = False
-        mock_renewal.objects.filter.return_value.filter.return_value.exists.return_value = False
-        mock_payments.objects.filter.return_value.order_by.return_value.first.return_value = SimpleNamespace(status="success")
+        account = SimpleNamespace(id=12, Organization_Id_id=4, Organization_Name="Example")
+        subs = MagicMock()
+        subs.filter.return_value.exists.return_value = False
+        invoices = mock_invoice.objects.filter.return_value
+        invoices.filter.return_value.exists.return_value = False
+        renewals = mock_renewal.objects.filter.return_value
+        renewals.filter.return_value.exists.return_value = False
+        history = renewals.order_by.return_value.values_list
+        history.return_value = ["pending", "completed"]
+        latest = mock_payments.objects.filter.return_value.order_by.return_value.first
+        latest.return_value = SimpleNamespace(status="success")
         mock_cancel.objects.filter.return_value.exists.return_value = False
+        mock_critical_tickets.return_value = 0
 
-        healthy = _compute_customer_health(account, all_subs, active_subs, [], usage_data)
-        self.assertEqual(healthy["score"], 93)
-        self.assertEqual(healthy["status"], "Healthy")
-        self.assertTrue(all(item["passed"] for item in healthy["checklist"]))
+        def evaluate():
+            return _compute_customer_health(account, subs, [object()], [object()])
 
-        # Case 2: Open critical ticket & overdue invoice
+        self.assertEqual(evaluate()["score"], 100)
         mock_critical_tickets.return_value = 2
-        mock_invoice.objects.filter.return_value.filter.return_value.exists.return_value = True
+        self.assertEqual(evaluate()["score"], 80)
+        invoices.filter.return_value.exists.return_value = True
+        self.assertEqual(evaluate()["score"], 45)
+        self.assertEqual(evaluate()["status"], "At Risk")
+        history.return_value = ["overdue"]
+        mock_cancel.objects.filter.return_value.exists.return_value = True
+        self.assertEqual(evaluate()["score"], 25)
+        history.return_value = []
+        self.assertEqual(evaluate()["score"], 25)
+        latest.return_value = None
+        invoices.filter.return_value.exists.return_value = False
+        subs.exists.return_value = False
+        account.Organization_Name = None
+        mock_critical_tickets.return_value = 0
+        history.return_value = ["completed"]
+        partial = evaluate()
+        self.assertEqual(partial["available_weight"], 55)
+        self.assertEqual(partial["score"], 55)
+        self.assertEqual(partial["status"], "Needs Attention")
+        history.return_value = []
+        self.assertEqual(_compute_customer_health(account, subs, [object()], [])["score"], 25)
+        missing = _compute_customer_health(account, subs, [], [])
+        self.assertIsNone(missing["score"])
+        self.assertTrue(all(item["passed"] is None for item in missing["checklist"]))
 
-        at_risk = _compute_customer_health(account, all_subs, active_subs, [], usage_data)
-        self.assertEqual(at_risk["score"], 28)
-        self.assertEqual(at_risk["status"], "At Risk")
-        checklist_map = {item["key"]: item["passed"] for item in at_risk["checklist"]}
-        self.assertFalse(checklist_map["no_open_critical_tickets"])
-        self.assertFalse(checklist_map["on_time_payments"])
-        self.assertFalse(checklist_map["renewal_likely"])
+    def test_zero_activity_preserves_business_health(self):
+        from CRMSuperAdmin.services import customer_overview_service as service
+
+        account = SimpleNamespace(id=1, Account_Id="A1", Organization_Name="Example")
+        scope = dict(all_subscriptions=MagicMock(), active_subscriptions=[], instances=[],
+                     licensed_seats=0, licenses=[], profile_assignments=[])
+        with patch.object(service, "_get_customer_scope", return_value=scope), \
+             patch.object(service, "_compute_usage_and_adoption", return_value={"active_users": {"current": 0}}), \
+             patch.object(service, "_compute_usage_trend", return_value={}), \
+             patch.object(service, "_compute_customer_health", return_value={"score": 80}) as health:
+            result = service.build_customer_usage_health_overview(account)
+        self.assertEqual(result["customer_health"]["score"], 80)
+        self.assertNotIn("usage_data", health.call_args.kwargs)
 
     @patch("CRMSuperAdmin.services.customer_overview_service.UserActivity")
     def test_usage_trend_returns_12_months_and_growth(self, mock_ua):

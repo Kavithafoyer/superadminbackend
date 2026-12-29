@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('CRMUserAdmin', '0004_userorganizationmaster_banner_data_and_more'),
+        ('CRMUserAdmin', '0003_alter_crmuserautoresponse_template_id_and_more'),
         ('authapp', '0002_initial'),
         ('sa_notifications', '0005_slapolicy_role_id'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
