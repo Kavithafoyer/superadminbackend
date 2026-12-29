@@ -3525,6 +3525,194 @@ class RenewalPaymentUpdateTests(SimpleTestCase):
 
 
 
+class PlanAddonsModulesFeaturesWithoutPaginationTests(SimpleTestCase):
+    """Tests for PlanAddonsModulesFeaturesWithoutPagination endpoint."""
+
+    def setUp(self):
+        self.factory = APIRequestFactory()
+        self.user = SimpleNamespace(is_authenticated=True, pk=1, id=1)
+
+    def test_url_resolves(self):
+        from CRMSuperAdmin.views import PlanAddonsModulesFeaturesWithoutPagination
+
+        url = reverse("plan-addons-modules-features-without-pagination", kwargs={"tenant_name": "default"})
+        self.assertEqual(url, "/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/")
+        self.assertEqual(resolve(url).func.view_class, PlanAddonsModulesFeaturesWithoutPagination)
+
+    def test_requires_plan_id_and_returns_404_when_missing(self):
+        import json
+        from CRMSuperAdmin.views import PlanAddonsModulesFeaturesWithoutPagination
+
+        view = PlanAddonsModulesFeaturesWithoutPagination.as_view()
+
+        req_empty = self.factory.get("/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/")
+        force_authenticate(req_empty, user=self.user)
+        resp_empty = view(req_empty, tenant_name="default")
+        self.assertEqual(resp_empty.status_code, 400)
+        self.assertFalse(json.loads(resp_empty.content)["status"])
+
+        qs_empty = MagicMock()
+        qs_empty.select_related.return_value = qs_empty
+        qs_empty.filter.return_value = qs_empty
+        qs_empty.first.return_value = None
+
+        with patch("CRMSuperAdmin.views.Plan.objects.filter", return_value=qs_empty):
+            req_nf = self.factory.post(
+                "/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/",
+                {"Plan_Id": "PLA999999"},
+                format="json",
+            )
+            force_authenticate(req_nf, user=self.user)
+            resp_nf = view(req_nf, tenant_name="default")
+            self.assertEqual(resp_nf.status_code, 404)
+            self.assertFalse(json.loads(resp_nf.content)["status"])
+
+    @patch("CRMSuperAdmin.views.ModuleMaster")
+    @patch("CRMSuperAdmin.views.AddonMaster")
+    @patch("CRMSuperAdmin.views.ProductFeature")
+    @patch("CRMSuperAdmin.views.PlanFeature")
+    @patch("CRMSuperAdmin.views.Plan")
+    def test_returns_unpaginated_addons_modules_and_features(
+        self, mock_plan_cls, mock_pf_cls, mock_feat_cls, mock_addon_cls, mock_mod_cls
+    ):
+        import json
+        from CRMSuperAdmin.views import PlanAddonsModulesFeaturesWithoutPagination
+
+        prod = SimpleNamespace(id=5, Product_Code="CRM", Product_Name="Pegatto CRM")
+        edition = SimpleNamespace(id=2, Edition_Name="Enterprise")
+        mod1 = SimpleNamespace(
+            id=11,
+            ModuleMasterId="MOD000000011",
+            Module_Code="LEADS",
+            Module_name="Leads Management",
+            Module_key="leads",
+            Module_Type="Core",
+            Description="Lead tracking",
+            Product_Id_id=5,
+            Product_Id=prod,
+            ProductCategory_id_id=None,
+            ProductCategory_id=None,
+            ProductCategory="CRM",
+            Route="/leads",
+            Icon="users",
+            Status="Active",
+            Is_active=True,
+        )
+        feat1 = SimpleNamespace(
+            id=101,
+            Feature_Id="PFT000000101",
+            Feature_Code="LEAD_SCORING",
+            Feature_Name="AI Lead Scoring",
+            Description="Score leads",
+            Module_Id_id=11,
+            Module_Id=mod1,
+            Product_Id_id=5,
+            Is_Active=True,
+            Is_Deleted=False,
+        )
+        pf_row = SimpleNamespace(
+            id=201,
+            PlanFeature_Id="PFL000000201",
+            Feature_Id=feat1,
+            Is_Included=True,
+            Feature_Price=0,
+        )
+        m2m_feat_qs = MagicMock()
+        m2m_feat_qs.filter.return_value = m2m_feat_qs
+        m2m_feat_qs.select_related.return_value = m2m_feat_qs
+        m2m_feat_qs.order_by.return_value = []
+
+        plan_obj = SimpleNamespace(
+            id=7,
+            Plan_Id="PLA00007",
+            Plan_Name="CRM Enterprise",
+            Plantype="Paid",
+            billing_cycle="monthly",
+            Product_id=5,
+            Product=prod,
+            ProductEdition_id_id=2,
+            ProductEdition_id=edition,
+            ProductEdition_Name="Enterprise",
+            No_Of_Users=25,
+            AllocatedStorage=100,
+            UnitPrice=1999.0,
+            TotalAmount=1999.0,
+            Currency_Type="INR",
+            Is_Active_Flg=True,
+            Product_Feature=m2m_feat_qs,
+            Plan_price=[{"feature_name": "WhatsApp Alerts", "price": 500}],
+        )
+
+        plan_qs = MagicMock()
+        plan_qs.select_related.return_value = plan_qs
+        plan_qs.filter.return_value = plan_qs
+        plan_qs.first.return_value = plan_obj
+        mock_plan_cls.objects.filter.return_value = plan_qs
+
+        pf_qs = MagicMock()
+        pf_qs.select_related.return_value = pf_qs
+        pf_qs.order_by.return_value = [pf_row]
+        mock_pf_cls.objects.filter.return_value = pf_qs
+
+        prod_feat_qs = MagicMock()
+        prod_feat_qs.select_related.return_value = []
+        mock_feat_cls.objects.filter.return_value = prod_feat_qs
+
+        addon_obj = SimpleNamespace(
+            id=301,
+            AddonMaster_Id="ADD000000301",
+            Addon_Code="ADD0301",
+            Addon_Name="Extra Storage 100GB",
+            Description="Additional storage",
+            Addon_Category=SimpleNamespace(Category_Name="Storage"),
+            Category="Storage",
+            Billing_Cycle="monthly",
+            Price=499.0,
+            Tax="GST 18%",
+            TaxPercentage=18.0,
+            TaxAmount=89.82,
+            TotalAmount=588.82,
+            Currency_code="INR",
+            NoofUsers=0,
+            Features=["100GB Cloud Storage"],
+            License_Model="Per Tenant",
+            Status="Published",
+            Is_Active=True,
+        )
+        addon_qs = MagicMock()
+        addon_qs.filter.return_value = addon_qs
+        addon_qs.select_related.return_value = addon_qs
+        addon_qs.distinct.return_value = addon_qs
+        addon_qs.order_by.return_value = [addon_obj]
+        mock_addon_cls.objects.filter.return_value = addon_qs
+
+        mod_qs = MagicMock()
+        mod_qs.select_related.return_value = mod_qs
+        mod_qs.distinct.return_value = mod_qs
+        mod_qs.order_by.return_value = [mod1]
+        mock_mod_cls.objects.filter.return_value = mod_qs
+
+        req = self.factory.get(
+            "/default/superadmin/PlanAddonsModulesFeaturesWithoutPagination/",
+            {"Plan_Id": "PLA00007"},
+        )
+        force_authenticate(req, user=self.user)
+        resp = PlanAddonsModulesFeaturesWithoutPagination.as_view()(req, tenant_name="default")
+
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.content)
+        self.assertTrue(body["status"])
+        self.assertNotIn("next", body)
+        self.assertNotIn("previous", body)
+        self.assertEqual(body["plan"]["Plan_Id"], "PLA00007")
+        self.assertEqual(body["addons_count"], 1)
+        self.assertEqual(body["addons"][0]["Addon_Name"], "Extra Storage 100GB")
+        self.assertEqual(body["modules_count"], 1)
+        self.assertEqual(body["modules"][0]["Module_Name"], "Leads Management")
+        self.assertEqual(body["features_count"], 2)
+        self.assertEqual([f["Feature_Name"] for f in body["features"]], ["AI Lead Scoring", "WhatsApp Alerts"])
+
+
 
 
 

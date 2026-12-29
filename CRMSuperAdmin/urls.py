@@ -446,6 +446,7 @@ path('ProductEditionLookups/', ProductEditionLookupsAPIView.as_view(), name='pro
 path('PlanLookups/', PlanLookupsAPIView.as_view(), name='plan-lookups'),
 path('ProductPlanEditionListWithoutPagination/', ProductPlanEditionListWithoutPagination.as_view(), name='product-plan-edition-list-without-pagination'),
 path('CustomerProductListWithoutPagination/', CustomerProductListWithoutPagination.as_view(), name='customer-product-list-without-pagination'),
+path('PlanAddonsModulesFeaturesWithoutPagination/', PlanAddonsModulesFeaturesWithoutPagination.as_view(), name='plan-addons-modules-features-without-pagination'),
 path('ProductMasterFilter/', ProductMasterFilterAPI.as_view()),
 path('ProductMasterExport/', ProductMasterExportAPI.as_view()),
 
