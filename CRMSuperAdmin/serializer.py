@@ -6801,6 +6801,19 @@ class ProductAdminAccessSerializer(serializers.ModelSerializer):
         if effective_from and effective_to and effective_to < effective_from:
             raise serializers.ValidationError({'Effective_To': 'Effective To cannot be earlier than Effective From.'})
 
+        if instance is None and is_active and str(status_val or 'Active') != 'Revoked':
+            dup_qs = ProductAdminAccess.objects.filter(
+                Organization_Id=org,
+                User_Id=user,
+                Product_Id=product,
+                Is_Deleted=False,
+                is_active=True,
+            ).exclude(Status='Revoked')
+            if dup_qs.exists():
+                raise serializers.ValidationError({
+                    'User_Id': f'An active Product Admin assignment already exists for this user on {product.Product_Name}. Edit the existing assignment instead.'
+                })
+
         assigned_tenants = attrs.get('Assigned_Tenants')
         if scope == 'Selected Tenants':
             if assigned_tenants is not None and len(assigned_tenants) == 0:

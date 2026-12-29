@@ -2,7 +2,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAdminUser
+from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -84,7 +84,7 @@ class TicketActions(APIView):
 
 class ProductPurchasedCustomersAPI(APIView):
     """Return distinct customers (Accounts) who purchased/subscribed to a given Product_Id."""
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request, *args, **kwargs):
         raw_pid = str(request.query_params.get('Product_Id') or request.query_params.get('product_id') or '').strip()
@@ -93,6 +93,12 @@ class ProductPurchasedCustomersAPI(APIView):
         if not raw_pid.isdigit():
             raise ValidationError({'Product_Id': 'A numeric Product_Id is required.'})
         product_id = int(raw_pid)
+
+        from CRMSuperAdmin.views import get_user_scoped_product_and_tenant_ids
+        is_unrestricted, allowed_prods, tenants_by_prod = get_user_scoped_product_and_tenant_ids(request.user)
+        if not is_unrestricted:
+            if not allowed_prods or product_id not in allowed_prods:
+                return Response({'status': True, 'count': 0, 'data': []})
 
         sub_cust_ids = set(
             Subscriptions.objects.filter(
@@ -128,7 +134,18 @@ class ProductPurchasedCustomersAPI(APIView):
         accounts_qs = Account.objects.filter(
             id__in=customer_ids,
             Is_Deleted=False,
-        ).order_by('Organization_Name', 'Contact_Name', 'id')
+        )
+        if not is_unrestricted:
+            t_set = tenants_by_prod.get(product_id)
+            if t_set is not None:
+                allowed_acc_ids = set(
+                    TenantLifecycleProfile.objects.filter(
+                        id__in=t_set,
+                        account_id__isnull=False,
+                    ).values_list('account_id', flat=True)
+                )
+                accounts_qs = accounts_qs.filter(id__in=allowed_acc_ids)
+        accounts_qs = accounts_qs.order_by('Organization_Name', 'Contact_Name', 'id')
 
         data = []
         for acc in accounts_qs:
