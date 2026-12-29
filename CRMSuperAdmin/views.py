@@ -17196,7 +17196,7 @@ class AddonPricingCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             user = request.user
             if user.is_authenticated:
                 data['Created_By'] = user.id
@@ -17230,7 +17230,7 @@ class AddonPricingCRUD(APIView):
 
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             record_id = data.get('id') or data.get('AddonPricing_Id')
             module = AddonPricing.objects.filter(Q(id=record_id) | Q(AddonPricing_Id=record_id)).first()
             if not module:
@@ -18001,7 +18001,7 @@ class AddonPriceHistoryCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             if not data.get('Changed_By'):
                 admin_user = UserAdmin.objects.first()
                 if admin_user:
@@ -21619,7 +21619,7 @@ class ProductPricingCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             req_id = str(data.get('Pricing_Id') or '').strip()
             if not req_id or ProductPricing.objects.filter(Pricing_Id__iexact=req_id).exists():
                 data['Pricing_Id'] = _next_product_pricing_id()
@@ -43404,7 +43404,7 @@ class _BaseListCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             if request.user and request.user.is_authenticated and hasattr(self.model, 'Created_By'):
                 data.setdefault('Created_By', request.user.id)
                 data['Updated_By'] = request.user.id
@@ -43418,7 +43418,7 @@ class _BaseListCRUD(APIView):
 
     def patch(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             obj = self.model.objects.get(id=data.get('id'), Is_Deleted=False)
             if request.user and request.user.is_authenticated and hasattr(self.model, 'Updated_By'):
                 data['Updated_By'] = request.user.id
@@ -47167,6 +47167,19 @@ def _log_product_admin_audit(request, instance, activity, details, old_data=None
 
 
 class ProductAdminAccessCRUD(APIView):
+    def _resolve_superadmin_role(self, data):
+        sa_role_id = data.pop('SuperAdmin_Role_Id', None)
+        role_name = str(data.pop('Role_Name', '') or '').strip()
+        if sa_role_id:
+            sa_role = SuperAdminRole.objects.filter(pk=sa_role_id).first()
+            if sa_role:
+                grp, _ = Group.objects.get_or_create(name=sa_role.name)
+                data['Role_Id'] = grp.pk
+        elif role_name and not data.get('Role_Id'):
+            grp, _ = Group.objects.get_or_create(name=role_name)
+            data['Role_Id'] = grp.pk
+        return data
+
     def _base_qs(self):
         return ProductAdminAccess.objects.filter(Is_Deleted=False).select_related(
             'Organization_Id', 'User_Id', 'Product_Id', 'Role_Id', 'Created_By', 'Updated_By'
@@ -47174,7 +47187,7 @@ class ProductAdminAccessCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             user_org = getattr(request.user, 'Organization_Id', None) if request.user and request.user.is_authenticated else None
             if user_org and not data.get('Organization_Id'):
                 data['Organization_Id'] = user_org
@@ -47206,7 +47219,7 @@ class ProductAdminAccessCRUD(APIView):
 
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             module = self._base_qs().get(id=data['id'])
             old_snapshot = {'Role_Id': module.Role_Id_id, 'Access_Scope': module.Access_Scope, 'is_active': module.is_active}
             if request.user and request.user.is_authenticated:
@@ -47229,7 +47242,7 @@ class ProductAdminAccessCRUD(APIView):
 
     def patch(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             module = self._base_qs().get(id=data['id'])
             old_snapshot = {'Role_Id': module.Role_Id_id, 'Access_Scope': module.Access_Scope, 'is_active': module.is_active, 'Status': module.Status}
             if request.user and request.user.is_authenticated:
@@ -47808,7 +47821,7 @@ class PartnerAdminAccessCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             if not data.get('Organization_Id'):
                 data['Organization_Id'] = _get_partner_org_id(request)
             if request.user and request.user.is_authenticated and not data.get('Created_By'):
@@ -47869,7 +47882,7 @@ class PartnerAdminAccessCRUD(APIView):
 
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             if request.user and request.user.is_authenticated:
                 data['Updated_By'] = request.user.id
             module = PartnerAdminAccess.objects.get(id=data['id'], Is_Deleted=False)
@@ -47886,7 +47899,7 @@ class PartnerAdminAccessCRUD(APIView):
 
     def patch(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             if request.user and request.user.is_authenticated:
                 data['Updated_By'] = request.user.id
             module = PartnerAdminAccess.objects.get(id=data['id'], Is_Deleted=False)
@@ -48238,7 +48251,7 @@ class AccessGroupCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             org_id = self._get_org_id(request)
             if org_id and not data.get('Organization_Id'):
                 data['Organization_Id'] = org_id
@@ -48281,7 +48294,7 @@ class AccessGroupCRUD(APIView):
 
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             qs = AccessGroup.objects.filter(Is_Deleted=False)
             org_id = self._get_org_id(request)
             if org_id:
@@ -48306,7 +48319,7 @@ class AccessGroupCRUD(APIView):
 
     def patch(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             qs = AccessGroup.objects.filter(Is_Deleted=False)
             org_id = self._get_org_id(request)
             if org_id:

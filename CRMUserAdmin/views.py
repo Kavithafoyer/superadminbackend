@@ -761,7 +761,7 @@ class InternalUsersDashboardKPI(APIView):
 
     def get(self, request, *args, **kwargs):
         from django.contrib.auth.models import Group
-        from CRMSuperAdmin.models import AccessGroup
+        from CRMSuperAdmin.models import AccessGroup, SuperAdminRole
 
         org_id = request.query_params.get('Organization_Id')
         qs = User.objects.all()
@@ -774,7 +774,7 @@ class InternalUsersDashboardKPI(APIView):
         active_users = qs.filter(is_active=True).count()
         pending_approvals = qs.filter(is_active=False, last_login__isnull=True).count()
         suspended = qs.filter(is_active=False, last_login__isnull=False).count()
-        roles_count = Group.objects.count()
+        roles_count = SuperAdminRole.objects.filter(is_active=True).count() or Group.objects.count()
         access_groups_count = ag_qs.count()
 
         return HttpResponse(
@@ -1622,7 +1622,7 @@ def SendMail(subject, From, To,Cc, Body, Host, Port, Password):
     mail['Cc'] = ', '.join(Cc)
     mail['Disposition-Notification-To'] = From
     mail['Return-Receipt-To'] = From
-    body = MIMEText(Body, 'html')
+    body = MIMEText(Body, 'html', 'utf-8')
     mail.attach(body)
     context = ssl.create_default_context()
     with smtplib.SMTP_SSL(Host, Port, context=context) as server:
@@ -1644,7 +1644,7 @@ def SendMail(subject, From, To,Cc, Body, Host, Port, Password):
 #     mail['To'] = To
 #     mail['Disposition-Notification-To'] = From
 #     mail['Return-Receipt-To'] = From
-#     body = MIMEText(Body, 'html')
+#     body = MIMEText(Body, 'html', 'utf-8')
 #     mail.attach(body)
 #     context = ssl.create_default_context()
 #     # context.check_hostname = False
@@ -1671,7 +1671,7 @@ def SendMailOTP(subject, From, To, Body, Host, Port, Password, retries=3):
     mail['To'] = To
     mail['Disposition-Notification-To'] = From
     mail['Return-Receipt-To'] = From
-    body = MIMEText(Body, 'html')
+    body = MIMEText(Body, 'html', 'utf-8')
     mail.attach(body)
     context = ssl.create_default_context()
 
@@ -1706,7 +1706,7 @@ def SendMailC(subject, From, To,  Body, Host, Port, Password):
     mail['To'] = ', '.join(To)  # Join multiple recipients with comma and space
     mail['Disposition-Notification-To'] = From
     mail['Return-Receipt-To'] = From
-    body = MIMEText(Body, 'html')
+    body = MIMEText(Body, 'html', 'utf-8')
     mail.attach(body)
     context = ssl.create_default_context()
     with smtplib.SMTP_SSL(Host, Port, context=context) as server:
@@ -3669,7 +3669,7 @@ class SignupUsers(APIView):
 #     # mail['To'] = ', '.join(To)  # Join multiple recipients with comma and space
 #     mail['Disposition-Notification-To'] = From
 #     mail['Return-Receipt-To'] = From
-#     body = MIMEText(Body, 'html')
+#     body = MIMEText(Body, 'html', 'utf-8')
 #     mail.attach(body)
 #     context = ssl.create_default_context()
 #     print('SendMailUser 123')
@@ -3698,7 +3698,7 @@ def SendMailUser(subject, From, To, Body, Host, Port, Password):
     mail['To'] = To
     mail['Disposition-Notification-To'] = From
     mail['Return-Receipt-To'] = From
-    body = MIMEText(Body, 'html')
+    body = MIMEText(Body, 'html', 'utf-8')
     mail.attach(body)
 
     context = ssl.create_default_context()
@@ -4589,13 +4589,10 @@ class UserCreate(APIView):
             invite_payload = {
                 "Organization_Id": data['Organization_Id'],
                 "email": data['email'],
-                "UserType": data['UserType'],
-                "Url": data['Url'],
+                "UserType": data.get('UserType', 'User'),
                 "groups": data.get('groups', []),
-                "user_permissions": data.get('user_permissions', []),
-                "Created_by": data['Created_by'],
+                "Created_by": data.get('Created_by'),
                 "Tenant": Tenant,
-                "CounselorCourse": data.get("CounselorCourse", []),
                 "Designation": data.get('Designation', ''),
                 "role": data.get("role", "User")
             }
@@ -4607,18 +4604,9 @@ class UserCreate(APIView):
                 invite_payload,
                 salt="invite-user"
             )
-            # -----------------------------------
-            # Registration URL
-            # -----------------------------------
-            # registration_link = (
-            #     f"https://backend.crmfarm.app/"
-            #     f"{Tenant}/useradmin/UserReg/?token={token}" 
-            # )
-            frontend_url = data.get("Url")
-
-            registration_link = (
-                f"{frontend_url}?token={token}"
-            )
+            frontend_url = str(data.get("Url") or "").strip().rstrip("?")
+            sep = "&" if "?" in frontend_url else "?"
+            registration_link = f"{frontend_url}{sep}{urlencode({'token': token})}"
 
             # -----------------------------------
             # Replace URL in mail template
@@ -4716,7 +4704,7 @@ def userreg(request, *args, **kwargs):
     try:
         print("Incoming request for user registration")
 
-        token = request.GET.get('token')
+        token = str(request.GET.get('token') or '').strip().replace(' ', '').replace('\n', '').replace('\r', '')
 
         if not token:
             return HttpResponseBadRequest("Missing token")
@@ -4932,6 +4920,9 @@ class UserUpdate(APIView):
             # -----------------------------
             # Create User
             # -----------------------------
+            if not user_data.get('UserId'):
+                last_uid = UserAdmin.objects.order_by('-id').values_list('id', flat=True).first() or 0
+                user_data['UserId'] = f"USR-{last_uid + 1}"
             new_user = UserAdmin.objects.create(**user_data)
 
             # -----------------------------
