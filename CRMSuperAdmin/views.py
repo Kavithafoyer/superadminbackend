@@ -52011,81 +52011,74 @@ class SSOProviderFilter(ListAPIView):
 
 
 class AccessReviewCRUD(APIView):
-    def post(self,request,*args,**kwargs):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            serialize=AccessReviewSerializer(data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            org_id = data.get('Organization_Id') or getattr(request.user, 'Organization_Id', None)
+            if org_id:
+                data['Organization_Id'] = org_id
+            if not data.get('Reviewer'):
+                data['Reviewer'] = request.user.id
+            if not data.get('Status'):
+                data['Status'] = 'Pending'
+            serialize = AccessReviewSerializer(data=data)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+                serialize.save(Created_By=request.user, Updated_By=request.user)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def get(self,request,*args,**kwargs):
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=AccessReview.objects.get(id=data['id'])
-            serialize=AccessReviewSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = AccessReview.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = AccessReviewSerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def put(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=AccessReview.objects.get(id=data['id'])
-            serialize=AccessReviewSerializer(instance=module,data=data)
+            data = request.data
+            module = AccessReview.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = AccessReviewSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+                serialize.save(Updated_By=request.user)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def patch(self, request, *args, **kwargs):
+        return self.put(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=AccessReview.objects.get(id=data['id'])
-            serialize=AccessReviewSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = AccessReview.objects.get(id=data['id'])
+            module.Is_Deleted = True
+            module.Updated_By = request.user
+            module.save(update_fields=['Is_Deleted', 'Updated_By', 'Updated_Date'])
+            return Response({"Status": "Deleted"}, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
-
-
-    def delete(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=AccessReview.objects.get(id=data['id'])
-            serialize=AccessReviewSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class AccessReviewListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = AccessReview.objects.all()
     serializer_class = AccessReviewSerializer
-    # pagination_class = CustomPagination
+    pagination_class = PageNumberPagination
+
     def get_queryset(self):
-        try:
-            data=self.request.headers
-            module=AccessReview.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-            return module
-        except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+        org_id = getattr(self.request.user, 'Organization_Id', None)
+        qs = AccessReview.objects.filter(Is_Deleted=False).order_by('-id')
+        if org_id:
+            qs = qs.filter(Organization_Id_id=org_id)
+        return qs
 
 
 class AccessReviewSearch(ListAPIView):
@@ -52147,7 +52140,7 @@ def get_review_organization(request):
     if not request.user.is_superuser:
         raise PermissionDenied("Permission denied")
 
-    organization_id = request.user.Organization_Id_id
+    organization_id = getattr(request.user, 'Organization_Id', None)
 
     if not organization_id:
         raise ValidationError("Organization not found")
@@ -52464,7 +52457,7 @@ class StartAccessReview(APIView):
             }, status=status.HTTP_400_BAD_REQUEST)
 
         if (
-            review.Reviewer.Organization_Id_id != organization_id
+            getattr(review.Reviewer, 'Organization_Id', None) != organization_id
             or not review.Reviewer.is_active
         ):
             raise ValidationError("Invalid reviewer")
@@ -52475,9 +52468,8 @@ class StartAccessReview(APIView):
             )
 
         users = User.objects.filter(
-            Organization_Id_id=organization_id,
-            Is_Deleted=False
-        )
+            Organization_Id=organization_id
+        ).exclude(id=review.Reviewer_id)
 
         # Partner Admin Users
         if review.Scope == 'Partners':
@@ -52520,10 +52512,9 @@ class StartAccessReview(APIView):
 
         users = users.distinct()
 
-        if users.filter(id=review.Reviewer_id).exists():
+        if not users.exists():
             raise ValidationError(
-                "Reviewer cannot review their own access. "
-                "Assign another eligible reviewer."
+                "No eligible users found for the selected scope."
             )
 
         review_details = []
@@ -52634,8 +52625,7 @@ class AccessReviewAction(APIView):
         user = get_object_or_404(
             User.objects.select_for_update(),
             id=detail.User_Id_id,
-            Organization_Id_id=organization_id,
-            Is_Deleted=False
+            Organization_Id=organization_id
         )
 
         if action in ['Revoke', 'Modify', 'Needs Action']:
@@ -52673,6 +52663,8 @@ class AccessReviewAction(APIView):
                 'Partner_Admin_Access_Ids', []
             )
 
+            revoke_all = bool(data.get('Revoke_All', False))
+
             if (
                 not isinstance(product_access_ids, list)
                 or not isinstance(partner_access_ids, list)
@@ -52681,62 +52673,92 @@ class AccessReviewAction(APIView):
                     "Access IDs must be lists"
                 )
 
-            if not product_access_ids and not partner_access_ids:
-                raise ValidationError(
-                    "Select access assignments to revoke"
+            if revoke_all:
+                ProductAdminAccess.objects.filter(
+                    Organization_Id_id=organization_id,
+                    User_Id=user,
+                    Is_Deleted=False,
+                    is_active=True
+                ).update(
+                    is_active=False,
+                    Updated_By=request.user,
+                    Updated_Date=timezone.now()
                 )
-
-            for ids in [product_access_ids, partner_access_ids]:
-
-                if any(
-                    type(value) is not int or value <= 0
-                    for value in ids
+                PartnerAdminAccess.objects.filter(
+                    Organization_Id_id=organization_id,
+                    User_Id=user,
+                    Is_Deleted=False,
+                    is_active=True
+                ).update(
+                    is_active=False,
+                    Updated_By=request.user,
+                    Updated_Date=timezone.now()
+                )
+                for grp in AccessGroup.objects.filter(
+                    Organization_Id_id=organization_id,
+                    Users=user,
+                    Is_Deleted=False,
+                    is_active=True
                 ):
-                    raise ValidationError("Invalid access ID")
+                    grp.Users.remove(user)
+                detail.Review_Status = 'Revoked'
+            else:
+                if not product_access_ids and not partner_access_ids:
+                    raise ValidationError(
+                        "Select access assignments to revoke"
+                    )
 
-            product_access = ProductAdminAccess.objects.filter(
-                id__in=product_access_ids,
-                Organization_Id_id=organization_id,
-                User_Id=user,
-                Is_Deleted=False,
-                is_active=True
-            )
+                for ids in [product_access_ids, partner_access_ids]:
 
-            partner_access = PartnerAdminAccess.objects.filter(
-                id__in=partner_access_ids,
-                Organization_Id_id=organization_id,
-                User_Id=user,
-                Is_Deleted=False,
-                is_active=True
-            )
+                    if any(
+                        type(value) is not int or value <= 0
+                        for value in ids
+                    ):
+                        raise ValidationError("Invalid access ID")
 
-            if product_access.count() != len(
-                set(product_access_ids)
-            ):
-                raise ValidationError(
-                    "Invalid product access selection"
+                product_access = ProductAdminAccess.objects.filter(
+                    id__in=product_access_ids,
+                    Organization_Id_id=organization_id,
+                    User_Id=user,
+                    Is_Deleted=False,
+                    is_active=True
                 )
 
-            if partner_access.count() != len(
-                set(partner_access_ids)
-            ):
-                raise ValidationError(
-                    "Invalid partner access selection"
+                partner_access = PartnerAdminAccess.objects.filter(
+                    id__in=partner_access_ids,
+                    Organization_Id_id=organization_id,
+                    User_Id=user,
+                    Is_Deleted=False,
+                    is_active=True
                 )
 
-            product_access.update(
-                is_active=False,
-                Updated_By=request.user,
-                Updated_Date=timezone.now()
-            )
+                if product_access.count() != len(
+                    set(product_access_ids)
+                ):
+                    raise ValidationError(
+                        "Invalid product access selection"
+                    )
 
-            partner_access.update(
-                is_active=False,
-                Updated_By=request.user,
-                Updated_Date=timezone.now()
-            )
+                if partner_access.count() != len(
+                    set(partner_access_ids)
+                ):
+                    raise ValidationError(
+                        "Invalid partner access selection"
+                    )
 
-            detail.Review_Status = 'Revoked'
+                product_access.update(
+                    is_active=False,
+                    Updated_By=request.user,
+                    Updated_Date=timezone.now()
+                )
+
+                partner_access.update(
+                    is_active=False,
+                    Updated_By=request.user,
+                    Updated_Date=timezone.now()
+                )
+
+                detail.Review_Status = 'Revoked'
 
         # 3. Modify Access
         elif action == 'Modify':
