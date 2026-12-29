@@ -10795,6 +10795,16 @@ def RazorpayMailServiceFunction(Bill_id):
         payment_link_id = None
 
         if total > 0:
+            linked_renewal = Renewal.objects.filter(
+                proformaInvoice_id=proforma,
+                Is_Deleted=False
+            ).order_by("-id").first()
+            notes = {
+                "proforma_invoice_id": str(proforma.id),
+                "account_id": str(account.id),
+            }
+            if linked_renewal:
+                notes["renewal_id"] = str(linked_renewal.id)
 
             link = client.payment_link.create({
                 "amount": int(total * 100),
@@ -10807,10 +10817,7 @@ def RazorpayMailServiceFunction(Bill_id):
                 "notify": {
                     "email": False
                 },
-                "notes": {
-                    "proforma_invoice_id": str(proforma.id),
-                    "account_id": str(account.id)
-                }
+                "notes": notes
             })
 
             payment_link = link.get("short_url")
@@ -10927,6 +10934,166 @@ from django.utils.decorators import method_decorator
 
 WEBHOOK_SECRET = "foyerrazerpay"   # same value you give in Razorpay
 
+def _sync_tenant_subscription_after_renewal(renewal, subscription):
+    """Sync product_id, subscription_extended, and subscription_extended_id to user-side TenantSubscription."""
+    tenant = _resolve_tenant_domain_for_subscription(subscription) if subscription else None
+    if not tenant:
+        return "SKIPPED"
+
+    product_obj = getattr(renewal, "Product_Id", None) or (
+        getattr(subscription, "Product_Id", None) if subscription else None
+    )
+    product_id = (
+        getattr(product_obj, "Product_Code", None)
+        or (str(product_obj.id) if product_obj else "")
+    )
+    extended_sub = getattr(renewal, "new_Subscription_id", None) or subscription
+    subscription_extended_id = str(
+        getattr(extended_sub, "Subscription_Id", "")
+        or getattr(extended_sub, "id", "")
+        or ""
+    )
+
+    payload = {
+        "product_id": product_id,
+        "subscription_extended": True,
+        "subscription_extended_id": subscription_extended_id,
+    }
+    if getattr(renewal, "TenantSubscription_Id", None):
+        payload["id"] = renewal.TenantSubscription_Id
+
+    try:
+        response = requests.patch(
+            url=f"https://backend.crmfarm.app/{tenant}/user/TenantSubscriptionCRUD/",
+            json=payload,
+            timeout=10,
+        )
+        if response.status_code in (200, 201):
+            return "SUCCESS"
+        logger.warning(
+            "TenantSubscriptionCRUD sync returned %s for renewal %s: %s",
+            response.status_code,
+            getattr(renewal, "id", None),
+            response.text[:300],
+        )
+        return "FAILED"
+    except Exception as exc:
+        logger.warning(
+            "TenantSubscriptionCRUD sync error for renewal %s: %s",
+            getattr(renewal, "id", None),
+            exc,
+        )
+        return "FAILED"
+
+
+def _process_proforma_renewal_payment(
+    proforma,
+    account,
+    *,
+    payment_id,
+    amount=None,
+    payment_link_id=None,
+    signature="",
+    renewal=None,
+    actor=None,
+):
+    """Record payment for a renewal ProformaInvoice, mark Renewal paid, and sync TenantSubscription."""
+    if payment_id and Payments.objects.filter(Transaction_No=payment_id).exists():
+        return {"duplicate": True, "payment_id": payment_id, "tenant_sync": "SKIPPED"}
+
+    subscription = (
+        (getattr(renewal, "new_Subscription_id", None) or getattr(renewal, "old_Subscription_id", None))
+        if renewal
+        else None
+    ) or proforma.Subscription_Id
+
+    total = float(proforma.NetAmount or 0)
+    paid_amt = float(amount) if amount is not None else total
+    resolved_actor = actor or proforma.Updated_By or proforma.Created_By
+
+    with transaction.atomic():
+        payment_auto_id = "PAY" + str(ID(Payments, Paymentsserializer, "Payment_Id"))
+        payment_obj = Payments.objects.create(
+            Organization_Id=proforma.Organization_Id,
+            Subscription_Id=subscription,
+            Product_Id=getattr(subscription, "Product_Id", None) if subscription else None,
+            Invoice_Id=proforma.Invoice_id,
+            PerformanceInvoice_id=proforma,
+            Payment_Id=payment_auto_id,
+            Payment_Mode="RAZORPAY",
+            Payment_details="Renewal payment via Razorpay",
+            Transaction_No=payment_id or payment_auto_id,
+            razorpay_order_id=payment_link_id,
+            razorpay_payment_id=payment_id,
+            razorpay_signature=signature,
+            Customer_Name=account.Organization_Name if account else "",
+            Customer_Id=account,
+            InvoiceFor="Renewal",
+            InvoiceAmount=float(proforma.ProformaInvoiceAmount or 0),
+            TaxAmount=float(proforma.TaxAmount or 0),
+            NetAmount=total,
+            grossAmount=total,
+            paid_amount=paid_amt,
+            status="Paid",
+            Created_By=resolved_actor,
+            Updated_By=resolved_actor,
+        )
+
+        paid_total = sum(
+            float(p.paid_amount or 0)
+            for p in Payments.objects.filter(PerformanceInvoice_id=proforma, Is_Deleted=False)
+        )
+        fully_paid = paid_total >= total
+        proforma.Payment_Status = "Paid" if fully_paid else "Unpaid"
+        if fully_paid:
+            proforma.ProformaInvoice_Status = "Paid"
+        proforma.Updated_Date = timezone.now()
+        proforma.save(update_fields=["Payment_Status", "ProformaInvoice_Status", "Updated_Date"])
+
+        if not renewal:
+            renewal = Renewal.objects.filter(
+                proformaInvoice_id=proforma, Is_Deleted=False
+            ).order_by("-id").first()
+
+        if fully_paid and renewal:
+            renewal.Payment_id = payment_obj
+            renewal.Payment_Status = "paid"
+            renewal.Renewal_Status = "paid"
+            renewal.Renewed_Date = timezone.now()
+            if resolved_actor:
+                renewal.Updated_By = resolved_actor
+            renewal.Updated_Date = timezone.now()
+            renewal.save(
+                update_fields=[
+                    "Payment_id",
+                    "Payment_Status",
+                    "Renewal_Status",
+                    "Renewed_Date",
+                    "Updated_By",
+                    "Updated_Date",
+                ]
+            )
+
+        if fully_paid and subscription:
+            subscription.Last_Payment_Status = "paid"
+            subscription.Renewal_Date = timezone.localdate()
+            subscription.Updated_Date = timezone.now()
+            subscription.save(update_fields=["Last_Payment_Status", "Renewal_Date", "Updated_Date"])
+
+    tenant_sync_status = "SKIPPED"
+    if fully_paid and (renewal or subscription):
+        tenant_sync_status = _sync_tenant_subscription_after_renewal(renewal, subscription)
+
+    return {
+        "duplicate": False,
+        "payment_id": payment_obj.Transaction_No,
+        "payment_db_id": payment_obj.id,
+        "proforma_status": proforma.Payment_Status,
+        "renewal_status": renewal.Renewal_Status if renewal else None,
+        "tenant_sync": tenant_sync_status,
+    }
+
+
 @method_decorator(csrf_exempt, name='dispatch')
 class RazorpayWebhookCRM(APIView):
 
@@ -10967,16 +11134,55 @@ class RazorpayWebhookCRM(APIView):
             print("NOTES:", notes)
 
             invoice_id = notes.get("invoice_id")
+            proforma_invoice_id = notes.get("proforma_invoice_id")
+            renewal_id = notes.get("renewal_id")
             account_id = notes.get("account_id")
 
-            if not invoice_id or not account_id:
+            if not account_id or (not invoice_id and not proforma_invoice_id):
                 return JsonResponse({"error": "Missing notes data"}, status=400)
 
-            # ================= FETCH =================
-            invoice = Invoice.objects.filter(id=invoice_id, Is_Deleted=False).first()
             account = Account.objects.filter(id=account_id, Is_Deleted=False).first()
+            if not account:
+                return JsonResponse({"error": "Invalid data"}, status=400)
 
-            if not invoice or not account:
+            # ================= PROFORMA / RENEWAL BRANCH =================
+            if proforma_invoice_id and not invoice_id:
+                proforma = ProformaInvoice.objects.filter(
+                    id=proforma_invoice_id, Is_Deleted=False
+                ).first()
+                if not proforma:
+                    return JsonResponse({"error": "Invalid data"}, status=400)
+
+                linked_renewal = (
+                    Renewal.objects.filter(id=renewal_id, Is_Deleted=False).first()
+                    if renewal_id
+                    else Renewal.objects.filter(proformaInvoice_id=proforma, Is_Deleted=False).order_by("-id").first()
+                )
+                result = _process_proforma_renewal_payment(
+                    proforma,
+                    account,
+                    payment_id=payment_id,
+                    amount=amount,
+                    payment_link_id=payment_link_id,
+                    signature=signature,
+                    renewal=linked_renewal,
+                )
+                if result.get("duplicate"):
+                    print("DUPLICATE PAYMENT")
+                    return JsonResponse({"message": "Already recorded"}, status=200)
+
+                print("========== WEBHOOK SUCCESS ==========")
+                return JsonResponse({
+                    "message": "Payment recorded successfully",
+                    "payment_id": payment_id,
+                    "renewal_status": result.get("renewal_status"),
+                    "tenant_sync": result.get("tenant_sync"),
+                })
+
+            # ================= EXISTING INVOICE BRANCH =================
+            invoice = Invoice.objects.filter(id=invoice_id, Is_Deleted=False).first()
+
+            if not invoice:
                 return JsonResponse({"error": "Invalid data"}, status=400)
 
             # ================= DUPLICATE CHECK =================
@@ -11049,6 +11255,74 @@ class RazorpayWebhookCRM(APIView):
         except Exception as e:
             print("WEBHOOK ERROR:", str(e))
             return JsonResponse({"error": str(e)}, status=500)
+
+
+class RenewalPaymentUpdateAPI(APIView):
+    """POST API to mark a renewal payment as paid and sync TenantSubscription on the user side."""
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data or {}
+            renewal_id = data.get("renewal_id") or data.get("Renewal_Id") or data.get("id")
+            proforma_invoice_id = data.get("proforma_invoice_id") or data.get("proformaInvoice_id")
+            payment_id = data.get("payment_id") or data.get("razorpay_payment_id")
+            payment_link_id = data.get("payment_link_id") or data.get("razorpay_order_id")
+            signature = data.get("razorpay_signature") or ""
+            amount = data.get("amount")
+
+            renewal = None
+            if renewal_id:
+                renewal = Renewal.objects.filter(id=renewal_id, Is_Deleted=False).first()
+                if not renewal:
+                    renewal = Renewal.objects.filter(Renewal_Id=str(renewal_id), Is_Deleted=False).first()
+
+            proforma = None
+            if proforma_invoice_id:
+                proforma = ProformaInvoice.objects.filter(id=proforma_invoice_id, Is_Deleted=False).first()
+            elif renewal and renewal.proformaInvoice_id_id:
+                proforma = renewal.proformaInvoice_id
+
+            if not renewal and not proforma:
+                return JsonResponse(
+                    {"status": False, "message": "renewal_id or proforma_invoice_id is required."},
+                    status=400,
+                )
+
+            if not proforma:
+                return JsonResponse(
+                    {"status": False, "message": "ProformaInvoice not found for renewal."},
+                    status=404,
+                )
+
+            if not renewal:
+                renewal = Renewal.objects.filter(
+                    proformaInvoice_id=proforma, Is_Deleted=False
+                ).order_by("-id").first()
+
+            account = (renewal.Customer_Id if renewal and renewal.Customer_Id_id else None) or proforma.Customer_Id
+            if not account:
+                return JsonResponse(
+                    {"status": False, "message": "Customer account not found."},
+                    status=404,
+                )
+
+            result = _process_proforma_renewal_payment(
+                proforma,
+                account,
+                payment_id=payment_id,
+                amount=amount,
+                payment_link_id=payment_link_id,
+                signature=signature,
+                renewal=renewal,
+            )
+
+            return JsonResponse({
+                "status": True,
+                "message": "Already recorded" if result.get("duplicate") else "Renewal payment updated successfully.",
+                "data": result,
+            }, status=200)
+        except Exception as e:
+            return JsonResponse({"status": False, "error": str(e)}, status=500)
 
 
 #==========================================================#

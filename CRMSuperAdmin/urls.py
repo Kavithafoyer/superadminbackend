@@ -269,6 +269,7 @@ path('AdditionalAddonUpdate/',AdditionalAddonUpdate.as_view()),
 path('CRMRazorpayFeeMail/',CRMRazorpayFeeMail.as_view()),
 
 path('RazorpayWebhookCRM/',RazorpayWebhookCRM.as_view()),
+path('RenewalPaymentUpdate/',RenewalPaymentUpdateAPI.as_view()),
 
 path('UserActivityCRUD/',UserActivityCRUD.as_view()),
 

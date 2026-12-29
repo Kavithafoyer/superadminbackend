@@ -2033,6 +2033,7 @@ class Renewal(models.Model):
     Rejected_Reason = models.TextField(null=True,blank=True)
     Payment_id = models.ForeignKey(Payments,on_delete=models.CASCADE,null=True,blank=True)
     Payment_Status = models.CharField(max_length=20,default="pending",blank=True,null= True)
+    TenantSubscription_Id = models.IntegerField(default=0, blank=True, null=True)
 
     # Unified Renewal Cycle & Modern Billing Links (additive)
     RENEWAL_MODE_CHOICES = [
@@ -8111,5 +8112,8 @@ class DataRetentionPolicyAuditLog(models.Model):
 
 
 
+# product_id = models.CharField(max_length=250, blank=True, default='')
+# subscription_extended = models.BooleanField(default=False,blank=True,null=True)
+# subscription_extended_id = models.CharField(max_length=250, blank=True, null=True, default='')
 
 
