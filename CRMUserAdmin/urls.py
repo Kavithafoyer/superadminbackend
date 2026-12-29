@@ -11,6 +11,7 @@ urlpatterns = [
     # Auth User CRUD
     path('login/',LoginAPI.as_view()),
     path('logout/',LogoutAPI.as_view()),
+    path('session-status/',SessionStatusAPI.as_view()),
     path('UserCRUD/',UserCRUD.as_view()),
     path('UserCRUD_GET/',UserCRUD_GET.as_view()),
     path('UserCRUD_mailid/',UserCRUD_mailid.as_view()),
@@ -18,6 +19,7 @@ urlpatterns = [
     path('UserAdditional/',UserAdditional.as_view()),
     path('Usersignup/',Usersignup.as_view()),
     path('InternalUsersDashboardKPI/',InternalUsersDashboardKPI.as_view(), name='internal-users-dashboard-kpi'),
+    path('RolesPermissionsDashboardKPI/',RolesPermissionsDashboardKPI.as_view(), name='roles-permissions-dashboard-kpi'),
     path('CRMUserarchive/',CRMUserarchive.as_view()),
     path('CRMUserlist/',CRMUserlist.as_view()),
     path('Userrole/',UserroleCRUD.as_view()),

@@ -193,6 +193,13 @@ class Partner(models.Model):
     Partner_Type = models.CharField(max_length=1000, blank=True, null=True)
     Lead_Id = models.ForeignKey('CRMSuperAdmin.Leads', on_delete=models.CASCADE, blank=True, null=True)
     Products = models.JSONField(default=list, blank=True, null=True)
+    Assigned_Tenants = models.JSONField(default=list, blank=True, null=True)
+    Address = models.TextField(blank=True, null=True)
+    State = models.CharField(max_length=64, blank=True, null=True)
+    Pincode = models.CharField(max_length=20, blank=True, null=True)
+    Agreement_Start_Date = models.DateField(blank=True, null=True)
+    Agreement_End_Date = models.DateField(blank=True, null=True)
+    Remarks = models.TextField(blank=True, null=True)
 
     class Meta:
         db_table = "Partner"

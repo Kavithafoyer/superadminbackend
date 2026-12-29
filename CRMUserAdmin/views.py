@@ -617,6 +617,49 @@ class UserAdditional(ListAPIView):
 
 
 
+class RolesPermissionsDashboardKPI(APIView):
+    """Live KPI counts for User & Access Management > Roles & Permissions cards."""
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from django.contrib.auth.models import Group, Permission
+        from django.db.models import Count
+
+        org_id = request.query_params.get('Organization_Id')
+        roles_qs = Group.objects.filter(Is_Deleted=False)
+        users_qs = User.objects.all()
+        if org_id not in (None, '', 'all', 'All'):
+            users_qs = users_qs.filter(Organization_Id=org_id)
+
+        total_roles = roles_qs.count()
+        active_roles = total_roles
+
+        users_assigned = users_qs.filter(groups__Is_Deleted=False).distinct().count()
+        total_permissions = Permission.objects.count()
+        modules_covered = Permission.objects.values('content_type_id').distinct().count()
+
+        role_user_counts = {}
+        user_filter = {'user__Organization_Id': org_id} if org_id not in (None, '', 'all', 'All') else {}
+        for row in roles_qs.annotate(
+            u_count=Count('user', filter=Q(**user_filter) if user_filter else None, distinct=True)
+        ).values('id', 'u_count'):
+            role_user_counts[str(row['id'])] = row['u_count']
+
+        return HttpResponse(
+            JSONRenderer().render({
+                'status': True,
+                'total_roles': total_roles,
+                'active_roles': active_roles,
+                'users_assigned': users_assigned,
+                'total_permissions': total_permissions,
+                'modules_covered': modules_covered,
+                'role_user_counts': role_user_counts,
+            }),
+            content_type='application/json',
+        )
+
+
 class Usersignup(ListAPIView):
     queryset = User.objects.all()
     authentication_classes = [JWTAuthentication]
@@ -718,7 +761,7 @@ class InternalUsersDashboardKPI(APIView):
 
     def get(self, request, *args, **kwargs):
         from django.contrib.auth.models import Group
-        from CRMSuperAdmin.models import AccessGroup
+        from CRMSuperAdmin.models import AccessGroup, SuperAdminRole
 
         org_id = request.query_params.get('Organization_Id')
         qs = User.objects.all()
@@ -731,7 +774,7 @@ class InternalUsersDashboardKPI(APIView):
         active_users = qs.filter(is_active=True).count()
         pending_approvals = qs.filter(is_active=False, last_login__isnull=True).count()
         suspended = qs.filter(is_active=False, last_login__isnull=False).count()
-        roles_count = Group.objects.count()
+        roles_count = SuperAdminRole.objects.filter(is_active=True).count() or Group.objects.count()
         access_groups_count = ag_qs.count()
 
         return HttpResponse(
@@ -1576,7 +1619,7 @@ def SendMail(subject, From, To,Cc, Body, Host, Port, Password):
     mail['Cc'] = ', '.join(Cc)
     mail['Disposition-Notification-To'] = From
     mail['Return-Receipt-To'] = From
-    body = MIMEText(Body, 'html')
+    body = MIMEText(Body, 'html', 'utf-8')
     mail.attach(body)
     context = ssl.create_default_context()
     with smtplib.SMTP_SSL(Host, Port, context=context) as server:
@@ -1598,7 +1641,7 @@ def SendMail(subject, From, To,Cc, Body, Host, Port, Password):
 #     mail['To'] = To
 #     mail['Disposition-Notification-To'] = From
 #     mail['Return-Receipt-To'] = From
-#     body = MIMEText(Body, 'html')
+#     body = MIMEText(Body, 'html', 'utf-8')
 #     mail.attach(body)
 #     context = ssl.create_default_context()
 #     # context.check_hostname = False
@@ -1625,7 +1668,7 @@ def SendMailOTP(subject, From, To, Body, Host, Port, Password, retries=3):
     mail['To'] = To
     mail['Disposition-Notification-To'] = From
     mail['Return-Receipt-To'] = From
-    body = MIMEText(Body, 'html')
+    body = MIMEText(Body, 'html', 'utf-8')
     mail.attach(body)
     context = ssl.create_default_context()
 
@@ -1660,7 +1703,7 @@ def SendMailC(subject, From, To,  Body, Host, Port, Password):
     mail['To'] = ', '.join(To)  # Join multiple recipients with comma and space
     mail['Disposition-Notification-To'] = From
     mail['Return-Receipt-To'] = From
-    body = MIMEText(Body, 'html')
+    body = MIMEText(Body, 'html', 'utf-8')
     mail.attach(body)
     context = ssl.create_default_context()
     with smtplib.SMTP_SSL(Host, Port, context=context) as server:
@@ -3649,7 +3692,7 @@ class SignupUsers(APIView):
 #     # mail['To'] = ', '.join(To)  # Join multiple recipients with comma and space
 #     mail['Disposition-Notification-To'] = From
 #     mail['Return-Receipt-To'] = From
-#     body = MIMEText(Body, 'html')
+#     body = MIMEText(Body, 'html', 'utf-8')
 #     mail.attach(body)
 #     context = ssl.create_default_context()
 #     print('SendMailUser 123')
@@ -3678,7 +3721,7 @@ def SendMailUser(subject, From, To, Body, Host, Port, Password):
     mail['To'] = To
     mail['Disposition-Notification-To'] = From
     mail['Return-Receipt-To'] = From
-    body = MIMEText(Body, 'html')
+    body = MIMEText(Body, 'html', 'utf-8')
     mail.attach(body)
 
     context = ssl.create_default_context()
@@ -4569,13 +4612,10 @@ class UserCreate(APIView):
             invite_payload = {
                 "Organization_Id": data['Organization_Id'],
                 "email": data['email'],
-                "UserType": data['UserType'],
-                "Url": data['Url'],
+                "UserType": data.get('UserType', 'User'),
                 "groups": data.get('groups', []),
-                "user_permissions": data.get('user_permissions', []),
-                "Created_by": data['Created_by'],
+                "Created_by": data.get('Created_by'),
                 "Tenant": Tenant,
-                "CounselorCourse": data.get("CounselorCourse", []),
                 "Designation": data.get('Designation', ''),
                 "role": data.get("role", "User")
             }
@@ -4587,18 +4627,9 @@ class UserCreate(APIView):
                 invite_payload,
                 salt="invite-user"
             )
-            # -----------------------------------
-            # Registration URL
-            # -----------------------------------
-            # registration_link = (
-            #     f"https://backend.crmfarm.app/"
-            #     f"{Tenant}/useradmin/UserReg/?token={token}" 
-            # )
-            frontend_url = data.get("Url")
-
-            registration_link = (
-                f"{frontend_url}?token={token}"
-            )
+            frontend_url = str(data.get("Url") or "").strip().rstrip("?")
+            sep = "&" if "?" in frontend_url else "?"
+            registration_link = f"{frontend_url}{sep}{urlencode({'token': token})}"
 
             # -----------------------------------
             # Replace URL in mail template
@@ -4696,7 +4727,7 @@ def userreg(request, *args, **kwargs):
     try:
         print("Incoming request for user registration")
 
-        token = request.GET.get('token')
+        token = str(request.GET.get('token') or '').strip().replace(' ', '').replace('\n', '').replace('\r', '')
 
         if not token:
             return HttpResponseBadRequest("Missing token")
@@ -4887,13 +4918,46 @@ class UserUpdate(APIView):
             pswrepeat = data.get('pswrepeat')
 
             if psw != pswrepeat:
-
                 return Response(
                     {"error": "Password and Re-type Password do not match"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            validate_password(password=psw, user=None)
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            from CRMSuperAdmin.models import LoginPolicy
+            import re as re_mod
+
+            policy = None
+            org_id = user_data.get('Organization_Id')
+            if org_id:
+                policy = LoginPolicy.objects.filter(Organization_Id_id=org_id).first()
+
+            policy_errors = []
+            if policy:
+                if len(psw or '') < policy.Min_Password_Length:
+                    policy_errors.append(f"Password must be at least {policy.Min_Password_Length} characters long.")
+                if policy.Require_Uppercase and not re_mod.search(r'[A-Z]', psw or ''):
+                    policy_errors.append("Password must contain at least one uppercase letter.")
+                if policy.Require_Lowercase and not re_mod.search(r'[a-z]', psw or ''):
+                    policy_errors.append("Password must contain at least one lowercase letter.")
+                if policy.Require_Number and not re_mod.search(r'\d', psw or ''):
+                    policy_errors.append("Password must contain at least one number.")
+                if policy.Require_Special_Character and not re_mod.search(r'[^A-Za-z0-9]', psw or ''):
+                    policy_errors.append("Password must contain at least one special character.")
+
+            if policy_errors:
+                return Response(
+                    {"error": " ".join(policy_errors)},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            try:
+                validate_password(password=psw, user=None)
+            except DjangoValidationError as ve:
+                return Response(
+                    {"error": " ".join(ve.messages)},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
             user_data['password'] = make_password(psw)
 
@@ -4912,6 +4976,9 @@ class UserUpdate(APIView):
             # -----------------------------
             # Create User
             # -----------------------------
+            if not user_data.get('UserId'):
+                last_uid = UserAdmin.objects.order_by('-id').values_list('id', flat=True).first() or 0
+                user_data['UserId'] = f"USR-{last_uid + 1}"
             new_user = UserAdmin.objects.create(**user_data)
 
             # -----------------------------
@@ -6855,49 +6922,354 @@ from .models import UserSession
 
 
 class LoginAPI(APIView):
-    def post(self, request, *args, **kwargs):
-        serializer = CustomTokenObtainPairSerializer(
-            data=request.data)
-        serializer.is_valid(raise_exception=True)
-        response_data = serializer.validated_data
-        # -----------------------------------
-        # Authenticated user
-        # -----------------------------------
-        user = serializer.user
-        # -----------------------------------
-        # Tokens
-        # -----------------------------------
-        access_token = response_data["access_token"]
+    def _get_client_ip(self, request):
+        for header in ('HTTP_CF_CONNECTING_IP', 'HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR'):
+            val = request.META.get(header)
+            if val:
+                return val.split(',')[0].strip()
+        return request.META.get('REMOTE_ADDR')
 
-        refresh_token = response_data["refresh_token"]
-        # -----------------------------------
-        # Device Info
-        # -----------------------------------
-        user_agent_string = request.META.get(
-            'HTTP_USER_AGENT',
-            '')
+    def _resolve_location(self, ip_address):
+        if not ip_address:
+            return 'Unknown'
+        import ipaddress as ip_mod
+        try:
+            ip_obj = ip_mod.ip_address(ip_address)
+            if ip_obj.is_loopback:
+                return 'Localhost (Dev)'
+            if ip_obj.is_private:
+                return 'Private Network'
+        except ValueError:
+            if ip_address in ('127.0.0.1', '::1', 'localhost'):
+                return 'Localhost (Dev)'
+        try:
+            import urllib.request
+            import json as json_mod
+            req = urllib.request.Request(
+                f'http://ip-api.com/json/{ip_address}?fields=status,city,countryCode',
+                headers={'User-Agent': 'PegattoSuperAdmin/1.0'},
+            )
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                payload = json_mod.loads(resp.read().decode('utf-8'))
+                if payload.get('status') == 'success':
+                    city = payload.get('city') or ''
+                    country = payload.get('countryCode') or ''
+                    loc = ', '.join(p for p in (city, country) if p)
+                    if loc:
+                        return loc
+        except Exception:
+            pass
+        return 'Unknown'
+
+    def _find_target_user(self, data):
+        identifier = (
+            data.get('username')
+            or data.get('email')
+            or data.get('Login_Identifier')
+            or ''
+        ).strip()
+        if not identifier:
+            return None, ''
+        user = User.objects.filter(username=identifier).first() or User.objects.filter(email__iexact=identifier).first()
+        return user, identifier
+
+    def _log_login_activity(self, user, identifier, ip_address, location, device, browser, login_status, failure_reason=''):
+        try:
+            from CRMSuperAdmin.models import LoginActivity
+            org_id = getattr(user, 'Organization_Id', None) if user else None
+            LoginActivity.objects.create(
+                Organization_Id_id=org_id,
+                User_Id=user,
+                Login_Identifier=identifier or (getattr(user, 'username', None) if user else ''),
+                IP_Address=ip_address,
+                Location=location or '',
+                Device=device or '',
+                Browser=browser or '',
+                Login_Status=login_status,
+                Failure_Reason=failure_reason or '',
+            )
+        except Exception:
+            pass
+
+    def post(self, request, *args, **kwargs):
+        user_agent_string = request.META.get('HTTP_USER_AGENT', '')
         user_agent = parse(user_agent_string)
-        ip_address = request.META.get(
-            'REMOTE_ADDR')
+        ip_address = self._get_client_ip(request)
+        location = self._resolve_location(ip_address)
+        raw_device = getattr(user_agent.device, 'family', '') or ''
+        device_name = 'Desktop' if raw_device in ('', 'Other') else raw_device
+        browser_name = f"{getattr(user_agent.browser, 'family', '') or 'Unknown'} / {getattr(user_agent.os, 'family', '') or 'Unknown'}"
+
+        target_user, identifier = self._find_target_user(request.data)
+
+        from CRMSuperAdmin.models import LoginPolicy, SecuritySettings, LoginActivity
+        policy = None
+        sec_settings = None
+        if target_user and getattr(target_user, 'Organization_Id', None):
+            policy = LoginPolicy.objects.filter(Organization_Id_id=target_user.Organization_Id).first()
+            sec_settings = SecuritySettings.objects.filter(Organization_Id_id=target_user.Organization_Id).first()
+
+        # Check Account Lockout Policy before authenticating
+        if target_user and policy and policy.Max_Login_Attempts > 0 and policy.Account_Lockout_Minutes > 0:
+            lock_window = timezone.now() - timedelta(minutes=policy.Account_Lockout_Minutes)
+            last_success = (
+                LoginActivity.objects.filter(
+                    User_Id=target_user,
+                    Login_Status__iexact='Success',
+                    Login_Date__gte=lock_window,
+                )
+                .order_by('-Login_Date')
+                .first()
+            )
+            since = last_success.Login_Date if last_success else lock_window
+            failed_qs = LoginActivity.objects.filter(
+                User_Id=target_user,
+                Login_Status__iexact='Failed',
+                Login_Date__gt=since if last_success else since,
+            )
+            if failed_qs.count() >= policy.Max_Login_Attempts:
+                self._log_login_activity(
+                    target_user,
+                    identifier,
+                    ip_address,
+                    location,
+                    device_name,
+                    browser_name,
+                    'Failed',
+                    f'Account locked for {policy.Account_Lockout_Minutes} minutes after {policy.Max_Login_Attempts} failed attempts',
+                )
+                return Response(
+                    {
+                        "detail": f"Account is temporarily locked due to {policy.Max_Login_Attempts} failed login attempts. Try again after {policy.Account_Lockout_Minutes} minutes."
+                    },
+                    status=status.HTTP_423_LOCKED,
+                )
+
+        serializer = CustomTokenObtainPairSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except Exception:
+            self._log_login_activity(
+                target_user,
+                identifier,
+                ip_address,
+                location,
+                device_name,
+                browser_name,
+                'Failed',
+                'Invalid credentials',
+            )
+            if target_user and policy and policy.Max_Login_Attempts > 0 and policy.Account_Lockout_Minutes > 0:
+                lock_window = timezone.now() - timedelta(minutes=policy.Account_Lockout_Minutes)
+                last_success = (
+                    LoginActivity.objects.filter(
+                        User_Id=target_user,
+                        Login_Status__iexact='Success',
+                        Login_Date__gte=lock_window,
+                    )
+                    .order_by('-Login_Date')
+                    .first()
+                )
+                since = last_success.Login_Date if last_success else lock_window
+                failed_count = LoginActivity.objects.filter(
+                    User_Id=target_user,
+                    Login_Status__iexact='Failed',
+                    Login_Date__gt=since if last_success else since,
+                ).count()
+                remaining = max(0, policy.Max_Login_Attempts - failed_count)
+                if remaining > 0:
+                    msg = (
+                        f"Invalid credentials. {remaining} login attempt(s) remaining "
+                        f"before your account is locked for {policy.Account_Lockout_Minutes} minutes."
+                    )
+                else:
+                    msg = (
+                        f"Invalid credentials. Your account is now locked for {policy.Account_Lockout_Minutes} "
+                        f"minutes due to {policy.Max_Login_Attempts} failed login attempts."
+                    )
+                return Response({"detail": msg, "remaining_attempts": remaining}, status=status.HTTP_401_UNAUTHORIZED)
+            raise
+
+        response_data = serializer.validated_data
+        user = serializer.user
+        access_token = response_data["access_token"]
+        refresh_token = response_data["refresh_token"]
         session_id = str(uuid.uuid4())
-        # -----------------------------------
-        # Create Session
-        # -----------------------------------
+
+        # Enforce Max Concurrent Sessions (send OTP on new device; verifying OTP logs out old device(s))
+        if policy and policy.Max_Concurrent_Sessions > 0:
+            active_cutoff = timezone.now() - timedelta(hours=24)
+            active_sessions = list(
+                UserSession.objects.filter(
+                    user=user,
+                    is_logged_in=True,
+                    last_activity__gte=active_cutoff,
+                ).order_by('login_time')
+            )
+            if len(active_sessions) >= policy.Max_Concurrent_Sessions:
+                otp_code = str(request.data.get('otp') or '').strip()
+                challenge_id = str(request.data.get('challenge_id') or '').strip()
+                from django.core.cache import cache
+
+                if not otp_code or not challenge_id:
+                    import random
+                    from django.core.mail import send_mail
+
+                    new_challenge_id = str(uuid.uuid4())
+                    generated_otp = f"{random.randint(100000, 999999)}"
+                    cache.set(
+                        f"concurrent_login_otp:{new_challenge_id}",
+                        {"user_id": user.id, "otp": generated_otp},
+                        timeout=300,
+                    )
+                    recipient = getattr(user, 'email', None)
+                    if recipient:
+                        try:
+                            display_name = (
+                                f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip()
+                                or getattr(user, 'username', '')
+                                or 'User'
+                            )
+                            login_time_str = timezone.localtime(timezone.now()).strftime('%d %b %Y, %I:%M %p')
+                            html_otp_body = f"""
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:24px;background-color:#f5f3ff;font-family:'Segoe UI',Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e9d5ff;box-shadow:0 8px 24px rgba(98,34,204,0.08);">
+    <tr>
+      <td style="background:linear-gradient(135deg,#6222cc 0%,#4f46e5 100%);padding:24px 28px;color:#ffffff;">
+        <div style="font-size:12px;letter-spacing:1.2px;text-transform:uppercase;opacity:0.85;font-weight:600;">Pegatto SuperAdmin Security</div>
+        <div style="font-size:20px;font-weight:700;margin-top:4px;">New Device Login Verification</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:28px;">
+        <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Hello <strong>{display_name}</strong>,</p>
+        <p style="margin:0 0 18px;font-size:13px;line-height:1.6;color:#475569;">
+          A sign-in attempt was detected from a new device while your concurrent session limit
+          (<strong>{policy.Max_Concurrent_Sessions}</strong>) is already active. Use the one-time verification code below to continue and sign out older device(s).
+        </p>
+
+        <div style="background:linear-gradient(135deg,#faf5ff 0%,#eef2ff 100%);border:2px dashed #8b5cf6;border-radius:14px;padding:20px;text-align:center;margin:20px 0;">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:1.4px;color:#6222cc;font-weight:700;margin-bottom:8px;">Your Verification OTP</div>
+          <div style="font-size:34px;font-weight:800;letter-spacing:8px;color:#4c1d95;font-family:'Courier New',monospace;">{generated_otp}</div>
+          <div style="font-size:11px;color:#64748b;margin-top:8px;">Valid for <strong>5 minutes</strong></div>
+        </div>
+
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 16px;font-size:12px;color:#334155;margin-bottom:18px;">
+          <tr><td style="padding:4px 0;color:#64748b;width:110px;">Device / Browser</td><td style="padding:4px 0;font-weight:600;">{device_name} / {browser_name}</td></tr>
+          <tr><td style="padding:4px 0;color:#64748b;">IP &amp; Location</td><td style="padding:4px 0;font-weight:600;">{ip_address or 'Unknown'} ({location})</td></tr>
+          <tr><td style="padding:4px 0;color:#64748b;">Detected At</td><td style="padding:4px 0;font-weight:600;">{login_time_str}</td></tr>
+        </table>
+
+        <div style="background:#fffbeb;border-left:4px solid #f59e0b;border-radius:8px;padding:12px 14px;font-size:12px;color:#92400e;line-height:1.5;">
+          <strong>Security Notice:</strong> Entering this OTP will log out your older active session(s). If you did not initiate this login, ignore this email and change your password immediately.
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <td style="background:#f8fafc;padding:14px 28px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;text-align:center;">
+        &copy; 2026 Pegatto SuperAdmin &bull; Automated Security Notification
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+                            send_mail(
+                                subject="Pegatto SuperAdmin - Login Verification OTP",
+                                message=(
+                                    f"Hello {display_name},\n\n"
+                                    f"A login attempt was detected on a new device while your concurrent session limit "
+                                    f"({policy.Max_Concurrent_Sessions}) is reached.\n\n"
+                                    f"Your verification OTP is: {generated_otp}\n"
+                                    f"This OTP is valid for 5 minutes. Entering this OTP will sign you in and log out your older active device(s).\n\n"
+                                    f"If this was not you, please change your password immediately."
+                                ),
+                                from_email=getattr(settings, 'EMAIL_HOST_USER', None),
+                                recipient_list=[recipient],
+                                html_message=html_otp_body,
+                                fail_silently=False,
+                            )
+                        except Exception as mail_err:
+                            print(f"[LoginAPI] Concurrent OTP email error for {recipient}: {mail_err}")
+                    return Response(
+                        {
+                            "otp_required": True,
+                            "challenge_id": new_challenge_id,
+                            "email": recipient or "",
+                            "max_concurrent_sessions": policy.Max_Concurrent_Sessions,
+                            "message": (
+                                f"Concurrent session limit ({policy.Max_Concurrent_Sessions}) reached. "
+                                f"A 6-digit OTP has been sent to {recipient or 'your registered email'}. "
+                                f"Verify the OTP to sign in and log out older device(s)."
+                            ),
+                        },
+                        status=status.HTTP_200_OK,
+                    )
+
+                cached = cache.get(f"concurrent_login_otp:{challenge_id}")
+                if not cached or cached.get("user_id") != user.id or str(cached.get("otp")) != otp_code:
+                    self._log_login_activity(
+                        user,
+                        identifier,
+                        ip_address,
+                        location,
+                        device_name,
+                        browser_name,
+                        'Failed',
+                        'Invalid or expired concurrent session OTP',
+                    )
+                    return Response(
+                        {"detail": "Invalid or expired OTP. Please try again."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                cache.delete(f"concurrent_login_otp:{challenge_id}")
+                excess = len(active_sessions) - (policy.Max_Concurrent_Sessions - 1)
+                if excess > 0:
+                    old_sessions = active_sessions[:excess]
+                    old_ids = [s.id for s in old_sessions]
+                    UserSession.objects.filter(id__in=old_ids).update(
+                        is_logged_in=False,
+                        logout_time=timezone.now(),
+                    )
+
+        # Create Session (respect Device_Tracking if configured, always create session for auth)
         UserSession.objects.create(
             user=user,
             access_token=access_token,
             refresh_token=refresh_token,
             session_id=session_id,
-            device_name=user_agent.device.family,
+            device_name=device_name,
             browser=user_agent.browser.family,
             os=user_agent.os.family,
             ip_address=ip_address,
-            is_logged_in=True)
-        # -----------------------------------
-        # Final Response
-        # -----------------------------------
+            location=location,
+            is_logged_in=True,
+        )
+
+        self._log_login_activity(
+            user,
+            identifier,
+            ip_address,
+            location,
+            device_name,
+            browser_name,
+            'Success',
+            '',
+        )
+
         response_data["session_id"] = session_id
-        return Response(response_data,status=status.HTTP_200_OK)
+        if policy or sec_settings:
+            response_data["security_policy"] = {
+                "idle_timeout_minutes": policy.Idle_Timeout_Minutes if policy else 30,
+                "max_concurrent_sessions": policy.Max_Concurrent_Sessions if policy else 2,
+                "remember_me": sec_settings.Remember_Me if sec_settings else True,
+                "enforce_https": sec_settings.Enforce_HTTPS if sec_settings else True,
+            }
+        return Response(response_data, status=status.HTTP_200_OK)
 
 
 from django.utils.timezone import now
@@ -6910,6 +7282,19 @@ from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import UserSession
+
+
+class SessionStatusAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        session_id = request.query_params.get('session_id') or request.headers.get('Session-Id')
+        if not session_id:
+            return Response({"is_logged_in": True}, status=status.HTTP_200_OK)
+        row = UserSession.objects.filter(session_id=session_id, user=request.user).values('is_logged_in').first()
+        if row is None:
+            return Response({"is_logged_in": True}, status=status.HTTP_200_OK)
+        return Response({"is_logged_in": bool(row['is_logged_in'])}, status=status.HTTP_200_OK)
 
 
 class LogoutAPI(APIView):

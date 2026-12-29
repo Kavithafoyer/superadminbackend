@@ -17986,7 +17986,7 @@ class AddonPricingCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             user = request.user
             if user.is_authenticated:
                 data['Created_By'] = user.id
@@ -18020,7 +18020,7 @@ class AddonPricingCRUD(APIView):
 
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             record_id = data.get('id') or data.get('AddonPricing_Id')
             module = AddonPricing.objects.filter(Q(id=record_id) | Q(AddonPricing_Id=record_id)).first()
             if not module:
@@ -18791,7 +18791,7 @@ class AddonPriceHistoryCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             if not data.get('Changed_By'):
                 admin_user = UserAdmin.objects.first()
                 if admin_user:
@@ -22409,7 +22409,7 @@ class ProductPricingCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             req_id = str(data.get('Pricing_Id') or '').strip()
             if not req_id or ProductPricing.objects.filter(Pricing_Id__iexact=req_id).exists():
                 data['Pricing_Id'] = _next_product_pricing_id()
@@ -48573,109 +48573,216 @@ class IntegrationOverviewDashboardAPI(APIView):
 # Product Admin Access :-
 
 
+def _log_product_admin_audit(request, instance, activity, details, old_data=None, new_data=None, is_critical=False):
+    try:
+        actor = request.user if request.user and request.user.is_authenticated else None
+        actor_name = (actor.get_full_name().strip() or actor.get_username()) if actor else 'System'
+        AdminActivityLog.objects.create(
+            Organization_Id=instance.Organization_Id,
+            User_Id=actor,
+            User_Name=actor_name,
+            Activity=activity,
+            Module='Product Admin Access',
+            Details=details,
+            Record_Id=str(instance.id),
+            Old_Data=old_data or {},
+            New_Data=new_data or {},
+            IP_Address=request.META.get('REMOTE_ADDR'),
+            Status='Success',
+            Is_Critical=is_critical,
+        )
+    except Exception:
+        pass
+
+
 class ProductAdminAccessCRUD(APIView):
-    def post(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            serialize=ProductAdminAccessSerializer(data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+    def _resolve_superadmin_role(self, data):
+        sa_role_id = data.pop('SuperAdmin_Role_Id', None)
+        role_name = str(data.pop('Role_Name', '') or '').strip()
+        if sa_role_id:
+            sa_role = SuperAdminRole.objects.filter(pk=sa_role_id).first()
+            if sa_role:
+                grp, _ = Group.objects.get_or_create(name=sa_role.name)
+                data['Role_Id'] = grp.pk
+        elif role_name and not data.get('Role_Id'):
+            grp, _ = Group.objects.get_or_create(name=role_name)
+            data['Role_Id'] = grp.pk
+        return data
 
-    def get(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=ProductAdminAccess.objects.get(id=data['id'])
-            serialize=ProductAdminAccessSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+    def _base_qs(self):
+        return ProductAdminAccess.objects.filter(Is_Deleted=False).select_related(
+            'Organization_Id', 'User_Id', 'Product_Id', 'Role_Id', 'Created_By', 'Updated_By'
+        ).prefetch_related('Assigned_Tenants', 'Modules', 'Permissions', 'Role_Id__permissions')
 
-    def put(self,request,*args,**kwargs):
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=ProductAdminAccess.objects.get(id=data['id'])
-            serialize=ProductAdminAccessSerializer(instance=module,data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
+            user_org = getattr(request.user, 'Organization_Id', None) if request.user and request.user.is_authenticated else None
+            if user_org and not data.get('Organization_Id'):
+                data['Organization_Id'] = user_org
+            if request.user and request.user.is_authenticated:
+                data['Created_By'] = request.user.id
+                data['Updated_By'] = request.user.id
+            serialize = ProductAdminAccessSerializer(data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            obj = serialize.save()
+            _log_product_admin_audit(
+                request, obj, 'Assign Product Admin',
+                f'Assigned {obj.User_Id.email} as {obj.Role_Id.name} on {obj.Product_Id.Product_Name}',
+                new_data={'Product_Id': obj.Product_Id_id, 'User_Id': obj.User_Id_id, 'Role_Id': obj.Role_Id_id, 'Access_Scope': obj.Access_Scope},
+            )
+            return Response(ProductAdminAccessSerializer(obj).data, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=ProductAdminAccess.objects.get(id=data['id'])
-            serialize=ProductAdminAccessSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = self._base_qs().get(id=data['id'])
+            return Response(ProductAdminAccessSerializer(module).data, status=status.HTTP_200_OK)
+        except ProductAdminAccess.DoesNotExist:
+            return Response({"Error": "Assignment not found."}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-
-    def delete(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=ProductAdminAccess.objects.get(id=data['id'])
-            serialize=ProductAdminAccessSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
+            module = self._base_qs().get(id=data['id'])
+            old_snapshot = {'Role_Id': module.Role_Id_id, 'Access_Scope': module.Access_Scope, 'is_active': module.is_active}
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serialize = ProductAdminAccessSerializer(instance=module, data=data)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            obj = serialize.save()
+            _log_product_admin_audit(
+                request, obj, 'Update Product Admin Access',
+                f'Updated assignment #{obj.id} on {obj.Product_Id.Product_Name}',
+                old_data=old_snapshot,
+                new_data={'Role_Id': obj.Role_Id_id, 'Access_Scope': obj.Access_Scope, 'is_active': obj.is_active},
+            )
+            return Response(ProductAdminAccessSerializer(obj).data, status=status.HTTP_200_OK)
+        except ProductAdminAccess.DoesNotExist:
+            return Response({"Error": "Assignment not found."}, status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, *args, **kwargs):
+        try:
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
+            module = self._base_qs().get(id=data['id'])
+            old_snapshot = {'Role_Id': module.Role_Id_id, 'Access_Scope': module.Access_Scope, 'is_active': module.is_active, 'Status': module.Status}
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            serialize = ProductAdminAccessSerializer(instance=module, data=data, partial=True)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            obj = serialize.save()
+            _log_product_admin_audit(
+                request, obj, 'Update Product Admin Access',
+                f'Updated assignment #{obj.id} ({obj.Status})',
+                old_data=old_snapshot,
+                new_data={'Role_Id': obj.Role_Id_id, 'Access_Scope': obj.Access_Scope, 'is_active': obj.is_active, 'Status': obj.Status},
+            )
+            return Response(ProductAdminAccessSerializer(obj).data, status=status.HTTP_200_OK)
+        except ProductAdminAccess.DoesNotExist:
+            return Response({"Error": "Assignment not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = self._base_qs().get(id=data['id'])
+            update_payload = {"Is_Deleted": True, "is_active": False, "Status": "Revoked"}
+            if request.user and request.user.is_authenticated:
+                update_payload['Updated_By'] = request.user.id
+            serialize = ProductAdminAccessSerializer(module, update_payload, partial=True)
+            if not serialize.is_valid():
+                return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
+            obj = serialize.save()
+            _log_product_admin_audit(
+                request, obj, 'Revoke Product Admin Access',
+                f'Revoked access for {obj.User_Id.email} on {obj.Product_Id.Product_Name}',
+                old_data={'is_active': True},
+                new_data={'is_active': False, 'Status': 'Revoked'},
+                is_critical=True,
+            )
+            return Response(ProductAdminAccessSerializer(obj).data, status=status.HTTP_200_OK)
+        except ProductAdminAccess.DoesNotExist:
+            return Response({"Error": "Assignment not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class ProductAdminAccessListwithPagination(ListAPIView):
     queryset = ProductAdminAccess.objects.all()
     serializer_class = ProductAdminAccessSerializer
-    # pagination_class = CustomPagination
+
     def get_queryset(self):
         try:
-            data=self.request.headers
-            module=ProductAdminAccess.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-            return module
+            qs = ProductAdminAccess.objects.filter(Is_Deleted=False).select_related(
+                'Organization_Id', 'User_Id', 'Product_Id', 'Role_Id', 'Created_By', 'Updated_By'
+            ).prefetch_related('Assigned_Tenants', 'Modules', 'Permissions', 'Role_Id__permissions').order_by('-id')
+
+            product_id = self.request.query_params.get('Product_Id')
+            if product_id not in (None, '', 'All', 'all'):
+                qs = qs.filter(Product_Id_id=product_id)
+
+            is_active = self.request.query_params.get('is_active')
+            if is_active not in (None, '', 'All', 'all'):
+                qs = qs.filter(is_active=(str(is_active).lower() == 'true'))
+
+            search = (self.request.query_params.get('search') or '').strip()
+            if search:
+                qs = qs.filter(
+                    Q(User_Id__first_name__icontains=search)
+                    | Q(User_Id__last_name__icontains=search)
+                    | Q(User_Id__email__icontains=search)
+                    | Q(User_Id__username__icontains=search)
+                    | Q(Role_Id__name__icontains=search)
+                    | Q(Access_Scope__icontains=search)
+                )
+            return qs
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while fetching Product Admin Access: {str(e)}")
 
 
 class ProductAdminAccessSearch(ListAPIView):
-    queryset=ProductAdminAccess.objects.all()
+    queryset = ProductAdminAccess.objects.all()
     serializer_class = ProductAdminAccessSerializer
 
     def get_queryset(self):
         try:
-            data = self.request.GET.get('search')
-            module = ProductAdminAccess.objects.filter(
-                (
-                    Q(Access_Scope__icontains=data) |
-                    Q(Status__icontains=data)
-                ) & Q(Is_Deleted=False)
-            )
-            return module
+            data = (self.request.GET.get('search') or '').strip()
+            qs = ProductAdminAccess.objects.filter(Is_Deleted=False).select_related(
+                'Organization_Id', 'User_Id', 'Product_Id', 'Role_Id', 'Created_By', 'Updated_By'
+            ).prefetch_related('Assigned_Tenants', 'Modules', 'Permissions', 'Role_Id__permissions').order_by('-id')
+            if data:
+                qs = qs.filter(
+                    Q(Access_Scope__icontains=data)
+                    | Q(Status__icontains=data)
+                    | Q(User_Id__first_name__icontains=data)
+                    | Q(User_Id__email__icontains=data)
+                    | Q(Role_Id__name__icontains=data)
+                )
+            return qs
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while searching Product Admin Access: {str(e)}")
 
 
 class ProductAdminAccesslistwithoutpaginaton(APIView):
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = ProductAdminAccess.objects.filter(Is_Deleted=False)
-        serialize = ProductAdminAccessSerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+    def get(self, request, *args, **kwargs):
+        qs = ProductAdminAccess.objects.filter(Is_Deleted=False).select_related(
+            'Organization_Id', 'User_Id', 'Product_Id', 'Role_Id', 'Created_By', 'Updated_By'
+        ).prefetch_related('Assigned_Tenants', 'Modules', 'Permissions', 'Role_Id__permissions').order_by('-id')
+        product_id = request.query_params.get('Product_Id')
+        if product_id not in (None, '', 'All', 'all'):
+            qs = qs.filter(Product_Id_id=product_id)
+        serialize = ProductAdminAccessSerializer(qs, many=True)
+        return Response(serialize.data, status=status.HTTP_200_OK)
 
 
 class ProductAdminAccessFilter(ListAPIView):
@@ -48708,53 +48815,45 @@ class ProductAdminDashboard(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            organization_id = request.user.Organization_Id_id
+            from django.utils import timezone
+            today = timezone.localdate()
+            organization_id = getattr(request.user, 'Organization_Id', None) if request.user and request.user.is_authenticated else None
+            param_org = request.query_params.get('Organization_Id')
+            if not organization_id and param_org not in (None, ''):
+                organization_id = param_org
 
-            products = ProductMaster.objects.filter(
-                Is_Deleted=False
-            )
+            products = ProductMaster.objects.filter(Is_Deleted=False)
 
             admin_access = ProductAdminAccess.objects.filter(
-                Organization_Id_id=organization_id,
                 Is_Deleted=False,
                 User_Id__is_active=True,
-                Product_Id__Is_Deleted=False
+                Product_Id__Is_Deleted=False,
+                Role_Id__Is_Deleted=False,
             )
+            if organization_id:
+                admin_access = admin_access.filter(Organization_Id_id=organization_id)
 
             active_access = admin_access.filter(
                 is_active=True
+            ).exclude(Status='Revoked').filter(
+                Q(Effective_From__isnull=True) | Q(Effective_From__lte=today),
+                Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
             )
 
             data = {
                 "Total_Products": products.count(),
-
                 "Product_Admins": active_access.filter(
-                    Role_Id__name__iexact="Product Admin"
+                    Role_Id__name__icontains="Product Admin"
                 ).values("User_Id").distinct().count(),
-
-                "Users_With_Product_Access": active_access.values(
-                    "User_Id"
-                ).distinct().count(),
-
-                "Admin_Roles": active_access.values(
-                    "Role_Id"
-                ).distinct().count(),
-
-                "Active_Assignments": active_access.count()
+                "Users_With_Product_Access": active_access.values("User_Id").distinct().count(),
+                "Admin_Roles": Group.objects.filter(Is_Deleted=False).count(),
+                "Active_Assignments": active_access.count(),
             }
 
-            return HttpResponse(
-                JSONRenderer().render(data),
-                content_type='application/json',
-                status=status.HTTP_200_OK
-            )
+            return Response(data, status=status.HTTP_200_OK)
 
         except Exception as e:
-            return HttpResponse(
-                JSONRenderer().render({"Error": str(e)}),
-                content_type='application/json',
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 from django.db.models import Count
@@ -48764,25 +48863,33 @@ class ProductWithAdminCount(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            organization_id = request.user.Organization_Id_id
+            from django.utils import timezone
+            today = timezone.localdate()
+            organization_id = getattr(request.user, 'Organization_Id', None) if request.user and request.user.is_authenticated else None
+            param_org = request.query_params.get('Organization_Id')
+            if not organization_id and param_org not in (None, ''):
+                organization_id = param_org
             search = request.GET.get("search", "").strip()
 
-            products = ProductMaster.objects.filter(
-                Is_Deleted=False
-            )
+            products = ProductMaster.objects.filter(Is_Deleted=False).order_by('Product_Name')
 
             if search:
-                products = products.filter(
-                    Product_Name__icontains=search
-                )
+                products = products.filter(Product_Name__icontains=search)
 
-            admin_counts = ProductAdminAccess.objects.filter(
-                Organization_Id_id=organization_id,
+            access_qs = ProductAdminAccess.objects.filter(
                 Is_Deleted=False,
                 is_active=True,
                 User_Id__is_active=True,
-                Product_Id__Is_Deleted=False
-            ).values("Product_Id").annotate(
+                Product_Id__Is_Deleted=False,
+                Role_Id__Is_Deleted=False,
+            ).exclude(Status='Revoked').filter(
+                Q(Effective_From__isnull=True) | Q(Effective_From__lte=today),
+                Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
+            )
+            if organization_id:
+                access_qs = access_qs.filter(Organization_Id_id=organization_id)
+
+            admin_counts = access_qs.values("Product_Id").annotate(
                 Admin_Count=Count("User_Id", distinct=True)
             )
 
@@ -48791,111 +48898,516 @@ class ProductWithAdminCount(APIView):
                 for item in admin_counts
             }
 
-            data = []
-
-            for product in products:
-                data.append({
+            data = [
+                {
                     "Product_Id": product.id,
                     "Product_Name": product.Product_Name,
-                    "Admin_Count": admin_count_dict.get(
-                        product.id, 0
-                    )
-                })
+                    "Product_Code": getattr(product, 'Product_Code', None),
+                    "Admin_Count": admin_count_dict.get(product.id, 0),
+                }
+                for product in products
+            ]
 
-            return HttpResponse(
-                JSONRenderer().render(data),
-                content_type='application/json',
-                status=status.HTTP_200_OK
-            )
+            return Response(data, status=status.HTTP_200_OK)
 
         except Exception as e:
-            return HttpResponse(
-                JSONRenderer().render({"Error": str(e)}),
-                content_type='application/json',
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
-#
+class MyProductAdminAccess(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from django.utils import timezone
+        today = timezone.localdate()
+        qs = ProductAdminAccess.objects.filter(
+            User_Id=request.user,
+            Is_Deleted=False,
+            is_active=True,
+            Product_Id__Is_Deleted=False,
+            Role_Id__Is_Deleted=False,
+        ).exclude(Status='Revoked').filter(
+            Q(Effective_From__isnull=True) | Q(Effective_From__lte=today),
+            Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
+        ).select_related(
+            'Organization_Id', 'User_Id', 'Product_Id', 'Role_Id'
+        ).prefetch_related('Assigned_Tenants', 'Modules', 'Permissions', 'Role_Id__permissions')
+        return Response(ProductAdminAccessSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+
+
+# 
 # Partner Admin Access :-
 
 
+def _get_partner_org_id(request, explicit_org_id=None):
+    if explicit_org_id:
+        return explicit_org_id
+    user = getattr(request, 'user', None)
+    if user and getattr(user, 'is_authenticated', False):
+        org_val = getattr(user, 'Organization_Id', None)
+        if org_val is not None:
+            return getattr(org_val, 'id', org_val)
+    return 1
+
+
+def _log_partner_admin_audit(request, module_name, activity, record_id, details, old_data=None, new_data=None, status_str='Success'):
+    try:
+        user = getattr(request, 'user', None)
+        org_id = _get_partner_org_id(request)
+        user_name = None
+        if user and getattr(user, 'is_authenticated', False):
+            user_name = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip() or getattr(user, 'username', None)
+        AdminActivityLog.objects.create(
+            Organization_Id_id=org_id,
+            User_Id=user if (user and getattr(user, 'is_authenticated', False)) else None,
+            User_Name=user_name or 'System',
+            Module=module_name,
+            Activity=activity,
+            Record_Id=str(record_id or ''),
+            Details=details,
+            Old_Data=old_data if old_data is not None else {},
+            New_Data=new_data if new_data is not None else {},
+            Status=status_str,
+            IP_Address=request.META.get('REMOTE_ADDR') if request else None,
+        )
+    except Exception:
+        pass
+
+
+def _extract_partner_product_ids(partner):
+    ids = []
+    for item in (getattr(partner, 'Products', None) or []):
+        if isinstance(item, dict) and item.get('id') is not None:
+            ids.append(int(item['id']))
+        elif isinstance(item, (int, str)) and str(item).isdigit():
+            ids.append(int(item))
+    return ids
+
+
+def _serialize_partner_record(partner, admin_count=0, product_map=None, tenant_map=None):
+    prod_ids = _extract_partner_product_ids(partner)
+    if product_map is None:
+        prods_qs = ProductMaster.objects.filter(id__in=prod_ids, Is_Deleted=False)
+        product_map = {p.id: p for p in prods_qs}
+    products_details = [
+        {
+            'id': p.id,
+            'Product_Name': p.Product_Name,
+            'Product_Code': getattr(p, 'Product_Code', None),
+            'Status': getattr(p, 'Status', None),
+        }
+        for pid in prod_ids
+        if (p := product_map.get(pid)) is not None
+    ]
+
+    raw_tenants = getattr(partner, 'Assigned_Tenants', None) or []
+    tenant_ids = [
+        int(t['Tenant_Id'])
+        for t in raw_tenants
+        if isinstance(t, dict) and t.get('Tenant_Id') is not None
+    ]
+    if tenant_map is None and tenant_ids:
+        from tenant_management.models import TenantLifecycleProfile
+        tenant_map = {t.id: t for t in TenantLifecycleProfile.objects.filter(id__in=tenant_ids)}
+    elif tenant_map is None:
+        tenant_map = {}
+
+    assigned_tenants = []
+    for item in raw_tenants:
+        if not isinstance(item, dict):
+            continue
+        tid = item.get('Tenant_Id')
+        pid = item.get('Product_Id')
+        t_obj = tenant_map.get(int(tid)) if tid is not None else None
+        p_obj = product_map.get(int(pid)) if pid is not None else None
+        assigned_tenants.append({
+            'Product_Id': int(pid) if pid is not None else None,
+            'Tenant_Id': int(tid) if tid is not None else None,
+            'Tenant_Name': getattr(t_obj, 'tenant_name', None) or item.get('Tenant_Name') or f'Tenant #{tid}',
+            'Tenant_Code': getattr(t_obj, 'tenant_code', None) or item.get('Tenant_Code'),
+            'Product_Name': getattr(p_obj, 'Product_Name', None) or item.get('Product_Name'),
+            'Status': item.get('Status', 'Active'),
+            'Assigned_Date': item.get('Assigned_Date'),
+        })
+
+    status_str = getattr(partner, 'Status', None) or 'Active'
+    return {
+        'Partner_Id': partner.id,
+        'Partner_Code': partner.Partner_Code or partner.Partner_Id or f'P-{partner.id:04d}',
+        'Partner_Name': partner.Legal_Name or partner.Trade_Name or f'Partner #{partner.id}',
+        'Legal_Name': partner.Legal_Name,
+        'Trade_Name': partner.Trade_Name,
+        'Partner_Type': partner.Partner_Type,
+        'Primary_Contact_Name': partner.Primary_Contact_Name,
+        'Primary_Email': partner.Primary_Email,
+        'Primary_Phone': partner.Primary_Phone,
+        'Website': partner.Website,
+        'Address': getattr(partner, 'Address', None),
+        'Country': partner.Country,
+        'State': getattr(partner, 'State', None),
+        'City': partner.City,
+        'Pincode': getattr(partner, 'Pincode', None),
+        'Agreement_Start_Date': str(partner.Agreement_Start_Date) if getattr(partner, 'Agreement_Start_Date', None) else None,
+        'Agreement_End_Date': str(partner.Agreement_End_Date) if getattr(partner, 'Agreement_End_Date', None) else None,
+        'Remarks': getattr(partner, 'Remarks', None),
+        'Status': status_str,
+        'is_active': str(status_str).lower() == 'active',
+        'Created_Date': partner.Created_Date.isoformat() if partner.Created_Date else None,
+        'Products': prod_ids,
+        'Products_Details': products_details,
+        'Assigned_Tenants': assigned_tenants,
+        'Admin_Count': admin_count,
+    }
+
+
+class PartnerOrganizationCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        try:
+            partner_id = request.query_params.get('id')
+            partner = Partner.objects.get(id=partner_id, Is_Deleted=False)
+            admin_count = PartnerAdminAccess.objects.filter(
+                Partner_Id=partner,
+                Is_Deleted=False,
+                is_active=True,
+                User_Id__is_active=True,
+            ).exclude(Status='Revoked').values('User_Id').distinct().count()
+            return HttpResponse(
+                JSONRenderer().render(_serialize_partner_record(partner, admin_count=admin_count)),
+                content_type='application/json',
+                status=status.HTTP_200_OK,
+            )
+        except Partner.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({'Error': 'Partner not found.'}), content_type='application/json', status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({'Error': str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            legal_name = (data.get('Legal_Name') or '').strip()
+            partner_type = (data.get('Partner_Type') or '').strip()
+            email = (data.get('Primary_Email') or '').strip()
+            phone = (data.get('Primary_Phone') or '').strip()
+            contact_name = (data.get('Primary_Contact_Name') or '').strip()
+
+            if not legal_name:
+                return HttpResponse(JSONRenderer().render({'Legal_Name': ['Partner Name is required.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+            if not partner_type:
+                return HttpResponse(JSONRenderer().render({'Partner_Type': ['Partner Type is required.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+            if not email:
+                return HttpResponse(JSONRenderer().render({'Primary_Email': ['Official Email is required.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+            if not phone:
+                return HttpResponse(JSONRenderer().render({'Primary_Phone': ['Mobile Number is required.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+            if not contact_name:
+                return HttpResponse(JSONRenderer().render({'Primary_Contact_Name': ['Contact Person is required.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+            ag_start = data.get('Agreement_Start_Date') or None
+            ag_end = data.get('Agreement_End_Date') or None
+            if ag_start and ag_end and str(ag_end) < str(ag_start):
+                return HttpResponse(JSONRenderer().render({'Agreement_End_Date': ['Agreement End Date cannot precede Agreement Start Date.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+            partner_code = (data.get('Partner_Code') or '').strip()
+            if partner_code and Partner.objects.filter(Partner_Code__iexact=partner_code, Is_Deleted=False).exists():
+                return HttpResponse(JSONRenderer().render({'Partner_Code': ['A partner with this Partner Code already exists.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+            org_id = _get_partner_org_id(request, data.get('Organization_Id'))
+            if not partner_code:
+                next_num = (Partner.objects.order_by('-id').values_list('id', flat=True).first() or 0) + 1
+                partner_code = f'P-{next_num:04d}'
+
+            products = [int(p) for p in (data.get('Products') or []) if str(p).isdigit()]
+            partner = Partner.objects.create(
+                Organization_Id_id=org_id,
+                Partner_Code=partner_code,
+                Legal_Name=legal_name,
+                Trade_Name=(data.get('Trade_Name') or legal_name).strip(),
+                Partner_Type=partner_type,
+                Primary_Email=email,
+                Primary_Phone=phone,
+                Website=(data.get('Website') or '').strip() or None,
+                Primary_Contact_Name=contact_name,
+                Address=(data.get('Address') or '').strip() or None,
+                Country=(data.get('Country') or 'India').strip(),
+                State=(data.get('State') or '').strip() or None,
+                City=(data.get('City') or 'Chennai').strip(),
+                Pincode=(data.get('Pincode') or '').strip() or None,
+                Agreement_Start_Date=ag_start,
+                Agreement_End_Date=ag_end,
+                Remarks=(data.get('Remarks') or '').strip() or None,
+                Status=data.get('Status') or 'Active',
+                Products=products,
+                Assigned_Tenants=data.get('Assigned_Tenants') or [],
+            )
+            _log_partner_admin_audit(request, 'PartnerOrganization', 'Create Partner', partner.id, f'Created partner {partner.Legal_Name} ({partner.Partner_Code})', new_data={'Partner_Code': partner.Partner_Code, 'Status': partner.Status})
+            return HttpResponse(JSONRenderer().render(_serialize_partner_record(partner, admin_count=0)), content_type='application/json', status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({'Error': str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+    def _update_partner(self, request, partial=False):
+        try:
+            data = request.data
+            partner_id = data.get('id') or request.query_params.get('id')
+            partner = Partner.objects.get(id=partner_id, Is_Deleted=False)
+            old_status = partner.Status
+            old_products = set(_extract_partner_product_ids(partner))
+            old_tenants = {
+                int(t['Tenant_Id'])
+                for t in (getattr(partner, 'Assigned_Tenants', None) or [])
+                if isinstance(t, dict) and t.get('Tenant_Id') is not None
+            }
+
+            ag_start = data.get('Agreement_Start_Date', partner.Agreement_Start_Date)
+            ag_end = data.get('Agreement_End_Date', partner.Agreement_End_Date)
+            if ag_start and ag_end and str(ag_end) < str(ag_start):
+                return HttpResponse(JSONRenderer().render({'Agreement_End_Date': ['Agreement End Date cannot precede Agreement Start Date.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+            if 'Partner_Code' in data and data['Partner_Code']:
+                code = str(data['Partner_Code']).strip()
+                if Partner.objects.filter(Partner_Code__iexact=code, Is_Deleted=False).exclude(id=partner.id).exists():
+                    return HttpResponse(JSONRenderer().render({'Partner_Code': ['Partner Code already exists.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+                partner.Partner_Code = code
+
+            updatable_fields = [
+                'Legal_Name', 'Trade_Name', 'Partner_Type', 'Primary_Email', 'Primary_Phone',
+                'Website', 'Primary_Contact_Name', 'Address', 'Country', 'State', 'City',
+                'Pincode', 'Agreement_Start_Date', 'Agreement_End_Date', 'Remarks', 'Status',
+            ]
+            for field in updatable_fields:
+                if field in data:
+                    val = data[field]
+                    setattr(partner, field, val if val != '' else None)
+
+            if 'Products' in data and data['Products'] is not None:
+                partner.Products = [int(p) for p in data['Products'] if str(p).isdigit()]
+
+            if 'Assigned_Tenants' in data and data['Assigned_Tenants'] is not None:
+                partner.Assigned_Tenants = data['Assigned_Tenants']
+
+            partner.save()
+
+            # Enforce hierarchy: if products or customers were removed from Partner, remove from PartnerAdminAccess users
+            new_products = set(_extract_partner_product_ids(partner))
+            removed_products = old_products - new_products
+            if removed_products:
+                for access in PartnerAdminAccess.objects.filter(Partner_Id=partner, Is_Deleted=False):
+                    access.Products.remove(*removed_products)
+
+            new_tenants = {
+                int(t['Tenant_Id'])
+                for t in (getattr(partner, 'Assigned_Tenants', None) or [])
+                if isinstance(t, dict) and t.get('Tenant_Id') is not None
+            }
+            removed_tenants = old_tenants - new_tenants
+            if removed_tenants:
+                for access in PartnerAdminAccess.objects.filter(Partner_Id=partner, Is_Deleted=False):
+                    access.Assigned_Tenants.remove(*removed_tenants)
+
+            _log_partner_admin_audit(
+                request,
+                'PartnerOrganization',
+                'Update Partner',
+                partner.id,
+                f'Updated partner {partner.Legal_Name}',
+                old_data={'Status': old_status, 'Products': list(old_products)},
+                new_data={'Status': partner.Status, 'Products': list(new_products)},
+            )
+            admin_count = PartnerAdminAccess.objects.filter(
+                Partner_Id=partner,
+                Is_Deleted=False,
+                is_active=True,
+                User_Id__is_active=True,
+            ).exclude(Status='Revoked').values('User_Id').distinct().count()
+            return HttpResponse(JSONRenderer().render(_serialize_partner_record(partner, admin_count=admin_count)), content_type='application/json', status=status.HTTP_200_OK)
+        except Partner.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({'Error': 'Partner not found.'}), content_type='application/json', status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({'Error': str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, *args, **kwargs):
+        return self._update_partner(request, partial=False)
+
+    def patch(self, request, *args, **kwargs):
+        return self._update_partner(request, partial=True)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            partner_id = request.query_params.get('id')
+            partner = Partner.objects.get(id=partner_id, Is_Deleted=False)
+            partner.Status = 'Inactive'
+            partner.save(update_fields=['Status'])
+            _log_partner_admin_audit(request, 'PartnerOrganization', 'Deactivate Partner', partner.id, f'Deactivated partner {partner.Legal_Name}')
+            return HttpResponse(JSONRenderer().render(_serialize_partner_record(partner)), content_type='application/json', status=status.HTTP_200_OK)
+        except Partner.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({'Error': 'Partner not found.'}), content_type='application/json', status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({'Error': str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
 class PartnerAdminAccessCRUD(APIView):
-    def post(self,request,*args,**kwargs):
-        try:
-            data=request.data
-            serialize=PartnerAdminAccessSerializer(data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+    permission_classes = [IsAuthenticated]
 
-    def get(self,request,*args,**kwargs):
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=PartnerAdminAccess.objects.get(id=data['id'])
-            serialize=PartnerAdminAccessSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
+            if not data.get('Organization_Id'):
+                data['Organization_Id'] = _get_partner_org_id(request)
+            if request.user and request.user.is_authenticated and not data.get('Created_By'):
+                data['Created_By'] = request.user.id
+                data['Updated_By'] = request.user.id
 
-    def put(self,request,*args,**kwargs):
+            # Support inline Partner User creation if User_Id is omitted
+            if not data.get('User_Id') and data.get('Email'):
+                email = str(data.get('Email')).strip().lower()
+                existing_user = User.objects.filter(email__iexact=email).first()
+                if existing_user:
+                    data['User_Id'] = existing_user.id
+                else:
+                    raw_name = str(data.get('User_Name') or email.split('@')[0]).strip()
+                    parts = raw_name.split(' ', 1)
+                    first_name = parts[0]
+                    last_name = parts[1] if len(parts) > 1 else ''
+                    base_username = email.split('@')[0]
+                    username = base_username
+                    suffix = 1
+                    while User.objects.filter(username=username).exists():
+                        username = f'{base_username}_{suffix}'
+                        suffix += 1
+                    new_user = User.objects.create(
+                        username=username,
+                        email=email,
+                        first_name=first_name,
+                        last_name=last_name,
+                        PhoneNo=str(data.get('Mobile_Number') or '').strip() or None,
+                        Designation=str(data.get('Designation') or 'Partner Admin').strip(),
+                        UserType='Partner',
+                        Organization_Id=data['Organization_Id'],
+                        is_active=True,
+                    )
+                    new_user.set_unusable_password()
+                    new_user.save()
+                    data['User_Id'] = new_user.id
+
+            serialize = PartnerAdminAccessSerializer(data=data)
+            if not serialize.is_valid():
+                return HttpResponse(JSONRenderer().render(serialize.errors), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+            instance = serialize.save()
+            _log_partner_admin_audit(request, 'PartnerAdminAccess', 'Create Partner Admin Access', instance.id, f'Assigned user {instance.User_Id_id} to partner {instance.Partner_Id_id}', new_data={'Partner_Id': instance.Partner_Id_id, 'User_Id': instance.User_Id_id, 'Role_Id': instance.Role_Id_id})
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({'Error': str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=PartnerAdminAccess.objects.get(id=data['id'])
-            serialize=PartnerAdminAccessSerializer(instance=module,data=data)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = PartnerAdminAccess.objects.select_related('Partner_Id', 'User_Id', 'Role_Id', 'Created_By', 'Updated_By').prefetch_related('Products', 'Assigned_Tenants', 'Permissions').get(id=data['id'], Is_Deleted=False)
+            serialize = PartnerAdminAccessSerializer(module)
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
+        except PartnerAdminAccess.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({'Error': 'Assignment not found.'}), content_type='application/json', status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return HttpResponse(JSONRenderer().render({'Error': str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=PartnerAdminAccess.objects.get(id=data['id'])
-            serialize=PartnerAdminAccessSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            module = PartnerAdminAccess.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = PartnerAdminAccessSerializer(instance=module, data=data)
+            if not serialize.is_valid():
+                return HttpResponse(JSONRenderer().render(serialize.errors), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+            instance = serialize.save()
+            _log_partner_admin_audit(request, 'PartnerAdminAccess', 'Update Partner Admin Access', instance.id, f'Updated partner admin assignment #{instance.id}')
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
+        except PartnerAdminAccess.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({'Error': 'Assignment not found.'}), content_type='application/json', status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return HttpResponse(JSONRenderer().render({'Error': str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
-
-    def delete(self,request,*args,**kwargs):
+    def patch(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=PartnerAdminAccess.objects.get(id=data['id'])
-            serialize=PartnerAdminAccessSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
+            if request.user and request.user.is_authenticated:
+                data['Updated_By'] = request.user.id
+            module = PartnerAdminAccess.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = PartnerAdminAccessSerializer(instance=module, data=data, partial=True)
+            if not serialize.is_valid():
+                return HttpResponse(JSONRenderer().render(serialize.errors), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+            instance = serialize.save()
+            _log_partner_admin_audit(request, 'PartnerAdminAccess', 'Patch Partner Admin Access', instance.id, f'Updated partner admin assignment #{instance.id}')
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
+        except PartnerAdminAccess.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({'Error': 'Assignment not found.'}), content_type='application/json', status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return HttpResponse(JSONRenderer().render({'Error': str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, *args, **kwargs):
+        try:
+            data = request.query_params
+            module = PartnerAdminAccess.objects.get(id=data['id'], Is_Deleted=False)
+            module.Is_Deleted = True
+            module.is_active = False
+            module.Status = 'Revoked'
+            if request.user and request.user.is_authenticated:
+                module.Updated_By = request.user
+            module.save(update_fields=['Is_Deleted', 'is_active', 'Status', 'Updated_By', 'Updated_Date'])
+            _log_partner_admin_audit(request, 'PartnerAdminAccess', 'Revoke Partner Admin Access', module.id, f'Revoked partner admin assignment #{module.id}')
+            serialize = PartnerAdminAccessSerializer(module)
+            return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
+        except PartnerAdminAccess.DoesNotExist:
+            return HttpResponse(JSONRenderer().render({'Error': 'Assignment not found.'}), content_type='application/json', status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return HttpResponse(JSONRenderer().render({'Error': str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+
+from rest_framework.pagination import PageNumberPagination as _DRFPageNumberPagination
+
+
+class _PartnerAccessPagination(_DRFPageNumberPagination):
+    page_size = 10
+    page_size_query_param = 'page_size'
+    max_page_size = 100
 
 
 class PartnerAdminAccessListwithPagination(ListAPIView):
     queryset = PartnerAdminAccess.objects.all()
     serializer_class = PartnerAdminAccessSerializer
-    # pagination_class = CustomPagination
+    pagination_class = _PartnerAccessPagination
+
     def get_queryset(self):
-        try:
-            data=self.request.headers
-            module=PartnerAdminAccess.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-            return module
-        except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+        qs = PartnerAdminAccess.objects.select_related(
+            'Partner_Id', 'User_Id', 'Role_Id', 'Created_By', 'Updated_By'
+        ).prefetch_related('Products', 'Assigned_Tenants', 'Permissions').filter(Is_Deleted=False).order_by('-id')
+
+        partner_id = self.request.GET.get('Partner_Id')
+        if partner_id:
+            qs = qs.filter(Partner_Id_id=partner_id)
+
+        status_filter = self.request.GET.get('status')
+        if status_filter:
+            qs = qs.filter(Status__iexact=status_filter)
+
+        role_id = self.request.GET.get('role_id')
+        if role_id:
+            qs = qs.filter(Role_Id_id=role_id)
+
+        product_id = self.request.GET.get('product_id')
+        if product_id:
+            qs = qs.filter(Products__id=product_id).distinct()
+
+        search = (self.request.GET.get('search') or '').strip()
+        if search:
+            qs = qs.filter(
+                Q(User_Id__first_name__icontains=search)
+                | Q(User_Id__last_name__icontains=search)
+                | Q(User_Id__username__icontains=search)
+                | Q(User_Id__email__icontains=search)
+                | Q(Role_Id__name__icontains=search)
+                | Q(Status__icontains=search)
+            ).distinct()
+        return qs
 
 
 class PartnerAdminAccessSearch(ListAPIView):
@@ -48904,25 +49416,29 @@ class PartnerAdminAccessSearch(ListAPIView):
 
     def get_queryset(self):
         try:
-            data = self.request.GET.get('search')
+            data = self.request.GET.get('search', '')
             module = PartnerAdminAccess.objects.filter(
                 (
-
-                    Q(Status__icontains=data)
+                    Q(Status__icontains=data) |
+                    Q(User_Id__email__icontains=data) |
+                    Q(User_Id__username__icontains=data)
                 ) & Q(Is_Deleted=False)
-            )
+            ).order_by('-id')
             return module
         except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+            raise Exception(f"Error while fetching PartnerAdminAccess: {str(e)}")
 
 
 class PartnerAdminAccesslistwithoutpaginaton(APIView):
-    def get(self,request,*args,**kwargs):
-        data=request.query_params
-        module = PartnerAdminAccess.objects.filter(Is_Deleted=False)
-        serialize = PartnerAdminAccessSerializer(module,many=True)
-        output = JSONRenderer().render(serialize.data)
-        return HttpResponse(output, content_type='application/json', status=status.HTTP_200_OK)
+    def get(self, request, *args, **kwargs):
+        qs = PartnerAdminAccess.objects.select_related(
+            'Partner_Id', 'User_Id', 'Role_Id', 'Created_By', 'Updated_By'
+        ).prefetch_related('Products', 'Assigned_Tenants', 'Permissions').filter(Is_Deleted=False).order_by('-id')
+        partner_id = request.query_params.get('Partner_Id')
+        if partner_id:
+            qs = qs.filter(Partner_Id_id=partner_id)
+        serialize = PartnerAdminAccessSerializer(qs, many=True)
+        return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class PartnerAdminAccessFilter(ListAPIView):
@@ -48936,7 +49452,8 @@ class PartnerAdminAccessFilter(ListAPIView):
 
             if data.get("Status"):
                 filter_data["Status__icontains"]=data.get("Status")
-
+            if data.get("Partner_Id"):
+                filter_data["Partner_Id"]=data.get("Partner_Id")
             if data.get("Created_By"):
                 filter_data["Created_By"]=data.get("Created_By")
             if data.get("fromdate") and data.get("todate"):
@@ -48960,19 +49477,17 @@ class PartnerAdminDashboard(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            organization_id = request.user.Organization_Id_id
+            organization_id = _get_partner_org_id(request)
 
             partners = Partner.objects.filter(
-                Organization_Id_id=organization_id,
+                Q(Organization_Id_id=organization_id) | Q(Organization_Id__isnull=True),
                 Is_Deleted=False
             )
 
-            active_partners = partners.filter(
-                is_active=True
-            )
+            active_partners = partners.filter(Status__iexact='Active')
 
+            today = timezone.now().date()
             partner_access = PartnerAdminAccess.objects.filter(
-                Organization_Id_id=organization_id,
                 Is_Deleted=False,
                 Partner_Id__in=partners
             )
@@ -48980,29 +49495,28 @@ class PartnerAdminDashboard(APIView):
             active_access = partner_access.filter(
                 is_active=True,
                 User_Id__is_active=True,
-                Partner_Id__is_active=True
+                Partner_Id__Status__iexact='Active',
+            ).exclude(Status='Revoked').filter(
+                Q(Effective_From__isnull=True) | Q(Effective_From__lte=today),
+                Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
             )
+
+            distinct_product_ids = set()
+            for p in active_partners:
+                for pid in _extract_partner_product_ids(p):
+                    distinct_product_ids.add(pid)
 
             last_30_days = timezone.now() - timedelta(days=30)
 
+            pending_approvals = partners.filter(Status__iexact='Pending Approval').count()
+
             data = {
                 "Total_Partners": partners.count(),
-
                 "Active_Partners": active_partners.count(),
-
-                "Partner_Admins": active_access.values(
-                    "User_Id"
-                ).distinct().count(),
-
-                "Products_Assigned": active_partners.filter(
-                    Products__Is_Deleted=False
-                ).values("Products").distinct().count(),
-
-                "Active_Logins": active_access.filter(
-                    User_Id__last_login__gte=last_30_days
-                ).values("User_Id").distinct().count(),
-
-                "Pending_Approvals": None
+                "Partner_Admins": active_access.values("User_Id").distinct().count(),
+                "Products_Assigned": len(distinct_product_ids),
+                "Active_Logins": active_access.filter(User_Id__last_login__gte=last_30_days).values("User_Id").distinct().count(),
+                "Pending_Approvals": pending_approvals,
             }
 
             return HttpResponse(
@@ -49018,8 +49532,6 @@ class PartnerAdminDashboard(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-
-from django.db.models import Count, Q
 
 
 class PartnerWithAdminCount(APIView):
@@ -49028,52 +49540,70 @@ class PartnerWithAdminCount(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            organization_id = request.user.Organization_Id_id
-            search = request.GET.get("search", "").strip()
+            organization_id = _get_partner_org_id(request)
+            search = (request.GET.get("search") or "").strip()
 
             partners = Partner.objects.filter(
-                Organization_Id_id=organization_id,
+                Q(Organization_Id_id=organization_id) | Q(Organization_Id__isnull=True),
                 Is_Deleted=False
-            )
+            ).order_by('-id')
 
             if search:
                 partners = partners.filter(
-                    Q(Partner_Name__icontains=search) |
+                    Q(Legal_Name__icontains=search) |
+                    Q(Trade_Name__icontains=search) |
                     Q(Partner_Code__icontains=search) |
-                    Q(Email__icontains=search)
+                    Q(Partner_Id__icontains=search) |
+                    Q(Primary_Email__icontains=search)
                 )
 
+            total_count = partners.count()
+            page = int(request.GET.get('page', 1) or 1)
+            page_size = int(request.GET.get('page_size', 10) or 10)
+            start = (page - 1) * page_size
+            end = start + page_size
+            page_partners = list(partners[start:end])
+
             admin_counts = PartnerAdminAccess.objects.filter(
-                Organization_Id_id=organization_id,
                 Is_Deleted=False,
                 is_active=True,
                 User_Id__is_active=True,
-                Partner_Id__is_active=True,
-                Partner_Id__in=partners
-            ).values("Partner_Id").annotate(
+                Partner_Id__in=page_partners
+            ).exclude(Status='Revoked').values("Partner_Id").annotate(
                 Admin_Count=Count("User_Id", distinct=True)
             )
+            admin_count_dict = {item["Partner_Id"]: item["Admin_Count"] for item in admin_counts}
 
-            admin_count_dict = {
-                item["Partner_Id"]: item["Admin_Count"]
-                for item in admin_counts
-            }
+            all_prod_ids = set()
+            all_tenant_ids = set()
+            for p in page_partners:
+                all_prod_ids.update(_extract_partner_product_ids(p))
+                for t in (getattr(p, 'Assigned_Tenants', None) or []):
+                    if isinstance(t, dict) and t.get('Tenant_Id') is not None:
+                        all_tenant_ids.add(int(t['Tenant_Id']))
 
-            data = []
+            product_map = {p.id: p for p in ProductMaster.objects.filter(id__in=all_prod_ids, Is_Deleted=False)} if all_prod_ids else {}
+            if all_tenant_ids:
+                from tenant_management.models import TenantLifecycleProfile
+                tenant_map = {t.id: t for t in TenantLifecycleProfile.objects.filter(id__in=all_tenant_ids)}
+            else:
+                tenant_map = {}
 
-            for partner in partners:
-                data.append({
-                    "Partner_Id": partner.id,
-                    "Partner_Name": partner.Partner_Name,
-                    "Partner_Code": partner.Partner_Code,
-                    "Admin_Count": admin_count_dict.get(
-                        partner.id, 0
-                    ),
-                    "is_active": partner.is_active
-                })
+            results = [
+                _serialize_partner_record(
+                    partner,
+                    admin_count=admin_count_dict.get(partner.id, 0),
+                    product_map=product_map,
+                    tenant_map=tenant_map,
+                )
+                for partner in page_partners
+            ]
 
             return HttpResponse(
-                JSONRenderer().render(data),
+                JSONRenderer().render({
+                    'count': total_count,
+                    'results': results,
+                }),
                 content_type='application/json',
                 status=status.HTTP_200_OK
             )
@@ -49086,13 +49616,37 @@ class PartnerWithAdminCount(APIView):
             )
 
 
+class MyPartnerAdminAccess(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        today = timezone.now().date()
+        qs = PartnerAdminAccess.objects.select_related(
+            'Partner_Id', 'User_Id', 'Role_Id'
+        ).prefetch_related('Products', 'Assigned_Tenants', 'Permissions').filter(
+            User_Id=request.user,
+            Is_Deleted=False,
+            is_active=True,
+            Partner_Id__Is_Deleted=False,
+            Partner_Id__Status__iexact='Active',
+        ).exclude(Status='Revoked').filter(
+            Q(Effective_From__isnull=True) | Q(Effective_From__lte=today),
+            Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
+        )
+        serialize = PartnerAdminAccessSerializer(qs, many=True)
+        return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
+
+
 
 # Access Groups :-
 
 class AccessGroupCRUD(APIView):
     def _get_org_id(self, request):
-        user_org = getattr(request.user, 'Organization_Id_id', None) if request.user and request.user.is_authenticated else None
-        return user_org
+        if request.user and request.user.is_authenticated:
+            org_val = getattr(request.user, 'Organization_Id', None)
+            if org_val is not None:
+                return getattr(org_val, 'id', org_val)
+        return None
 
     def _validate_dependencies(self, module, action_label='delete'):
         linked_teams = SupportTeam.objects.filter(
@@ -49126,7 +49680,7 @@ class AccessGroupCRUD(APIView):
 
     def post(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             org_id = self._get_org_id(request)
             if org_id and not data.get('Organization_Id'):
                 data['Organization_Id'] = org_id
@@ -49140,7 +49694,8 @@ class AccessGroupCRUD(APIView):
             serialize = AccessGroupSerializer(data=data)
             if not serialize.is_valid():
                 return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
-            serialize.save()
+            instance = serialize.save()
+            _log_partner_admin_audit(request, 'AccessGroup', 'Create Access Group', instance.id, f'Created Access Group {instance.Group_Name}', new_data={'Group_Name': instance.Group_Name, 'is_active': instance.is_active})
             return Response(serialize.data, status=status.HTTP_200_OK)
         except ValidationError as e:
             return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
@@ -49168,7 +49723,7 @@ class AccessGroupCRUD(APIView):
 
     def put(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             qs = AccessGroup.objects.filter(Is_Deleted=False)
             org_id = self._get_org_id(request)
             if org_id:
@@ -49181,7 +49736,8 @@ class AccessGroupCRUD(APIView):
             serialize = AccessGroupSerializer(instance=module, data=data)
             if not serialize.is_valid():
                 return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
-            serialize.save()
+            instance = serialize.save()
+            _log_partner_admin_audit(request, 'AccessGroup', 'Update Access Group', instance.id, f'Updated Access Group {instance.Group_Name}', new_data={'Group_Name': instance.Group_Name, 'is_active': instance.is_active})
             return Response(serialize.data, status=status.HTTP_200_OK)
         except ValidationError as e:
             return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
@@ -49192,7 +49748,7 @@ class AccessGroupCRUD(APIView):
 
     def patch(self, request, *args, **kwargs):
         try:
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
             qs = AccessGroup.objects.filter(Is_Deleted=False)
             org_id = self._get_org_id(request)
             if org_id:
@@ -49205,7 +49761,8 @@ class AccessGroupCRUD(APIView):
             serialize = AccessGroupSerializer(instance=module, data=data, partial=True)
             if not serialize.is_valid():
                 return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
-            serialize.save()
+            instance = serialize.save()
+            _log_partner_admin_audit(request, 'AccessGroup', 'Patch Access Group', instance.id, f'Updated Access Group {instance.Group_Name}', new_data={'Group_Name': instance.Group_Name, 'is_active': instance.is_active})
             return Response(serialize.data, status=status.HTTP_200_OK)
         except ValidationError as e:
             return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
@@ -49230,7 +49787,8 @@ class AccessGroupCRUD(APIView):
             )
             if not serialize.is_valid():
                 return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
-            serialize.save()
+            instance = serialize.save()
+            _log_partner_admin_audit(request, 'AccessGroup', 'Delete Access Group', instance.id, f'Deleted Access Group {instance.Group_Name}')
             return Response(serialize.data, status=status.HTTP_200_OK)
         except ValidationError as e:
             return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
@@ -49336,7 +49894,8 @@ class AccessGroupDashboard(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            organization_id = getattr(request.user, 'Organization_Id_id', None) if request.user and request.user.is_authenticated else None
+            org_val = getattr(request.user, 'Organization_Id', None) if request.user and request.user.is_authenticated else None
+            organization_id = getattr(org_val, 'id', org_val)
             param_org = request.query_params.get('Organization_Id')
 
             groups = AccessGroup.objects.filter(
@@ -49351,30 +49910,27 @@ class AccessGroupDashboard(APIView):
                 is_active=True
             )
 
-            total_users = groups.filter(
-                Users__isnull=False
+            total_users = active_groups.filter(
+                Users__is_active=True
             ).values("Users").distinct().count()
 
-            avg_users = groups.annotate(
-                User_Count=Count("Users", distinct=True)
-            ).aggregate(
-                Average=Avg("User_Count")
-            )["Average"] or 0
+            active_group_count = active_groups.count()
+            if active_group_count > 0:
+                total_memberships = active_groups.filter(Users__is_active=True).count()
+                avg_users = round(total_memberships / active_group_count, 2)
+            else:
+                avg_users = 0
 
             custom_access_groups = groups.filter(
-                Permissions__isnull=False
+                Access_Type='Custom'
             ).distinct().count()
 
             data = {
                 "Total_Groups": groups.count(),
-
-                "Active_Groups": active_groups.count(),
-
+                "Active_Groups": active_group_count,
                 "Users_In_Groups": total_users,
-
-                "Avg_Users_Per_Group": round(avg_users, 2),
-
-                "Groups_With_Custom_Access": custom_access_groups
+                "Avg_Users_Per_Group": avg_users,
+                "Groups_With_Custom_Access": custom_access_groups,
             }
 
             return HttpResponse(
@@ -49391,20 +49947,132 @@ class AccessGroupDashboard(APIView):
             )
 
 
+def get_user_individual_permissions(user):
+    """Return (perm_id_set, role_names) from the user's own individual Role/groups/direct permissions without touching AccessGroups."""
+    if not user or not getattr(user, 'is_active', False):
+        return set(), []
+    perm_ids = set(user.user_permissions.values_list('id', flat=True))
+    role_names = []
+    for grp in user.groups.prefetch_related('permissions').all():
+        perm_ids.update(grp.permissions.values_list('id', flat=True))
+        role_names.append(getattr(grp, 'Role_Name', None) or grp.name)
+    role_fk = getattr(user, 'Role_Id', None)
+    if role_fk:
+        perm_ids.update(role_fk.permissions.values_list('id', flat=True))
+        r_name = getattr(role_fk, 'Role_Name', None) or role_fk.name
+        if r_name not in role_names:
+            role_names.append(r_name)
+    return perm_ids, role_names
+
+
+def get_group_effective_permissions(group):
+    """Return effective additional permission IDs granted by a single active AccessGroup."""
+    if not group or group.Is_Deleted or not group.is_active:
+        return set()
+    access_type = getattr(group, 'Access_Type', 'Existing') or 'Existing'
+    if access_type == 'Role_Based':
+        perm_ids = set()
+        for role in group.Roles.prefetch_related('permissions').all():
+            if not getattr(role, 'Is_Deleted', False):
+                perm_ids.update(role.permissions.values_list('id', flat=True))
+        return perm_ids
+    if access_type == 'Custom':
+        return set(group.Permissions.values_list('id', flat=True))
+    return set()
+
+
+def get_user_group_permissions(user, organization_id=None, product_id=None, exclude_group_id=None):
+    """Return union of additional permission IDs from all active AccessGroups the user belongs to."""
+    if not user or not getattr(user, 'is_active', False):
+        return set()
+    groups_qs = AccessGroup.objects.filter(
+        Users=user,
+        Is_Deleted=False,
+        is_active=True,
+    ).prefetch_related('Roles__permissions', 'Permissions', 'Products')
+    if organization_id:
+        groups_qs = groups_qs.filter(Organization_Id_id=organization_id)
+    if product_id:
+        groups_qs = groups_qs.filter(Products__id=product_id)
+    if exclude_group_id:
+        groups_qs = groups_qs.exclude(id=exclude_group_id)
+
+    perm_ids = set()
+    for grp in groups_qs.distinct():
+        perm_ids.update(get_group_effective_permissions(grp))
+    return perm_ids
+
+
+def get_user_effective_permissions(user, organization_id=None, product_id=None):
+    """Return union of individual permissions and active group permissions for a user."""
+    indiv_perms, _ = get_user_individual_permissions(user)
+    grp_perms = get_user_group_permissions(user, organization_id=organization_id, product_id=product_id)
+    return indiv_perms | grp_perms
+
+
+class AccessGroupEffectivePreview(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            data = request.data
+            user_id = data.get('User_Id')
+            if not user_id:
+                return Response({'User_Id': ['User_Id is required.']}, status=status.HTTP_400_BAD_REQUEST)
+            user = User.objects.get(id=user_id)
+            org_id = data.get('Organization_Id')
+            product_id = data.get('Product_Id')
+            group_id = data.get('Group_Id')
+            access_type = data.get('Access_Type', 'Existing') or 'Existing'
+            role_ids = data.get('Roles') or []
+            custom_perm_ids = data.get('Permissions') or []
+
+            indiv_perms, indiv_roles = get_user_individual_permissions(user)
+            other_group_perms = get_user_group_permissions(
+                user,
+                organization_id=org_id,
+                product_id=product_id,
+                exclude_group_id=group_id,
+            )
+
+            proposed_group_perms = set()
+            if access_type == 'Role_Based' and role_ids:
+                for role in Group.objects.filter(id__in=role_ids).prefetch_related('permissions'):
+                    proposed_group_perms.update(role.permissions.values_list('id', flat=True))
+            elif access_type == 'Custom' and custom_perm_ids:
+                proposed_group_perms = set(int(pid) for pid in custom_perm_ids if str(pid).isdigit())
+
+            final_perms = indiv_perms | other_group_perms | proposed_group_perms
+            return Response({
+                'User_Id': user.id,
+                'Individual_Roles': indiv_roles,
+                'Individual_Permission_Ids': sorted(indiv_perms),
+                'Other_Groups_Permission_Ids': sorted(other_group_perms),
+                'Proposed_Group_Permission_Ids': sorted(proposed_group_perms),
+                'Effective_Permission_Ids': sorted(final_perms),
+            }, status=status.HTTP_200_OK)
+        except User.DoesNotExist:
+            return Response({'User_Id': ['User not found.']}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as e:
+            return Response({'Error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 
 class AccessGroupWithUserCount(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            organization_id = request.user.Organization_Id_id
+            org_val = getattr(request.user, 'Organization_Id', None) if request.user and request.user.is_authenticated else None
+            organization_id = getattr(org_val, 'id', org_val) or request.GET.get('Organization_Id')
 
             search = request.GET.get("search", "").strip()
             active_status = request.GET.get("is_active")
 
             groups = AccessGroup.objects.filter(
-                Organization_Id_id=organization_id,
                 Is_Deleted=False
             )
+            if organization_id:
+                groups = groups.filter(Organization_Id_id=organization_id)
 
             # Search by group name or description
             if search:
@@ -50188,6 +50856,19 @@ class TicketManagementCreatedByFilter(ListAPIView):
             request,
             data
         )
+        is_unrestricted, allowed_prods, allowed_tenants_by_prod = get_user_scoped_product_and_tenant_ids(request.user)
+        if not is_unrestricted:
+            if not allowed_prods:
+                queryset = queryset.none()
+            else:
+                q_scope = Q()
+                for pid in allowed_prods:
+                    t_set = allowed_tenants_by_prod.get(pid)
+                    if t_set is None:
+                        q_scope |= Q(Product_Id_id=pid)
+                    elif t_set:
+                        q_scope |= Q(Product_Id_id=pid, Tenant_Id_id__in=t_set)
+                queryset = queryset.filter(q_scope) if q_scope else queryset.none()
 
         return TicketManagementPagination(
             queryset,
@@ -50277,6 +50958,19 @@ class TicketManagementDashboard(APIView):
             request,
             data
         )
+        is_unrestricted, allowed_prods, allowed_tenants_by_prod = get_user_scoped_product_and_tenant_ids(request.user)
+        if not is_unrestricted:
+            if not allowed_prods:
+                queryset = queryset.none()
+            else:
+                q_scope = Q()
+                for pid in allowed_prods:
+                    t_set = allowed_tenants_by_prod.get(pid)
+                    if t_set is None:
+                        q_scope |= Q(Product_Id_id=pid)
+                    elif t_set:
+                        q_scope |= Q(Product_Id_id=pid, Tenant_Id_id__in=t_set)
+                queryset = queryset.filter(q_scope) if q_scope else queryset.none()
 
         lead_ids = list(
             SupportTeam.objects.filter(
@@ -50452,68 +51146,85 @@ class TicketManagementExport(APIView):
 
 
 class LoginPolicyCRUD(APIView):
-    def post(self,request,*args,**kwargs):
+    permission_classes = [IsAuthenticated]
+
+    def _resolve_org_id(self, request, data=None):
+        if data and data.get('Organization_Id') not in (None, ''):
+            return data.get('Organization_Id')
+        qp = request.query_params.get('Organization_Id')
+        if qp not in (None, ''):
+            return qp
+        return getattr(request.user, 'Organization_Id', None)
+
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            serialize=LoginPolicySerializer(data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            org_id = self._resolve_org_id(request, data)
+            if org_id and not data.get('Organization_Id'):
+                data['Organization_Id'] = org_id
+            existing = LoginPolicy.objects.filter(Organization_Id_id=org_id).first() if org_id else None
+            if existing:
+                serialize = LoginPolicySerializer(instance=existing, data=data, partial=True)
+            else:
+                serialize = LoginPolicySerializer(data=data)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+                extra = {'Updated_By': request.user}
+                if not existing:
+                    extra['Created_By'] = request.user
+                serialize.save(**extra)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def get(self,request,*args,**kwargs):
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=LoginPolicy.objects.get(id=data['id'])
-            serialize=LoginPolicySerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            if data.get('id'):
+                module = LoginPolicy.objects.get(id=data['id'])
+            else:
+                org_id = self._resolve_org_id(request)
+                if not org_id:
+                    return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
+                module, _ = LoginPolicy.objects.get_or_create(
+                    Organization_Id_id=org_id,
+                    defaults={'Created_By': request.user, 'Updated_By': request.user},
+                )
+            serialize = LoginPolicySerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def put(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=LoginPolicy.objects.get(id=data['id'])
-            serialize=LoginPolicySerializer(instance=module,data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            if data.get('id'):
+                module = LoginPolicy.objects.get(id=data['id'])
+            else:
+                org_id = self._resolve_org_id(request, data)
+                if not org_id:
+                    return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
+                module, _ = LoginPolicy.objects.get_or_create(Organization_Id_id=org_id)
+                data.setdefault('Organization_Id', org_id)
+            serialize = LoginPolicySerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+                serialize.save(Updated_By=request.user)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def patch(self, request, *args, **kwargs):
+        return self.put(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=LoginPolicy.objects.get(id=data['id'])
-            serialize=LoginPolicySerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = LoginPolicy.objects.get(id=data['id'])
+            module.delete()
+            return Response({"Status": "Deleted"}, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
-
-
-    def delete(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=LoginPolicy.objects.get(id=data['id'])
-            serialize=LoginPolicySerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 # Security Setting :-
@@ -50521,68 +51232,85 @@ class LoginPolicyCRUD(APIView):
 
 
 class SecuritySettingsCRUD(APIView):
-    def post(self,request,*args,**kwargs):
+    permission_classes = [IsAuthenticated]
+
+    def _resolve_org_id(self, request, data=None):
+        if data and data.get('Organization_Id') not in (None, ''):
+            return data.get('Organization_Id')
+        qp = request.query_params.get('Organization_Id')
+        if qp not in (None, ''):
+            return qp
+        return getattr(request.user, 'Organization_Id', None)
+
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            serialize=SecuritySettingsSerializer(data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            org_id = self._resolve_org_id(request, data)
+            if org_id and not data.get('Organization_Id'):
+                data['Organization_Id'] = org_id
+            existing = SecuritySettings.objects.filter(Organization_Id_id=org_id).first() if org_id else None
+            if existing:
+                serialize = SecuritySettingsSerializer(instance=existing, data=data, partial=True)
+            else:
+                serialize = SecuritySettingsSerializer(data=data)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+                extra = {'Updated_By': request.user}
+                if not existing:
+                    extra['Created_By'] = request.user
+                serialize.save(**extra)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def get(self,request,*args,**kwargs):
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=SecuritySettings.objects.get(id=data['id'])
-            serialize=SecuritySettingsSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            if data.get('id'):
+                module = SecuritySettings.objects.get(id=data['id'])
+            else:
+                org_id = self._resolve_org_id(request)
+                if not org_id:
+                    return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
+                module, _ = SecuritySettings.objects.get_or_create(
+                    Organization_Id_id=org_id,
+                    defaults={'Created_By': request.user, 'Updated_By': request.user},
+                )
+            serialize = SecuritySettingsSerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def put(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=SecuritySettings.objects.get(id=data['id'])
-            serialize=SecuritySettingsSerializer(instance=module,data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            if data.get('id'):
+                module = SecuritySettings.objects.get(id=data['id'])
+            else:
+                org_id = self._resolve_org_id(request, data)
+                if not org_id:
+                    return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
+                module, _ = SecuritySettings.objects.get_or_create(Organization_Id_id=org_id)
+                data.setdefault('Organization_Id', org_id)
+            serialize = SecuritySettingsSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+                serialize.save(Updated_By=request.user)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def patch(self, request, *args, **kwargs):
+        return self.put(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=SecuritySettings.objects.get(id=data['id'])
-            serialize=SecuritySettingsSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = SecuritySettings.objects.get(id=data['id'])
+            module.delete()
+            return Response({"Status": "Deleted"}, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
-
-
-    def delete(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=SecuritySettings.objects.get(id=data['id'])
-            serialize=SecuritySettingsSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 # Login Activity :-
@@ -50667,7 +51395,7 @@ class LoginSecurityDashboard(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-            organization_id = request.user.Organization_Id_id
+            organization_id = getattr(request.user, 'Organization_Id', None)
 
             if not organization_id:
                 return Response(
@@ -50677,8 +51405,7 @@ class LoginSecurityDashboard(APIView):
 
             # User Details
             users = User.objects.filter(
-                Organization_Id_id=organization_id,
-                Is_Deleted=False
+                Organization_Id=organization_id
             )
 
             user_counts = users.aggregate(
@@ -50760,7 +51487,7 @@ class LoginActivityBase(generics.GenericAPIView):
         if not self.request.user.is_superuser:
             raise PermissionDenied("Permission denied")
 
-        organization_id = self.request.user.Organization_Id_id
+        organization_id = getattr(self.request.user, 'Organization_Id', None)
 
         if not organization_id:
             raise ValidationError("Organization not found")
@@ -50955,69 +51682,126 @@ class LoginActivityFilter(LoginActivityBase):
 
 class LoginSecuritySummary(APIView):
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAuthenticated]
 
-    def get(self, request):
+    def get(self, request, *args, **kwargs):
+        if not request.user.is_superuser:
+            return Response({"Error": "Permission denied"}, status=status.HTTP_403_FORBIDDEN)
+
+        organization_id = getattr(request.user, 'Organization_Id', None)
+        if not organization_id:
+            return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
 
         now = timezone.now()
         start_date = now - timedelta(days=30)
 
         queryset = LoginActivity.objects.filter(
+            Organization_Id_id=organization_id,
             Login_Date__gte=start_date,
             Login_Date__lte=now
         )
 
         summary = queryset.aggregate(
-
             Total_Login_Attempts=Count("id"),
-
-            Successful_Logins=Count(
-                "id",
-                filter=Q(Login_Status__iexact="Success")
-            ),
-
-            Failed_Logins=Count(
-                "id",
-                filter=Q(Login_Status__iexact="Failed")
-            ),
-
-            Unique_Logged_In_Users=Count(
-                "User_Id",
-                distinct=True,
-                filter=Q(Login_Status__iexact="Success")
-            ),
-
-            Unique_IP_Addresses=Count(
-                "IP_Address",
-                distinct=True
-            )
+            Successful_Logins=Count("id", filter=Q(Login_Status__iexact="Success")),
+            Failed_Logins=Count("id", filter=Q(Login_Status__iexact="Failed")),
+            Unique_Logged_In_Users=Count("User_Id", distinct=True, filter=Q(Login_Status__iexact="Success")),
+            Unique_IP_Addresses=Count("IP_Address", distinct=True),
         )
 
         total = summary["Total_Login_Attempts"]
         success = summary["Successful_Logins"]
         failed = summary["Failed_Logins"]
 
+        from CRMUserAdmin.models import UserSession
+        active_devices = (
+            UserSession.objects.filter(
+                user__Organization_Id=organization_id,
+                is_logged_in=True,
+                last_activity__gte=now - timedelta(hours=24),
+            )
+            .values("user_id", "device_name", "browser", "os", "ip_address")
+            .distinct()
+            .count()
+        )
+
+        policy = LoginPolicy.objects.filter(Organization_Id_id=organization_id).first()
+        sec_settings = SecuritySettings.objects.filter(Organization_Id_id=organization_id).first()
+
+        # Calculate Security Score from enabled SecuritySettings toggles (4 booleans)
+        if sec_settings:
+            enabled_flags = sum([
+                1 if sec_settings.Enforce_HTTPS else 0,
+                1 if sec_settings.Remember_Me else 0,
+                1 if sec_settings.Device_Tracking else 0,
+                1 if sec_settings.Login_Notifications else 0,
+            ])
+            security_score = round((enabled_flags / 4) * 100)
+        else:
+            security_score = 100
+
+        # Calculate Policy Compliance from LoginPolicy configuration
+        if policy:
+            checks = [
+                policy.Min_Password_Length >= 8,
+                policy.Require_Uppercase or policy.Require_Lowercase or policy.Require_Number or policy.Require_Special_Character,
+                policy.Max_Login_Attempts > 0,
+                policy.Account_Lockout_Minutes > 0,
+                policy.Idle_Timeout_Minutes > 0,
+                policy.Max_Concurrent_Sessions > 0,
+            ]
+            policy_compliance = round((sum(1 for c in checks if c) / len(checks)) * 100)
+        else:
+            policy_compliance = 100
+
+        # Count accounts currently locked out based on recent failed attempts
+        accounts_locked = 0
+        if policy and policy.Max_Login_Attempts > 0 and policy.Account_Lockout_Minutes > 0:
+            lock_window = now - timedelta(minutes=policy.Account_Lockout_Minutes)
+            recent_failed_users = (
+                LoginActivity.objects.filter(
+                    Organization_Id_id=organization_id,
+                    Login_Status__iexact="Failed",
+                    Login_Date__gte=lock_window,
+                    User_Id__isnull=False,
+                )
+                .values_list("User_Id", flat=True)
+                .distinct()
+            )
+            for uid in recent_failed_users:
+                last_success = (
+                    LoginActivity.objects.filter(
+                        Organization_Id_id=organization_id,
+                        User_Id_id=uid,
+                        Login_Status__iexact="Success",
+                        Login_Date__gte=lock_window,
+                    )
+                    .order_by("-Login_Date")
+                    .first()
+                )
+                since = last_success.Login_Date if last_success else lock_window
+                consecutive_fails = LoginActivity.objects.filter(
+                    Organization_Id_id=organization_id,
+                    User_Id_id=uid,
+                    Login_Status__iexact="Failed",
+                    Login_Date__gt=since if last_success else since,
+                ).count()
+                if consecutive_fails >= policy.Max_Login_Attempts:
+                    accounts_locked += 1
+
         return Response({
             "Status": "Success",
             "Total_Login_Attempts": total,
             "Successful_Logins": success,
             "Failed_Logins": failed,
-
-            "Login_Success_Rate": round(
-                (success / total) * 100, 2
-            ) if total else 0.0,
-
-            "Login_Failure_Rate": round(
-                (failed / total) * 100, 2
-            ) if total else 0.0,
-
-            "Unique_Logged_In_Users": summary[
-                "Unique_Logged_In_Users"
-            ],
-
-            "Unique_IP_Addresses": summary[
-                "Unique_IP_Addresses"
-            ]
+            "Login_Success_Rate": round((success / total) * 100, 2) if total else 0.0,
+            "Login_Failure_Rate": round((failed / total) * 100, 2) if total else 0.0,
+            "Unique_Logged_In_Users": summary["Unique_Logged_In_Users"],
+            "Unique_IP_Addresses": summary["Unique_IP_Addresses"],
+            "Active_Devices": active_devices,
+            "Accounts_Locked": accounts_locked,
+            "Security_Score": security_score,
+            "Policy_Compliance": policy_compliance,
         })
 
 
@@ -53286,9 +54070,12 @@ class ProductMasterListWithoutPagination(_IncidentAPI):
     def get(self, request):
         if request.query_params.get("purpose") == "referral":
             from CRMSuperAdmin.serializer import referral_list_options
-            from rest_framework.response import Response
             return Response(referral_list_options("Product", request.user))
-        return Response(_incident_product_options(request.user))
+        options = _incident_product_options(request.user)
+        is_unrestricted, allowed_prods, _ = get_user_scoped_product_and_tenant_ids(request.user)
+        if not is_unrestricted:
+            options = [opt for opt in options if opt.get("id") in allowed_prods]
+        return Response(options)
 
 
 class IncidentManagementFiltersAPI(_IncidentAPI):
@@ -56803,3 +57590,434 @@ class TenantGeneralSettingsCRUD(APIView):
             return HttpResponse(JSONRenderer().render({"Error": str(ve)}), content_type='application/json', status=400)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=400)
+
+
+# ============================================================================
+# SUPERADMIN MENU (MODULE / SUBMODULE / FORM) & ROLE PERMISSIONS
+# ============================================================================
+
+
+def _build_superadmin_menu_tree(menus_qs):
+    nodes = []
+    by_id = {}
+    for m in menus_qs:
+        node = {
+            'id': m.id,
+            'name': m.name,
+            'code': m.code,
+            'parent': m.parent_id,
+            'menu_type': m.menu_type,
+            'icon': m.icon,
+            'route': m.route,
+            'display_order': m.display_order,
+            'description': m.description,
+            'is_active': m.is_active,
+            'children': [],
+        }
+        by_id[m.id] = node
+        nodes.append(node)
+
+    roots = []
+    for node in nodes:
+        pid = node['parent']
+        if pid and pid in by_id:
+            by_id[pid]['children'].append(node)
+        else:
+            roots.append(node)
+    return roots
+
+
+class SuperAdminMenuCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        menu_id = request.query_params.get('id')
+        if menu_id:
+            try:
+                menu = SuperAdminMenu.objects.select_related('parent').get(id=menu_id)
+                return Response(SuperAdminMenuSerializer(menu).data, status=status.HTTP_200_OK)
+            except SuperAdminMenu.DoesNotExist:
+                return Response({'Error': 'Menu node not found.'}, status=status.HTTP_404_NOT_FOUND)
+        qs = SuperAdminMenu.objects.select_related('parent').all().order_by('display_order', 'id')
+        menu_type = request.query_params.get('menu_type')
+        if menu_type:
+            qs = qs.filter(menu_type=menu_type)
+        is_active = request.query_params.get('is_active')
+        if is_active is not None:
+            qs = qs.filter(is_active=str(is_active).lower() == 'true')
+        return Response(SuperAdminMenuSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        serializer = SuperAdminMenuSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        menu = serializer.save()
+        return Response(SuperAdminMenuSerializer(menu).data, status=status.HTTP_201_CREATED)
+
+    def put(self, request, *args, **kwargs):
+        menu_id = request.data.get('id') or request.query_params.get('id')
+        try:
+            menu = SuperAdminMenu.objects.get(id=menu_id)
+        except SuperAdminMenu.DoesNotExist:
+            return Response({'Error': 'Menu node not found.'}, status=status.HTTP_404_NOT_FOUND)
+        serializer = SuperAdminMenuSerializer(instance=menu, data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        menu = serializer.save()
+        return Response(SuperAdminMenuSerializer(menu).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, *args, **kwargs):
+        menu_id = request.data.get('id') or request.query_params.get('id')
+        try:
+            menu = SuperAdminMenu.objects.get(id=menu_id)
+        except SuperAdminMenu.DoesNotExist:
+            return Response({'Error': 'Menu node not found.'}, status=status.HTTP_404_NOT_FOUND)
+        serializer = SuperAdminMenuSerializer(instance=menu, data=request.data, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        menu = serializer.save()
+        return Response(SuperAdminMenuSerializer(menu).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, *args, **kwargs):
+        menu_id = request.query_params.get('id') or request.data.get('id')
+        try:
+            menu = SuperAdminMenu.objects.get(id=menu_id)
+            menu.delete()
+            return Response({'status': True, 'message': 'Menu node deleted.'}, status=status.HTTP_200_OK)
+        except SuperAdminMenu.DoesNotExist:
+            return Response({'Error': 'Menu node not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class SuperAdminMenuTree(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        qs = SuperAdminMenu.objects.all().order_by('display_order', 'id')
+        only_active = request.query_params.get('is_active')
+        if only_active is not None:
+            qs = qs.filter(is_active=str(only_active).lower() == 'true')
+        return Response(_build_superadmin_menu_tree(qs), status=status.HTTP_200_OK)
+
+
+class SuperAdminMenuSeed(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        if SuperAdminMenu.objects.exists():
+            qs = SuperAdminMenu.objects.all().order_by('display_order', 'id')
+            return Response({'seeded': False, 'tree': _build_superadmin_menu_tree(qs)}, status=status.HTTP_200_OK)
+
+        seed_spec = [
+            ('Dashboard', 'dashboard', '/dashboard', [
+                ('Business Overview', 'dashboard_overview', '/dashboard', []),
+                ('Product-wise Performance', 'dashboard_product_perf', '/dashboard/product-wise-performance', []),
+                ('Customer & Partner KPIs', 'dashboard_cust_partner_kpis', '/dashboard/customer-partner-kpis', []),
+            ]),
+            ('Product Management', 'product_management', '/products/category', [
+                ('Product Category', 'product_category', '/products/category', []),
+                ('Product Master', 'product_master', '/products/master', []),
+                ('Module Master', 'module_master', '/products/modules', []),
+                ('Feature Master', 'feature_master', '/products/features', []),
+                ('Plans & Pricing', 'plans_pricing', '/products/plans-pricing', []),
+            ]),
+            ('Subscriptions', 'subscriptions', '/subscriptions/plans', [
+                ('Subscription Plans', 'subscription_plans', '/subscriptions/plans', []),
+                ('Subscription Lifecycle', 'subscription_lifecycle', '/subscriptions/lifecycle', []),
+                ('Renewals & Expiry', 'subscription_renewals', '/subscriptions/renewals', []),
+                ('Discounts & Coupons', 'subscription_coupons', '/subscriptions/discounts-coupons', []),
+            ]),
+            ('User & Access Management', 'user_access', '/user-access/internal-users', [
+                ('Internal Users', 'ua_internal_users', '/user-access/internal-users', []),
+                ('Roles & Permissions', 'ua_roles_permissions', '/user-access/roles-permissions', []),
+                ('Product Admin Access', 'ua_product_admin', '/user-access/product-admin-access', []),
+                ('Partner Admin Access', 'ua_partner_admin', '/user-access/partner-admin-access', []),
+                ('Access Groups', 'ua_access_groups', '/user-access/access-groups', []),
+            ]),
+            ('Ticket Management', 'ticket_management', '/ticket-management/central', [
+                ('Central Ticket Management', 'tm_central', '/ticket-management/central', []),
+                ('Customer Support', 'tm_customer_support', '/ticket-management/customer-support', []),
+                ('Partner Support', 'tm_partner_support', '/ticket-management/partner-support', []),
+                ('Ticket Assignment & Escalation', 'tm_assignment_escalation', '/ticket-management/assignment-escalation', []),
+                ('Team Configuration', 'tm_team_config', '/ticket-management/settings/team-configuration', []),
+            ]),
+        ]
+
+        for m_idx, (m_name, m_code, m_route, children) in enumerate(seed_spec, start=1):
+            mod = SuperAdminMenu.objects.create(
+                name=m_name, code=m_code, menu_type='module', route=m_route, display_order=m_idx, is_active=True
+            )
+            for s_idx, (s_name, s_code, s_route, forms) in enumerate(children, start=1):
+                if forms:
+                    sub = SuperAdminMenu.objects.create(
+                        name=s_name, code=s_code, parent=mod, menu_type='submodule', route=s_route, display_order=s_idx, is_active=True
+                    )
+                    for f_idx, (f_name, f_code, f_route) in enumerate(forms, start=1):
+                        SuperAdminMenu.objects.create(
+                            name=f_name, code=f_code, parent=sub, menu_type='form', route=f_route, display_order=f_idx, is_active=True
+                        )
+                else:
+                    SuperAdminMenu.objects.create(
+                        name=s_name, code=s_code, parent=mod, menu_type='form', route=s_route, display_order=s_idx, is_active=True
+                    )
+
+        qs = SuperAdminMenu.objects.all().order_by('display_order', 'id')
+        return Response({'seeded': True, 'tree': _build_superadmin_menu_tree(qs)}, status=status.HTTP_201_CREATED)
+
+
+class SuperAdminRoleCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        role_id = request.query_params.get('id')
+        if role_id:
+            try:
+                role = SuperAdminRole.objects.select_related('permissions').get(id=role_id)
+                return Response(SuperAdminRoleSerializer(role).data, status=status.HTTP_200_OK)
+            except SuperAdminRole.DoesNotExist:
+                return Response({'Error': 'Role not found.'}, status=status.HTTP_404_NOT_FOUND)
+        qs = SuperAdminRole.objects.select_related('permissions').all().order_by('name')
+        search = (request.query_params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(Q(name__icontains=search) | Q(code__icontains=search) | Q(description__icontains=search))
+        return Response(SuperAdminRoleSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request, *args, **kwargs):
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        perm_codes = data.pop('permission_codes', None)
+        serializer = SuperAdminRoleSerializer(data=data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        role = serializer.save()
+        if perm_codes is not None:
+            SuperAdminRolePermission.objects.update_or_create(
+                role=role, defaults={'permission_codes': list(dict.fromkeys(perm_codes))}
+            )
+        else:
+            SuperAdminRolePermission.objects.get_or_create(role=role, defaults={'permission_codes': []})
+        role.refresh_from_db()
+        return Response(SuperAdminRoleSerializer(role).data, status=status.HTTP_201_CREATED)
+
+    def put(self, request, *args, **kwargs):
+        role_id = request.data.get('id') or request.query_params.get('id')
+        try:
+            role = SuperAdminRole.objects.get(id=role_id)
+        except SuperAdminRole.DoesNotExist:
+            return Response({'Error': 'Role not found.'}, status=status.HTTP_404_NOT_FOUND)
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        perm_codes = data.pop('permission_codes', None)
+        serializer = SuperAdminRoleSerializer(instance=role, data=data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        role = serializer.save()
+        if perm_codes is not None:
+            SuperAdminRolePermission.objects.update_or_create(
+                role=role, defaults={'permission_codes': list(dict.fromkeys(perm_codes))}
+            )
+        role.refresh_from_db()
+        return Response(SuperAdminRoleSerializer(role).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, *args, **kwargs):
+        role_id = request.data.get('id') or request.query_params.get('id')
+        try:
+            role = SuperAdminRole.objects.get(id=role_id)
+        except SuperAdminRole.DoesNotExist:
+            return Response({'Error': 'Role not found.'}, status=status.HTTP_404_NOT_FOUND)
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        perm_codes = data.pop('permission_codes', None)
+        serializer = SuperAdminRoleSerializer(instance=role, data=data, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        role = serializer.save()
+        if perm_codes is not None:
+            SuperAdminRolePermission.objects.update_or_create(
+                role=role, defaults={'permission_codes': list(dict.fromkeys(perm_codes))}
+            )
+        role.refresh_from_db()
+        return Response(SuperAdminRoleSerializer(role).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, *args, **kwargs):
+        role_id = request.query_params.get('id') or request.data.get('id')
+        try:
+            role = SuperAdminRole.objects.get(id=role_id)
+            role.delete()
+            return Response({'status': True, 'message': 'Role deleted.'}, status=status.HTTP_200_OK)
+        except SuperAdminRole.DoesNotExist:
+            return Response({'Error': 'Role not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class SuperAdminRolePermissionCRUD(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        role_id = request.query_params.get('role_id')
+        if not role_id:
+            return Response({'role_id': ['role_id is required.']}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            role = SuperAdminRole.objects.get(id=role_id)
+            rp, _ = SuperAdminRolePermission.objects.get_or_create(role=role, defaults={'permission_codes': []})
+            return Response(SuperAdminRolePermissionSerializer(rp).data, status=status.HTTP_200_OK)
+        except SuperAdminRole.DoesNotExist:
+            return Response({'Error': 'Role not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    def post(self, request, *args, **kwargs):
+        role_id = request.data.get('role_id') or request.data.get('role')
+        perm_codes = request.data.get('permission_codes', [])
+        if not role_id:
+            return Response({'role_id': ['role_id is required.']}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            role = SuperAdminRole.objects.get(id=role_id)
+            rp, _ = SuperAdminRolePermission.objects.update_or_create(
+                role=role,
+                defaults={'permission_codes': list(dict.fromkeys(perm_codes))},
+            )
+            return Response(SuperAdminRolePermissionSerializer(rp).data, status=status.HTTP_200_OK)
+        except SuperAdminRole.DoesNotExist:
+            return Response({'Error': 'Role not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    def put(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+    def patch(self, request, *args, **kwargs):
+        return self.post(request, *args, **kwargs)
+
+
+# ============================================================================
+# CENTRALIZED EFFECTIVE PRODUCT ADMIN ACCESS & LOGIN AUTHORIZATION
+# ============================================================================
+
+
+def get_user_product_assignments(user):
+    """Return currently effective ProductAdminAccess queryset for user."""
+    if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
+        return ProductAdminAccess.objects.none()
+    today = timezone.now().date()
+    return ProductAdminAccess.objects.select_related(
+        'Product_Id', 'Role_Id', 'Organization_Id'
+    ).prefetch_related(
+        'Assigned_Tenants', 'Modules', 'Permissions', 'Role_Id__permissions'
+    ).filter(
+        User_Id=user,
+        Is_Deleted=False,
+        is_active=True,
+        Product_Id__Is_Deleted=False,
+    ).exclude(Status='Revoked').filter(
+        Q(Effective_From__isnull=True) | Q(Effective_From__lte=today),
+        Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
+    )
+
+
+def get_user_scoped_product_and_tenant_ids(user):
+    """
+    Returns (is_unrestricted, allowed_product_ids_set, allowed_tenants_by_product_dict).
+    Platform SuperAdmin (is_superuser or UserType=='SuperAdmin') is unrestricted unless
+    explicitly scoped. Active ProductAdminAccess assignments scope non-superuser employees
+    to their assigned products and tenants.
+    """
+    if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
+        return False, set(), {}
+    user_type = str(getattr(user, 'UserType', '') or '').lower()
+    if getattr(user, 'is_superuser', False) or user_type == 'superadmin':
+        return True, None, None
+
+    assignments = list(get_user_product_assignments(user))
+    if not assignments:
+        return True, None, None
+
+    allowed_prods = set()
+    tenants_by_prod = {}
+    for a in assignments:
+        pid = a.Product_Id_id
+        allowed_prods.add(pid)
+        if a.Access_Scope == 'Selected Tenants':
+            t_ids = set(a.Assigned_Tenants.values_list('id', flat=True))
+            if pid not in tenants_by_prod:
+                tenants_by_prod[pid] = t_ids
+            elif tenants_by_prod[pid] is not None:
+                tenants_by_prod[pid] |= t_ids
+        else:
+            tenants_by_prod[pid] = None
+    return False, allowed_prods, tenants_by_prod
+
+
+def get_user_effective_access_payload(user):
+    """Compute complete effective access payload for authenticated user without modifying individual roles."""
+    indiv_perms, indiv_roles = get_user_individual_permissions(user)
+    org_val = getattr(user, 'Organization_Id', None)
+    org_id = getattr(org_val, 'id', org_val)
+    grp_perms = get_user_group_permissions(user, organization_id=org_id)
+
+    user_type = str(getattr(user, 'UserType', '') or '').lower()
+    is_super_admin = bool(getattr(user, 'is_superuser', False) or user_type == 'superadmin')
+
+    assignments = list(get_user_product_assignments(user))
+    product_access_list = []
+    prod_perm_union = set()
+    accessible_prod_ids = set()
+
+    for a in assignments:
+        role_perm_ids = list(a.Role_Id.permissions.values_list('id', flat=True)) if a.Role_Id else []
+        assigned_perm_ids = list(a.Permissions.values_list('id', flat=True))
+        if assigned_perm_ids:
+            eff_perms = [pid for pid in assigned_perm_ids if pid in set(role_perm_ids)]
+        else:
+            eff_perms = role_perm_ids
+        prod_perm_union.update(eff_perms)
+        accessible_prod_ids.add(a.Product_Id_id)
+
+        tenants_data = [
+            {
+                'Tenant_Id': t.id,
+                'Tenant_Name': getattr(t, 'tenant_name', str(t.id)),
+                'Tenant_Code': getattr(t, 'tenant_code', None),
+            }
+            for t in a.Assigned_Tenants.all()
+        ] if a.Access_Scope == 'Selected Tenants' else []
+
+        modules_data = [
+            {
+                'id': m.id,
+                'Module_Name': m.Module_Name,
+                'Module_Code': getattr(m, 'Module_Code', None),
+            }
+            for m in a.Modules.filter(Is_Deleted=False)
+        ]
+
+        product_access_list.append({
+            'Assignment_Id': a.id,
+            'Product_Id': a.Product_Id_id,
+            'Product_Name': a.Product_Id.Product_Name,
+            'Product_Code': getattr(a.Product_Id, 'Product_Code', None),
+            'Admin_Role': {
+                'Role_Id': a.Role_Id_id,
+                'Role_Name': getattr(a.Role_Id, 'Role_Name', None) or a.Role_Id.name,
+            } if a.Role_Id else None,
+            'Access_Scope': a.Access_Scope or 'All Tenants',
+            'Tenants': tenants_data,
+            'Modules': modules_data,
+            'Effective_Permission_Ids': eff_perms,
+            'Effective_From': str(a.Effective_From) if a.Effective_From else None,
+            'Effective_To': str(a.Effective_To) if a.Effective_To else None,
+            'Is_Active': a.is_active,
+        })
+
+    full_name = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip() or user.username
+    return {
+        'User_Id': user.id,
+        'User_Name': full_name,
+        'Email': user.email,
+        'Is_Super_Admin': is_super_admin,
+        'Is_Product_Admin': len(product_access_list) > 0,
+        'Individual_Roles': indiv_roles,
+        'Individual_Permission_Ids': sorted(indiv_perms),
+        'Group_Permission_Ids': sorted(grp_perms),
+        'Effective_Permission_Ids': sorted(indiv_perms | grp_perms | prod_perm_union),
+        'Accessible_Product_Ids': sorted(accessible_prod_ids),
+        'Product_Access': product_access_list,
+    }
+
+
+class UserEffectiveAccess(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        return Response(get_user_effective_access_payload(request.user), status=status.HTTP_200_OK)
