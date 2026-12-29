@@ -5870,9 +5870,21 @@ class KnowledgeBaseContentTypeSerializers(serializers.ModelSerializer):
 
 
 class KnowledgeBaseArticleSerializer(serializers.ModelSerializer):
+    Current_Version_Status = serializers.SerializerMethodField()
+    Current_Version_Number = serializers.SerializerMethodField()
+    Published_Version_Number = serializers.SerializerMethodField()
+
+    def get_Current_Version_Status(self, obj):
+        return obj.Current_Version.Status if obj.Current_Version_id and obj.Current_Version else obj.Status
+
+    def get_Current_Version_Number(self, obj):
+        return obj.Current_Version.Version_Number if obj.Current_Version_id and obj.Current_Version else obj.Version
+
+    def get_Published_Version_Number(self, obj):
+        return obj.Published_Version.Version_Number if obj.Published_Version_id and obj.Published_Version else None
 
     class Meta:
-        model =KnowledgeBaseArticle
+        model = KnowledgeBaseArticle
         fields = '__all__'
 
 class KnowledgeBaseArticleSerializers(serializers.ModelSerializer):
@@ -5885,9 +5897,33 @@ class KnowledgeBaseArticleSerializers(serializers.ModelSerializer):
 
 
 class KnowledgeBaseVersionSerializer(serializers.ModelSerializer):
+    Article_Code = serializers.CharField(source='Article.Article_Id', read_only=True)
+    Content_Kind = serializers.CharField(source='Article.Content_Kind', read_only=True)
+    Category_Name = serializers.SerializerMethodField()
+    Content_Type_Name = serializers.SerializerMethodField()
+    Created_By_Name = serializers.SerializerMethodField()
+    Is_Published_Version = serializers.SerializerMethodField()
+
+    def get_Category_Name(self, obj):
+        cat = getattr(obj.Article, 'Category', None)
+        return cat.Category_Name if cat else None
+
+    def get_Content_Type_Name(self, obj):
+        ct = getattr(obj.Article, 'Content_Type', None)
+        return ct.ContentType_Name if ct else None
+
+    def get_Created_By_Name(self, obj):
+        u = obj.Created_By
+        if not u:
+            return None
+        full = f"{getattr(u, 'first_name', '') or ''} {getattr(u, 'last_name', '') or ''}".strip()
+        return full or getattr(u, 'username', None) or getattr(u, 'email', None)
+
+    def get_Is_Published_Version(self, obj):
+        return obj.Article.Published_Version_id == obj.pk
 
     class Meta:
-        model =KnowledgeBaseVersion
+        model = KnowledgeBaseVersion
         fields = '__all__'
 
 class KnowledgeBaseVersionSerializers(serializers.ModelSerializer):

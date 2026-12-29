@@ -37185,14 +37185,28 @@ class KnowledgeBaseMasterCRUD(APIView):
                 Is_Deleted=False, Status__iexact="active",
             ).exists():
                 raise ValidationError({"Status": "Deactivate or reassign active children first."})
+            cat_name = (values.get("Category_Name", getattr(record, "Category_Name", "")) or "").strip()
+            if cat_name:
+                dup_cat = KnowledgeBaseCategory.objects.filter(
+                    Is_Deleted=False, Parent_Category=parent, Category_Name__iexact=cat_name,
+                )
+                if record_id is not None:
+                    dup_cat = dup_cat.exclude(pk=record_id)
+                if dup_cat.exists():
+                    raise ValidationError({"Category_Name": "A category with this name already exists under the same parent."})
             products = values.get("Products", [])
             if any(not product.Is_Active or product.Is_Deleted for product in products):
                 raise ValidationError({"Products": "Select active products."})
         else:
             kind = values.get("Content_Kind", getattr(record, "Content_Kind", None))
-            name = values.get("ContentType_Name", getattr(record, "ContentType_Name", None))
+            name = (values.get("ContentType_Name", getattr(record, "ContentType_Name", None)) or "").strip()
             if not name:
                 raise ValidationError({"ContentType_Name": "Enter a content type name."})
+            dup_ct = KnowledgeBaseContentType.objects.filter(Is_Deleted=False, ContentType_Name__iexact=name)
+            if record_id is not None:
+                dup_ct = dup_ct.exclude(pk=record_id)
+            if dup_ct.exists():
+                raise ValidationError({"ContentType_Name": "A content type with this name already exists."})
             if kind not in ("article", "faq"):
                 raise ValidationError({"Content_Kind": "Use article or faq."})
             if record and kind != record.Content_Kind and record.articles.filter(Is_Deleted=False).exists():
@@ -37369,15 +37383,18 @@ class KnowledgeBaseArticleCRUD(APIView):
 
     @transaction.atomic
     def post(self, request, *args, **kwargs):
+        raw_version = request.data.get("version") or request.data.get("Version_Number")
+        version_number, _ = kb_parse_version(raw_version)
         serializer = kb_article_serializer(request.data)
         kb_lock_ids(3)
         identifier = KnowledgeBaseArticle._meta.get_field("Article_Id").get_default()
         title = slugify(serializer.validated_data["Article_Title"])[:200] or "article"
         article = serializer.save(
             Article_Id=identifier, Article_Code=identifier, Slug=f"{title}-{identifier.lower()}",
+            Status="Draft", Version=version_number,
             Created_By=request.user, Updated_By=request.user,
         )
-        kb_save_draft(article, request.user)
+        kb_save_draft(article, request.user, version_number=version_number)
         return Response(KnowledgeBaseArticleSerializer(article).data)
 
     @transaction.atomic
@@ -37385,11 +37402,38 @@ class KnowledgeBaseArticleCRUD(APIView):
         article = get_object_or_404(
             KnowledgeBaseArticle.objects.select_for_update(), pk=kb_record_id(request.data), Is_Deleted=False,
         )
-        if article.versions.filter(pk=article.Current_Version_id, Status="Pending Approval", Is_Deleted=False).exists():
+        current = article.versions.filter(pk=article.Current_Version_id, Is_Deleted=False).first()
+        if current and current.Status == "Pending Approval":
             raise ValidationError({"id": "Resolve the pending review before editing this article."})
-        serializer = kb_article_serializer(request.data, article, partial=True)
-        serializer.save(Updated_By=request.user)
-        kb_save_draft(article, request.user)
+        if not current or current.Status not in ("Draft", "Rejected", "Changes Requested"):
+            raise ValidationError({"id": "Published or approved content cannot be edited directly. Create a new version instead."})
+        raw_version = request.data.get("version") or request.data.get("Version_Number")
+        new_version = None
+        if raw_version:
+            new_version = kb_validate_new_version(article, raw_version, exclude_version_id=current.pk)
+        change_desc = request.data.get("Change_Description")
+        has_live_published = bool(article.Published_Version_id and article.Published_Version_id != current.pk)
+        if has_live_published:
+            # Keep live published article fields untouched until the new draft version is published.
+            serializer = kb_article_serializer(request.data, article, partial=True)
+            snapshot = dict(current.Content_Snapshot or {})
+            for field in KB_SNAPSHOT_FIELDS:
+                if field in serializer.validated_data:
+                    val = serializer.validated_data[field]
+                    if field in ("Category", "Content_Type"):
+                        snapshot[field] = val.pk if val else None
+                    elif field in ("Products", "Tenants", "Related_Articles"):
+                        snapshot[field] = [obj.pk for obj in val]
+                    else:
+                        snapshot[field] = val
+            kb_save_draft(
+                article, request.user, target_version=current,
+                version_number=new_version, remarks=change_desc, snapshot_override=snapshot,
+            )
+        else:
+            serializer = kb_article_serializer(request.data, article, partial=True)
+            serializer.save(Updated_By=request.user)
+            kb_save_draft(article, request.user, target_version=current, version_number=new_version, remarks=change_desc)
         return Response(KnowledgeBaseArticleSerializer(article).data)
 
     put = patch
@@ -37486,8 +37530,13 @@ class KnowledgeBaseVersionListwithPagination(ListAPIView):
     serializer_class = KnowledgeBaseVersionSerializer
     # pagination_class = CustomPagination
     def get_queryset(self):
-        module=KnowledgeBaseVersion.objects.filter(Is_Deleted=False, Article__Is_Deleted=False).order_by('-id')
-        return kb_filter_query(module, self.request.query_params, ('Article', 'Status'))
+        module = KnowledgeBaseVersion.objects.filter(
+            Is_Deleted=False, Article__Is_Deleted=False,
+        ).select_related('Article', 'Article__Category', 'Article__Content_Type', 'Created_By').order_by('-id')
+        kind = (self.request.query_params.get('Content_Kind') or '').strip().lower()
+        if kind in ('article', 'faq'):
+            module = module.filter(Article__Content_Kind=kind)
+        return kb_filter_query(module, self.request.query_params, ('Article', 'Status', 'Approval_Status', 'Publication_Status'))
 
 
 class KnowledgeBaseVersionSearch(ListAPIView):
@@ -37498,8 +37547,13 @@ class KnowledgeBaseVersionSearch(ListAPIView):
 
     def get_queryset(self):
         data = self.request.query_params.get('search', '').strip()
-        module = self.queryset.filter(Q(Version_Number__icontains=data)).order_by('-pk')
-        return kb_filter_query(module, self.request.query_params, ('Article', 'Status'))
+        module = self.queryset.filter(
+            Q(Version_Number__icontains=data) | Q(Article_Title__icontains=data) | Q(Article__Article_Id__icontains=data)
+        ).select_related('Article', 'Article__Category', 'Article__Content_Type', 'Created_By').order_by('-pk')
+        kind = (self.request.query_params.get('Content_Kind') or '').strip().lower()
+        if kind in ('article', 'faq'):
+            module = module.filter(Article__Content_Kind=kind)
+        return kb_filter_query(module, self.request.query_params, ('Article', 'Status', 'Approval_Status', 'Publication_Status'))
 
 
 class KnowledgeBaseVersionlistwithoutpaginaton(APIView):
@@ -37749,49 +37803,118 @@ def kb_article_serializer(data, article=None, partial=False):
     return serializer
 
 
-def kb_save_draft(article, user, restored_from=None, remarks=""):
-    data = KnowledgeBaseArticleSerializer(article).data
-    snapshot = {field: data[field] for field in KB_SNAPSHOT_FIELDS}
-    version = article.versions.filter(pk=article.Current_Version_id, Is_Deleted=False, Status="Draft").first()
+def kb_parse_version(raw):
+    text = str(raw or "").strip()
+    if not text or len(text) > 20 or not re.fullmatch(r"\d+(?:\.\d+)+", text):
+        raise ValidationError({"version": "Enter a valid version number (e.g. 1.0, 1.1, 2.0)."})
+    return text, tuple(int(part) for part in text.split("."))
+
+
+def kb_validate_new_version(article, raw, exclude_version_id=None):
+    cleaned, parsed = kb_parse_version(raw)
+    if article is None:
+        return cleaned
+    qs = article.versions.filter(Is_Deleted=False)
+    if exclude_version_id is not None:
+        qs = qs.exclude(pk=exclude_version_id)
+    if qs.filter(Version_Number=cleaned).exists():
+        raise ValidationError({"version": f"Version {cleaned} already exists for this item."})
+    highest_tuple = None
+    highest_str = None
+    for existing in qs.values_list("Version_Number", flat=True):
+        try:
+            ex_str, ex_tuple = kb_parse_version(existing)
+        except ValidationError:
+            continue
+        if highest_tuple is None or ex_tuple > highest_tuple:
+            highest_tuple = ex_tuple
+            highest_str = ex_str
+    if highest_tuple is not None and parsed <= highest_tuple:
+        raise ValidationError({"version": f"Version must be greater than the highest existing version ({highest_str})."})
+    return cleaned
+
+
+def kb_approval_required(article, config=None):
+    config = config or kb_settings()
+    global_req = config.FAQ_Approval_Required if article.Content_Kind == "faq" else config.Article_Approval_Required
+    ct_req = article.Content_Type.Approval_Required if article.Content_Type_id and article.Content_Type else True
+    return bool(global_req and ct_req)
+
+
+def kb_save_draft(
+    article, user, restored_from=None, remarks=None, version_number=None, target_version=None, snapshot_override=None,
+):
+    if snapshot_override is not None:
+        snapshot = snapshot_override
+    else:
+        data = KnowledgeBaseArticleSerializer(article).data
+        snapshot = {field: data[field] for field in KB_SNAPSHOT_FIELDS}
+    version = target_version or article.versions.filter(
+        pk=article.Current_Version_id, Is_Deleted=False, Status__in=("Draft", "Rejected", "Changes Requested"),
+    ).first()
     if version is None or restored_from:
+        cleaned_version = kb_validate_new_version(article, version_number)
         latest = article.versions.order_by("-Version_Sequence").first()
         sequence = latest.Version_Sequence + 1 if latest else 1
         kb_lock_ids(4)
         version = KnowledgeBaseVersion(
             Article=article,
-            Version_Sequence=sequence, Version_Number=f"1.{sequence - 1}",
-            Created_By=user, Status="Draft", Restored_From=restored_from,
-            Change_Description=remarks,
+            Version_Sequence=sequence, Version_Number=cleaned_version,
+            Created_By=user, Status="Draft", Approval_Status="Draft", Publication_Status="Unpublished",
+            Restored_From=restored_from,
+            Change_Description=(remarks or "").strip() or None,
         )
+    else:
+        if version_number:
+            version.Version_Number = version_number
+        if remarks is not None:
+            version.Change_Description = remarks.strip() or None
+        version.Status = "Draft"
+        version.Approval_Status = "Draft"
+        version.Publication_Status = "Unpublished"
     version.Content_Snapshot = snapshot
-    version.Article_Title = article.Article_Title
-    version.Summary = article.Summary
-    version.Article_Content = article.Article_Content
+    version.Article_Title = snapshot.get("Article_Title") or article.Article_Title
+    version.Summary = snapshot.get("Summary")
+    version.Article_Content = snapshot.get("Article_Content") or article.Article_Content
     version.Updated_By = user
     version.save()
     article.Current_Version = version
-    article.Status = "Draft"
-    article.save(update_fields=["Current_Version", "Status", "Updated_Date"])
+    if not article.Published_Version_id or article.Published_Version_id == version.pk:
+        article.Status = "Draft"
+        article.Version = version.Version_Number
+        article.save(update_fields=["Current_Version", "Status", "Version", "Updated_Date"])
+    else:
+        article.save(update_fields=["Current_Version", "Updated_Date"])
+    return version
 
 
-def kb_publish(article, version, user):
+def kb_publish(article, version, user, approval_required=True):
     now = timezone.now()
     article.versions.filter(pk=article.Published_Version_id).exclude(pk=version.pk).update(
-        Status="Retired", Updated_By=user, Updated_Date=now,
+        Status="Superseded", Publication_Status="Superseded", Updated_By=user, Updated_Date=now,
     )
     version.Status = "Published"
+    version.Publication_Status = "Published"
+    version.Approval_Status = "Approved" if approval_required else "Not Required"
     version.Published_By = version.Updated_By = user
     version.Published_Date = now
-    version.save(update_fields=["Status", "Published_By", "Published_Date", "Updated_By", "Updated_Date"])
+    version.save(update_fields=[
+        "Status", "Publication_Status", "Approval_Status",
+        "Published_By", "Published_Date", "Updated_By", "Updated_Date",
+    ])
     article.Published_Version = version
     article.Published_By = user
     article.Published_Date = now
+    article.Version = version.Version_Number
     article.Status = "Published"
 
 
 class KnowledgeBaseWorkflowInput(KnowledgeBaseIdInput):
-    Action = serializers.ChoiceField(choices=("submit", "approve", "reject", "publish", "archive", "restore"))
+    Action = serializers.ChoiceField(
+        choices=("submit", "approve", "reject", "request_changes", "publish", "archive", "restore"),
+    )
     Version = serializers.IntegerField(min_value=1, required=False)
+    Version_Number = serializers.CharField(max_length=20, required=False, allow_blank=True)
     Remarks = serializers.CharField(max_length=4000, required=False, allow_blank=True)
 
 
@@ -37816,7 +37939,7 @@ class KnowledgeBaseArticleWorkflow(APIView):
             if action == "archive":
                 if article.Published_Version_id:
                     article.versions.filter(pk=article.Published_Version_id).update(
-                        Status="Retired", Updated_By=user, Updated_Date=timezone.now(),
+                        Status="Archived", Publication_Status="Archived", Updated_By=user, Updated_Date=timezone.now(),
                     )
                 article.Published_Version = None
                 article.Status = "Archived"
@@ -37826,18 +37949,27 @@ class KnowledgeBaseArticleWorkflow(APIView):
                     field in source.Content_Snapshot for field in KB_SNAPSHOT_FIELDS
                 ):
                     raise ValidationError({"Version": "This version has no complete snapshot."})
-                draft = kb_article_serializer(source.Content_Snapshot, article, partial=True)
-                draft.save(Updated_By=user)
-                kb_save_draft(article, user, source, data.get("Remarks", ""))
+                raw_ver = data.get("Version_Number") or request.data.get("version")
+                cleaned_ver = kb_validate_new_version(article, raw_ver)
+                remarks = (data.get("Remarks") or "").strip()
+                if not remarks:
+                    raise ValidationError({"Remarks": "Enter a change summary for the new version."})
+                kb_save_draft(
+                    article, user, restored_from=source, remarks=remarks,
+                    version_number=cleaned_ver, snapshot_override=dict(source.Content_Snapshot),
+                )
         else:
             if not current or current.pk != data.get("Version"):
                 raise ValidationError({"Version": "Supply the current version ID."})
             if article.Status == "Archived":
-                raise ValidationError({"Action": "Save a draft to reopen an archived article."})
+                raise ValidationError({"Action": "Create a new version to reopen an archived article."})
             if action == "submit":
+                if not kb_approval_required(article, config):
+                    raise ValidationError({"Action": "Approval is not required for this content type. You can publish directly."})
                 self.submit(request, current, data, config)
-                article.Status = "Pending Approval"
-            elif action in ("approve", "reject"):
+                if not article.Published_Version_id:
+                    article.Status = "Pending Approval"
+            elif action in ("approve", "reject", "request_changes"):
                 self.review(article, current, user, action, data.get("Remarks", ""), config)
             else:
                 kb_publish_current(article, current, user, config)
@@ -37846,8 +37978,10 @@ class KnowledgeBaseArticleWorkflow(APIView):
         return Response(KnowledgeBaseArticleSerializer(article).data)
 
     def submit(self, request, version, data, config):
-        if version.Status != "Draft" or version.approvals.filter(Is_Deleted=False, Status="Pending Approval").exists():
-            raise ValidationError({"Action": "Only a draft without a pending review can be submitted."})
+        if version.Status not in ("Draft", "Rejected", "Changes Requested") or version.approvals.filter(
+            Is_Deleted=False, Status="Pending Approval",
+        ).exists():
+            raise ValidationError({"Action": "Only a draft or returned version without a pending review can be submitted."})
         kb_lock_ids(5)
         approval = version.approvals.create(
             Submitted_By=request.user, Submission_Remarks=data.get("Remarks", ""),
@@ -37856,6 +37990,7 @@ class KnowledgeBaseArticleWorkflow(APIView):
         metadata = {
             "article_id": version.Article_id,
             "version_id": version.pk,
+            "version_number": version.Version_Number,
             "content_kind": version.Article.Content_Kind,
             "reference_code": version.Article.Article_Id,
             "article_title": version.Article_Title,
@@ -37879,34 +38014,42 @@ class KnowledgeBaseArticleWorkflow(APIView):
         approval.Reviewer_id = requests[0].extra_data["first_reviewer_id"]
         approval.save(update_fields=["Reviewer"])
         version.Status = "Pending Approval"
+        version.Approval_Status = "Pending Approval"
         version.Updated_By = request.user
-        version.save(update_fields=["Status", "Updated_By", "Updated_Date"])
+        version.save(update_fields=["Status", "Approval_Status", "Updated_By", "Updated_Date"])
 
     def review(self, article, version, user, action, remarks, config):
         approval = version.approvals.filter(Is_Deleted=False, Status="Pending Approval").first()
         if version.Status != "Pending Approval" or not approval:
             raise ValidationError({"Action": "There is no pending approval for this version."})
+        if approval.Reviewer_id != user.pk and approval.Submitted_By_id == user.pk:
+            raise PermissionDenied("Submitter cannot approve or review their own submission.")
         if ApprovalRequest.objects.filter(
             content_type__app_label=approval._meta.app_label, content_type__model=approval._meta.model_name,
             object_id=str(approval.pk),
-        ).exists():
-            raise ValidationError({"Action": "Use the shared Approval Inbox action API for this request."})
-        if approval.Reviewer_id != user.pk:
+        ).exists() and approval.Reviewer_id != user.pk:
             raise PermissionDenied("Only the assigned reviewer can decide this request.")
-        if action == "reject" and not remarks:
-            raise ValidationError({"Remarks": "Provide a rejection reason."})
+        if approval.Reviewer_id and approval.Reviewer_id != user.pk:
+            raise PermissionDenied("Only the assigned reviewer can decide this request.")
+        if action in ("reject", "request_changes") and not (remarks or "").strip():
+            raise ValidationError({"Remarks": "Provide remarks explaining why changes or rejection are required."})
         kb_finish_approval(article, version, approval, user, action, remarks, config)
 
+
 def kb_finish_approval(article, version, approval, user, action, remarks, config):
-    version.Status = approval.Status = "Approved" if action == "approve" else "Rejected"
+    next_status = "Approved" if action == "approve" else ("Changes Requested" if action == "request_changes" else "Rejected")
+    version.Status = next_status
+    version.Approval_Status = next_status
+    approval.Status = next_status
     version.Updated_By = user
-    version.save(update_fields=["Status", "Updated_By", "Updated_Date"])
+    version.save(update_fields=["Status", "Approval_Status", "Updated_By", "Updated_Date"])
     approval.Reviewed_By = approval.Updated_By = user
     approval.Reviewed_Date = timezone.now()
     approval.Review_Remarks = remarks
     approval.save()
-    article.Status = version.Status
-    if version.Status == "Approved" and config.Auto_Publish_After_Approval:
+    if not article.Published_Version_id:
+        article.Status = next_status
+    if next_status == "Approved" and config.Auto_Publish_After_Approval:
         kb_publish_current(article, version, user, config)
     if config.Enable_Approval_Notifications:
         EventPublisher.publish("knowledge_base.approval_decided", approval, user=user)
@@ -37915,7 +38058,7 @@ def kb_finish_approval(article, version, approval, user, action, remarks, config
 def kb_publish_current(article, version, user, config):
     if version.Status == "Published" and article.Published_Version_id == version.pk:
         return
-    required = config.FAQ_Approval_Required if article.Content_Kind == "faq" else config.Article_Approval_Required
+    required = kb_approval_required(article, config)
     if version.Status != "Approved" and (required or version.Status != "Draft"):
         raise ValidationError({"Action": "Publishing requires an eligible draft or an approved version."})
     if not isinstance(version.Content_Snapshot, dict) or not all(
@@ -37923,7 +38066,7 @@ def kb_publish_current(article, version, user, config):
     ):
         raise ValidationError({"Version": "Save a complete draft before publishing."})
     kb_article_serializer(version.Content_Snapshot, article, partial=True)
-    kb_publish(article, version, user)
+    kb_publish(article, version, user, approval_required=required)
 
 
 class KnowledgeBaseVersionCompare(APIView):
