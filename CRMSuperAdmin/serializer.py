@@ -7736,10 +7736,31 @@ class SecuritySettingsSerializers(serializers.ModelSerializer):
 
 
 class LoginActivitySerializer(serializers.ModelSerializer):
+    User_Name = serializers.SerializerMethodField()
+    User_Email = serializers.SerializerMethodField()
+    User_Initials = serializers.SerializerMethodField()
 
     class Meta:
         model = LoginActivity
         fields = '__all__'
+
+    def get_User_Name(self, obj):
+        user = getattr(obj, 'User_Id', None)
+        if not user:
+            return obj.Login_Identifier or 'Unknown'
+        full = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip()
+        return full or getattr(user, 'username', None) or getattr(user, 'email', None) or obj.Login_Identifier or 'Unknown'
+
+    def get_User_Email(self, obj):
+        user = getattr(obj, 'User_Id', None)
+        return getattr(user, 'email', None) if user else obj.Login_Identifier
+
+    def get_User_Initials(self, obj):
+        name = self.get_User_Name(obj) or 'U'
+        parts = [p for p in str(name).split() if p]
+        if len(parts) >= 2:
+            return f"{parts[0][0]}{parts[1][0]}".upper()
+        return str(name)[:2].upper()
 
 class LoginActivitySerializers(serializers.ModelSerializer):
 

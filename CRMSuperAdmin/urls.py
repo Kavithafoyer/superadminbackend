@@ -1297,6 +1297,7 @@ path('SuperAdminMenuTree/', SuperAdminMenuTree.as_view()),
 path('SuperAdminMenuSeed/', SuperAdminMenuSeed.as_view()),
 path('SuperAdminRoleCRUD/', SuperAdminRoleCRUD.as_view()),
 path('SuperAdminRolePermissionCRUD/', SuperAdminRolePermissionCRUD.as_view()),
+path('UserEffectiveAccess/', UserEffectiveAccess.as_view()),
 
 path('TicketManagementDashboard/',TicketManagementDashboard.as_view()),
 path('TicketManagementExport/',TicketManagementExport.as_view()),

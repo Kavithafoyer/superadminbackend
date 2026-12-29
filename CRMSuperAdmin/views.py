@@ -49427,6 +49427,19 @@ class TicketManagementCreatedByFilter(ListAPIView):
             request,
             data
         )
+        is_unrestricted, allowed_prods, allowed_tenants_by_prod = get_user_scoped_product_and_tenant_ids(request.user)
+        if not is_unrestricted:
+            if not allowed_prods:
+                queryset = queryset.none()
+            else:
+                q_scope = Q()
+                for pid in allowed_prods:
+                    t_set = allowed_tenants_by_prod.get(pid)
+                    if t_set is None:
+                        q_scope |= Q(Product_Id_id=pid)
+                    elif t_set:
+                        q_scope |= Q(Product_Id_id=pid, Tenant_Id_id__in=t_set)
+                queryset = queryset.filter(q_scope) if q_scope else queryset.none()
 
         return TicketManagementPagination(
             queryset,
@@ -49516,6 +49529,19 @@ class TicketManagementDashboard(APIView):
             request,
             data
         )
+        is_unrestricted, allowed_prods, allowed_tenants_by_prod = get_user_scoped_product_and_tenant_ids(request.user)
+        if not is_unrestricted:
+            if not allowed_prods:
+                queryset = queryset.none()
+            else:
+                q_scope = Q()
+                for pid in allowed_prods:
+                    t_set = allowed_tenants_by_prod.get(pid)
+                    if t_set is None:
+                        q_scope |= Q(Product_Id_id=pid)
+                    elif t_set:
+                        q_scope |= Q(Product_Id_id=pid, Tenant_Id_id__in=t_set)
+                queryset = queryset.filter(q_scope) if q_scope else queryset.none()
 
         lead_ids = list(
             SupportTeam.objects.filter(
@@ -49691,68 +49717,85 @@ class TicketManagementExport(APIView):
 
 
 class LoginPolicyCRUD(APIView):
-    def post(self,request,*args,**kwargs):
+    permission_classes = [IsAuthenticated]
+
+    def _resolve_org_id(self, request, data=None):
+        if data and data.get('Organization_Id') not in (None, ''):
+            return data.get('Organization_Id')
+        qp = request.query_params.get('Organization_Id')
+        if qp not in (None, ''):
+            return qp
+        return getattr(request.user, 'Organization_Id', None)
+
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            serialize=LoginPolicySerializer(data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            org_id = self._resolve_org_id(request, data)
+            if org_id and not data.get('Organization_Id'):
+                data['Organization_Id'] = org_id
+            existing = LoginPolicy.objects.filter(Organization_Id_id=org_id).first() if org_id else None
+            if existing:
+                serialize = LoginPolicySerializer(instance=existing, data=data, partial=True)
+            else:
+                serialize = LoginPolicySerializer(data=data)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+                extra = {'Updated_By': request.user}
+                if not existing:
+                    extra['Created_By'] = request.user
+                serialize.save(**extra)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def get(self,request,*args,**kwargs):
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=LoginPolicy.objects.get(id=data['id'])
-            serialize=LoginPolicySerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            if data.get('id'):
+                module = LoginPolicy.objects.get(id=data['id'])
+            else:
+                org_id = self._resolve_org_id(request)
+                if not org_id:
+                    return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
+                module, _ = LoginPolicy.objects.get_or_create(
+                    Organization_Id_id=org_id,
+                    defaults={'Created_By': request.user, 'Updated_By': request.user},
+                )
+            serialize = LoginPolicySerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def put(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=LoginPolicy.objects.get(id=data['id'])
-            serialize=LoginPolicySerializer(instance=module,data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            if data.get('id'):
+                module = LoginPolicy.objects.get(id=data['id'])
+            else:
+                org_id = self._resolve_org_id(request, data)
+                if not org_id:
+                    return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
+                module, _ = LoginPolicy.objects.get_or_create(Organization_Id_id=org_id)
+                data.setdefault('Organization_Id', org_id)
+            serialize = LoginPolicySerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+                serialize.save(Updated_By=request.user)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def patch(self, request, *args, **kwargs):
+        return self.put(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=LoginPolicy.objects.get(id=data['id'])
-            serialize=LoginPolicySerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = LoginPolicy.objects.get(id=data['id'])
+            module.delete()
+            return Response({"Status": "Deleted"}, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
-
-
-    def delete(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=LoginPolicy.objects.get(id=data['id'])
-            serialize=LoginPolicySerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 # Security Setting :-
@@ -49760,68 +49803,85 @@ class LoginPolicyCRUD(APIView):
 
 
 class SecuritySettingsCRUD(APIView):
-    def post(self,request,*args,**kwargs):
+    permission_classes = [IsAuthenticated]
+
+    def _resolve_org_id(self, request, data=None):
+        if data and data.get('Organization_Id') not in (None, ''):
+            return data.get('Organization_Id')
+        qp = request.query_params.get('Organization_Id')
+        if qp not in (None, ''):
+            return qp
+        return getattr(request.user, 'Organization_Id', None)
+
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            serialize=SecuritySettingsSerializer(data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            org_id = self._resolve_org_id(request, data)
+            if org_id and not data.get('Organization_Id'):
+                data['Organization_Id'] = org_id
+            existing = SecuritySettings.objects.filter(Organization_Id_id=org_id).first() if org_id else None
+            if existing:
+                serialize = SecuritySettingsSerializer(instance=existing, data=data, partial=True)
+            else:
+                serialize = SecuritySettingsSerializer(data=data)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+                extra = {'Updated_By': request.user}
+                if not existing:
+                    extra['Created_By'] = request.user
+                serialize.save(**extra)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def get(self,request,*args,**kwargs):
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=SecuritySettings.objects.get(id=data['id'])
-            serialize=SecuritySettingsSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            if data.get('id'):
+                module = SecuritySettings.objects.get(id=data['id'])
+            else:
+                org_id = self._resolve_org_id(request)
+                if not org_id:
+                    return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
+                module, _ = SecuritySettings.objects.get_or_create(
+                    Organization_Id_id=org_id,
+                    defaults={'Created_By': request.user, 'Updated_By': request.user},
+                )
+            serialize = SecuritySettingsSerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def put(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=SecuritySettings.objects.get(id=data['id'])
-            serialize=SecuritySettingsSerializer(instance=module,data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            if data.get('id'):
+                module = SecuritySettings.objects.get(id=data['id'])
+            else:
+                org_id = self._resolve_org_id(request, data)
+                if not org_id:
+                    return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
+                module, _ = SecuritySettings.objects.get_or_create(Organization_Id_id=org_id)
+                data.setdefault('Organization_Id', org_id)
+            serialize = SecuritySettingsSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+                serialize.save(Updated_By=request.user)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def patch(self, request, *args, **kwargs):
+        return self.put(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=SecuritySettings.objects.get(id=data['id'])
-            serialize=SecuritySettingsSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = SecuritySettings.objects.get(id=data['id'])
+            module.delete()
+            return Response({"Status": "Deleted"}, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
-
-
-    def delete(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=SecuritySettings.objects.get(id=data['id'])
-            serialize=SecuritySettingsSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 # Login Activity :-
@@ -49906,7 +49966,7 @@ class LoginSecurityDashboard(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-            organization_id = request.user.Organization_Id_id
+            organization_id = getattr(request.user, 'Organization_Id', None)
 
             if not organization_id:
                 return Response(
@@ -49916,8 +49976,7 @@ class LoginSecurityDashboard(APIView):
 
             # User Details
             users = User.objects.filter(
-                Organization_Id_id=organization_id,
-                Is_Deleted=False
+                Organization_Id=organization_id
             )
 
             user_counts = users.aggregate(
@@ -49999,7 +50058,7 @@ class LoginActivityBase(generics.GenericAPIView):
         if not self.request.user.is_superuser:
             raise PermissionDenied("Permission denied")
 
-        organization_id = self.request.user.Organization_Id_id
+        organization_id = getattr(self.request.user, 'Organization_Id', None)
 
         if not organization_id:
             raise ValidationError("Organization not found")
@@ -50194,69 +50253,126 @@ class LoginActivityFilter(LoginActivityBase):
 
 class LoginSecuritySummary(APIView):
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAuthenticated]
 
-    def get(self, request):
+    def get(self, request, *args, **kwargs):
+        if not request.user.is_superuser:
+            return Response({"Error": "Permission denied"}, status=status.HTTP_403_FORBIDDEN)
+
+        organization_id = getattr(request.user, 'Organization_Id', None)
+        if not organization_id:
+            return Response({"Error": "Organization not found"}, status=status.HTTP_400_BAD_REQUEST)
 
         now = timezone.now()
         start_date = now - timedelta(days=30)
 
         queryset = LoginActivity.objects.filter(
+            Organization_Id_id=organization_id,
             Login_Date__gte=start_date,
             Login_Date__lte=now
         )
 
         summary = queryset.aggregate(
-
             Total_Login_Attempts=Count("id"),
-
-            Successful_Logins=Count(
-                "id",
-                filter=Q(Login_Status__iexact="Success")
-            ),
-
-            Failed_Logins=Count(
-                "id",
-                filter=Q(Login_Status__iexact="Failed")
-            ),
-
-            Unique_Logged_In_Users=Count(
-                "User_Id",
-                distinct=True,
-                filter=Q(Login_Status__iexact="Success")
-            ),
-
-            Unique_IP_Addresses=Count(
-                "IP_Address",
-                distinct=True
-            )
+            Successful_Logins=Count("id", filter=Q(Login_Status__iexact="Success")),
+            Failed_Logins=Count("id", filter=Q(Login_Status__iexact="Failed")),
+            Unique_Logged_In_Users=Count("User_Id", distinct=True, filter=Q(Login_Status__iexact="Success")),
+            Unique_IP_Addresses=Count("IP_Address", distinct=True),
         )
 
         total = summary["Total_Login_Attempts"]
         success = summary["Successful_Logins"]
         failed = summary["Failed_Logins"]
 
+        from CRMUserAdmin.models import UserSession
+        active_devices = (
+            UserSession.objects.filter(
+                user__Organization_Id=organization_id,
+                is_logged_in=True,
+                last_activity__gte=now - timedelta(hours=24),
+            )
+            .values("user_id", "device_name", "browser", "os", "ip_address")
+            .distinct()
+            .count()
+        )
+
+        policy = LoginPolicy.objects.filter(Organization_Id_id=organization_id).first()
+        sec_settings = SecuritySettings.objects.filter(Organization_Id_id=organization_id).first()
+
+        # Calculate Security Score from enabled SecuritySettings toggles (4 booleans)
+        if sec_settings:
+            enabled_flags = sum([
+                1 if sec_settings.Enforce_HTTPS else 0,
+                1 if sec_settings.Remember_Me else 0,
+                1 if sec_settings.Device_Tracking else 0,
+                1 if sec_settings.Login_Notifications else 0,
+            ])
+            security_score = round((enabled_flags / 4) * 100)
+        else:
+            security_score = 100
+
+        # Calculate Policy Compliance from LoginPolicy configuration
+        if policy:
+            checks = [
+                policy.Min_Password_Length >= 8,
+                policy.Require_Uppercase or policy.Require_Lowercase or policy.Require_Number or policy.Require_Special_Character,
+                policy.Max_Login_Attempts > 0,
+                policy.Account_Lockout_Minutes > 0,
+                policy.Idle_Timeout_Minutes > 0,
+                policy.Max_Concurrent_Sessions > 0,
+            ]
+            policy_compliance = round((sum(1 for c in checks if c) / len(checks)) * 100)
+        else:
+            policy_compliance = 100
+
+        # Count accounts currently locked out based on recent failed attempts
+        accounts_locked = 0
+        if policy and policy.Max_Login_Attempts > 0 and policy.Account_Lockout_Minutes > 0:
+            lock_window = now - timedelta(minutes=policy.Account_Lockout_Minutes)
+            recent_failed_users = (
+                LoginActivity.objects.filter(
+                    Organization_Id_id=organization_id,
+                    Login_Status__iexact="Failed",
+                    Login_Date__gte=lock_window,
+                    User_Id__isnull=False,
+                )
+                .values_list("User_Id", flat=True)
+                .distinct()
+            )
+            for uid in recent_failed_users:
+                last_success = (
+                    LoginActivity.objects.filter(
+                        Organization_Id_id=organization_id,
+                        User_Id_id=uid,
+                        Login_Status__iexact="Success",
+                        Login_Date__gte=lock_window,
+                    )
+                    .order_by("-Login_Date")
+                    .first()
+                )
+                since = last_success.Login_Date if last_success else lock_window
+                consecutive_fails = LoginActivity.objects.filter(
+                    Organization_Id_id=organization_id,
+                    User_Id_id=uid,
+                    Login_Status__iexact="Failed",
+                    Login_Date__gt=since if last_success else since,
+                ).count()
+                if consecutive_fails >= policy.Max_Login_Attempts:
+                    accounts_locked += 1
+
         return Response({
             "Status": "Success",
             "Total_Login_Attempts": total,
             "Successful_Logins": success,
             "Failed_Logins": failed,
-
-            "Login_Success_Rate": round(
-                (success / total) * 100, 2
-            ) if total else 0.0,
-
-            "Login_Failure_Rate": round(
-                (failed / total) * 100, 2
-            ) if total else 0.0,
-
-            "Unique_Logged_In_Users": summary[
-                "Unique_Logged_In_Users"
-            ],
-
-            "Unique_IP_Addresses": summary[
-                "Unique_IP_Addresses"
-            ]
+            "Login_Success_Rate": round((success / total) * 100, 2) if total else 0.0,
+            "Login_Failure_Rate": round((failed / total) * 100, 2) if total else 0.0,
+            "Unique_Logged_In_Users": summary["Unique_Logged_In_Users"],
+            "Unique_IP_Addresses": summary["Unique_IP_Addresses"],
+            "Active_Devices": active_devices,
+            "Accounts_Locked": accounts_locked,
+            "Security_Score": security_score,
+            "Policy_Compliance": policy_compliance,
         })
 
 
@@ -52526,7 +52642,11 @@ class ProductMasterListWithoutPagination(_IncidentAPI):
         if request.query_params.get("purpose") == "referral":
             from CRMSuperAdmin.serializer import referral_list_options
             return Response(referral_list_options("Product", request.user))
-        return Response(_incident_product_options(request.user))
+        options = _incident_product_options(request.user)
+        is_unrestricted, allowed_prods, _ = get_user_scoped_product_and_tenant_ids(request.user)
+        if not is_unrestricted:
+            options = [opt for opt in options if opt.get("id") in allowed_prods]
+        return Response(options)
 
 
 class IncidentManagementFiltersAPI(_IncidentAPI):
@@ -55003,3 +55123,145 @@ class SuperAdminRolePermissionCRUD(APIView):
 
     def patch(self, request, *args, **kwargs):
         return self.post(request, *args, **kwargs)
+
+
+# ============================================================================
+# CENTRALIZED EFFECTIVE PRODUCT ADMIN ACCESS & LOGIN AUTHORIZATION
+# ============================================================================
+
+
+def get_user_product_assignments(user):
+    """Return currently effective ProductAdminAccess queryset for user."""
+    if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
+        return ProductAdminAccess.objects.none()
+    today = timezone.now().date()
+    return ProductAdminAccess.objects.select_related(
+        'Product_Id', 'Role_Id', 'Organization_Id'
+    ).prefetch_related(
+        'Assigned_Tenants', 'Modules', 'Permissions', 'Role_Id__permissions'
+    ).filter(
+        User_Id=user,
+        Is_Deleted=False,
+        is_active=True,
+        Product_Id__Is_Deleted=False,
+    ).exclude(Status='Revoked').filter(
+        Q(Effective_From__isnull=True) | Q(Effective_From__lte=today),
+        Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
+    )
+
+
+def get_user_scoped_product_and_tenant_ids(user):
+    """
+    Returns (is_unrestricted, allowed_product_ids_set, allowed_tenants_by_product_dict).
+    Platform SuperAdmin (is_superuser or UserType=='SuperAdmin') is unrestricted unless
+    explicitly scoped. Active ProductAdminAccess assignments scope non-superuser employees
+    to their assigned products and tenants.
+    """
+    if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
+        return False, set(), {}
+    user_type = str(getattr(user, 'UserType', '') or '').lower()
+    if getattr(user, 'is_superuser', False) or user_type == 'superadmin':
+        return True, None, None
+
+    assignments = list(get_user_product_assignments(user))
+    if not assignments:
+        return True, None, None
+
+    allowed_prods = set()
+    tenants_by_prod = {}
+    for a in assignments:
+        pid = a.Product_Id_id
+        allowed_prods.add(pid)
+        if a.Access_Scope == 'Selected Tenants':
+            t_ids = set(a.Assigned_Tenants.values_list('id', flat=True))
+            if pid not in tenants_by_prod:
+                tenants_by_prod[pid] = t_ids
+            elif tenants_by_prod[pid] is not None:
+                tenants_by_prod[pid] |= t_ids
+        else:
+            tenants_by_prod[pid] = None
+    return False, allowed_prods, tenants_by_prod
+
+
+def get_user_effective_access_payload(user):
+    """Compute complete effective access payload for authenticated user without modifying individual roles."""
+    indiv_perms, indiv_roles = get_user_individual_permissions(user)
+    org_val = getattr(user, 'Organization_Id', None)
+    org_id = getattr(org_val, 'id', org_val)
+    grp_perms = get_user_group_permissions(user, organization_id=org_id)
+
+    user_type = str(getattr(user, 'UserType', '') or '').lower()
+    is_super_admin = bool(getattr(user, 'is_superuser', False) or user_type == 'superadmin')
+
+    assignments = list(get_user_product_assignments(user))
+    product_access_list = []
+    prod_perm_union = set()
+    accessible_prod_ids = set()
+
+    for a in assignments:
+        role_perm_ids = list(a.Role_Id.permissions.values_list('id', flat=True)) if a.Role_Id else []
+        assigned_perm_ids = list(a.Permissions.values_list('id', flat=True))
+        if assigned_perm_ids:
+            eff_perms = [pid for pid in assigned_perm_ids if pid in set(role_perm_ids)]
+        else:
+            eff_perms = role_perm_ids
+        prod_perm_union.update(eff_perms)
+        accessible_prod_ids.add(a.Product_Id_id)
+
+        tenants_data = [
+            {
+                'Tenant_Id': t.id,
+                'Tenant_Name': getattr(t, 'tenant_name', str(t.id)),
+                'Tenant_Code': getattr(t, 'tenant_code', None),
+            }
+            for t in a.Assigned_Tenants.all()
+        ] if a.Access_Scope == 'Selected Tenants' else []
+
+        modules_data = [
+            {
+                'id': m.id,
+                'Module_Name': m.Module_Name,
+                'Module_Code': getattr(m, 'Module_Code', None),
+            }
+            for m in a.Modules.filter(Is_Deleted=False)
+        ]
+
+        product_access_list.append({
+            'Assignment_Id': a.id,
+            'Product_Id': a.Product_Id_id,
+            'Product_Name': a.Product_Id.Product_Name,
+            'Product_Code': getattr(a.Product_Id, 'Product_Code', None),
+            'Admin_Role': {
+                'Role_Id': a.Role_Id_id,
+                'Role_Name': getattr(a.Role_Id, 'Role_Name', None) or a.Role_Id.name,
+            } if a.Role_Id else None,
+            'Access_Scope': a.Access_Scope or 'All Tenants',
+            'Tenants': tenants_data,
+            'Modules': modules_data,
+            'Effective_Permission_Ids': eff_perms,
+            'Effective_From': str(a.Effective_From) if a.Effective_From else None,
+            'Effective_To': str(a.Effective_To) if a.Effective_To else None,
+            'Is_Active': a.is_active,
+        })
+
+    full_name = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip() or user.username
+    return {
+        'User_Id': user.id,
+        'User_Name': full_name,
+        'Email': user.email,
+        'Is_Super_Admin': is_super_admin,
+        'Is_Product_Admin': len(product_access_list) > 0,
+        'Individual_Roles': indiv_roles,
+        'Individual_Permission_Ids': sorted(indiv_perms),
+        'Group_Permission_Ids': sorted(grp_perms),
+        'Effective_Permission_Ids': sorted(indiv_perms | grp_perms | prod_perm_union),
+        'Accessible_Product_Ids': sorted(accessible_prod_ids),
+        'Product_Access': product_access_list,
+    }
+
+
+class UserEffectiveAccess(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        return Response(get_user_effective_access_payload(request.user), status=status.HTTP_200_OK)
