@@ -946,6 +946,17 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
     def validate(self, attrs):
+        from django.contrib.auth import get_user_model
+
+        identifier = (attrs.get(self.username_field) or "").strip()
+        if identifier and "@" in identifier:
+            UserModel = get_user_model()
+            matched_user = (
+                UserModel.objects.filter(email__iexact=identifier, is_active=True).order_by("id").first()
+                or UserModel.objects.filter(email__iexact=identifier).order_by("id").first()
+            )
+            if matched_user:
+                attrs[self.username_field] = getattr(matched_user, self.username_field)
 
         # -----------------------------------
         # Authenticate user
