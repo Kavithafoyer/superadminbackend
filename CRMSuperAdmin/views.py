@@ -49544,7 +49544,7 @@ class PartnerAdminAccesslistwithoutpaginaton(APIView):
 
 def get_partner_effective_access_payload(user, partner_id=None):
     """Compute effective partner access for an authenticated partner user without trusting client IDs."""
-    today = timezone.localdate()
+    today = timezone.now().date()
     qs = PartnerAdminAccess.objects.select_related(
         'Partner_Id', 'User_Id', 'Role_Id'
     ).prefetch_related('Products', 'Assigned_Tenants', 'Permissions', 'Role_Id__permissions').filter(
@@ -49868,7 +49868,7 @@ class MyPartnerAdminAccess(APIView):
 
 def get_partner_effective_access_payload(user, partner_id=None):
     """Compute effective partner access for an authenticated partner user without trusting client IDs."""
-    today = timezone.localdate()
+    today = timezone.now().date()
     qs = PartnerAdminAccess.objects.select_related(
         'Partner_Id', 'User_Id', 'Role_Id'
     ).prefetch_related('Products', 'Assigned_Tenants', 'Permissions', 'Role_Id__permissions').filter(
@@ -58299,7 +58299,7 @@ def get_user_product_assignments(user):
     """Return currently effective ProductAdminAccess queryset for user."""
     if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
         return ProductAdminAccess.objects.none()
-    today = timezone.localdate()
+    today = timezone.now().date()
     return ProductAdminAccess.objects.select_related(
         'Product_Id', 'Role_Id', 'Organization_Id'
     ).prefetch_related(

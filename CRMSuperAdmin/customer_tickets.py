@@ -134,6 +134,7 @@ class ProductPurchasedCustomersAPI(APIView):
         accounts_qs = Account.objects.filter(
             id__in=customer_ids,
             Is_Deleted=False,
+        ).order_by('Organization_Name', 'Contact_Name', 'id')
         )
         if not is_unrestricted:
             t_set = tenants_by_prod.get(product_id)
