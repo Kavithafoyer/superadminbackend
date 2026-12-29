@@ -53,7 +53,7 @@ from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.renderers import JSONRenderer
 from rest_framework import status
-from rest_framework.permissions import DjangoModelPermissions, IsAuthenticated
+from rest_framework.permissions import AllowAny, DjangoModelPermissions, IsAuthenticated
 
 # from rest_framework_jwt.authentication import JSONWebTokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -6990,6 +6990,9 @@ class LoginAPI(APIView):
             )
         except Exception:
             pass
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
     def post(self, request, *args, **kwargs):
         user_agent_string = request.META.get('HTTP_USER_AGENT', '')
