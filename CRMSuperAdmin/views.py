@@ -58458,3 +58458,4 @@ class UserEffectiveAccess(APIView):
 
     def get(self, request, *args, **kwargs):
         return Response(get_user_effective_access_payload(request.user), status=status.HTTP_200_OK)
+
