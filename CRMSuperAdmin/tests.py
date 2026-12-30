@@ -3551,6 +3551,185 @@ class RenewalPaymentUpdateTests(SimpleTestCase):
         self.assertEqual(resp_data["tenant_sync"], "SUCCESS")
         mock_proc.assert_called_once()
 
+    def test_sync_tenant_subscription_include_details_matches_user_model(self):
+        from datetime import date
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from CRMSuperAdmin.views import _sync_tenant_subscription_after_renewal
+
+        product = SimpleNamespace(id=7, Product_Code="ITCRM")
+        plan = SimpleNamespace(id=3, Plan_Id="PLN000000003")
+        old_sub = SimpleNamespace(id=21, Subscription_Id="SUB000000021")
+        sub = SimpleNamespace(
+            id=22,
+            Subscription_Id="SUB000000022",
+            Product_Id=product,
+            Plan_Id=plan,
+            Plan_Name="Enterprise Annual Plan Extra Long",
+            start_date=date(2026, 12, 30),
+            end_date=date(2027, 12, 29),
+            Next_Renewal_Date=date(2027, 12, 30),
+        )
+        renewal = SimpleNamespace(
+            id=11,
+            TenantSubscription_Id=99,
+            Product_Id=product,
+            old_Subscription_id=old_sub,
+            new_Subscription_id=sub,
+            RequestedPlan_Id=plan,
+        )
+        fake_resp = MagicMock(status_code=200)
+
+        with patch("CRMSuperAdmin.views._resolve_tenant_domain_for_subscription", return_value="acme"), \
+             patch("CRMSuperAdmin.views.requests.patch", return_value=fake_resp) as mock_patch:
+            res = _sync_tenant_subscription_after_renewal(renewal, sub, include_details=True)
+
+        self.assertEqual(res, "SUCCESS")
+        sent_payload = mock_patch.call_args.kwargs["json"]
+        self.assertEqual(sent_payload["id"], 99)
+        self.assertEqual(sent_payload["Status"], "active")
+        self.assertEqual(sent_payload["Last_Payment_Status"], "paid")
+        self.assertEqual(sent_payload["Subscription_id"], "SUB000000022")
+        self.assertEqual(sent_payload["old_Subscriptionid"], "SUB000000021")
+        self.assertEqual(sent_payload["Subscription_date"], "2026-12-30")
+        self.assertEqual(sent_payload["Expiry_date"], "2027-12-29")
+        self.assertEqual(sent_payload["Next_Renewal_Date"], "2027-12-30")
+        self.assertEqual(sent_payload["Plan_name"], "Enterprise Annual Pl")
+        self.assertEqual(sent_payload["Plan_Id"], "PLN000000003")
+        self.assertTrue(sent_payload["subscription_extended"])
+
+    def test_renewal_payment_update_api_invoice_flow_marks_approved(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from rest_framework.test import APIRequestFactory
+        from CRMSuperAdmin.views import RenewalPaymentUpdateAPI
+
+        account = SimpleNamespace(id=44, Organization_Name="Foyer Technology Pvt Ltd")
+        invoice = SimpleNamespace(id=80, Invoice_Id="INV000000004", Customer_Id=account)
+        renewal = SimpleNamespace(
+            id=15,
+            proformaInvoice_id_id=None,
+            Invoice_id_id=80,
+            Invoice_id=invoice,
+            Customer_Id_id=44,
+            Customer_Id=account,
+        )
+
+        req = APIRequestFactory().post(
+            "/RenewalPaymentUpdate/",
+            {"renewal_id": 15, "invoice_id": 80, "mark_approved": True},
+            format="json",
+        )
+        with patch("CRMSuperAdmin.views.Renewal.objects.filter") as mock_ren_filter, \
+             patch("CRMSuperAdmin.views.Invoice.objects.filter") as mock_inv_filter, \
+             patch("CRMSuperAdmin.views._process_invoice_renewal_payment", return_value={
+                 "duplicate": False,
+                 "payment_id": "pay_001",
+                 "invoice_status": "Paid",
+                 "renewal_status": "Approved",
+                 "subscription_status": "active",
+                 "tenant_sync": "SUCCESS",
+                 "user_renewal_sync": "SKIPPED",
+             }) as mock_proc:
+            mock_ren_filter.return_value.first.return_value = renewal
+            mock_inv_filter.return_value.first.return_value = invoice
+            resp = RenewalPaymentUpdateAPI.as_view()(req)
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(mock_proc.call_args.kwargs["mark_approved"])
+
+    def test_renewal_payment_update_api_invoice_not_paid_returns_400(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from rest_framework.test import APIRequestFactory
+        from CRMSuperAdmin.views import RenewalPaymentUpdateAPI
+
+        account = SimpleNamespace(id=44, Organization_Name="Foyer Technology Pvt Ltd")
+        invoice = SimpleNamespace(id=80, Invoice_Id="INV000000004", Customer_Id=account)
+        renewal = SimpleNamespace(
+            id=15,
+            proformaInvoice_id_id=None,
+            Invoice_id_id=80,
+            Invoice_id=invoice,
+            Customer_Id_id=44,
+            Customer_Id=account,
+        )
+
+        req = APIRequestFactory().post(
+            "/RenewalPaymentUpdate/",
+            {"renewal_id": 15, "invoice_id": 80, "mark_approved": True},
+            format="json",
+        )
+        with patch("CRMSuperAdmin.views.Renewal.objects.filter") as mock_ren_filter, \
+             patch("CRMSuperAdmin.views.Invoice.objects.filter") as mock_inv_filter, \
+             patch("CRMSuperAdmin.views._process_invoice_renewal_payment", return_value={
+                 "duplicate": False,
+                 "not_paid": True,
+                 "invoice_status": "Unpaid",
+             }):
+            mock_ren_filter.return_value.first.return_value = renewal
+            mock_inv_filter.return_value.first.return_value = invoice
+            resp = RenewalPaymentUpdateAPI.as_view()(req)
+
+        self.assertEqual(resp.status_code, 400)
+
+    def test_razorpay_webhook_crm_invoice_flow_uses_unified_handler(self):
+        import hashlib, hmac, json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from django.test import RequestFactory
+        from CRMSuperAdmin.views import RazorpayWebhookCRM, WEBHOOK_SECRET
+
+        payload = {
+            "event": "payment_link.paid",
+            "payload": {
+                "payment": {"entity": {"id": "pay_inv_001", "amount": 100}},
+                "payment_link": {
+                    "entity": {
+                        "id": "plink_inv_001",
+                        "notes": {"account_id": "44", "invoice_id": "80", "renewal_id": "15"},
+                    }
+                },
+            },
+        }
+        body = json.dumps(payload).encode("utf-8")
+        sig = hmac.new(WEBHOOK_SECRET.encode("utf-8"), msg=body, digestmod=hashlib.sha256).hexdigest()
+        req = RequestFactory().post(
+            "/RazorpayWebhookCRM/",
+            data=body,
+            content_type="application/json",
+            HTTP_X_RAZORPAY_SIGNATURE=sig,
+        )
+
+        account = SimpleNamespace(id=44, Organization_Name="Foyer Technology Pvt Ltd")
+        invoice = SimpleNamespace(id=80, Invoice_Id="INV000000004")
+        renewal = SimpleNamespace(id=15, Invoice_id=invoice)
+
+        with patch("CRMSuperAdmin.views.Account.objects.filter") as mock_acc, \
+             patch("CRMSuperAdmin.views.Invoice.objects.filter") as mock_inv, \
+             patch("CRMSuperAdmin.views.Renewal.objects.filter") as mock_ren, \
+             patch("CRMSuperAdmin.views._process_invoice_renewal_payment", return_value={
+                 "duplicate": False,
+                 "payment_id": "pay_inv_001",
+                 "invoice_status": "Paid",
+                 "renewal_status": "pending",
+                 "subscription_status": "active",
+                 "tenant_sync": "SUCCESS",
+                 "user_renewal_sync": "SKIPPED",
+             }) as mock_proc:
+            mock_acc.return_value.first.return_value = account
+            mock_inv.return_value.first.return_value = invoice
+            mock_ren.return_value.first.return_value = renewal
+
+            resp = RazorpayWebhookCRM.as_view()(req)
+
+        self.assertEqual(resp.status_code, 200)
+        resp_data = json.loads(resp.content)
+        self.assertEqual(resp_data["invoice_status"], "Paid")
+        self.assertEqual(resp_data["subscription_status"], "active")
+        self.assertEqual(resp_data["tenant_sync"], "SUCCESS")
+        mock_proc.assert_called_once()
+
 
 
 class PlanAddonsModulesFeaturesWithoutPaginationTests(SimpleTestCase):
