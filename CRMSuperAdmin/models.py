@@ -3910,6 +3910,7 @@ class ProjectExtensionComponent(models.Model):
         blank=True,
         related_name='extension_components',
     )
+    Product_Name = models.CharField(max_length=200, blank=True, default='')
     Products = models.ManyToManyField(
         ProductMaster,
         blank=True,

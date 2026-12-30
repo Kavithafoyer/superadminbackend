@@ -30986,6 +30986,10 @@ class ProjectExtensionComponentCRUD(APIView):
                         data['Project_Code'] = first_prod.Product_Code or first_prod.Product_Name or ''
             if 'Product_Id' in data:
                 data['Product_Id'] = _resolve_product_fk(data.get('Product_Id'))
+            if data.get('Product_Id') and not (data.get('Product_Name') or '').strip():
+                prod_obj = ProductMaster.objects.filter(id=data['Product_Id']).first()
+                if prod_obj:
+                    data['Product_Name'] = prod_obj.Product_Name or ''
 
             project_code = (data.get('Project_Code') or '').strip()
             component_key = (data.get('Component_Key') or '').strip()
@@ -31012,7 +31016,8 @@ class ProjectExtensionComponentCRUD(APIView):
                 data['Updated_Date'] = timezone.now()
                 serializer = ProjectExtensionComponentSerializer(existing, data=data, partial=True)
                 if serializer.is_valid():
-                    obj = serializer.save()
+                    save_kwargs = {'Product_Name': data['Product_Name']} if data.get('Product_Name') else {}
+                    obj = serializer.save(**save_kwargs)
                     _sync_extension_products(obj, raw_product_ids)
                     return Response(
                         {
@@ -31029,7 +31034,8 @@ class ProjectExtensionComponentCRUD(APIView):
 
             serializer = ProjectExtensionComponentSerializer(data=data)
             if serializer.is_valid():
-                obj = serializer.save()
+                save_kwargs = {'Product_Name': data['Product_Name']} if data.get('Product_Name') else {}
+                obj = serializer.save(**save_kwargs)
                 _sync_extension_products(obj, raw_product_ids)
                 return Response(
                     {
@@ -31072,11 +31078,16 @@ class ProjectExtensionComponentCRUD(APIView):
                     data['Product_Id'] = resolved_ids[0]
             if 'Product_Id' in data:
                 data['Product_Id'] = _resolve_product_fk(data.get('Product_Id'))
+            if data.get('Product_Id') and not (data.get('Product_Name') or '').strip():
+                prod_obj = ProductMaster.objects.filter(id=data['Product_Id']).first()
+                if prod_obj:
+                    data['Product_Name'] = prod_obj.Product_Name or ''
             data['Updated_Date'] = timezone.now()
 
             serializer = ProjectExtensionComponentSerializer(obj, data=data, partial=partial)
             if serializer.is_valid():
-                updated = serializer.save()
+                save_kwargs = {'Product_Name': data['Product_Name']} if data.get('Product_Name') else {}
+                updated = serializer.save(**save_kwargs)
                 _sync_extension_products(updated, raw_product_ids)
                 return Response(
                     {
