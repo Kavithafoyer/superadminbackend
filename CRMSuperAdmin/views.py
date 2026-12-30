@@ -58437,11 +58437,74 @@ def get_user_effective_access_payload(user):
             'Is_Active': a.is_active,
         })
 
+    # Resolve SuperAdminRole & SuperAdminMenu permissions assigned to this user
+    role_name = str(getattr(user, 'Roll_Name', '') or getattr(user, 'Designation', '') or '').strip()
+    matched_role = None
+    if role_name:
+        matched_role = (
+            SuperAdminRole.objects.select_related('permissions')
+            .filter(is_active=True, name__iexact=role_name)
+            .first()
+        )
+    role_perm_codes = []
+    if matched_role:
+        rp = getattr(matched_role, 'permissions', None)
+        if rp and isinstance(rp.permission_codes, list):
+            role_perm_codes = list(rp.permission_codes)
+
+    permitted_menu_codes = set()
+    for code_entry in role_perm_codes:
+        if isinstance(code_entry, str) and ':' in code_entry:
+            menu_code, action = code_entry.split(':', 1)
+            if menu_code and action.lower() in ('view', 'create', 'edit', 'delete', '*'):
+                permitted_menu_codes.add(menu_code.strip())
+        elif isinstance(code_entry, str) and code_entry.strip():
+            permitted_menu_codes.add(code_entry.strip())
+
+    allowed_menu_codes = set()
+    allowed_menu_names = set()
+    allowed_routes = set()
+
+    if permitted_menu_codes:
+        all_active_menus = list(
+            SuperAdminMenu.objects.filter(is_active=True).values(
+                'id', 'code', 'name', 'route', 'parent_id', 'menu_type'
+            )
+        )
+        by_parent = {}
+        by_code = {}
+        for m in all_active_menus:
+            by_code[m['code']] = m
+            by_parent.setdefault(m['parent_id'], []).append(m)
+
+        def collect_menu_and_descendants(menu_obj):
+            if menu_obj['code'] in allowed_menu_codes:
+                return
+            allowed_menu_codes.add(menu_obj['code'])
+            if menu_obj.get('name'):
+                allowed_menu_names.add(menu_obj['name'])
+            if menu_obj.get('route'):
+                allowed_routes.add(menu_obj['route'].rstrip('/') or '/')
+            for child in by_parent.get(menu_obj['id'], []):
+                collect_menu_and_descendants(child)
+
+        for mc in permitted_menu_codes:
+            m_obj = by_code.get(mc)
+            if m_obj:
+                collect_menu_and_descendants(m_obj)
+
     full_name = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip() or user.username
     return {
         'User_Id': user.id,
         'User_Name': full_name,
         'Email': user.email,
+        'User_Type': getattr(user, 'UserType', None),
+        'Role_Name': role_name or None,
+        'Role_Code': matched_role.code if matched_role else None,
+        'Role_Permission_Codes': role_perm_codes,
+        'Allowed_Menu_Codes': sorted(allowed_menu_codes),
+        'Allowed_Menu_Names': sorted(allowed_menu_names),
+        'Allowed_Routes': sorted(allowed_routes),
         'Is_Super_Admin': is_super_admin,
         'Is_Product_Admin': len(product_access_list) > 0,
         'Individual_Roles': indiv_roles,
