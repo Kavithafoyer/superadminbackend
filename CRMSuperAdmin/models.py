@@ -6699,6 +6699,7 @@ class IntegrationProvider(models.Model):
 
     class Meta:
         db_table = 'IntegrationProvider'
+        permissions = [('execute_integrationprovider', 'Can execute integrations')]
         ordering = ['-id']
 
     def __str__(self):

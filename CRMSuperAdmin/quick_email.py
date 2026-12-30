@@ -127,13 +127,16 @@ class QuickEmailInput(serializers.Serializer):
 
 
 def sender_for(user):
-    config = UserMailConfiguration.objects.filter(User_Id_id=user.pk).first()
+    from .integration_access import smtp_account, tenant
+    config = smtp_account(user) or UserMailConfiguration.objects.filter(
+        User_Id_id=user.pk, Organization_Id_id=tenant(user)).first()
     if config:
         port = int(config.SMTPPort)
-        return config.MailId, get_connection(
+        ssl = port == 465 or getattr(config, 'Encryption', '') == 'SSL'
+        return getattr(config, 'Sender', config.MailId), get_connection(
             backend="django.core.mail.backends.smtp.EmailBackend", host=config.SMTPHost,
             port=port, username=config.MailId, password=config.MailPassword,
-            use_ssl=port == 465, use_tls=port != 465, timeout=25,
+            use_ssl=ssl, use_tls=not ssl, timeout=25,
         )
     return settings.EMAIL_HOST_USER, get_connection(timeout=25)
 
@@ -149,7 +152,8 @@ class CustomerQuickEmail(APIView):
         form = QuickEmailInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
-        account = get_object_or_404(Account, pk=data["account_id"], Is_Deleted=False)
+        account = get_object_or_404(Account, pk=data["account_id"], Is_Deleted=False,
+                                    Organization_Id_id=getattr(request.user, 'Organization_Id', None))
         if "template_id" in data:
             template = CommunicationTemplate.objects.filter(
                 pk=data["template_id"], Organization_Id_id=request.user.Organization_Id,
