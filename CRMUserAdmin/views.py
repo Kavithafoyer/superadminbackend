@@ -7000,8 +7000,8 @@ class LoginAPI(APIView):
         ip_address = self._get_client_ip(request)
         location = self._resolve_location(ip_address)
         raw_device = getattr(user_agent.device, 'family', '') or ''
-        device_name = 'Desktop' if raw_device in ('', 'Other') else raw_device
-        browser_name = f"{getattr(user_agent.browser, 'family', '') or 'Unknown'} / {getattr(user_agent.os, 'family', '') or 'Unknown'}"
+        detected_device = 'Desktop' if raw_device in ('', 'Other') else raw_device
+        detected_browser = f"{getattr(user_agent.browser, 'family', '') or 'Unknown'} / {getattr(user_agent.os, 'family', '') or 'Unknown'}"
 
         target_user, identifier = self._find_target_user(request.data)
 
@@ -7011,6 +7011,12 @@ class LoginAPI(APIView):
         if target_user and getattr(target_user, 'Organization_Id', None):
             policy = LoginPolicy.objects.filter(Organization_Id_id=target_user.Organization_Id).first()
             sec_settings = SecuritySettings.objects.filter(Organization_Id_id=target_user.Organization_Id).first()
+
+        device_tracking_enabled = sec_settings.Device_Tracking if sec_settings else True
+        device_name = detected_device if device_tracking_enabled else 'Disabled'
+        browser_name = detected_browser if device_tracking_enabled else 'Disabled'
+        tracked_ip = ip_address if device_tracking_enabled else None
+        tracked_location = location if device_tracking_enabled else 'Disabled'
 
         # Check Account Lockout Policy before authenticating
         if target_user and policy and policy.Max_Login_Attempts > 0 and policy.Account_Lockout_Minutes > 0:
@@ -7101,7 +7107,19 @@ class LoginAPI(APIView):
 
         # Enforce Max Concurrent Sessions (send OTP on new device; verifying OTP logs out old device(s))
         if policy and policy.Max_Concurrent_Sessions > 0:
-            active_cutoff = timezone.now() - timedelta(hours=24)
+            idle_minutes = getattr(policy, 'Idle_Timeout_Minutes', 0) or 0
+            active_cutoff = timezone.now() - (
+                timedelta(minutes=idle_minutes) if idle_minutes > 0 else timedelta(hours=24)
+            )
+            # Expire stale/closed sessions whose last activity exceeded the idle window
+            UserSession.objects.filter(
+                user=user,
+                is_logged_in=True,
+                last_activity__lt=active_cutoff,
+            ).update(
+                is_logged_in=False,
+                logout_time=timezone.now(),
+            )
             active_sessions = list(
                 UserSession.objects.filter(
                     user=user,
@@ -7239,30 +7257,119 @@ class LoginAPI(APIView):
                         logout_time=timezone.now(),
                     )
 
-        # Create Session (respect Device_Tracking if configured, always create session for auth)
+        # Create Session (respect Device_Tracking if configured)
         UserSession.objects.create(
             user=user,
             access_token=access_token,
             refresh_token=refresh_token,
             session_id=session_id,
             device_name=device_name,
-            browser=user_agent.browser.family,
-            os=user_agent.os.family,
-            ip_address=ip_address,
-            location=location,
+            browser=user_agent.browser.family if device_tracking_enabled else 'Disabled',
+            os=user_agent.os.family if device_tracking_enabled else 'Disabled',
+            ip_address=tracked_ip,
+            location=tracked_location,
             is_logged_in=True,
         )
+
+        # Check if this is a new device/IP/browser or follows recent failed attempts before logging current Success
+        login_notifications_enabled = sec_settings.Login_Notifications if sec_settings else True
+        prior_success_exists = LoginActivity.objects.filter(
+            User_Id=user,
+            Login_Status__iexact='Success',
+        ).exists()
+        known_device = LoginActivity.objects.filter(
+            User_Id=user,
+            Login_Status__iexact='Success',
+            IP_Address=tracked_ip,
+            Device=device_name,
+            Browser=browser_name,
+        ).exists()
+        recent_failures = LoginActivity.objects.filter(
+            User_Id=user,
+            Login_Status__iexact='Failed',
+            Login_Date__gte=timezone.now() - timedelta(minutes=30),
+        ).count()
 
         self._log_login_activity(
             user,
             identifier,
-            ip_address,
-            location,
+            tracked_ip,
+            tracked_location,
             device_name,
             browser_name,
             'Success',
             '',
         )
+
+        # Send Login Notification email on new device/IP or suspicious recent failures
+        if login_notifications_enabled and getattr(user, 'email', None) and (not prior_success_exists or not known_device or recent_failures > 0):
+            try:
+                from django.core.mail import send_mail
+                alert_reason = (
+                    f"Suspicious activity ({recent_failures} recent failed attempt(s) before this login)"
+                    if recent_failures > 0
+                    else ("New device or IP address detected" if prior_success_exists else "First login from this device")
+                )
+                display_name = (
+                    f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip()
+                    or getattr(user, 'username', '')
+                    or 'User'
+                )
+                login_time_str = timezone.localtime(timezone.now()).strftime('%d %b %Y, %I:%M %p')
+                html_alert = f"""
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:24px;background-color:#f8fafc;font-family:'Segoe UI',Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 8px 24px rgba(15,23,42,0.06);">
+    <tr>
+      <td style="background:linear-gradient(135deg,#6222cc 0%,#4f46e5 100%);padding:22px 28px;color:#ffffff;">
+        <div style="font-size:12px;letter-spacing:1.2px;text-transform:uppercase;opacity:0.85;font-weight:600;">Pegatto SuperAdmin Security Alert</div>
+        <div style="font-size:20px;font-weight:700;margin-top:4px;">New Sign-In Detected</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:26px 28px;">
+        <p style="margin:0 0 12px;font-size:14px;">Hello <strong>{display_name}</strong>,</p>
+        <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#475569;">
+          Your Pegatto SuperAdmin account was just signed in. Reason for alert: <strong>{alert_reason}</strong>.
+        </p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px 16px;font-size:12px;color:#334155;margin-bottom:18px;">
+          <tr><td style="padding:4px 0;color:#64748b;width:120px;">Device / Browser</td><td style="padding:4px 0;font-weight:600;">{detected_device} / {detected_browser}</td></tr>
+          <tr><td style="padding:4px 0;color:#64748b;">IP &amp; Location</td><td style="padding:4px 0;font-weight:600;">{ip_address or 'Unknown'} ({location})</td></tr>
+          <tr><td style="padding:4px 0;color:#64748b;">Time</td><td style="padding:4px 0;font-weight:600;">{login_time_str}</td></tr>
+        </table>
+        <div style="background:#fef2f2;border-left:4px solid #ef4444;border-radius:8px;padding:12px 14px;font-size:12px;color:#991b1b;line-height:1.5;">
+          <strong>Wasn't you?</strong> Change your password immediately and contact your SuperAdmin to revoke active sessions.
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <td style="background:#f8fafc;padding:14px 28px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;text-align:center;">
+        &copy; 2026 Pegatto SuperAdmin &bull; Security Notifications
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+                send_mail(
+                    subject="Pegatto SuperAdmin - New Login Alert",
+                    message=(
+                        f"Hello {display_name},\n\n"
+                        f"A new sign-in was detected on your account ({alert_reason}).\n"
+                        f"Device: {detected_device} / {detected_browser}\n"
+                        f"IP & Location: {ip_address or 'Unknown'} ({location})\n"
+                        f"Time: {login_time_str}\n\n"
+                        f"If this was not you, change your password immediately."
+                    ),
+                    from_email=getattr(settings, 'EMAIL_HOST_USER', None),
+                    recipient_list=[user.email],
+                    html_message=html_alert,
+                    fail_silently=True,
+                )
+            except Exception as notif_err:
+                print(f"[LoginAPI] Login notification email error: {notif_err}")
 
         response_data["session_id"] = session_id
         if policy or sec_settings:
@@ -7287,6 +7394,28 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .models import UserSession
 
 
+class SecurityFlagsAPI(APIView):
+    authentication_classes = []
+    permission_classes = []
+
+    def get(self, request, *args, **kwargs):
+        from CRMSuperAdmin.models import SecuritySettings
+        org_id = request.query_params.get('Organization_Id')
+        qs = SecuritySettings.objects.all()
+        if org_id:
+            qs = qs.filter(Organization_Id_id=org_id)
+        sec = qs.order_by('id').first()
+        return Response(
+            {
+                "enforce_https": sec.Enforce_HTTPS if sec else True,
+                "remember_me": sec.Remember_Me if sec else True,
+                "device_tracking": sec.Device_Tracking if sec else True,
+                "login_notifications": sec.Login_Notifications if sec else True,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class SessionStatusAPI(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -7294,10 +7423,13 @@ class SessionStatusAPI(APIView):
         session_id = request.query_params.get('session_id') or request.headers.get('Session-Id')
         if not session_id:
             return Response({"is_logged_in": True}, status=status.HTTP_200_OK)
-        row = UserSession.objects.filter(session_id=session_id, user=request.user).values('is_logged_in').first()
+        row = UserSession.objects.filter(session_id=session_id, user=request.user).values('id', 'is_logged_in').first()
         if row is None:
             return Response({"is_logged_in": True}, status=status.HTTP_200_OK)
-        return Response({"is_logged_in": bool(row['is_logged_in'])}, status=status.HTTP_200_OK)
+        is_active = bool(row['is_logged_in'])
+        if is_active:
+            UserSession.objects.filter(id=row['id']).update(last_activity=timezone.now())
+        return Response({"is_logged_in": is_active}, status=status.HTTP_200_OK)
 
 
 class LogoutAPI(APIView):

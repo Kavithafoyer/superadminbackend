@@ -5870,9 +5870,21 @@ class KnowledgeBaseContentTypeSerializers(serializers.ModelSerializer):
 
 
 class KnowledgeBaseArticleSerializer(serializers.ModelSerializer):
+    Current_Version_Status = serializers.SerializerMethodField()
+    Current_Version_Number = serializers.SerializerMethodField()
+    Published_Version_Number = serializers.SerializerMethodField()
+
+    def get_Current_Version_Status(self, obj):
+        return obj.Current_Version.Status if obj.Current_Version_id and obj.Current_Version else obj.Status
+
+    def get_Current_Version_Number(self, obj):
+        return obj.Current_Version.Version_Number if obj.Current_Version_id and obj.Current_Version else obj.Version
+
+    def get_Published_Version_Number(self, obj):
+        return obj.Published_Version.Version_Number if obj.Published_Version_id and obj.Published_Version else None
 
     class Meta:
-        model =KnowledgeBaseArticle
+        model = KnowledgeBaseArticle
         fields = '__all__'
 
 class KnowledgeBaseArticleSerializers(serializers.ModelSerializer):
@@ -5885,9 +5897,33 @@ class KnowledgeBaseArticleSerializers(serializers.ModelSerializer):
 
 
 class KnowledgeBaseVersionSerializer(serializers.ModelSerializer):
+    Article_Code = serializers.CharField(source='Article.Article_Id', read_only=True)
+    Content_Kind = serializers.CharField(source='Article.Content_Kind', read_only=True)
+    Category_Name = serializers.SerializerMethodField()
+    Content_Type_Name = serializers.SerializerMethodField()
+    Created_By_Name = serializers.SerializerMethodField()
+    Is_Published_Version = serializers.SerializerMethodField()
+
+    def get_Category_Name(self, obj):
+        cat = getattr(obj.Article, 'Category', None)
+        return cat.Category_Name if cat else None
+
+    def get_Content_Type_Name(self, obj):
+        ct = getattr(obj.Article, 'Content_Type', None)
+        return ct.ContentType_Name if ct else None
+
+    def get_Created_By_Name(self, obj):
+        u = obj.Created_By
+        if not u:
+            return None
+        full = f"{getattr(u, 'first_name', '') or ''} {getattr(u, 'last_name', '') or ''}".strip()
+        return full or getattr(u, 'username', None) or getattr(u, 'email', None)
+
+    def get_Is_Published_Version(self, obj):
+        return obj.Article.Published_Version_id == obj.pk
 
     class Meta:
-        model =KnowledgeBaseVersion
+        model = KnowledgeBaseVersion
         fields = '__all__'
 
 class KnowledgeBaseVersionSerializers(serializers.ModelSerializer):
@@ -6345,6 +6381,10 @@ class IncidentReviewSerializers(serializers.ModelSerializer):
 
 
 class IntegrationCategorySerializer(serializers.ModelSerializer):
+    Provider_Count = serializers.SerializerMethodField()
+
+    def get_Provider_Count(self, obj):
+        return obj.providers.filter(Is_Deleted=False, Organization_Id_id=obj.Organization_Id_id).count()
 
     class Meta:
         model = IntegrationCategory
@@ -6360,6 +6400,13 @@ class IntegrationCategorySerializers(serializers.ModelSerializer):
 
 
 class IntegrationProviderSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.Category_Id_id and (not instance.Organization_Id_id or
+                                       instance.Category_Id.Organization_Id_id != instance.Organization_Id_id):
+            data.update(Category_Id=None, Category_Name=None)
+        return data
+
     Category_Name = serializers.CharField(source='Category_Id.Category_Name', read_only=True)
 
     class Meta:
@@ -6377,6 +6424,7 @@ class IntegrationProviderSerializers(serializers.ModelSerializer):
 
 class IntegrationCredentialSerializer(serializers.ModelSerializer):
     SECRET_FIELDS = ('Access_Token', 'Verify_Token', 'Api_Key', 'Api_Secret')
+    EXTRA_SECRET_KEYS = ('password', 'secret', 'token', 'bot_token', 'client_secret', 'app_secret')
 
     class Meta:
         model = IntegrationCredential
@@ -6387,12 +6435,25 @@ class IntegrationCredentialSerializer(serializers.ModelSerializer):
         for field in self.SECRET_FIELDS:
             if data.get(field):
                 data[field] = mask_integration_secret(data[field])
+        if isinstance(data.get('Extra_Config'), dict):
+            masked_extra = dict(data['Extra_Config'])
+            for k, v in masked_extra.items():
+                if v and any(s in str(k).lower() for s in self.EXTRA_SECRET_KEYS):
+                    masked_extra[k] = mask_integration_secret(v)
+            data['Extra_Config'] = masked_extra
         return data
 
     def update(self, instance, validated_data):
         for field in self.SECRET_FIELDS:
-            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+            if field in validated_data and (not validated_data[field] or str(validated_data[field]).startswith('*')):
                 validated_data.pop(field)
+        if isinstance(validated_data.get('Extra_Config'), dict):
+            existing_extra = instance.Extra_Config if isinstance(instance.Extra_Config, dict) else {}
+            merged_extra = {**existing_extra, **validated_data['Extra_Config']}
+            for k, v in merged_extra.items():
+                if k in existing_extra and (str(v or '').startswith('*') or (not v and any(s in k.lower() for s in self.EXTRA_SECRET_KEYS))):
+                    merged_extra[k] = existing_extra[k]
+            validated_data['Extra_Config'] = merged_extra
         return super().update(instance, validated_data)
 
 
@@ -6532,7 +6593,7 @@ class PaymentGatewayConfigurationSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         for field in self.SECRET_FIELDS:
-            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+            if field in validated_data and (not validated_data[field] or str(validated_data[field]).startswith('*')):
                 validated_data.pop(field)
         return super().update(instance, validated_data)
 
@@ -6561,7 +6622,7 @@ class ThirdPartyConnectorSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         for field in self.SECRET_FIELDS:
-            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+            if field in validated_data and (not validated_data[field] or str(validated_data[field]).startswith('*')):
                 validated_data.pop(field)
         return super().update(instance, validated_data)
 
@@ -6617,8 +6678,22 @@ class WebhookEndpointSerializer(serializers.ModelSerializer):
         return data
 
     def validate_Endpoint_URL(self, value):
-        if value and not str(value).lower().startswith('https://'):
-            raise serializers.ValidationError('Endpoint_URL must use HTTPS.')
+        if value:
+            from urllib.parse import urlparse
+            import ipaddress
+
+            parsed = urlparse(str(value).strip())
+            if parsed.scheme.lower() != 'https' or not parsed.hostname:
+                raise serializers.ValidationError('Endpoint_URL must use HTTPS with a valid hostname.')
+            host = parsed.hostname.lower()
+            if host in ('localhost', '0.0.0.0') or host.endswith('.local'):
+                raise serializers.ValidationError('Internal or loopback webhook destinations are not permitted.')
+            try:
+                ip = ipaddress.ip_address(host)
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    raise serializers.ValidationError('Private or reserved IP webhook destinations are not permitted.')
+            except ValueError:
+                pass
         return value
 
     def update(self, instance, validated_data):
@@ -6800,6 +6875,19 @@ class ProductAdminAccessSerializer(serializers.ModelSerializer):
 
         if effective_from and effective_to and effective_to < effective_from:
             raise serializers.ValidationError({'Effective_To': 'Effective To cannot be earlier than Effective From.'})
+
+        if instance is None and is_active and str(status_val or 'Active') != 'Revoked':
+            dup_qs = ProductAdminAccess.objects.filter(
+                Organization_Id=org,
+                User_Id=user,
+                Product_Id=product,
+                Is_Deleted=False,
+                is_active=True,
+            ).exclude(Status='Revoked')
+            if dup_qs.exists():
+                raise serializers.ValidationError({
+                    'User_Id': f'An active Product Admin assignment already exists for this user on {product.Product_Name}. Edit the existing assignment instead.'
+                })
 
         assigned_tenants = attrs.get('Assigned_Tenants')
         if scope == 'Selected Tenants':
@@ -7855,10 +7943,15 @@ class SSOProviderSerializers(serializers.ModelSerializer):
 
 
 class AccessReviewSerializer(serializers.ModelSerializer):
+    Reviewer_Name = serializers.CharField(source='Reviewer.username', read_only=True)
+    Users_Count = serializers.SerializerMethodField()
 
     class Meta:
         model = AccessReview
         fields = '__all__'
+
+    def get_Users_Count(self, obj):
+        return obj.review_details.count()
 
 class AccessReviewSerializers(serializers.ModelSerializer):
 
@@ -7874,11 +7967,16 @@ class AccessReviewDetailSerializer(serializers.ModelSerializer):
         source='User_Id.username',
         read_only=True
     )
+    User_Full_Name = serializers.SerializerMethodField()
+    User_Email = serializers.CharField(source='User_Id.email', read_only=True)
+    User_Designation = serializers.CharField(source='User_Id.Designation', read_only=True)
+    User_Initials = serializers.SerializerMethodField()
 
     Reviewer_Name = serializers.CharField(
         source='Reviewer.username',
         read_only=True
     )
+    Reviewer_Initials = serializers.SerializerMethodField()
 
     Review_Name = serializers.CharField(
         source='AccessReview_Id.Review_Name',
@@ -7900,6 +7998,30 @@ class AccessReviewDetailSerializer(serializers.ModelSerializer):
             'Created_Date',
             'Updated_Date'
         )
+
+    def get_User_Full_Name(self, obj):
+        u = getattr(obj, 'User_Id', None)
+        if not u:
+            return 'Unknown'
+        full = f"{getattr(u, 'first_name', '') or ''} {getattr(u, 'last_name', '') or ''}".strip()
+        return full or getattr(u, 'username', None) or getattr(u, 'email', None) or 'Unknown'
+
+    def get_User_Initials(self, obj):
+        name = self.get_User_Full_Name(obj)
+        parts = [p for p in str(name).split() if p]
+        if len(parts) >= 2:
+            return f"{parts[0][0]}{parts[1][0]}".upper()
+        return str(name)[:2].upper()
+
+    def get_Reviewer_Initials(self, obj):
+        r = getattr(obj, 'Reviewer', None)
+        if not r:
+            return 'SA'
+        full = f"{getattr(r, 'first_name', '') or ''} {getattr(r, 'last_name', '') or ''}".strip() or getattr(r, 'username', 'SA')
+        parts = [p for p in str(full).split() if p]
+        if len(parts) >= 2:
+            return f"{parts[0][0]}{parts[1][0]}".upper()
+        return str(full)[:2].upper()
 
 
 class AdminActivityLogSerializer(serializers.ModelSerializer):

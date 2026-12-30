@@ -6,7 +6,10 @@ import re
 import urllib.error
 import urllib.request
 
+from django.db import transaction
 from django.utils import timezone
+
+from .integration_access import require, resolve
 
 from .models import CommunicationMessage, IntegrationCategory, IntegrationCredential, IntegrationLog, IntegrationProvider
 
@@ -27,7 +30,7 @@ def normalize_whatsapp_phone(raw):
 
 def mask_token(token):
     value = str(token or '').strip()
-    if len(value) <= 10:
+    if len(value) <= 12:
         return '*' * len(value)
     return f'{value[:6]}...{value[-6:]}'
 
@@ -40,27 +43,19 @@ def _org_instance(user):
     return Userorganizationmaster.objects.filter(pk=org_id).first()
 
 
-def get_whatsapp_provider_and_credential(user):
-    org_id = getattr(user, 'Organization_Id', None)
-    qs = IntegrationProvider.objects.filter(Provider_Code=WHATSAPP_PROVIDER_CODE, Is_Deleted=False)
-    if org_id:
-        qs = qs.filter(Organization_Id_id=org_id)
-    provider = qs.order_by('-id').first()
-    if not provider:
-        return None, None
-    cred = IntegrationCredential.objects.filter(
-        Integration_Id=provider, Is_Deleted=False, Is_Active=True,
-    ).order_by('-id').first()
-    return provider, cred
+def get_whatsapp_provider_and_credential(user, action='execute'):
+    return resolve(user, WHATSAPP_PROVIDER_CODE, action)
 
 
-def get_whatsapp_config(user):
-    provider, cred = get_whatsapp_provider_and_credential(user)
-    phone_number_id = (cred.Phone_Instance_Id if cred else None) or os.environ.get('WHATSAPP_PHONE_NUMBER_ID', '')
-    graph_api_version = (provider.Version if provider else None) or os.environ.get('WHATSAPP_GRAPH_API_VERSION', DEFAULT_GRAPH_VERSION)
-    access_token = (cred.Access_Token if cred else None) or os.environ.get('WHATSAPP_ACCESS_TOKEN', '')
+def get_whatsapp_config(user, action='execute'):
+    provider, cred = get_whatsapp_provider_and_credential(user, action)
+    legacy = {}.get if provider else os.environ.get
+    phone_number_id = (cred.Phone_Instance_Id if cred else None) or legacy('WHATSAPP_PHONE_NUMBER_ID', '')
+    graph_api_version = (cred.Extra_Config or {}).get('graph_version') if cred else None
+    graph_api_version = graph_api_version or (provider.Version if provider else None) or legacy('WHATSAPP_GRAPH_API_VERSION', DEFAULT_GRAPH_VERSION)
+    access_token = (cred.Access_Token if cred else None) or legacy('WHATSAPP_ACCESS_TOKEN', '')
     extra = (cred.Extra_Config if cred and isinstance(cred.Extra_Config, dict) else {}) or {}
-    waba_id = (cred.Waba_Id if cred else None) or extra.get('waba_id') or os.environ.get('WHATSAPP_WABA_ID', '')
+    waba_id = (cred.Waba_Id if cred else None) or extra.get('waba_id') or legacy('WHATSAPP_WABA_ID', '')
     return {
         'phone_number_id': str(phone_number_id or '').strip(),
         'waba_id': str(waba_id or '').strip(),
@@ -72,7 +67,7 @@ def get_whatsapp_config(user):
 
 
 def serialize_whatsapp_config(user):
-    cfg = get_whatsapp_config(user)
+    cfg = get_whatsapp_config(user, 'view')
     token = cfg['access_token']
     return {
         'phone_number_id': cfg['phone_number_id'],
@@ -85,10 +80,15 @@ def serialize_whatsapp_config(user):
     }
 
 
+@transaction.atomic
 def save_whatsapp_config(user, phone_number_id, graph_api_version, access_token=None, waba_id=None):
+    provider, cred = get_whatsapp_provider_and_credential(user, 'view')
+    require(user, 'change' if cred else 'add', IntegrationCredential)
+    require(user, 'change' if provider else 'add', IntegrationProvider)
     org = _org_instance(user)
-    provider, cred = get_whatsapp_provider_and_credential(user)
-    version = str(graph_api_version or DEFAULT_GRAPH_VERSION).strip() or DEFAULT_GRAPH_VERSION
+    if not org:
+        raise ValueError('Organization is required.')
+    version = str(graph_api_version or (provider.Version if provider else None) or DEFAULT_GRAPH_VERSION).strip() or DEFAULT_GRAPH_VERSION
     if not version.startswith('v'):
         version = 'v' + version
     phone_id = str(phone_number_id or '').strip()
@@ -96,17 +96,21 @@ def save_whatsapp_config(user, phone_number_id, graph_api_version, access_token=
         raise ValueError('Phone Number ID is required.')
 
     existing_token = cred.Access_Token if cred else ''
-    token = str(access_token or '').strip() or existing_token
+    token = str(access_token or '').strip()
+    if not token or token.startswith('*') or token == mask_token(existing_token):
+        token = existing_token
     if not token:
         raise ValueError('Access Token is required.')
 
     extra = dict(cred.Extra_Config) if cred and isinstance(cred.Extra_Config, dict) else {}
+    if graph_api_version and 'graph_version' in extra:
+        extra['graph_version'] = version
     clean_waba_id = str(waba_id or '').strip() if waba_id is not None else ((cred.Waba_Id or '') if cred else '')
     if clean_waba_id:
         extra['waba_id'] = clean_waba_id
 
     if not provider:
-        category = IntegrationCategory.objects.filter(Is_Deleted=False).first()
+        category = IntegrationCategory.objects.filter(Organization_Id=org, Is_Deleted=False).first()
         provider = IntegrationProvider.objects.create(
             Organization_Id=org,
             Category_Id=category,
@@ -122,11 +126,9 @@ def save_whatsapp_config(user, phone_number_id, graph_api_version, access_token=
         )
     else:
         provider.Version = version
-        provider.Status = 'Connected'
-        provider.Is_Active = True
         provider.Updated_By = user
         provider.Updated_Date = timezone.now()
-        provider.save(update_fields=['Version', 'Status', 'Is_Active', 'Updated_By', 'Updated_Date'])
+        provider.save(update_fields=['Version', 'Updated_By', 'Updated_Date'])
 
     if not cred:
         cred = IntegrationCredential.objects.create(
@@ -146,10 +148,9 @@ def save_whatsapp_config(user, phone_number_id, graph_api_version, access_token=
             cred.Waba_Id = clean_waba_id or None
         cred.Access_Token = token
         cred.Extra_Config = extra
-        cred.Is_Active = True
         cred.Updated_By = user
         cred.Updated_Date = timezone.now()
-        cred.save(update_fields=['Phone_Instance_Id', 'Waba_Id', 'Access_Token', 'Extra_Config', 'Is_Active', 'Updated_By', 'Updated_Date'])
+        cred.save(update_fields=['Phone_Instance_Id', 'Waba_Id', 'Access_Token', 'Extra_Config', 'Updated_By', 'Updated_Date'])
 
     return serialize_whatsapp_config(user)
 
@@ -162,7 +163,7 @@ def render_whatsapp_text(template_text, context):
 
 
 def test_whatsapp_connection(user, config=None):
-    cfg = config or get_whatsapp_config(user)
+    cfg = get_whatsapp_config(user)
     phone_id = cfg['phone_number_id']
     version = cfg['graph_api_version'] or DEFAULT_GRAPH_VERSION
     token = cfg['access_token']
@@ -192,7 +193,7 @@ def test_whatsapp_connection(user, config=None):
 
 
 def send_whatsapp_message(user, to_phone, body_text='', config=None, template_name=None, language_code='en_US'):
-    cfg = config or get_whatsapp_config(user)
+    cfg = get_whatsapp_config(user)
     phone_id = cfg['phone_number_id']
     version = cfg['graph_api_version'] or DEFAULT_GRAPH_VERSION
     token = cfg['access_token']

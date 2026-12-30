@@ -1758,9 +1758,24 @@ class PartnerLogin(APIView):
                 output = JSONRenderer().render({"Error": "Invalid email or password"})
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_401_UNAUTHORIZED)
 
+            partner_status = str(getattr(partner, 'Status', '') or '').strip()
+            if partner_status.lower() != 'active':
+                output = JSONRenderer().render({"Error": f"Partner account is currently '{partner_status or 'Inactive'}'. Active status is required to log in."})
+                return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+
+            today = timezone.now().date()
+            if getattr(partner, 'Agreement_End_Date', None) and partner.Agreement_End_Date < today:
+                output = JSONRenderer().render({"Error": "Partner agreement has expired."})
+                return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+            if getattr(partner, 'Agreement_Start_Date', None) and partner.Agreement_Start_Date > today:
+                output = JSONRenderer().render({"Error": "Partner agreement has not started yet."})
+                return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+
             serializer = PartnerSerializers(partner)
             output_data = serializer.data
             output_data.pop('Password', None)         # never send the password back
+            output_data['Effective_Products'] = getattr(partner, 'Products', None) or []
+            output_data['Effective_Tenants'] = getattr(partner, 'Assigned_Tenants', None) or []
 
             if partner.Partner_Type:
                 output_data['role'] = partner.Partner_Type
@@ -1791,14 +1806,52 @@ class PartnerTeamMemberLogin(APIView):
                 output = JSONRenderer().render({"Error": "Primary_Email and Password are required"})
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
-            partner = PartnerTeamMember.objects.filter(Email__iexact=email, Is_Deleted=False).first()
+            partner = PartnerTeamMember.objects.select_related('Partner_Id').filter(Email__iexact=email, Is_Deleted=False).first()
             if not partner or not _password_matches(partner, password):
                 output = JSONRenderer().render({"Error": "Invalid email or password"})
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_401_UNAUTHORIZED)
 
+            member_status = str(getattr(partner, 'Status', 'Active') or 'Active').strip()
+            if member_status.lower() != 'active':
+                output = JSONRenderer().render({"Error": f"Partner team member account is '{member_status}'."})
+                return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+
+            parent_partner = getattr(partner, 'Partner_Id', None)
+            if not parent_partner or getattr(parent_partner, 'Is_Deleted', False):
+                output = JSONRenderer().render({"Error": "Associated partner organization is unavailable."})
+                return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+
+            parent_status = str(getattr(parent_partner, 'Status', '') or '').strip()
+            if parent_status.lower() != 'active':
+                output = JSONRenderer().render({"Error": f"Partner organization is currently '{parent_status or 'Inactive'}'. Approval and activation are required before login."})
+                return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+
+            today = timezone.now().date()
+            if getattr(parent_partner, 'Agreement_End_Date', None) and parent_partner.Agreement_End_Date < today:
+                output = JSONRenderer().render({"Error": "Partner organization agreement has expired."})
+                return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+
             serializer = PartnerTeamMemberSerializers(partner)
             output_data = serializer.data
             output_data.pop('Password', None)         # never send the password back
+
+            from django.contrib.auth import get_user_model
+            from CRMSuperAdmin.models import PartnerAdminAccess
+            from CRMSuperAdmin.views import get_partner_effective_access_payload
+            auth_user = get_user_model().objects.filter(email__iexact=email).first()
+            if auth_user and PartnerAdminAccess.objects.filter(User_Id=auth_user, Partner_Id=parent_partner, Is_Deleted=False).exists():
+                eff_payload = get_partner_effective_access_payload(auth_user, partner_id=parent_partner.id)
+                if not eff_payload.get('Is_Partner_User'):
+                    output = JSONRenderer().render({"Error": "Partner user access is inactive, expired, or revoked."})
+                    return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+                privs = eff_payload.get('Portal_Privileges') or []
+                if privs and 'portal_login' not in privs:
+                    output = JSONRenderer().render({"Error": "Portal login privilege is disabled for this partner user."})
+                    return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+                output_data['Effective_Access'] = eff_payload
+            else:
+                output_data['Effective_Products'] = getattr(parent_partner, 'Products', None) or []
+                output_data['Effective_Tenants'] = getattr(parent_partner, 'Assigned_Tenants', None) or []
 
             token = RefreshToken()
             token['partner_team_member_id'] = partner.id
