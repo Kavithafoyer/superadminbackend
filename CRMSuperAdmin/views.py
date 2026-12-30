@@ -48935,7 +48935,7 @@ class MyProductAdminAccess(APIView):
         return Response(ProductAdminAccessSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
 
-# 
+#
 # Partner Admin Access :-
 
 
