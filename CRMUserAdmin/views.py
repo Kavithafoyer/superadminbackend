@@ -7107,7 +7107,19 @@ class LoginAPI(APIView):
 
         # Enforce Max Concurrent Sessions (send OTP on new device; verifying OTP logs out old device(s))
         if policy and policy.Max_Concurrent_Sessions > 0:
-            active_cutoff = timezone.now() - timedelta(hours=24)
+            idle_minutes = getattr(policy, 'Idle_Timeout_Minutes', 0) or 0
+            active_cutoff = timezone.now() - (
+                timedelta(minutes=idle_minutes) if idle_minutes > 0 else timedelta(hours=24)
+            )
+            # Expire stale/closed sessions whose last activity exceeded the idle window
+            UserSession.objects.filter(
+                user=user,
+                is_logged_in=True,
+                last_activity__lt=active_cutoff,
+            ).update(
+                is_logged_in=False,
+                logout_time=timezone.now(),
+            )
             active_sessions = list(
                 UserSession.objects.filter(
                     user=user,
@@ -7411,10 +7423,13 @@ class SessionStatusAPI(APIView):
         session_id = request.query_params.get('session_id') or request.headers.get('Session-Id')
         if not session_id:
             return Response({"is_logged_in": True}, status=status.HTTP_200_OK)
-        row = UserSession.objects.filter(session_id=session_id, user=request.user).values('is_logged_in').first()
+        row = UserSession.objects.filter(session_id=session_id, user=request.user).values('id', 'is_logged_in').first()
         if row is None:
             return Response({"is_logged_in": True}, status=status.HTTP_200_OK)
-        return Response({"is_logged_in": bool(row['is_logged_in'])}, status=status.HTTP_200_OK)
+        is_active = bool(row['is_logged_in'])
+        if is_active:
+            UserSession.objects.filter(id=row['id']).update(last_activity=timezone.now())
+        return Response({"is_logged_in": is_active}, status=status.HTTP_200_OK)
 
 
 class LogoutAPI(APIView):
