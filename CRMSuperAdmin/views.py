@@ -44874,7 +44874,7 @@ class IntegrationProviderExportAPI(APIView):
             writer.writerow([
                 obj.Integration_Id or "",
                 obj.Provider_Name or "",
-                obj.Category_Id.Category_Name if obj.Category_Id else "",
+                obj.Category_Id.Category_Name if obj.Category_Id and obj.Category_Id.Organization_Id_id == obj.Organization_Id_id else "",
                 obj.Protocol or "",
                 obj.Version or "",
                 obj.Status or "",

@@ -139,6 +139,25 @@ class RegistryTests(TestCase):
 
 
 
+    def test_owned_provider_with_unassigned_category(self):
+        category = IntegrationCategory.objects.create(Category_Name='Private legacy category')
+        self.provider.Category_Id = category
+        self.provider.save(update_fields=['Category_Id'])
+        self.other.Category_Id = category
+        self.other.save(update_fields=['Category_Id'])
+        view = views.IntegrationProviderListwithPagination
+        result = self.call(view)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.data['count'], 1)
+        row = result.data['results'][0]
+        self.assertEqual(row['id'], self.provider.pk)
+        self.assertIsNone(row['Category_Id'])
+        self.assertIsNone(row['Category_Name'])
+        self.assertNotIn(b'Private legacy category', self.call(views.IntegrationProviderExportAPI).content)
+        category.Organization_Id_id = 2
+        category.save(update_fields=['Organization_Id'])
+        self.assertEqual(self.call(view).data['count'], 0)
+
     def test_foreign_tenant_reads(self):
         self.user.Organization_Id = 3
         for view in self.endpoints:

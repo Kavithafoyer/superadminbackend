@@ -30,8 +30,11 @@ def scoped(model, user):
     for field in model._meta.fields:
         if field.name in ('Provider_Id', 'Integration_Id', 'Category_Id', 'Webhook_Id',
                           'Connector_Id', 'Template_Id', 'Linked_Campaign_Id') and field.many_to_one:
-            qs = qs.filter(Q(**{field.name + '__isnull': True}) |
-                           Q(**{field.name + '__Organization_Id_id': org}))
+            allowed = Q(**{field.name + '__isnull': True}) | Q(**{field.name + '__Organization_Id_id': org})
+            if model is IntegrationProvider and field.name == 'Category_Id':
+                # Legacy categories may be unassigned even when the provider has an owner.
+                allowed |= Q(Category_Id__Organization_Id__isnull=True)
+            qs = qs.filter(allowed)
     return qs
 
 

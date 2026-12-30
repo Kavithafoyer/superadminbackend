@@ -6400,6 +6400,13 @@ class IntegrationCategorySerializers(serializers.ModelSerializer):
 
 
 class IntegrationProviderSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.Category_Id_id and (not instance.Organization_Id_id or
+                                       instance.Category_Id.Organization_Id_id != instance.Organization_Id_id):
+            data.update(Category_Id=None, Category_Name=None)
+        return data
+
     Category_Name = serializers.CharField(source='Category_Id.Category_Name', read_only=True)
 
     class Meta:
