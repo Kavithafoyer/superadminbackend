@@ -10306,6 +10306,7 @@ class CRMRazorpayFeeMail(APIView):
             attachment = request.FILES.get("attachment")
             User_Id = request.data.get("User_Id")
             Invoice_Id = request.data.get("Invoice_Id")
+            Renewal_Ref = request.data.get("Renewal_Id") or request.data.get("renewal_id")
             print('Invoice_Id',Invoice_Id)
             print('Account_Id',Account_Id)
             print('1')
@@ -10383,13 +10384,30 @@ class CRMRazorpayFeeMail(APIView):
 
                     subscription_name = getattr(subscription, "Subscription_Name", "Subscription")
 
+                    # Resolve linked renewal (by explicit Renewal_Id or by Invoice_id)
+                    linked_renewal = None
+                    if Renewal_Ref:
+                        ref_str = str(Renewal_Ref).strip()
+                        if ref_str.isdigit():
+                            linked_renewal = Renewal.objects.filter(id=int(ref_str), Is_Deleted=False).first()
+                        if not linked_renewal:
+                            linked_renewal = Renewal.objects.filter(Renewal_Id=ref_str, Is_Deleted=False).first()
+                    if not linked_renewal:
+                        linked_renewal = Renewal.objects.filter(Invoice_id=invoice, Is_Deleted=False).order_by("-id").first()
+
                     # PAYMENT LINK
                     payment_link = None
                     payment_link_id = None
 
                     if balance > 0:
+                        link_notes = {
+                            "invoice_id": str(invoice.id),
+                            "account_id": str(account.id),
+                        }
+                        if linked_renewal:
+                            link_notes["renewal_id"] = str(linked_renewal.id)
                         link = client.payment_link.create({
-                            "amount": int(balance * 100),
+                            "amount": int(round(balance * 100)),
                             "currency": "INR",
                             "description": f"Invoice - {invoice.Invoice_Id}",
                             "customer": {
@@ -10397,10 +10415,7 @@ class CRMRazorpayFeeMail(APIView):
                                 "email": email
                             },
                             "notify": {"email": False},
-                            "notes": {
-                                "invoice_id": str(invoice.id),
-                                "account_id": str(account.id)
-                            }
+                            "notes": link_notes,
                         })
 
                         payment_link = link.get("short_url")
@@ -10432,7 +10447,7 @@ class CRMRazorpayFeeMail(APIView):
                     <tr><td><b>Subscription</b></td><td>{subscription_name}</td></tr>
                     <tr><td><b>Invoice Date</b></td><td>{invoice.Invoice_Date.strftime('%d %B %Y')}</td></tr>
                     <tr><td><b>Due Date</b></td><td>{due_date}</td></tr>
-                    <tr><td><b>Total</b></td><td>â‚¹ {total}</td></tr>
+                    <tr><td><b>Total</b></td><td>&#8377; {total}</td></tr>
                     </table>
 
                     {payment_link_html}
@@ -10466,10 +10481,17 @@ class CRMRazorpayFeeMail(APIView):
                     )
 
                     if email_resp.get("success"):
+                        if linked_renewal:
+                            linked_renewal.Invoiceemail_Sent_Flag = True
+                            linked_renewal.Updated_Date = timezone.now()
+                            linked_renewal.save(update_fields=["Invoiceemail_Sent_Flag", "Updated_Date"])
                         sent += 1
                         success.append({
                             "account_id": account.id,
-                            "payment_link": payment_link
+                            "invoice_id": invoice.id,
+                            "renewal_id": linked_renewal.id if linked_renewal else None,
+                            "payment_link": payment_link,
+                            "payment_link_id": payment_link_id,
                         })
                     else:
                         failed.append({
@@ -11538,6 +11560,19 @@ class RazorpayWebhookCRM(APIView):
                 invoice.Payment_Status = "Unpaid"
 
             invoice.save()
+
+            linked_renewal = None
+            if renewal_id:
+                linked_renewal = Renewal.objects.filter(id=renewal_id, Is_Deleted=False).first()
+            if not linked_renewal:
+                linked_renewal = Renewal.objects.filter(Invoice_id=invoice, Is_Deleted=False).order_by("-id").first()
+            if linked_renewal:
+                linked_renewal.Payment_id = payment_obj
+                if invoice.Payment_Status == "Paid":
+                    linked_renewal.Payment_Status = "Paid"
+                    linked_renewal.InvoicegenFlag = True
+                linked_renewal.Updated_Date = timezone.now()
+                linked_renewal.save(update_fields=["Payment_id", "Payment_Status", "InvoicegenFlag", "Updated_Date"])
 
             print("INVOICE STATUS:", invoice.Payment_Status)
 
