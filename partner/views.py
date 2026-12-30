@@ -1742,6 +1742,22 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .authentication import PartnerJWTAuthentication
 
 
+_ALLOWED_PARTNER_LOGIN_STATUSES = {'active', 'under review'}
+
+
+def _check_partner_login_status(partner_obj, error_prefix="Partner account is currently"):
+    partner_status = str(getattr(partner_obj, 'Status', '') or '').strip()
+    if partner_status.lower() not in _ALLOWED_PARTNER_LOGIN_STATUSES:
+        return HttpResponse(
+            JSONRenderer().render({
+                "Error": f"{error_prefix} '{partner_status or 'Inactive'}'. Active or Under Review status is required to log in."
+            }),
+            content_type='application/json',
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return None
+
+
 # POST /PartnerLogin/   {"Primary_Email": "p@x.com", "Password": "secret"}
 class PartnerLogin(APIView):
     def post(self, request, *args, **kwargs):
@@ -1758,10 +1774,9 @@ class PartnerLogin(APIView):
                 output = JSONRenderer().render({"Error": "Invalid email or password"})
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_401_UNAUTHORIZED)
 
-            partner_status = str(getattr(partner, 'Status', '') or '').strip()
-            if partner_status.lower() != 'active':
-                output = JSONRenderer().render({"Error": f"Partner account is currently '{partner_status or 'Inactive'}'. Active status is required to log in."})
-                return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+            status_error = _check_partner_login_status(partner, "Partner account is currently")
+            if status_error:
+                return status_error
 
             today = timezone.now().date()
             if getattr(partner, 'Agreement_End_Date', None) and partner.Agreement_End_Date < today:
@@ -1821,10 +1836,9 @@ class PartnerTeamMemberLogin(APIView):
                 output = JSONRenderer().render({"Error": "Associated partner organization is unavailable."})
                 return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
 
-            parent_status = str(getattr(parent_partner, 'Status', '') or '').strip()
-            if parent_status.lower() != 'active':
-                output = JSONRenderer().render({"Error": f"Partner organization is currently '{parent_status or 'Inactive'}'. Approval and activation are required before login."})
-                return HttpResponse(output, content_type='application/json', status=status.HTTP_403_FORBIDDEN)
+            status_error = _check_partner_login_status(parent_partner, "Partner organization is currently")
+            if status_error:
+                return status_error
 
             today = timezone.now().date()
             if getattr(parent_partner, 'Agreement_End_Date', None) and parent_partner.Agreement_End_Date < today:
