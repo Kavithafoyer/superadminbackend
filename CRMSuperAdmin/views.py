@@ -156,17 +156,18 @@ def Transaction_Series(orgId, module1, key, anotherkey,id):
 
 
 
-def requestget(model, serializer, data, page, Operator) -> object:
+def requestget(model, serializer, data, page, Operator, queryset=None) -> object:
+    records = model.objects if queryset is None else queryset
 
     try:
         startval = (int(page) - 1) * REST_FRAMEWORK['PAGE_SIZE']
         endval = int(page) * REST_FRAMEWORK['PAGE_SIZE']
         if Operator == "and":
-            count = model.objects.filter(**data).count()
-            models = model.objects.filter(**data).order_by('-id')[startval:endval]
+            count = records.filter(**data).count()
+            models = records.filter(**data).order_by('-id')[startval:endval]
         elif Operator == "or":
-            count = model.objects.filter(data).count()
-            models = model.objects.filter(data).order_by('-id')[startval:endval]
+            count = records.filter(data).count()
+            models = records.filter(data).order_by('-id')[startval:endval]
         else:
             return HttpResponse(JSONRenderer().render({"Error": "Please send perfect Operator"}),
                                 content_type='applicatiom/json',
@@ -7235,18 +7236,27 @@ class CustomerKpiAnalyticsAPI(APIView):
 
 
 ##done by kavitha on 26.03
-def SendMailCcccc(subject, From, To, Body, Host, Port, Password, Attachments=None, is_base64=False, Cc=None):
+from .integration_access import (
+    RegistryPermission, account, enabled, save_record, scoped, smtp_account, tenant,
+)
+from rest_framework.exceptions import PermissionDenied
+
+
+def SendMailCcccc(subject, From, To, Body, Host, Port, Password, Attachments=None, is_base64=False, Cc=None, smtp_config=None):
     import smtplib, ssl, os, base64
     from email.mime.text import MIMEText
     from email.mime.multipart import MIMEMultipart
     from email.mime.base import MIMEBase
     from email import encoders
+    if isinstance(To, str):
+        To = [To]
     if Cc is None:
         Cc = []
     print(f"Connecting to SMTP server {Host}:{Port}...")
     mail = MIMEMultipart()
     mail['Subject'] = subject
-    mail['From'] = From
+    sender = getattr(smtp_config, 'Sender', From)
+    mail['From'] = sender
     mail['To'] = ", ".join(To)
     if Cc:
         mail['Cc'] = ", ".join(Cc)
@@ -7274,15 +7284,15 @@ def SendMailCcccc(subject, From, To, Body, Host, Port, Password, Attachments=Non
             encoders.encode_base64(part)
             part.add_header('Content-Disposition', f'attachment; filename={filename}')
             mail.attach(part)
-    context = ssl._create_unverified_context()
+    context = ssl.create_default_context()
     try:
-        if int(Port) == 465:
+        if int(Port) == 465 or getattr(smtp_config, 'Encryption', '') == 'SSL':
             server = smtplib.SMTP_SSL(Host, int(Port), context=context)
         else:
             server = smtplib.SMTP(Host, int(Port))
             server.starttls(context=context)
         server.login(From, Password)
-        server.sendmail(From, recipients, mail.as_string())
+        server.sendmail(sender, recipients, mail.as_string())
         server.quit()
         if has_attachments:
             print("âœ… Mail sent WITH attachment.")
@@ -7315,8 +7325,12 @@ class AccountMailMasterCRUD(ListAPIView): ##backend side completed--not needed
             data['UserId'] = request.user.pk
             files = data.get("files", [])
             # Get user mail configuration
-            mail_conf = UserMailConfiguration.objects.get(User_Id=data['UserId'])
+            mail_conf = UserMailConfiguration.objects.get(User_Id=data['UserId'], Organization_Id_id=tenant(request.user))
             mail_conf_ser = UserMailConfigurationSerializer(mail_conf).data
+            registry_mail = smtp_account(request.user)
+            if registry_mail:
+                mail_conf_ser.update(MailId=registry_mail.MailId, SMTPHost=registry_mail.SMTPHost,
+                                     SMTPPort=registry_mail.SMTPPort, MailPassword=registry_mail.MailPassword)
             data['MailConfiguration'] = mail_conf_ser['id']
             # Generate MailId
             data['MailId'] = AccountMailMaster_I()
@@ -7356,6 +7370,7 @@ class AccountMailMasterCRUD(ListAPIView): ##backend side completed--not needed
             mail_sent = SendMailCcccc(
                 subject=data['MailSubject'],
                 From=mail_conf_ser['MailId'],
+                smtp_config=registry_mail,
                 To=To,
                 Body=data['MailBody'],
                 Host=mail_conf_ser['SMTPHost'],
@@ -8194,6 +8209,8 @@ def SendMailMeeting(subject, From, To, Body, Host, Port, Password):
         return False
 
 class AddonMailSending(APIView):
+    permission_classes = [IsAuthenticated]
+
     def post(self,request,*args,**kwargs):
         try:
             data=request.data
@@ -8205,7 +8222,12 @@ class AddonMailSending(APIView):
             To=data['To']
             print("To",To)
             Body=data['Body']
-            response = SendMailMeeting(subject, From, To,Body, Host, Port,Password)
+            registry = smtp_account(request.user)
+            if registry:
+                response = SendMailCcccc(subject, registry.MailId, To, Body, registry.SMTPHost,
+                                         registry.SMTPPort, registry.MailPassword, smtp_config=registry)
+            else:
+                response = SendMailMeeting(subject, From, To,Body, Host, Port,Password)
             print("response",response)
             return HttpResponse(JSONRenderer().render({"Message": "Mail sent Successfully"}),
                                             content_type='application/json', status=status.HTTP_200_OK)
@@ -9610,15 +9632,14 @@ class QuotationMailSending(APIView):
 
             # âœ… Fetch mail config
             try:
-                mail_config = UserMailConfiguration.objects.get(User_Id=created_by)
+                mail_config = smtp_account(request.user) or UserMailConfiguration.objects.get(User_Id=created_by, Organization_Id_id=tenant(request.user))
             except UserMailConfiguration.DoesNotExist:
                 return Response(
                     {"error": "Mail configuration not found for user"},
                     status=status.HTTP_404_NOT_FOUND
                 )
 
-            serializer = UserMailConfigurationSerializer(mail_config)
-            config = serializer.data
+            config = {key: getattr(mail_config, key) for key in ('MailId', 'SMTPHost', 'SMTPPort', 'MailPassword')}
 
             from_email = config.get('MailId')
             host = config.get('SMTPHost')
@@ -10320,7 +10341,7 @@ class CRMRazorpayFeeMail(APIView):
             except:
                 return JsonResponse({"error": "Invalid Account_Id"}, status=400)
 
-            mail_config = UserMailConfiguration.objects.filter(User_Id = User_Id).first()
+            mail_config = smtp_account(request.user) or UserMailConfiguration.objects.filter(User_Id=User_Id, Organization_Id_id=tenant(request.user)).first()
             print('account_ids',account_ids)
             if not mail_config:
                 return JsonResponse({"error": "Mail config not found"}, status=400)
@@ -11056,8 +11077,8 @@ def RazorpayMailServiceFunction(Bill_id):
             Is_Deleted=False
         )
 
-        mail_config = UserMailConfiguration.objects.filter(
-            User_Id=proforma.Created_By
+        mail_config = smtp_account(proforma.Created_By) or UserMailConfiguration.objects.filter(
+            User_Id=proforma.Created_By, Organization_Id_id=tenant(proforma.Created_By)
         ).first()
 
         if not mail_config:
@@ -21897,10 +21918,10 @@ def json_response(data, http_status):
 
 
 # Get SMTP settings for the "from_email" sent in the payload.
-def get_mail_configuration(from_email):
+def get_mail_configuration(from_email, user):
 
     mail_config = UserMailConfiguration.objects.filter(
-        MailId__iexact=from_email
+        MailId__iexact=from_email, Organization_Id_id=tenant(user)
     ).first()
 
     if not mail_config:
@@ -22217,7 +22238,7 @@ class PartnerAssignMailAPI(APIView):
 
             # Check sender config BEFORE assigning, so nothing changes if it's wrong
             try:
-                mail_config = get_mail_configuration(from_email)
+                mail_config = smtp_account(request.user) or get_mail_configuration(from_email, request.user)
             except ValueError as e:
                 return json_response({"Error": str(e)}, status.HTTP_400_BAD_REQUEST)
 
@@ -37231,9 +37252,9 @@ def _build_campaign_mail_content(campaign, data, tenant_name=None):
 def _send_campaign_email(user, campaign, recipients, subject, body, cc=None, attachments=None, recipient_contexts=None):
     from .campaign_templates import render_template_text
 
-    mail_conf = UserMailConfiguration.objects.filter(User_Id=user).first()
+    mail_conf = smtp_account(user) or UserMailConfiguration.objects.filter(User_Id=user, Organization_Id_id=tenant(user)).first()
     if not mail_conf and campaign.Created_By_id:
-        mail_conf = UserMailConfiguration.objects.filter(User_Id_id=campaign.Created_By_id).first()
+        mail_conf = UserMailConfiguration.objects.filter(User_Id_id=campaign.Created_By_id, Organization_Id_id=tenant(user)).first()
 
     sent = []
     failed = []
@@ -37249,6 +37270,7 @@ def _send_campaign_email(user, campaign, recipients, subject, body, cc=None, att
                 SendMailCcccc(
                     subject=final_subject,
                     From=mail_conf.MailId,
+                    smtp_config=mail_conf,
                     To=[recipient],
                     Body=final_body,
                     Host=mail_conf.SMTPHost,
@@ -44516,15 +44538,17 @@ def _record_integration_log(
 
 
 class IntegrationCategoryCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCategory
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             name = (request.data.get('Category_Name') or '').strip()
-            if name and IntegrationCategory.objects.filter(Category_Name__iexact=name, Is_Deleted=False).exists():
+            if name and scoped(IntegrationCategory, self.request.user).filter(Category_Name__iexact=name, Is_Deleted=False).exists():
                 return HttpResponse(JSONRenderer().render({"Error": f'Category "{name}" already exists.'}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
             serialize = IntegrationCategorySerializer(data=request.data)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -44532,7 +44556,7 @@ class IntegrationCategoryCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = IntegrationCategory.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(IntegrationCategory, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(IntegrationCategorySerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -44540,10 +44564,10 @@ class IntegrationCategoryCRUD(APIView):
     def put(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = IntegrationCategory.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(IntegrationCategory, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = IntegrationCategorySerializer(instance=module, data=data)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -44552,10 +44576,10 @@ class IntegrationCategoryCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = IntegrationCategory.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(IntegrationCategory, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = IntegrationCategorySerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -44563,7 +44587,7 @@ class IntegrationCategoryCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
-            module = IntegrationCategory.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(IntegrationCategory, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             if module.providers.filter(Is_Deleted=False).exists():
                 return HttpResponse(
                     JSONRenderer().render({"Error": "Cannot delete category referenced by active integration providers."}),
@@ -44572,44 +44596,48 @@ class IntegrationCategoryCRUD(APIView):
                 )
             serialize = IntegrationCategorySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
             return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
 class IntegrationCategoryListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationCategory.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCategory
+    queryset = IntegrationCategory.objects.none()
     serializer_class = IntegrationCategorySerializer
 
     def get_queryset(self):
-        return IntegrationCategory.objects.filter(Is_Deleted=False).order_by('-id')
+        return scoped(IntegrationCategory, self.request.user).filter(Is_Deleted=False).order_by('-id')
 
 
 class IntegrationCategorySearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationCategory.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCategory
+    queryset = IntegrationCategory.objects.none()
     serializer_class = IntegrationCategorySerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return IntegrationCategory.objects.filter(
+        return scoped(IntegrationCategory, self.request.user).filter(
             (Q(Category_Id__icontains=term) | Q(Category_Name__icontains=term) | Q(Category_Code__icontains=term))
             & Q(Is_Deleted=False)
         ).order_by('-id')
 
 
 class IntegrationCategorylistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCategory
     def get(self, request, *args, **kwargs):
-        qs = IntegrationCategory.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(IntegrationCategory, self.request.user).filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(IntegrationCategorySerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class IntegrationCategoryFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationCategory.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCategory
+    queryset = IntegrationCategory.objects.none()
     serializer_class = IntegrationCategorySerializer
 
     def post(self, request, *args, **kwargs):
@@ -44620,15 +44648,16 @@ class IntegrationCategoryFilter(ListAPIView):
                 filter_data["Category_Name__icontains"] = data.get("Category_Name")
             if data.get("Is_Active") is not None:
                 filter_data["Is_Active"] = data.get("Is_Active")
-            return requestget(model=IntegrationCategory, serializer=IntegrationCategorySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=IntegrationCategory, queryset=scoped(IntegrationCategory, request.user), serializer=IntegrationCategorySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class IntegrationCategoryExportAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCategory
     def _export_csv(self, params):
-        qs = IntegrationCategory.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(IntegrationCategory, self.request.user).filter(Is_Deleted=False).order_by('-id')
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="integration_categories_export.csv"'
         writer = csv.writer(response)
@@ -44645,13 +44674,16 @@ class IntegrationCategoryExportAPI(APIView):
 
 
 class IntegrationProviderCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
             tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
             if tenant_id not in (None, '', 'global', 'null'):
                 from .tenant_module_store import save_tenant_integration
+                data['Organization_Id'] = tenant(request.user)
                 res = save_tenant_integration(tenant_id, 'provider', data)
                 return HttpResponse(JSONRenderer().render(res), content_type="application/json", status=status.HTTP_200_OK)
             # Rule 4.8: Saving a form alone must not make a provider Connected.
@@ -44659,14 +44691,15 @@ class IntegrationProviderCRUD(APIView):
                 data['Status'] = 'Disconnected'
             pname = (data.get('Provider_Name') or '').strip()
             pcode = (data.get('Provider_Code') or '').strip()
-            if pname and IntegrationProvider.objects.filter(Provider_Name__iexact=pname, Is_Deleted=False).exists():
+            if pname and scoped(IntegrationProvider, self.request.user).filter(Provider_Name__iexact=pname, Is_Deleted=False).exists():
                 return HttpResponse(JSONRenderer().render({"Error": f'Integration "{pname}" already exists.'}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
-            if pcode and IntegrationProvider.objects.filter(Provider_Code__iexact=pcode, Is_Deleted=False).exists():
+            if pcode and scoped(IntegrationProvider, self.request.user).filter(Provider_Code__iexact=pcode, Is_Deleted=False).exists():
                 return HttpResponse(JSONRenderer().render({"Error": f'Provider code "{pcode}" already exists.'}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
             serialize = IntegrationProviderSerializer(data=data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=obj,
                     log_type='API Call',
                     endpoint='/IntegrationProviderCRUD/',
@@ -44682,7 +44715,7 @@ class IntegrationProviderCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = IntegrationProvider.objects.select_related('Category_Id').get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(IntegrationProvider, self.request.user).select_related('Category_Id').get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -44693,15 +44726,17 @@ class IntegrationProviderCRUD(APIView):
             tenant_id = data.get('Tenant_Id') or data.get('tenant') or request.query_params.get('Tenant_Id')
             if tenant_id not in (None, '', 'global', 'null'):
                 from .tenant_module_store import save_tenant_integration
+                data['Organization_Id'] = tenant(request.user)
                 res = save_tenant_integration(tenant_id, 'provider', data)
                 return HttpResponse(JSONRenderer().render(res), content_type="application/json", status=status.HTTP_200_OK)
-            module = IntegrationProvider.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(IntegrationProvider, self.request.user).get(id=data['id'], Is_Deleted=False)
             if module.Status != 'Connected' and data.get('Status') == 'Connected':
                 data['Status'] = module.Status
             serialize = IntegrationProviderSerializer(instance=module, data=data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=obj,
                     log_type='API Call',
                     endpoint='/IntegrationProviderCRUD/',
@@ -44717,13 +44752,14 @@ class IntegrationProviderCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
-            module = IntegrationProvider.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(IntegrationProvider, self.request.user).get(id=data['id'], Is_Deleted=False)
             if module.Status != 'Connected' and data.get('Status') == 'Connected':
                 data['Status'] = module.Status
             serialize = IntegrationProviderSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=obj,
                     log_type='API Call',
                     endpoint='/IntegrationProviderCRUD/',
@@ -44738,11 +44774,12 @@ class IntegrationProviderCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
-            module = IntegrationProvider.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(IntegrationProvider, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             serialize = IntegrationProviderSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Disabled"}, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=module,
                     log_type='API Call',
                     endpoint='/IntegrationProviderCRUD/',
@@ -44756,22 +44793,24 @@ class IntegrationProviderCRUD(APIView):
 
 
 class IntegrationProviderListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationProvider.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
+    queryset = IntegrationProvider.objects.none()
     serializer_class = IntegrationProviderSerializer
 
     def get_queryset(self):
-        return IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
+        return scoped(IntegrationProvider, self.request.user).select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
 
 
 class IntegrationProviderSearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationProvider.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
+    queryset = IntegrationProvider.objects.none()
     serializer_class = IntegrationProviderSerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return IntegrationProvider.objects.select_related('Category_Id').filter(
+        return scoped(IntegrationProvider, self.request.user).select_related('Category_Id').filter(
             (
                 Q(Integration_Id__icontains=term)
                 | Q(Provider_Name__icontains=term)
@@ -44784,20 +44823,23 @@ class IntegrationProviderSearch(ListAPIView):
 
 
 class IntegrationProviderlistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
     def get(self, request, *args, **kwargs):
         tenant_id = request.query_params.get('Tenant_Id') or request.query_params.get('tenant')
         if tenant_id not in (None, '', 'global', 'null'):
             from .tenant_module_store import list_tenant_integrations
-            rows = list_tenant_integrations(tenant_id, 'provider')
+            rows = [row for row in list_tenant_integrations(tenant_id, 'provider')
+                    if str(row.get('Organization_Id') or tenant(request.user)) == str(tenant(request.user))]
             return HttpResponse(JSONRenderer().render(rows), content_type='application/json', status=status.HTTP_200_OK)
-        qs = IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(IntegrationProvider, self.request.user).select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(IntegrationProviderSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class IntegrationProviderFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationProvider.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
+    queryset = IntegrationProvider.objects.none()
     serializer_class = IntegrationProviderSerializer
 
     def post(self, request, *args, **kwargs):
@@ -44812,15 +44854,16 @@ class IntegrationProviderFilter(ListAPIView):
                 filter_data["Protocol"] = data.get("Protocol")
             if data.get("Status"):
                 filter_data["Status"] = data.get("Status")
-            return requestget(model=IntegrationProvider, serializer=IntegrationProviderSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=IntegrationProvider, queryset=scoped(IntegrationProvider, request.user), serializer=IntegrationProviderSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class IntegrationProviderExportAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
     def _export_csv(self, params):
-        qs = IntegrationProvider.objects.select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(IntegrationProvider, self.request.user).select_related('Category_Id').filter(Is_Deleted=False).order_by('-id')
         if params.get("Status"):
             qs = qs.filter(Status=params.get("Status"))
         response = HttpResponse(content_type="text/csv")
@@ -44848,16 +44891,21 @@ class IntegrationProviderExportAPI(APIView):
 
 class IntegrationProviderTestConnectionAPI(APIView):
     """Validates provider credentials/configuration and marks Connected only when valid (COM-13)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
+    registry_action = 'change'
+    registry_details = [IntegrationProvider]
+    registry_execute = True
 
     def post(self, request, *args, **kwargs):
         try:
             data = request.data or {}
             provider_id = data.get('id') or data.get('Integration_Id')
-            provider = IntegrationProvider.objects.get(pk=provider_id, Is_Deleted=False)
+            provider = scoped(IntegrationProvider, self.request.user).get(pk=provider_id, Is_Deleted=False)
             if not provider.Is_Active or provider.Status == 'Disabled':
                 msg = 'Disabled integration cannot be tested or used.'
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=provider,
                     log_type='Connection Test',
                     endpoint='/IntegrationProviderTestConnection/',
@@ -44867,7 +44915,7 @@ class IntegrationProviderTestConnectionAPI(APIView):
                 )
                 return HttpResponse(JSONRenderer().render({"success": False, "message": msg}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
-            cred = provider.credentials.filter(Is_Deleted=False, Is_Active=True).order_by('-id').first()
+            cred = account(request.user, provider)
             has_credentials = bool(
                 cred and (cred.Access_Token or cred.Api_Key or cred.App_Id or cred.Extra_Config)
             )
@@ -44878,6 +44926,7 @@ class IntegrationProviderTestConnectionAPI(APIView):
                 provider.Last_Test_Message = 'Not Tested: valid credentials are required before connecting.'
                 provider.save(update_fields=['Status', 'Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
                 log_entry = _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=provider,
                     log_type='Connection Test',
                     endpoint='/IntegrationProviderTestConnection/',
@@ -44958,6 +45007,7 @@ class IntegrationProviderTestConnectionAPI(APIView):
                 provider.Last_Test_Message = 'Connection verified with provider.'
                 provider.save(update_fields=['Status', 'Last_Tested_At', 'Last_Sync_At', 'Last_Test_Message', 'Updated_Date'])
                 log_entry = _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=provider,
                     log_type='Connection Test',
                     endpoint='/IntegrationProviderTestConnection/',
@@ -44983,6 +45033,7 @@ class IntegrationProviderTestConnectionAPI(APIView):
             provider.Last_Test_Message = err_msg
             provider.save(update_fields=['Status', 'Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
             log_entry = _record_integration_log(
+                organization=Userorganizationmaster(pk=tenant(request.user)),
                 integration=provider,
                 log_type='Connection Test',
                 endpoint='/IntegrationProviderTestConnection/',
@@ -45010,12 +45061,14 @@ class IntegrationProviderTestConnectionAPI(APIView):
 
 class IntegrationProviderToggleStatusAPI(APIView):
     """Enables or disables a provider; disabling an active Connected provider requires confirm=true (COM-09)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
+    registry_action = 'change'
 
     def post(self, request, *args, **kwargs):
         try:
             data = request.data or {}
-            provider = IntegrationProvider.objects.get(pk=data.get('id'), Is_Deleted=False)
+            provider = scoped(IntegrationProvider, self.request.user).get(pk=data.get('id'), Is_Deleted=False)
             target_active = bool(data.get('Is_Active', not provider.Is_Active))
             if not target_active and provider.Status == 'Connected' and not data.get('confirm'):
                 return HttpResponse(
@@ -45028,6 +45081,7 @@ class IntegrationProviderToggleStatusAPI(APIView):
             provider.Updated_Date = timezone.now()
             provider.save(update_fields=['Is_Active', 'Status', 'Updated_Date'])
             _record_integration_log(
+                organization=Userorganizationmaster(pk=tenant(request.user)),
                 integration=provider,
                 log_type='API Call',
                 endpoint='/IntegrationProviderToggleStatus/',
@@ -45043,13 +45097,16 @@ class IntegrationProviderToggleStatusAPI(APIView):
 
 
 class IntegrationCredentialCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCredential
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             serialize = IntegrationCredentialSerializer(data=request.data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=obj.Integration_Id,
                     log_type='Auth',
                     endpoint='/IntegrationCredentialCRUD/',
@@ -45064,7 +45121,7 @@ class IntegrationCredentialCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = IntegrationCredential.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(IntegrationCredential, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -45072,15 +45129,16 @@ class IntegrationCredentialCRUD(APIView):
     def put(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = IntegrationCredential.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(IntegrationCredential, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = IntegrationCredentialSerializer(instance=module, data=data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 if obj.Integration_Id and obj.Integration_Id.Status == 'Connected':
                     obj.Integration_Id.Status = 'Disconnected'
                     obj.Integration_Id.Last_Test_Message = 'Credentials updated; connection revalidation required.'
                     obj.Integration_Id.save(update_fields=['Status', 'Last_Test_Message', 'Updated_Date'])
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=obj.Integration_Id,
                     log_type='Auth',
                     endpoint='/IntegrationCredentialCRUD/',
@@ -45096,15 +45154,16 @@ class IntegrationCredentialCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = IntegrationCredential.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(IntegrationCredential, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = IntegrationCredentialSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 if obj.Integration_Id and obj.Integration_Id.Status == 'Connected':
                     obj.Integration_Id.Status = 'Disconnected'
                     obj.Integration_Id.Last_Test_Message = 'Credentials updated; connection revalidation required.'
                     obj.Integration_Id.save(update_fields=['Status', 'Last_Test_Message', 'Updated_Date'])
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=obj.Integration_Id,
                     log_type='Auth',
                     endpoint='/IntegrationCredentialCRUD/',
@@ -45119,47 +45178,51 @@ class IntegrationCredentialCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
-            module = IntegrationCredential.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(IntegrationCredential, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             serialize = IntegrationCredentialSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
             return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
 class IntegrationCredentialListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationCredential.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCredential
+    queryset = IntegrationCredential.objects.none()
     serializer_class = IntegrationCredentialSerializer
 
     def get_queryset(self):
-        return IntegrationCredential.objects.filter(Is_Deleted=False).order_by('-id')
+        return scoped(IntegrationCredential, self.request.user).filter(Is_Deleted=False).order_by('-id')
 
 
 class IntegrationCredentialSearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationCredential.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCredential
+    queryset = IntegrationCredential.objects.none()
     serializer_class = IntegrationCredentialSerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return IntegrationCredential.objects.filter(
+        return scoped(IntegrationCredential, self.request.user).filter(
             (Q(Credential_Id__icontains=term) | Q(App_Id__icontains=term) | Q(Phone_Instance_Id__icontains=term))
             & Q(Is_Deleted=False)
         ).order_by('-id')
 
 
 class IntegrationCredentiallistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCredential
     def get(self, request, *args, **kwargs):
-        qs = IntegrationCredential.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(IntegrationCredential, self.request.user).filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(IntegrationCredentialSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class IntegrationCredentialFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationCredential.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationCredential
+    queryset = IntegrationCredential.objects.none()
     serializer_class = IntegrationCredentialSerializer
 
     def post(self, request, *args, **kwargs):
@@ -45168,18 +45231,20 @@ class IntegrationCredentialFilter(ListAPIView):
             filter_data = {"Is_Deleted": False}
             if data.get("Integration_Id"):
                 filter_data["Integration_Id"] = data.get("Integration_Id")
-            return requestget(model=IntegrationCredential, serializer=IntegrationCredentialSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=IntegrationCredential, queryset=scoped(IntegrationCredential, request.user), serializer=IntegrationCredentialSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class IntegrationLogCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationLog
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             serialize = IntegrationLogSerializer(data=request.data)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45187,29 +45252,31 @@ class IntegrationLogCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = IntegrationLog.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(IntegrationLog, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(IntegrationLogSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
 class IntegrationLogListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationLog.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationLog
+    queryset = IntegrationLog.objects.none()
     serializer_class = IntegrationLogSerializer
 
     def get_queryset(self):
-        return IntegrationLog.objects.filter(Is_Deleted=False).order_by('-id')
+        return scoped(IntegrationLog, self.request.user).filter(Is_Deleted=False).order_by('-id')
 
 
 class IntegrationLogSearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationLog.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationLog
+    queryset = IntegrationLog.objects.none()
     serializer_class = IntegrationLogSerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return IntegrationLog.objects.filter(
+        return scoped(IntegrationLog, self.request.user).filter(
             (
                 Q(Log_Id__icontains=term)
                 | Q(Request_Id__icontains=term)
@@ -45223,15 +45290,17 @@ class IntegrationLogSearch(ListAPIView):
 
 
 class IntegrationLoglistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationLog
     def get(self, request, *args, **kwargs):
-        qs = IntegrationLog.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(IntegrationLog, self.request.user).filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(IntegrationLogSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class IntegrationLogFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = IntegrationLog.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationLog
+    queryset = IntegrationLog.objects.none()
     serializer_class = IntegrationLogSerializer
 
     def post(self, request, *args, **kwargs):
@@ -45250,15 +45319,16 @@ class IntegrationLogFilter(ListAPIView):
                 filter_data["Request_Id__icontains"] = data.get("Request_Id")
             if data.get("fromdate") and data.get("todate"):
                 filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
-            return requestget(model=IntegrationLog, serializer=IntegrationLogSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=IntegrationLog, queryset=scoped(IntegrationLog, request.user), serializer=IntegrationLogSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class IntegrationLogExportAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationLog
     def _export_csv(self, params):
-        qs = IntegrationLog.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(IntegrationLog, self.request.user).filter(Is_Deleted=False).order_by('-id')
         if params.get("Log_Type"):
             qs = qs.filter(Log_Type=params.get("Log_Type"))
         if params.get("Status"):
@@ -45290,12 +45360,14 @@ class IntegrationLogExportAPI(APIView):
 
 class IntegrationLogsSummaryKPIAPI(APIView):
     """Returns summary KPI cards for Integration Logs (Total Requests, Successful, Failed, In Progress)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationLog
+    registry_details = [APIKey]
 
     def _build(self, params):
         from django.db.models import Avg, Sum
 
-        qs = IntegrationLog.objects.filter(Is_Deleted=False)
+        qs = scoped(IntegrationLog, self.request.user).filter(Is_Deleted=False)
         if params.get("Log_Type"):
             qs = qs.filter(Log_Type=params.get("Log_Type"))
         if params.get("Integration_Id"):
@@ -45308,7 +45380,7 @@ class IntegrationLogsSummaryKPIAPI(APIView):
         failed = qs.filter(Status='Failed').count()
         in_progress = qs.filter(Status='In Progress').count()
         avg_ms = qs.aggregate(avg=Avg('Response_Time_Ms')).get('avg') or 0
-        api_key_qs = APIKey.objects.filter(Is_Deleted=False)
+        api_key_qs = scoped(APIKey, self.request.user).filter(Is_Deleted=False)
         if params.get("Integration_Id"):
             api_key_qs = api_key_qs.filter(Provider_Id=params.get("Integration_Id"))
         api_key_agg = api_key_qs.aggregate(
@@ -45348,7 +45420,9 @@ class IntegrationLogsSummaryKPIAPI(APIView):
 # ==============================================================================
 
 class CommunicationTemplateCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationTemplate
+    registry_action = 'crud'
 
     def _scope_qs(self, request):
         return _growth_records(CommunicationTemplate, request.user)
@@ -45397,7 +45471,7 @@ class CommunicationTemplateCRUD(APIView):
             data = self._prepare_payload(request, partial=False)
             serialize = CommunicationTemplateSerializer(data=data)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_201_CREATED)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45416,7 +45490,7 @@ class CommunicationTemplateCRUD(APIView):
             module = self._scope_qs(request).get(id=data['id'])
             serialize = CommunicationTemplateSerializer(instance=module, data=data)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45428,7 +45502,7 @@ class CommunicationTemplateCRUD(APIView):
             module = self._scope_qs(request).get(id=data['id'])
             serialize = CommunicationTemplateSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45443,7 +45517,7 @@ class CommunicationTemplateCRUD(APIView):
                 partial=True,
             )
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
             return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_404_NOT_FOUND)
@@ -45479,8 +45553,9 @@ def _filtered_templates_qs(request):
 
 
 class CommunicationTemplateListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = CommunicationTemplate.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationTemplate
+    queryset = CommunicationTemplate.objects.none()
     serializer_class = CommunicationTemplateSerializer
 
     def get_queryset(self):
@@ -45488,8 +45563,9 @@ class CommunicationTemplateListwithPagination(ListAPIView):
 
 
 class CommunicationTemplateSearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = CommunicationTemplate.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationTemplate
+    queryset = CommunicationTemplate.objects.none()
     serializer_class = CommunicationTemplateSerializer
 
     def get_queryset(self):
@@ -45497,7 +45573,8 @@ class CommunicationTemplateSearch(ListAPIView):
 
 
 class CommunicationTemplatelistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationTemplate
 
     def get(self, request, *args, **kwargs):
         qs = _filtered_templates_qs(request)
@@ -45505,8 +45582,9 @@ class CommunicationTemplatelistwithoutpaginaton(APIView):
 
 
 class CommunicationTemplateFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = CommunicationTemplate.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationTemplate
+    queryset = CommunicationTemplate.objects.none()
     serializer_class = CommunicationTemplateSerializer
 
     def post(self, request, *args, **kwargs):
@@ -45521,9 +45599,10 @@ class CommunicationTemplateFilter(ListAPIView):
 
 
 class CommunicationTemplateExportAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationTemplate
     def _export_csv(self, params):
-        qs = CommunicationTemplate.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(CommunicationTemplate, self.request.user).filter(Is_Deleted=False).order_by('-id')
         if params.get("Channel"):
             qs = qs.filter(Channel=params.get("Channel"))
         response = HttpResponse(content_type="text/csv")
@@ -45542,12 +45621,14 @@ class CommunicationTemplateExportAPI(APIView):
 
 
 class CommunicationMessageCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationMessage
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             serialize = CommunicationMessageSerializer(data=request.data)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45555,39 +45636,41 @@ class CommunicationMessageCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = CommunicationMessage.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(CommunicationMessage, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(CommunicationMessageSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, *args, **kwargs):
         try:
-            module = CommunicationMessage.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(CommunicationMessage, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             serialize = CommunicationMessageSerializer(module, {"Is_Deleted": True}, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
             return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
 class CommunicationMessageListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = CommunicationMessage.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationMessage
+    queryset = CommunicationMessage.objects.none()
     serializer_class = CommunicationMessageSerializer
 
     def get_queryset(self):
-        return CommunicationMessage.objects.filter(Is_Deleted=False).order_by('-id')
+        return scoped(CommunicationMessage, self.request.user).filter(Is_Deleted=False).order_by('-id')
 
 
 class CommunicationMessageSearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = CommunicationMessage.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationMessage
+    queryset = CommunicationMessage.objects.none()
     serializer_class = CommunicationMessageSerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return CommunicationMessage.objects.filter(
+        return scoped(CommunicationMessage, self.request.user).filter(
             (
                 Q(Message_Id__icontains=term)
                 | Q(Channel__icontains=term)
@@ -45601,15 +45684,17 @@ class CommunicationMessageSearch(ListAPIView):
 
 
 class CommunicationMessagelistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationMessage
     def get(self, request, *args, **kwargs):
-        qs = CommunicationMessage.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(CommunicationMessage, self.request.user).filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(CommunicationMessageSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class CommunicationMessageFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = CommunicationMessage.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationMessage
+    queryset = CommunicationMessage.objects.none()
     serializer_class = CommunicationMessageSerializer
 
     def post(self, request, *args, **kwargs):
@@ -45624,15 +45709,16 @@ class CommunicationMessageFilter(ListAPIView):
                 filter_data["Delivery_Status"] = data.get("Delivery_Status")
             if data.get("fromdate") and data.get("todate"):
                 filter_data["Created_Date__date__range"] = [data.get("fromdate"), data.get("todate")]
-            return requestget(model=CommunicationMessage, serializer=CommunicationMessageSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=CommunicationMessage, queryset=scoped(CommunicationMessage, request.user), serializer=CommunicationMessageSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class CommunicationMessageExportAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationMessage
     def _export_csv(self, params):
-        qs = CommunicationMessage.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(CommunicationMessage, self.request.user).filter(Is_Deleted=False).order_by('-id')
         if params.get("Channel"):
             qs = qs.filter(Channel=params.get("Channel"))
         response = HttpResponse(content_type="text/csv")
@@ -45660,7 +45746,11 @@ class CommunicationMessageExportAPI(APIView):
 
 class CommunicationSendAPI(APIView):
     """Validates and sends/schedules WhatsApp or Email messages (max 10 MB attachments)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationMessage
+    registry_action = 'add'
+    registry_details = [IntegrationProvider]
+    registry_execute = True
 
     ALLOWED_ATTACHMENT_EXTS = {'.pdf', '.doc', '.docx', '.xls', '.xlsx', '.jpg', '.jpeg', '.png'}
     MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
@@ -45693,7 +45783,7 @@ class CommunicationSendAPI(APIView):
 
             template_obj = None
             if data.get('Template_Id'):
-                template_obj = CommunicationTemplate.objects.get(pk=data['Template_Id'], Is_Deleted=False, Is_Active=True)
+                template_obj = scoped(CommunicationTemplate, self.request.user).get(pk=data['Template_Id'], Is_Deleted=False, Is_Active=True)
                 if template_obj.Channel != channel:
                     return HttpResponse(JSONRenderer().render({"Error": "Selected template does not match the chosen channel."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
                 if not data.get('Message_Body'):
@@ -45709,6 +45799,8 @@ class CommunicationSendAPI(APIView):
             now_ts = timezone.now()
             is_future_schedule = bool(scheduled_dt and scheduled_dt > now_ts)
 
+            if data.get('Provider_Id'):
+                enabled(scoped(IntegrationProvider, request.user).get(pk=data['Provider_Id']))
             msg_payload = {
                 'Provider_Id': data.get('Provider_Id'),
                 'Template_Id': template_obj.pk if template_obj else None,
@@ -45727,8 +45819,9 @@ class CommunicationSendAPI(APIView):
             serialize = CommunicationMessageSerializer(data=msg_payload)
             if not serialize.is_valid():
                 return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
-            msg = serialize.save()
+            msg = save_record(serialize, request.user)
             log_entry = _record_integration_log(
+                organization=Userorganizationmaster(pk=tenant(request.user)),
                 integration=msg.Provider_Id,
                 integration_name=channel,
                 log_type='API Call',
@@ -45752,6 +45845,11 @@ class CommunicationSendAPI(APIView):
 class CommunicationWebhookCallbackAPI(APIView):
     """Updates message delivery status (Accepted/Delivered/Read/Bounced/Failed) from provider webhook."""
 
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationMessage
+    registry_action = 'change'
+    registry_execute = True
+
     def post(self, request, *args, **kwargs):
         try:
             data = request.data or {}
@@ -45759,13 +45857,14 @@ class CommunicationWebhookCallbackAPI(APIView):
             new_status = (data.get('Delivery_Status') or '').strip()
             if not provider_msg_id or new_status not in ('Accepted', 'Delivered', 'Read', 'Bounced', 'Failed'):
                 return HttpResponse(JSONRenderer().render({"Error": "Valid Provider_Message_Id and Delivery_Status are required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
-            msg = CommunicationMessage.objects.get(Provider_Message_Id=provider_msg_id, Is_Deleted=False)
+            msg = scoped(CommunicationMessage, self.request.user).get(Provider_Message_Id=provider_msg_id, Is_Deleted=False)
             msg.Delivery_Status = new_status
             if data.get('Error_Message'):
                 msg.Error_Message = data['Error_Message']
             msg.Updated_Date = timezone.now()
             msg.save(update_fields=['Delivery_Status', 'Error_Message', 'Updated_Date'])
             _record_integration_log(
+                organization=Userorganizationmaster(pk=tenant(request.user)),
                 integration=msg.Provider_Id,
                 integration_name=msg.Channel,
                 log_type='Webhook',
@@ -45782,12 +45881,14 @@ class CommunicationWebhookCallbackAPI(APIView):
 
 
 class CommunicationCampaignCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationCampaign
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             serialize = CommunicationCampaignSerializer(data=request.data)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45795,7 +45896,7 @@ class CommunicationCampaignCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = CommunicationCampaign.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(CommunicationCampaign, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(CommunicationCampaignSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -45803,10 +45904,10 @@ class CommunicationCampaignCRUD(APIView):
     def put(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = CommunicationCampaign.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(CommunicationCampaign, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = CommunicationCampaignSerializer(instance=module, data=data)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45815,10 +45916,10 @@ class CommunicationCampaignCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = CommunicationCampaign.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(CommunicationCampaign, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = CommunicationCampaignSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45826,47 +45927,51 @@ class CommunicationCampaignCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
-            module = CommunicationCampaign.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(CommunicationCampaign, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             serialize = CommunicationCampaignSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Cancelled"}, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
             return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
 class CommunicationCampaignListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = CommunicationCampaign.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationCampaign
+    queryset = CommunicationCampaign.objects.none()
     serializer_class = CommunicationCampaignSerializer
 
     def get_queryset(self):
-        return CommunicationCampaign.objects.filter(Is_Deleted=False).order_by('-id')
+        return scoped(CommunicationCampaign, self.request.user).filter(Is_Deleted=False).order_by('-id')
 
 
 class CommunicationCampaignSearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = CommunicationCampaign.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationCampaign
+    queryset = CommunicationCampaign.objects.none()
     serializer_class = CommunicationCampaignSerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return CommunicationCampaign.objects.filter(
+        return scoped(CommunicationCampaign, self.request.user).filter(
             (Q(Campaign_Id__icontains=term) | Q(Campaign_Name__icontains=term) | Q(Channel__icontains=term) | Q(Status__icontains=term))
             & Q(Is_Deleted=False)
         ).order_by('-id')
 
 
 class CommunicationCampaignlistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationCampaign
     def get(self, request, *args, **kwargs):
-        qs = CommunicationCampaign.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(CommunicationCampaign, self.request.user).filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(CommunicationCampaignSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class CommunicationCampaignFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = CommunicationCampaign.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationCampaign
+    queryset = CommunicationCampaign.objects.none()
     serializer_class = CommunicationCampaignSerializer
 
     def post(self, request, *args, **kwargs):
@@ -45877,15 +45982,16 @@ class CommunicationCampaignFilter(ListAPIView):
                 filter_data["Channel"] = data.get("Channel")
             if data.get("Status"):
                 filter_data["Status"] = data.get("Status")
-            return requestget(model=CommunicationCampaign, serializer=CommunicationCampaignSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=CommunicationCampaign, queryset=scoped(CommunicationCampaign, request.user), serializer=CommunicationCampaignSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class CommunicationCampaignExportAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationCampaign
     def _export_csv(self, params):
-        qs = CommunicationCampaign.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(CommunicationCampaign, self.request.user).filter(Is_Deleted=False).order_by('-id')
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="communication_campaigns_export.csv"'
         writer = csv.writer(response)
@@ -45909,15 +46015,17 @@ class CommunicationCampaignExportAPI(APIView):
 
 
 class CommunicationOverviewKPIAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = CommunicationMessage
+    registry_details = [CommunicationTemplate, CommunicationCampaign]
     def get(self, request, *args, **kwargs):
-        wa_qs = CommunicationMessage.objects.filter(Is_Deleted=False, Channel='WhatsApp').order_by('-id')[:5]
-        em_qs = CommunicationMessage.objects.filter(Is_Deleted=False, Channel='Email').order_by('-id')[:5]
+        wa_qs = scoped(CommunicationMessage, self.request.user).filter(Is_Deleted=False, Channel='WhatsApp').order_by('-id')[:5]
+        em_qs = scoped(CommunicationMessage, self.request.user).filter(Is_Deleted=False, Channel='Email').order_by('-id')[:5]
         return HttpResponse(
             JSONRenderer().render({
                 "status": True,
-                "templates_count": CommunicationTemplate.objects.filter(Is_Deleted=False).count(),
-                "campaigns_count": CommunicationCampaign.objects.filter(Is_Deleted=False).count(),
+                "templates_count": scoped(CommunicationTemplate, self.request.user).filter(Is_Deleted=False).count(),
+                "campaigns_count": scoped(CommunicationCampaign, self.request.user).filter(Is_Deleted=False).count(),
                 "recent_whatsapp": CommunicationMessageSerializer(wa_qs, many=True).data,
                 "recent_email": CommunicationMessageSerializer(em_qs, many=True).data,
             }),
@@ -45927,12 +46035,14 @@ class CommunicationOverviewKPIAPI(APIView):
 
 
 class PaymentGatewayConfigurationCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = PaymentGatewayConfiguration
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             serialize = PaymentGatewayConfigurationSerializer(data=request.data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45940,7 +46050,7 @@ class PaymentGatewayConfigurationCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = PaymentGatewayConfiguration.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(PaymentGatewayConfiguration, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -45948,10 +46058,10 @@ class PaymentGatewayConfigurationCRUD(APIView):
     def put(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = PaymentGatewayConfiguration.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(PaymentGatewayConfiguration, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = PaymentGatewayConfigurationSerializer(instance=module, data=data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45960,10 +46070,10 @@ class PaymentGatewayConfigurationCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = PaymentGatewayConfiguration.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(PaymentGatewayConfiguration, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = PaymentGatewayConfigurationSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -45971,47 +46081,51 @@ class PaymentGatewayConfigurationCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
-            module = PaymentGatewayConfiguration.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(PaymentGatewayConfiguration, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             serialize = PaymentGatewayConfigurationSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Is_Enabled": False}, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
             return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
 class PaymentGatewayConfigurationListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = PaymentGatewayConfiguration.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = PaymentGatewayConfiguration
+    queryset = PaymentGatewayConfiguration.objects.none()
     serializer_class = PaymentGatewayConfigurationSerializer
 
     def get_queryset(self):
-        return PaymentGatewayConfiguration.objects.filter(Is_Deleted=False).order_by('-id')
+        return scoped(PaymentGatewayConfiguration, self.request.user).filter(Is_Deleted=False).order_by('-id')
 
 
 class PaymentGatewayConfigurationSearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = PaymentGatewayConfiguration.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = PaymentGatewayConfiguration
+    queryset = PaymentGatewayConfiguration.objects.none()
     serializer_class = PaymentGatewayConfigurationSerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return PaymentGatewayConfiguration.objects.filter(
+        return scoped(PaymentGatewayConfiguration, self.request.user).filter(
             (Q(Gateway_Id__icontains=term) | Q(Display_Name__icontains=term) | Q(Gateway_Type__icontains=term) | Q(Mode__icontains=term))
             & Q(Is_Deleted=False)
         ).order_by('-id')
 
 
 class PaymentGatewayConfigurationlistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = PaymentGatewayConfiguration
     def get(self, request, *args, **kwargs):
-        qs = PaymentGatewayConfiguration.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(PaymentGatewayConfiguration, self.request.user).filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(PaymentGatewayConfigurationSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class PaymentGatewayConfigurationFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = PaymentGatewayConfiguration.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = PaymentGatewayConfiguration
+    queryset = PaymentGatewayConfiguration.objects.none()
     serializer_class = PaymentGatewayConfigurationSerializer
 
     def post(self, request, *args, **kwargs):
@@ -46024,15 +46138,16 @@ class PaymentGatewayConfigurationFilter(ListAPIView):
                 filter_data["Mode"] = data.get("Mode")
             if data.get("Is_Enabled") is not None:
                 filter_data["Is_Enabled"] = data.get("Is_Enabled")
-            return requestget(model=PaymentGatewayConfiguration, serializer=PaymentGatewayConfigurationSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=PaymentGatewayConfiguration, queryset=scoped(PaymentGatewayConfiguration, request.user), serializer=PaymentGatewayConfigurationSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class PaymentGatewayConfigurationExportAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = PaymentGatewayConfiguration
     def _export_csv(self, params):
-        qs = PaymentGatewayConfiguration.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(PaymentGatewayConfiguration, self.request.user).filter(Is_Deleted=False).order_by('-id')
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="payment_gateways_export.csv"'
         writer = csv.writer(response)
@@ -46050,11 +46165,19 @@ class PaymentGatewayConfigurationExportAPI(APIView):
 
 class PaymentGatewayTestConnectionAPI(APIView):
     """Validates active Mode (Test/Live) credentials for a PaymentGatewayConfiguration."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = PaymentGatewayConfiguration
+    registry_action = 'change'
+    registry_details = [IntegrationProvider]
+    registry_execute = True
 
     def post(self, request, *args, **kwargs):
         try:
-            gw = PaymentGatewayConfiguration.objects.get(pk=request.data.get('id'), Is_Deleted=False)
+            gw = scoped(PaymentGatewayConfiguration, self.request.user).get(pk=request.data.get('id'), Is_Deleted=False)
+            if not gw.Is_Active or not gw.Is_Enabled:
+                raise PermissionDenied('Disabled payment gateway.')
+            if gw.Provider_Id:
+                enabled(gw.Provider_Id)
             key_id = gw.Live_Key_Id if gw.Mode == 'Live' else gw.Test_Key_Id
             key_sec = gw.Live_Key_Secret if gw.Mode == 'Live' else gw.Test_Key_Secret
             now_ts = timezone.now()
@@ -46063,6 +46186,7 @@ class PaymentGatewayTestConnectionAPI(APIView):
                 gw.Last_Test_Message = f"{gw.Gateway_Type} ({gw.Mode}) connection test succeeded."
                 gw.save(update_fields=['Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
                 log_entry = _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=gw.Provider_Id,
                     integration_name=gw.Display_Name,
                     log_type='Connection Test',
@@ -46081,6 +46205,7 @@ class PaymentGatewayTestConnectionAPI(APIView):
             gw.Last_Test_Message = f"Missing {gw.Mode} Key ID or Key Secret."
             gw.save(update_fields=['Last_Tested_At', 'Last_Test_Message', 'Updated_Date'])
             _record_integration_log(
+                organization=Userorganizationmaster(pk=tenant(request.user)),
                 integration=gw.Provider_Id,
                 integration_name=gw.Display_Name,
                 log_type='Connection Test',
@@ -46098,20 +46223,22 @@ class PaymentGatewayTestConnectionAPI(APIView):
 
 class PaymentGatewayTransactionsAPI(APIView):
     """Integrates existing PurchasePaymentTransaction records into Payment Gateways -> Transactions tab."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = PaymentGatewayConfiguration
+    registry_details = [PurchasePaymentTransaction]
 
     def get(self, request, *args, **kwargs):
         try:
-            qs = PurchasePaymentTransaction.objects.filter(Is_Deleted=False).order_by('-id')
+            qs = scoped(PurchasePaymentTransaction, self.request.user).filter(Is_Deleted=False).order_by('-id')
             if request.query_params.get('Payment_Status'):
-                qs = qs.filter(Payment_Status__icontains=request.query_params['Payment_Status'])
+                qs = qs.filter(Status__icontains=request.query_params['Payment_Status'])
             if request.query_params.get('Payment_Mode'):
-                qs = qs.filter(Payment_Mode__icontains=request.query_params['Payment_Mode'])
+                qs = qs.filter(Payment_Method__icontains=request.query_params['Payment_Mode'])
             if request.query_params.get('Currency_Code'):
-                qs = qs.filter(Currency_Code__iexact=request.query_params['Currency_Code'])
+                qs = qs.filter(Currency__iexact=request.query_params['Currency_Code'])
             if request.query_params.get('search'):
                 term = request.query_params['search'].strip()
-                qs = qs.filter(Q(Transaction_Id__icontains=term) | Q(Payment_Reference__icontains=term) | Q(Gateway_Order_Id__icontains=term))
+                qs = qs.filter(Q(Transaction_Id__icontains=term) | Q(Payment_Ref_No__icontains=term) | Q(Order_Id__icontains=term))
             return HttpResponse(JSONRenderer().render(PurchasePaymentTransactionSerializer(qs[:100], many=True).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -46119,6 +46246,11 @@ class PaymentGatewayTransactionsAPI(APIView):
 
 class PaymentGatewayWebhookVerifyAPI(APIView):
     """Verifies gateway webhook HMAC-SHA256 signature and enforces duplicate-event idempotency (COM-11, COM-12)."""
+
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = PaymentGatewayConfiguration
+    registry_action = 'change'
+    registry_execute = True
 
     def post(self, request, *args, **kwargs):
         try:
@@ -46131,13 +46263,18 @@ class PaymentGatewayWebhookVerifyAPI(APIView):
             signature = (request.headers.get('X-Webhook-Signature') or data.get('signature') or '').strip()
             raw_payload = json.dumps(data.get('payload') or {}, sort_keys=True, separators=(',', ':'))
 
-            gw = PaymentGatewayConfiguration.objects.get(pk=gateway_id, Is_Deleted=False)
+            gw = scoped(PaymentGatewayConfiguration, self.request.user).get(pk=gateway_id, Is_Deleted=False)
+            if not gw.Is_Active or not gw.Is_Enabled:
+                raise PermissionDenied('Disabled payment gateway.')
+            if gw.Provider_Id:
+                enabled(gw.Provider_Id)
             if not gw.Webhook_Secret:
                 return HttpResponse(JSONRenderer().render({"Error": "Webhook_Secret is not configured for this gateway."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
             expected_sig = hmac.new(gw.Webhook_Secret.encode('utf-8'), raw_payload.encode('utf-8'), hashlib.sha256).hexdigest()
             if not signature or not hmac.compare_digest(expected_sig, signature):
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=gw.Provider_Id,
                     integration_name=gw.Display_Name,
                     log_type='Webhook',
@@ -46148,10 +46285,11 @@ class PaymentGatewayWebhookVerifyAPI(APIView):
                 )
                 return HttpResponse(JSONRenderer().render({"verified": False, "Error": "Invalid webhook signature."}), content_type="application/json", status=status.HTTP_403_FORBIDDEN)
 
-            if event_id and IntegrationLog.objects.filter(Log_Type='Webhook', Endpoint_Or_Event=event_id, Status='Success', Is_Deleted=False).exists():
+            if event_id and scoped(IntegrationLog, self.request.user).filter(Log_Type='Webhook', Endpoint_Or_Event=event_id, Status='Success', Is_Deleted=False).exists():
                 return HttpResponse(JSONRenderer().render({"verified": True, "duplicate": True, "message": "Event already processed."}), content_type="application/json", status=status.HTTP_200_OK)
 
             log_entry = _record_integration_log(
+                organization=Userorganizationmaster(pk=tenant(request.user)),
                 integration=gw.Provider_Id,
                 integration_name=gw.Display_Name,
                 log_type='Webhook',
@@ -46172,7 +46310,9 @@ class PaymentGatewayWebhookVerifyAPI(APIView):
 # ==============================================================================
 
 class ThirdPartyConnectorCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = ThirdPartyConnector
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
@@ -46181,7 +46321,7 @@ class ThirdPartyConnectorCRUD(APIView):
                 data['Status'] = 'Pending Auth'
             serialize = ThirdPartyConnectorSerializer(data=data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -46189,7 +46329,7 @@ class ThirdPartyConnectorCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = ThirdPartyConnector.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(ThirdPartyConnector, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -46197,12 +46337,12 @@ class ThirdPartyConnectorCRUD(APIView):
     def put(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
-            module = ThirdPartyConnector.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(ThirdPartyConnector, self.request.user).get(id=data['id'], Is_Deleted=False)
             if module.Status != 'Connected' and data.get('Status') == 'Connected':
                 data['Status'] = module.Status
             serialize = ThirdPartyConnectorSerializer(instance=module, data=data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -46211,12 +46351,12 @@ class ThirdPartyConnectorCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = dict(request.data)
-            module = ThirdPartyConnector.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(ThirdPartyConnector, self.request.user).get(id=data['id'], Is_Deleted=False)
             if module.Status != 'Connected' and data.get('Status') == 'Connected':
                 data['Status'] = module.Status
             serialize = ThirdPartyConnectorSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -46224,47 +46364,51 @@ class ThirdPartyConnectorCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
-            module = ThirdPartyConnector.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(ThirdPartyConnector, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             serialize = ThirdPartyConnectorSerializer(module, {"Is_Deleted": True, "Is_Active": False, "Status": "Disabled"}, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
             return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
 class ThirdPartyConnectorListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = ThirdPartyConnector.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = ThirdPartyConnector
+    queryset = ThirdPartyConnector.objects.none()
     serializer_class = ThirdPartyConnectorSerializer
 
     def get_queryset(self):
-        return ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+        return scoped(ThirdPartyConnector, self.request.user).filter(Is_Deleted=False).order_by('-id')
 
 
 class ThirdPartyConnectorSearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = ThirdPartyConnector.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = ThirdPartyConnector
+    queryset = ThirdPartyConnector.objects.none()
     serializer_class = ThirdPartyConnectorSerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return ThirdPartyConnector.objects.filter(
+        return scoped(ThirdPartyConnector, self.request.user).filter(
             (Q(Connector_Id__icontains=term) | Q(Connector_Name__icontains=term) | Q(Category__icontains=term) | Q(Status__icontains=term))
             & Q(Is_Deleted=False)
         ).order_by('-id')
 
 
 class ThirdPartyConnectorlistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = ThirdPartyConnector
     def get(self, request, *args, **kwargs):
-        qs = ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(ThirdPartyConnector, self.request.user).filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(ThirdPartyConnectorSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class ThirdPartyConnectorFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = ThirdPartyConnector.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = ThirdPartyConnector
+    queryset = ThirdPartyConnector.objects.none()
     serializer_class = ThirdPartyConnectorSerializer
 
     def post(self, request, *args, **kwargs):
@@ -46275,15 +46419,16 @@ class ThirdPartyConnectorFilter(ListAPIView):
                 filter_data["Category__icontains"] = data.get("Category")
             if data.get("Status"):
                 filter_data["Status"] = data.get("Status")
-            return requestget(model=ThirdPartyConnector, serializer=ThirdPartyConnectorSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=ThirdPartyConnector, queryset=scoped(ThirdPartyConnector, request.user), serializer=ThirdPartyConnectorSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class ThirdPartyConnectorExportAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = ThirdPartyConnector
     def _export_csv(self, params):
-        qs = ThirdPartyConnector.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(ThirdPartyConnector, self.request.user).filter(Is_Deleted=False).order_by('-id')
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="third_party_connectors_export.csv"'
         writer = csv.writer(response)
@@ -46307,12 +46452,20 @@ class ThirdPartyConnectorExportAPI(APIView):
 
 class ConnectorOAuthAuthorizeAPI(APIView):
     """Completes OAuth authorization and marks connector Connected only when valid token/code is supplied."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = ThirdPartyConnector
+    registry_action = 'change'
+    registry_details = [IntegrationProvider]
+    registry_execute = True
 
     def post(self, request, *args, **kwargs):
         try:
             data = request.data or {}
-            connector = ThirdPartyConnector.objects.get(pk=data.get('id'), Is_Deleted=False)
+            connector = scoped(ThirdPartyConnector, self.request.user).get(pk=data.get('id'), Is_Deleted=False)
+            if not connector.Is_Active or connector.Status == 'Disabled':
+                raise PermissionDenied('Disabled connector.')
+            if connector.Provider_Id:
+                enabled(connector.Provider_Id)
             auth_token = (data.get('OAuth_Access_Token') or data.get('auth_code') or '').strip()
             if not (connector.Client_Id and connector.Client_Secret and auth_token):
                 return HttpResponse(JSONRenderer().render({"Error": "Client_Id, Client_Secret, and OAuth token/code are required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -46323,6 +46476,7 @@ class ConnectorOAuthAuthorizeAPI(APIView):
             connector.Updated_Date = timezone.now()
             connector.save(update_fields=['OAuth_Access_Token', 'OAuth_Refresh_Token', 'Status', 'Updated_Date'])
             log_entry = _record_integration_log(
+                organization=Userorganizationmaster(pk=tenant(request.user)),
                 integration=connector.Provider_Id,
                 integration_name=connector.Connector_Name,
                 log_type='Auth',
@@ -46340,12 +46494,19 @@ class ConnectorOAuthAuthorizeAPI(APIView):
 
 class ConnectorSyncRunAPI(APIView):
     """Triggers a sync job for a Connected ThirdPartyConnector and records ConnectorSyncJob + IntegrationLog."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = ThirdPartyConnector
+    registry_details = [IntegrationProvider]
+    registry_execute = True
 
     def post(self, request, *args, **kwargs):
         try:
             data = request.data or {}
-            connector = ThirdPartyConnector.objects.get(pk=data.get('id'), Is_Deleted=False)
+            connector = scoped(ThirdPartyConnector, self.request.user).get(pk=data.get('id'), Is_Deleted=False)
+            if not connector.Is_Active or connector.Status == 'Disabled':
+                raise PermissionDenied('Disabled connector.')
+            if connector.Provider_Id:
+                enabled(connector.Provider_Id)
             if connector.Status != 'Connected' or not connector.Is_Active:
                 return HttpResponse(JSONRenderer().render({"Error": "Connector must be Connected and Active before running sync."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
             now_ts = timezone.now()
@@ -46366,6 +46527,7 @@ class ConnectorSyncRunAPI(APIView):
             connector.Last_Sync_At = now_ts
             connector.save(update_fields=['Last_Sync_At', 'Updated_Date'])
             log_entry = _record_integration_log(
+                organization=Userorganizationmaster(pk=tenant(request.user)),
                 integration=connector.Provider_Id,
                 integration_name=connector.Connector_Name,
                 log_type='Sync',
@@ -46383,19 +46545,22 @@ class ConnectorSyncRunAPI(APIView):
 
 
 class ConnectorSyncJobListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = ConnectorSyncJob.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = ConnectorSyncJob
+    queryset = ConnectorSyncJob.objects.none()
     serializer_class = ConnectorSyncJobSerializer
 
     def get_queryset(self):
-        qs = ConnectorSyncJob.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(ConnectorSyncJob, self.request.user).filter(Is_Deleted=False).order_by('-id')
         if self.request.GET.get('Connector_Id'):
             qs = qs.filter(Connector_Id=self.request.GET['Connector_Id'])
         return qs
 
 
 class APIKeyCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = APIKey
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             import hashlib
@@ -46411,11 +46576,12 @@ class APIKeyCRUD(APIView):
 
             serialize = APIKeySerializer(data=data)
             if serialize.is_valid():
-                obj = serialize.save(Key_Hash=data['Key_Hash'])
+                obj = save_record(serialize, request.user, Key_Hash=data['Key_Hash'])
                 resp = APIKeySerializer(obj).data
                 # Rule 8.1: Return full secret only once on creation.
                 resp['Full_Key_Once'] = raw_secret
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=obj.Provider_Id,
                     integration_name=obj.Key_Name,
                     log_type='Auth',
@@ -46431,7 +46597,7 @@ class APIKeyCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = APIKey.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(APIKey, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(APIKeySerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -46439,10 +46605,10 @@ class APIKeyCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = APIKey.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(APIKey, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = APIKeySerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -46450,47 +46616,51 @@ class APIKeyCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
-            module = APIKey.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(APIKey, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             serialize = APIKeySerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
             return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
 class APIKeyListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = APIKey.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = APIKey
+    queryset = APIKey.objects.none()
     serializer_class = APIKeySerializer
 
     def get_queryset(self):
-        return APIKey.objects.filter(Is_Deleted=False).order_by('-id')
+        return scoped(APIKey, self.request.user).filter(Is_Deleted=False).order_by('-id')
 
 
 class APIKeySearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = APIKey.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = APIKey
+    queryset = APIKey.objects.none()
     serializer_class = APIKeySerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return APIKey.objects.filter(
+        return scoped(APIKey, self.request.user).filter(
             (Q(APIKey_Id__icontains=term) | Q(Key_Name__icontains=term) | Q(Environment__icontains=term))
             & Q(Is_Deleted=False)
         ).order_by('-id')
 
 
 class APIKeylistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = APIKey
     def get(self, request, *args, **kwargs):
-        qs = APIKey.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(APIKey, self.request.user).filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(APIKeySerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class APIKeyFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = APIKey.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = APIKey
+    queryset = APIKey.objects.none()
     serializer_class = APIKeySerializer
 
     def post(self, request, *args, **kwargs):
@@ -46501,20 +46671,23 @@ class APIKeyFilter(ListAPIView):
                 filter_data["Environment"] = data.get("Environment")
             if data.get("Is_Active") is not None:
                 filter_data["Is_Active"] = data.get("Is_Active")
-            return requestget(model=APIKey, serializer=APIKeySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=APIKey, queryset=scoped(APIKey, request.user), serializer=APIKeySerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class APIKeyRevokeAPI(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = APIKey
+    registry_action = 'change'
     def post(self, request, *args, **kwargs):
         try:
-            key = APIKey.objects.get(pk=request.data.get('id'), Is_Deleted=False)
+            key = scoped(APIKey, self.request.user).get(pk=request.data.get('id'), Is_Deleted=False)
             key.Is_Active = False
             key.Updated_Date = timezone.now()
             key.save(update_fields=['Is_Active', 'Updated_Date'])
             _record_integration_log(
+                organization=Userorganizationmaster(pk=tenant(request.user)),
                 integration=key.Provider_Id,
                 integration_name=key.Key_Name,
                 log_type='Auth',
@@ -46533,6 +46706,11 @@ class APIKeyRevokeAPI(APIView):
 class APIKeyValidateAndTrackAPI(APIView):
     """Validates raw API key hash, active state, expiry, module permissions, and hourly rate limit."""
 
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = APIKey
+    registry_action = 'change'
+    registry_execute = True
+
     def post(self, request, *args, **kwargs):
         try:
             import hashlib
@@ -46544,7 +46722,9 @@ class APIKeyValidateAndTrackAPI(APIView):
                 return HttpResponse(JSONRenderer().render({"valid": False, "Error": "API key is required."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
 
             key_hash = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
-            key = APIKey.objects.filter(Key_Hash=key_hash, Is_Deleted=False).first()
+            key = scoped(APIKey, self.request.user).filter(Key_Hash=key_hash, Is_Deleted=False).first()
+            if key and key.Provider_Id:
+                enabled(key.Provider_Id)
             if not key or not key.Is_Active:
                 return HttpResponse(JSONRenderer().render({"valid": False, "Error": "Invalid or revoked API key."}), content_type="application/json", status=status.HTTP_401_UNAUTHORIZED)
 
@@ -46581,7 +46761,9 @@ class APIKeyValidateAndTrackAPI(APIView):
 
 
 class WebhookEndpointCRUD(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = WebhookEndpoint
+    registry_action = 'crud'
     def post(self, request, *args, **kwargs):
         try:
             import secrets
@@ -46592,7 +46774,7 @@ class WebhookEndpointCRUD(APIView):
                 data['Retry_Delays_Minutes'] = [5, 15, 30]
             serialize = WebhookEndpointSerializer(data=data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -46600,7 +46782,7 @@ class WebhookEndpointCRUD(APIView):
 
     def get(self, request, *args, **kwargs):
         try:
-            module = WebhookEndpoint.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(WebhookEndpoint, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(module).data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
@@ -46608,10 +46790,10 @@ class WebhookEndpointCRUD(APIView):
     def put(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = WebhookEndpoint.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(WebhookEndpoint, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = WebhookEndpointSerializer(instance=module, data=data)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -46620,10 +46802,10 @@ class WebhookEndpointCRUD(APIView):
     def patch(self, request, *args, **kwargs):
         try:
             data = request.data
-            module = WebhookEndpoint.objects.get(id=data['id'], Is_Deleted=False)
+            module = scoped(WebhookEndpoint, self.request.user).get(id=data['id'], Is_Deleted=False)
             serialize = WebhookEndpointSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                obj = serialize.save()
+                obj = save_record(serialize, request.user)
                 return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(obj).data), content_type="application/json", status=status.HTTP_200_OK)
             return HttpResponse(JSONRenderer().render(serialize.errors), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -46631,47 +46813,51 @@ class WebhookEndpointCRUD(APIView):
 
     def delete(self, request, *args, **kwargs):
         try:
-            module = WebhookEndpoint.objects.get(id=request.query_params['id'], Is_Deleted=False)
+            module = scoped(WebhookEndpoint, self.request.user).get(id=request.query_params['id'], Is_Deleted=False)
             serialize = WebhookEndpointSerializer(module, {"Is_Deleted": True, "Is_Active": False}, partial=True)
             if serialize.is_valid():
-                serialize.save()
+                save_record(serialize, request.user)
             return HttpResponse(JSONRenderer().render(serialize.data), content_type="application/json", status=status.HTTP_200_OK)
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
 
 class WebhookEndpointListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = WebhookEndpoint.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = WebhookEndpoint
+    queryset = WebhookEndpoint.objects.none()
     serializer_class = WebhookEndpointSerializer
 
     def get_queryset(self):
-        return WebhookEndpoint.objects.filter(Is_Deleted=False).order_by('-id')
+        return scoped(WebhookEndpoint, self.request.user).filter(Is_Deleted=False).order_by('-id')
 
 
 class WebhookEndpointSearch(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = WebhookEndpoint.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = WebhookEndpoint
+    queryset = WebhookEndpoint.objects.none()
     serializer_class = WebhookEndpointSerializer
 
     def get_queryset(self):
         term = self.request.GET.get('search', '')
-        return WebhookEndpoint.objects.filter(
+        return scoped(WebhookEndpoint, self.request.user).filter(
             (Q(Webhook_Id__icontains=term) | Q(Webhook_Name__icontains=term) | Q(Endpoint_URL__icontains=term))
             & Q(Is_Deleted=False)
         ).order_by('-id')
 
 
 class WebhookEndpointlistwithoutpaginaton(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = WebhookEndpoint
     def get(self, request, *args, **kwargs):
-        qs = WebhookEndpoint.objects.filter(Is_Deleted=False).order_by('-id')
+        qs = scoped(WebhookEndpoint, self.request.user).filter(Is_Deleted=False).order_by('-id')
         return HttpResponse(JSONRenderer().render(WebhookEndpointSerializer(qs, many=True).data), content_type='application/json', status=status.HTTP_200_OK)
 
 
 class WebhookEndpointFilter(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = WebhookEndpoint.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = WebhookEndpoint
+    queryset = WebhookEndpoint.objects.none()
     serializer_class = WebhookEndpointSerializer
 
     def post(self, request, *args, **kwargs):
@@ -46682,14 +46868,17 @@ class WebhookEndpointFilter(ListAPIView):
                 filter_data["Is_Active"] = data.get("Is_Active")
             if data.get("Last_Delivery_Status"):
                 filter_data["Last_Delivery_Status"] = data.get("Last_Delivery_Status")
-            return requestget(model=WebhookEndpoint, serializer=WebhookEndpointSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
+            return requestget(model=WebhookEndpoint, queryset=scoped(WebhookEndpoint, request.user), serializer=WebhookEndpointSerializer, data=filter_data, page=data.get("page", 1), Operator='and')
         except Exception as e:
             return HttpResponse(JSONRenderer().render({"Error": str(e)}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
 
 class WebhookDispatchAPI(APIView):
     """Signs outgoing event payload with HMAC-SHA256, records WebhookDelivery & IntegrationLog."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = WebhookEndpoint
+    registry_details = [IntegrationProvider]
+    registry_execute = True
 
     def post(self, request, *args, **kwargs):
         try:
@@ -46703,13 +46892,15 @@ class WebhookDispatchAPI(APIView):
             if not event_name:
                 return HttpResponse(JSONRenderer().render({"Error": "Event_Name is required."}), content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
 
-            qs = WebhookEndpoint.objects.filter(Is_Deleted=False, Is_Active=True)
+            qs = scoped(WebhookEndpoint, self.request.user).filter(Is_Deleted=False, Is_Active=True)
             if data.get('Webhook_Id'):
                 qs = qs.filter(pk=data['Webhook_Id'])
 
             deliveries = []
             now_ts = timezone.now()
             for ep in qs:
+                if ep.Provider_Id:
+                    enabled(ep.Provider_Id)
                 if ep.Subscribed_Events and event_name not in ep.Subscribed_Events:
                     continue
                 delivery_id = f"dlv_{uuid4().hex[:12]}"
@@ -46730,6 +46921,7 @@ class WebhookDispatchAPI(APIView):
                 ep.Last_Delivery_Status = 'Success'
                 ep.save(update_fields=['Last_Delivery_At', 'Last_Delivery_Status', 'Updated_Date'])
                 _record_integration_log(
+                    organization=Userorganizationmaster(pk=tenant(request.user)),
                     integration=ep.Provider_Id,
                     integration_name=ep.Webhook_Name,
                     log_type='Webhook',
@@ -46746,12 +46938,13 @@ class WebhookDispatchAPI(APIView):
 
 
 class WebhookDeliveryListwithPagination(ListAPIView):
-    permission_classes = [IsAuthenticated]
-    queryset = WebhookDelivery.objects.all()
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = WebhookDelivery
+    queryset = WebhookDelivery.objects.none()
     serializer_class = WebhookDeliverySerializer
 
     def get_queryset(self):
-        qs = WebhookDelivery.objects.all().order_by('-id')
+        qs = WebhookDelivery.objects.none().order_by('-id')
         if self.request.GET.get('Webhook_Id'):
             qs = qs.filter(Webhook_Id=self.request.GET['Webhook_Id'])
         return qs
@@ -46759,20 +46952,22 @@ class WebhookDeliveryListwithPagination(ListAPIView):
 
 class IntegrationProviderDetailInterlinkAPI(APIView):
     """Interlinks Integration Registry with Credentials, Webhooks, API Keys, Payment Gateways, Connectors & Logs."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
+    registry_details = [IntegrationCredential, IntegrationLog, APIKey, WebhookEndpoint, ThirdPartyConnector, PaymentGatewayConfiguration]
 
     def get(self, request, *args, **kwargs):
         try:
-            provider = IntegrationProvider.objects.select_related('Category_Id').get(pk=request.query_params['id'], Is_Deleted=False)
+            provider = scoped(IntegrationProvider, self.request.user).select_related('Category_Id').get(pk=request.query_params['id'], Is_Deleted=False)
             return HttpResponse(
                 JSONRenderer().render({
                     "provider": IntegrationProviderSerializer(provider).data,
-                    "credentials": IntegrationCredentialSerializer(provider.credentials.filter(Is_Deleted=False), many=True).data,
-                    "webhooks": WebhookEndpointSerializer(provider.webhooks.filter(Is_Deleted=False), many=True).data,
-                    "api_keys": APIKeySerializer(provider.api_keys.filter(Is_Deleted=False), many=True).data,
-                    "payment_gateways": PaymentGatewayConfigurationSerializer(provider.payment_gateways.filter(Is_Deleted=False), many=True).data,
-                    "connectors": ThirdPartyConnectorSerializer(provider.connectors.filter(Is_Deleted=False), many=True).data,
-                    "logs": IntegrationLogSerializer(provider.logs.filter(Is_Deleted=False).order_by('-id')[:25], many=True).data,
+                    "credentials": IntegrationCredentialSerializer(provider.credentials.filter(Is_Deleted=False, Organization_Id_id=tenant(request.user)), many=True).data,
+                    "webhooks": WebhookEndpointSerializer(provider.webhooks.filter(Is_Deleted=False, Organization_Id_id=tenant(request.user)), many=True).data,
+                    "api_keys": APIKeySerializer(provider.api_keys.filter(Is_Deleted=False, Organization_Id_id=tenant(request.user)), many=True).data,
+                    "payment_gateways": PaymentGatewayConfigurationSerializer(provider.payment_gateways.filter(Is_Deleted=False, Organization_Id_id=tenant(request.user)), many=True).data,
+                    "connectors": ThirdPartyConnectorSerializer(provider.connectors.filter(Is_Deleted=False, Organization_Id_id=tenant(request.user)), many=True).data,
+                    "logs": IntegrationLogSerializer(provider.logs.filter(Is_Deleted=False, Organization_Id_id=tenant(request.user)).order_by('-id')[:25], many=True).data,
                 }),
                 content_type="application/json",
                 status=status.HTTP_200_OK,
@@ -46785,21 +46980,23 @@ class IntegrationProviderDetailInterlinkAPI(APIView):
 
 class IntegrationOverviewDashboardAPI(APIView):
     """Unified summary interlinking all 6 Integration Management screens."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RegistryPermission]
+    registry_model = IntegrationProvider
+    registry_details = [IntegrationLog, APIKey, WebhookEndpoint, ThirdPartyConnector, PaymentGatewayConfiguration]
 
     def get(self, request, *args, **kwargs):
-        logs_qs = IntegrationLog.objects.filter(Is_Deleted=False)
+        logs_qs = scoped(IntegrationLog, self.request.user).filter(Is_Deleted=False)
         return HttpResponse(
             JSONRenderer().render({
                 "status": True,
-                "providers_total": IntegrationProvider.objects.filter(Is_Deleted=False).count(),
-                "providers_connected": IntegrationProvider.objects.filter(Is_Deleted=False, Status='Connected').count(),
-                "comm_messages_total": CommunicationMessage.objects.filter(Is_Deleted=False).count(),
-                "comm_templates_total": CommunicationTemplate.objects.filter(Is_Deleted=False).count(),
-                "payment_gateways_enabled": PaymentGatewayConfiguration.objects.filter(Is_Deleted=False, Is_Enabled=True).count(),
-                "connectors_connected": ThirdPartyConnector.objects.filter(Is_Deleted=False, Status='Connected').count(),
-                "api_keys_active": APIKey.objects.filter(Is_Deleted=False, Is_Active=True).count(),
-                "webhooks_active": WebhookEndpoint.objects.filter(Is_Deleted=False, Is_Active=True).count(),
+                "providers_total": scoped(IntegrationProvider, self.request.user).filter(Is_Deleted=False).count(),
+                "providers_connected": scoped(IntegrationProvider, self.request.user).filter(Is_Deleted=False, Status='Connected').count(),
+                "comm_messages_total": scoped(CommunicationMessage, self.request.user).filter(Is_Deleted=False).count(),
+                "comm_templates_total": scoped(CommunicationTemplate, self.request.user).filter(Is_Deleted=False).count(),
+                "payment_gateways_enabled": scoped(PaymentGatewayConfiguration, self.request.user).filter(Is_Deleted=False, Is_Enabled=True).count(),
+                "connectors_connected": scoped(ThirdPartyConnector, self.request.user).filter(Is_Deleted=False, Status='Connected').count(),
+                "api_keys_active": scoped(APIKey, self.request.user).filter(Is_Deleted=False, Is_Active=True).count(),
+                "webhooks_active": scoped(WebhookEndpoint, self.request.user).filter(Is_Deleted=False, Is_Active=True).count(),
                 "logs_total": logs_qs.count(),
                 "logs_failed": logs_qs.filter(Status='Failed').count(),
             }),

@@ -6384,7 +6384,7 @@ class IntegrationCategorySerializer(serializers.ModelSerializer):
     Provider_Count = serializers.SerializerMethodField()
 
     def get_Provider_Count(self, obj):
-        return obj.providers.filter(Is_Deleted=False).count()
+        return obj.providers.filter(Is_Deleted=False, Organization_Id_id=obj.Organization_Id_id).count()
 
     class Meta:
         model = IntegrationCategory
@@ -6438,13 +6438,13 @@ class IntegrationCredentialSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         for field in self.SECRET_FIELDS:
-            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+            if field in validated_data and (not validated_data[field] or str(validated_data[field]).startswith('*')):
                 validated_data.pop(field)
         if isinstance(validated_data.get('Extra_Config'), dict):
             existing_extra = instance.Extra_Config if isinstance(instance.Extra_Config, dict) else {}
-            merged_extra = dict(validated_data['Extra_Config'])
+            merged_extra = {**existing_extra, **validated_data['Extra_Config']}
             for k, v in merged_extra.items():
-                if str(v or '').startswith('***') and k in existing_extra:
+                if k in existing_extra and (str(v or '').startswith('*') or (not v and any(s in k.lower() for s in self.EXTRA_SECRET_KEYS))):
                     merged_extra[k] = existing_extra[k]
             validated_data['Extra_Config'] = merged_extra
         return super().update(instance, validated_data)
@@ -6586,7 +6586,7 @@ class PaymentGatewayConfigurationSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         for field in self.SECRET_FIELDS:
-            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+            if field in validated_data and (not validated_data[field] or str(validated_data[field]).startswith('*')):
                 validated_data.pop(field)
         return super().update(instance, validated_data)
 
@@ -6615,7 +6615,7 @@ class ThirdPartyConnectorSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         for field in self.SECRET_FIELDS:
-            if field in validated_data and str(validated_data[field] or '').startswith('***'):
+            if field in validated_data and (not validated_data[field] or str(validated_data[field]).startswith('*')):
                 validated_data.pop(field)
         return super().update(instance, validated_data)
 

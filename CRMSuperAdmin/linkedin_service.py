@@ -8,7 +8,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from django.db import transaction
 from django.utils import timezone
+
+from .integration_access import require, resolve
 
 from .models import (
     CommunicationMessage,
@@ -62,28 +65,20 @@ def _record_event(cfg, **fields):
         cred.save(update_fields=['Extra_Config'])
 
 
-def get_linkedin_provider_and_credential(user):
-    org_id = getattr(user, 'Organization_Id', None)
-    qs = IntegrationProvider.objects.filter(Provider_Code=LINKEDIN_PROVIDER_CODE, Is_Deleted=False)
-    qs = qs.filter(Organization_Id_id=org_id or None)
-    provider = qs.order_by('-id').first()
-    if not provider:
-        return None, None
-    cred = IntegrationCredential.objects.filter(
-        Integration_Id=provider, Is_Deleted=False, Is_Active=True,
-    ).order_by('-id').first()
-    return provider, cred
+def get_linkedin_provider_and_credential(user, action='execute'):
+    return resolve(user, LINKEDIN_PROVIDER_CODE, action)
 
 
-def get_linkedin_config(user):
-    provider, cred = get_linkedin_provider_and_credential(user)
+def get_linkedin_config(user, action='execute'):
+    provider, cred = get_linkedin_provider_and_credential(user, action)
+    legacy = {}.get if provider else os.environ.get
     extra = (cred.Extra_Config if cred and isinstance(cred.Extra_Config, dict) else {}) or {}
-    client_id = (cred.Api_Key if cred else None) or os.environ.get('LINKEDIN_CLIENT_ID', '')
-    client_secret = (cred.Api_Secret if cred else None) or os.environ.get('LINKEDIN_CLIENT_SECRET', '')
-    access_token = (cred.Access_Token if cred else None) or os.environ.get('LINKEDIN_ACCESS_TOKEN', '')
-    refresh_token = extra.get('refresh_token') or os.environ.get('LINKEDIN_REFRESH_TOKEN', '')
-    author_urn = extra.get('author_urn') or os.environ.get('LINKEDIN_AUTHOR_URN', '')
-    account_email = extra.get('account_email') or os.environ.get('LINKEDIN_ACCOUNT_EMAIL', '')
+    client_id = ((cred.App_Id or cred.Api_Key) if cred else None) or legacy('LINKEDIN_CLIENT_ID', '')
+    client_secret = (cred.Api_Secret if cred else None) or legacy('LINKEDIN_CLIENT_SECRET', '')
+    access_token = (cred.Access_Token if cred else None) or legacy('LINKEDIN_ACCESS_TOKEN', '')
+    refresh_token = extra.get('refresh_token') or legacy('LINKEDIN_REFRESH_TOKEN', '')
+    author_urn = extra.get('author_urn') or legacy('LINKEDIN_AUTHOR_URN', '')
+    account_email = extra.get('account_email') or legacy('LINKEDIN_ACCOUNT_EMAIL', '')
     return {
         'metadata': {key: extra.get(key, default) for key, default in METADATA.items()},
         'client_id': str(client_id or '').strip(),
@@ -99,7 +94,7 @@ def get_linkedin_config(user):
 
 
 def serialize_linkedin_config(user):
-    cfg = get_linkedin_config(user)
+    cfg = get_linkedin_config(user, 'view')
     token = cfg['access_token']
     secret = cfg['client_secret']
     refresh = cfg['refresh_token']
@@ -119,6 +114,7 @@ def serialize_linkedin_config(user):
     }
 
 
+@transaction.atomic
 def save_linkedin_config(
     user,
     client_id,
@@ -129,17 +125,27 @@ def save_linkedin_config(
     account_email=None,
     metadata=None,
 ):
+    provider, cred = get_linkedin_provider_and_credential(user, 'view')
+    require(user, 'change' if cred else 'add', IntegrationCredential)
+    require(user, 'change' if provider else 'add', IntegrationProvider)
     org = _org_instance(user)
-    provider, cred = get_linkedin_provider_and_credential(user)
+    if not org:
+        raise ValueError('Organization is required.')
     cid = str(client_id or '').strip()
     if not cid:
         raise ValueError('Client ID is required.')
 
     existing_secret = cred.Api_Secret if cred else ''
-    secret = str(client_secret or '').strip() or existing_secret
+    secret = str(client_secret or '').strip()
+    if not secret or secret.startswith('*'):
+        secret = existing_secret
+    if str(refresh_token or '').startswith('*'):
+        refresh_token = None
 
     existing_token = cred.Access_Token if cred else ''
-    token = str(access_token or '').strip() or existing_token
+    token = str(access_token or '').strip()
+    if not token or token.startswith('*') or token == mask_token(existing_token):
+        token = existing_token
     if not token:
         raise ValueError('Access Token is required.')
 
@@ -148,7 +154,8 @@ def save_linkedin_config(
         extra.update(access_token_expires_at=None, last_verified_at=None, last_error='')
     if refresh_token and refresh_token != extra.get('refresh_token'):
         extra['refresh_token_expires_at'] = None
-    extra.update(_parse_metadata(metadata or {}))
+    if metadata:
+        extra.update(_parse_metadata(metadata))
     if str(refresh_token or '').strip():
         extra['refresh_token'] = str(refresh_token).strip()
     if author_urn is not None:
@@ -157,7 +164,7 @@ def save_linkedin_config(
         extra['account_email'] = str(account_email).strip()
 
     if not provider:
-        category = IntegrationCategory.objects.filter(Is_Deleted=False).first()
+        category = IntegrationCategory.objects.filter(Organization_Id=org, Is_Deleted=False).first()
         provider = IntegrationProvider.objects.create(
             Organization_Id=org,
             Category_Id=category,
@@ -172,11 +179,9 @@ def save_linkedin_config(
             Updated_By=user,
         )
     else:
-        provider.Status = 'Connected'
-        provider.Is_Active = True
         provider.Updated_By = user
         provider.Updated_Date = timezone.now()
-        provider.save(update_fields=['Status', 'Is_Active', 'Updated_By', 'Updated_Date'])
+        provider.save(update_fields=['Updated_By', 'Updated_Date'])
 
     if not cred:
         cred = IntegrationCredential.objects.create(
@@ -191,20 +196,20 @@ def save_linkedin_config(
             Updated_By=user,
         )
     else:
-        cred.Api_Key = cid
+        client_field = 'App_Id' if cred.App_Id else 'Api_Key'
+        setattr(cred, client_field, cid)
         cred.Api_Secret = secret
         cred.Access_Token = token
         cred.Extra_Config = extra
-        cred.Is_Active = True
         cred.Updated_By = user
         cred.Updated_Date = timezone.now()
-        cred.save(update_fields=['Api_Key', 'Api_Secret', 'Access_Token', 'Extra_Config', 'Is_Active', 'Updated_By', 'Updated_Date'])
+        cred.save(update_fields=[client_field, 'Api_Secret', 'Access_Token', 'Extra_Config', 'Updated_By', 'Updated_Date'])
 
     return serialize_linkedin_config(user)
 
 
 def refresh_linkedin_access_token(user, config=None):
-    cfg = config or get_linkedin_config(user)
+    cfg = get_linkedin_config(user)
     ok, result = _refresh_token(user, cfg)
     if not ok:
         _record_event(cfg, last_error='LinkedIn token refresh failed.')
@@ -212,7 +217,10 @@ def refresh_linkedin_access_token(user, config=None):
 
 
 def _refresh_token(user, config):
-    cfg = config or get_linkedin_config(user)
+    cfg = get_linkedin_config(user)
+    require(user, 'change', IntegrationCredential)
+    require(user, 'view', IntegrationCredential)
+    require(user, 'change', IntegrationProvider)
     if not cfg['refresh_token'] or not cfg['client_id'] or not cfg['client_secret']:
         return False, 'Refresh token, Client ID, and Client Secret are required to refresh.'
 
@@ -281,7 +289,7 @@ def _fetch_linkedin_profile(token):
 
 
 def test_linkedin_connection(user, config=None):
-    cfg = config or get_linkedin_config(user)
+    cfg = get_linkedin_config(user)
     token = cfg['access_token']
     if not token:
         return False, {'Error': 'LinkedIn Access Token is not configured.'}
@@ -299,7 +307,10 @@ def test_linkedin_connection(user, config=None):
 
     sub = info.get('sub') or info.get('id') or ''
     derived_urn = f'urn:li:person:{sub}' if sub else ''
-    if derived_urn and not cfg['author_urn']:
+    if (derived_urn and not cfg['author_urn'] and cfg['cred']
+            and user.has_perm('CRMSuperAdmin.change_integrationcredential')
+            and user.has_perm('CRMSuperAdmin.change_integrationprovider')
+            and user.has_perm('CRMSuperAdmin.view_integrationcredential')):
         save_linkedin_config(
             user,
             cfg['client_id'],
@@ -319,7 +330,7 @@ def test_linkedin_connection(user, config=None):
 
 
 def publish_linkedin_post(user, commentary, link_url=None, title=None, author_urn=None, config=None):
-    cfg = config or get_linkedin_config(user)
+    cfg = get_linkedin_config(user)
     token = cfg['access_token']
     if not token:
         return False, 'LinkedIn credentials are not configured. Update Client ID and Access Token in LinkedIn Settings.'
@@ -328,6 +339,8 @@ def publish_linkedin_post(user, commentary, link_url=None, title=None, author_ur
     if not text:
         return False, 'Post commentary is required.'
 
+    if cfg['author_urn'] and author_urn and author_urn != cfg['author_urn']:
+        return False, 'LinkedIn author does not match the configured account.'
     resolved_author = str(author_urn or cfg['author_urn'] or '').strip()
     if not resolved_author:
         ok, profile = test_linkedin_connection(user, cfg)
