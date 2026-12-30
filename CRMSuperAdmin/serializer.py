@@ -3628,7 +3628,29 @@ class ProductPricingSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
     def get_Product_Name(self, obj):
+        prods = list(obj.Products.all())
+        if prods:
+            return ", ".join(p.Product_Name for p in prods if p.Product_Name)
         return obj.Product_Id.Product_Name if obj.Product_Id else None
+
+    def get_Product_Ids(self, obj):
+        prods = list(obj.Products.all())
+        if prods:
+            return [p.id for p in prods]
+        return [obj.Product_Id_id] if obj.Product_Id_id else []
+
+    def get_Supported_Products(self, obj):
+        prods = list(obj.Products.all())
+        if not prods and obj.Product_Id:
+            prods = [obj.Product_Id]
+        return [
+            {
+                "id": p.id,
+                "Product_Name": p.Product_Name,
+                "Product_Code": p.Product_Code,
+            }
+            for p in prods
+        ]
 
     def get_Product_Code(self, obj):
         return obj.Product_Id.Product_Code if obj.Product_Id else None
@@ -5654,6 +5676,8 @@ def _resolve_extension_media_url(value):
 
 class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
     Product_Name = serializers.SerializerMethodField()
+    Product_Ids = serializers.SerializerMethodField()
+    Supported_Products = serializers.SerializerMethodField()
     Pricing_Summary = serializers.SerializerMethodField()
     Average_Rating = serializers.SerializerMethodField()
     Total_Reviews = serializers.SerializerMethodField()
@@ -5707,21 +5731,46 @@ class ProjectExtensionComponentSerializer(serializers.ModelSerializer):
         return rep
 
     def get_Product_Name(self, obj):
+        prods = list(obj.Products.all())
+        if prods:
+            return ", ".join(p.Product_Name for p in prods if p.Product_Name)
         return obj.Product_Id.Product_Name if obj.Product_Id else None
+
+    def get_Product_Ids(self, obj):
+        prods = list(obj.Products.all())
+        if prods:
+            return [p.id for p in prods]
+        return [obj.Product_Id_id] if obj.Product_Id_id else []
+
+    def get_Supported_Products(self, obj):
+        prods = list(obj.Products.all())
+        if not prods and obj.Product_Id:
+            prods = [obj.Product_Id]
+        return [
+            {
+                "id": p.id,
+                "Product_Name": p.Product_Name,
+                "Product_Code": p.Product_Code,
+            }
+            for p in prods
+        ]
 
     def get_Pricing_Summary(self, obj):
         return obj.get_pricing_summary()
 
+    def _active_reviews(self, obj):
+        return [r for r in obj.extension_reviews.all() if not r.Is_Deleted and r.Is_Active]
+
     def get_Average_Rating(self, obj):
-        qs = obj.extension_reviews.filter(Is_Deleted=False, Is_Active=True)
-        count = qs.count()
+        reviews = self._active_reviews(obj)
+        count = len(reviews)
         if not count:
             return 0.0
-        total = sum(int(r.Rating or 0) for r in qs)
+        total = sum(int(r.Rating or 0) for r in reviews)
         return round(total / count, 1)
 
     def get_Total_Reviews(self, obj):
-        return obj.extension_reviews.filter(Is_Deleted=False, Is_Active=True).count()
+        return len(self._active_reviews(obj))
 
 
 class ExtensionReviewSerializer(serializers.ModelSerializer):

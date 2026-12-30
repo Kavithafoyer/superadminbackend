@@ -3910,7 +3910,12 @@ class ProjectExtensionComponent(models.Model):
         blank=True,
         related_name='extension_components',
     )
-    Project_Code = models.CharField(max_length=100, help_text="e.g. IT_CRM, EDUCATION_CRM, REALESTATE_CRM")
+    Products = models.ManyToManyField(
+        ProductMaster,
+        blank=True,
+        related_name='multi_extension_components',
+    )
+    Project_Code = models.CharField(max_length=100, blank=True, default='', help_text="e.g. IT_CRM, EDUCATION_CRM, REALESTATE_CRM")
     Component_Key = models.CharField(max_length=120, help_text="e.g. call-management, chat, ai-research, whatsapp")
     Component_Name = models.CharField(max_length=250)
     Category = models.CharField(max_length=100, blank=True, null=True)

@@ -30875,6 +30875,40 @@ def _parse_bool_param(value):
     return None
 
 
+def _resolve_product_id_list(raw_ids):
+    if not isinstance(raw_ids, (list, tuple)):
+        return []
+    resolved = []
+    for item in raw_ids:
+        fk = _resolve_product_fk(item)
+        if fk and fk not in resolved:
+            resolved.append(fk)
+    return resolved
+
+
+def _sync_extension_products(obj, raw_product_ids):
+    if raw_product_ids is None:
+        return
+    resolved_ids = _resolve_product_id_list(raw_product_ids)
+    obj.Products.set(resolved_ids)
+    changed = False
+    if resolved_ids:
+        if obj.Product_Id_id != resolved_ids[0]:
+            obj.Product_Id_id = resolved_ids[0]
+            changed = True
+        if not (obj.Project_Code or '').strip():
+            first_prod = ProductMaster.objects.filter(id=resolved_ids[0]).first()
+            if first_prod:
+                obj.Project_Code = first_prod.Product_Code or first_prod.Product_Name or ''
+                changed = True
+    else:
+        if obj.Product_Id_id is not None:
+            obj.Product_Id_id = None
+            changed = True
+    if changed:
+        obj.save(update_fields=['Product_Id', 'Project_Code'])
+
+
 class ProjectExtensionComponentCRUD(APIView):
     """CRUD API for storing per-project extension components, pricing, free months, and offers."""
 
@@ -30902,7 +30936,7 @@ class ProjectExtensionComponentCRUD(APIView):
                 serializer = ProjectExtensionComponentSerializer(obj)
                 return Response({"Status": "Success", "Data": serializer.data}, status=status.HTTP_200_OK)
 
-            qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+            qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False).select_related('Product_Id').prefetch_related('Products', 'extension_reviews')
             project_code = request.query_params.get('Project_Code')
             product_id = request.query_params.get('Product_Id')
             component_key = request.query_params.get('Component_Key')
@@ -30910,10 +30944,15 @@ class ProjectExtensionComponentCRUD(APIView):
             is_active = _parse_bool_param(request.query_params.get('Is_Active'))
 
             if project_code:
-                qs = qs.filter(Project_Code__iexact=project_code.strip())
+                pc = project_code.strip()
+                qs = qs.filter(
+                    Q(Project_Code__iexact=pc)
+                    | Q(Products__Product_Code__iexact=pc)
+                    | Q(Products__Product_Name__iexact=pc)
+                ).distinct()
             if product_id:
                 resolved = _resolve_product_fk(product_id)
-                qs = qs.filter(Product_Id_id=resolved)
+                qs = qs.filter(Q(Product_Id_id=resolved) | Q(Products__id=resolved)).distinct()
             if component_key:
                 qs = qs.filter(Component_Key__iexact=component_key.strip())
             if has_offer is not None:
@@ -30936,6 +30975,15 @@ class ProjectExtensionComponentCRUD(APIView):
     def post(self, request, tenant_name=None, *args, **kwargs):
         try:
             data = request.data.copy()
+            raw_product_ids = data.pop('Product_Ids', None)
+            if raw_product_ids is not None:
+                resolved_ids = _resolve_product_id_list(raw_product_ids)
+                if resolved_ids and not data.get('Product_Id'):
+                    data['Product_Id'] = resolved_ids[0]
+                if resolved_ids and not (data.get('Project_Code') or '').strip():
+                    first_prod = ProductMaster.objects.filter(id=resolved_ids[0]).first()
+                    if first_prod:
+                        data['Project_Code'] = first_prod.Product_Code or first_prod.Product_Name or ''
             if 'Product_Id' in data:
                 data['Product_Id'] = _resolve_product_fk(data.get('Product_Id'))
 
@@ -30965,6 +31013,7 @@ class ProjectExtensionComponentCRUD(APIView):
                 serializer = ProjectExtensionComponentSerializer(existing, data=data, partial=True)
                 if serializer.is_valid():
                     obj = serializer.save()
+                    _sync_extension_products(obj, raw_product_ids)
                     return Response(
                         {
                             "Status": "Success",
@@ -30981,6 +31030,7 @@ class ProjectExtensionComponentCRUD(APIView):
             serializer = ProjectExtensionComponentSerializer(data=data)
             if serializer.is_valid():
                 obj = serializer.save()
+                _sync_extension_products(obj, raw_product_ids)
                 return Response(
                     {
                         "Status": "Success",
@@ -31015,6 +31065,11 @@ class ProjectExtensionComponentCRUD(APIView):
                     status=status.HTTP_404_NOT_FOUND,
                 )
             data = request.data.copy()
+            raw_product_ids = data.pop('Product_Ids', None)
+            if raw_product_ids is not None:
+                resolved_ids = _resolve_product_id_list(raw_product_ids)
+                if resolved_ids:
+                    data['Product_Id'] = resolved_ids[0]
             if 'Product_Id' in data:
                 data['Product_Id'] = _resolve_product_fk(data.get('Product_Id'))
             data['Updated_Date'] = timezone.now()
@@ -31022,6 +31077,7 @@ class ProjectExtensionComponentCRUD(APIView):
             serializer = ProjectExtensionComponentSerializer(obj, data=data, partial=partial)
             if serializer.is_valid():
                 updated = serializer.save()
+                _sync_extension_products(updated, raw_product_ids)
                 return Response(
                     {
                         "Status": "Success",
@@ -31070,7 +31126,7 @@ class ProjectExtensionComponentList(APIView):
 
     def get(self, request, tenant_name=None, *args, **kwargs):
         try:
-            qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False)
+            qs = ProjectExtensionComponent.objects.filter(Is_Deleted=False).select_related('Product_Id').prefetch_related('Products', 'extension_reviews')
 
             project_code = request.query_params.get('Project_Code')
             product_id = request.query_params.get('Product_Id')
@@ -31082,10 +31138,15 @@ class ProjectExtensionComponentList(APIView):
             group_by = (request.query_params.get('group_by') or '').strip().lower()
 
             if project_code:
-                qs = qs.filter(Project_Code__iexact=project_code.strip())
+                pc = project_code.strip()
+                qs = qs.filter(
+                    Q(Project_Code__iexact=pc)
+                    | Q(Products__Product_Code__iexact=pc)
+                    | Q(Products__Product_Name__iexact=pc)
+                ).distinct()
             if product_id:
                 resolved = _resolve_product_fk(product_id)
-                qs = qs.filter(Product_Id_id=resolved)
+                qs = qs.filter(Q(Product_Id_id=resolved) | Q(Products__id=resolved)).distinct()
             if component_key:
                 qs = qs.filter(Component_Key__iexact=component_key.strip())
             if category:
@@ -56743,6 +56804,32 @@ class SuperAdminMenuSeed(APIView):
         return Response({'seeded': True, 'tree': _build_superadmin_menu_tree(qs)}, status=status.HTTP_201_CREATED)
 
 
+def _log_superadmin_role_audit(request, role, activity, details, old_data=None, new_data=None, is_critical=False):
+    try:
+        actor = request.user if request.user and request.user.is_authenticated else None
+        org_val = getattr(actor, 'Organization_Id', None) if actor else None
+        org_id = getattr(org_val, 'id', org_val)
+        if not org_id:
+            return
+        actor_name = (actor.get_full_name().strip() or actor.get_username()) if actor else 'System'
+        AdminActivityLog.objects.create(
+            Organization_Id_id=org_id,
+            User_Id=actor,
+            User_Name=actor_name,
+            Activity=activity,
+            Module='Roles & Permissions',
+            Details=details,
+            Record_Id=str(role.id) if role else None,
+            Old_Data=old_data or {},
+            New_Data=new_data or {},
+            IP_Address=request.META.get('REMOTE_ADDR'),
+            Status='Success',
+            Is_Critical=is_critical,
+        )
+    except Exception:
+        pass
+
+
 class SuperAdminRoleCRUD(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -56768,20 +56855,31 @@ class SuperAdminRoleCRUD(APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         role = serializer.save()
         if perm_codes is not None:
+            saved_codes = list(dict.fromkeys(perm_codes))
             SuperAdminRolePermission.objects.update_or_create(
-                role=role, defaults={'permission_codes': list(dict.fromkeys(perm_codes))}
+                role=role, defaults={'permission_codes': saved_codes}
             )
         else:
+            saved_codes = []
             SuperAdminRolePermission.objects.get_or_create(role=role, defaults={'permission_codes': []})
         role.refresh_from_db()
+        _log_superadmin_role_audit(
+            request,
+            role,
+            'Create Role',
+            f"Created role '{role.name}' ({role.code})",
+            new_data={'name': role.name, 'code': role.code, 'is_active': role.is_active, 'permission_codes': saved_codes},
+        )
         return Response(SuperAdminRoleSerializer(role).data, status=status.HTTP_201_CREATED)
 
     def put(self, request, *args, **kwargs):
         role_id = request.data.get('id') or request.query_params.get('id')
         try:
-            role = SuperAdminRole.objects.get(id=role_id)
+            role = SuperAdminRole.objects.select_related('permissions').get(id=role_id)
         except SuperAdminRole.DoesNotExist:
             return Response({'Error': 'Role not found.'}, status=status.HTTP_404_NOT_FOUND)
+        old_perms = list(role.permissions.permission_codes) if getattr(role, 'permissions', None) else []
+        old_data = {'name': role.name, 'code': role.code, 'is_active': role.is_active, 'permission_codes': old_perms}
         data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
         perm_codes = data.pop('permission_codes', None)
         serializer = SuperAdminRoleSerializer(instance=role, data=data)
@@ -56789,18 +56887,32 @@ class SuperAdminRoleCRUD(APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         role = serializer.save()
         if perm_codes is not None:
+            new_perms = list(dict.fromkeys(perm_codes))
             SuperAdminRolePermission.objects.update_or_create(
-                role=role, defaults={'permission_codes': list(dict.fromkeys(perm_codes))}
+                role=role, defaults={'permission_codes': new_perms}
             )
+        else:
+            new_perms = old_perms
         role.refresh_from_db()
+        _log_superadmin_role_audit(
+            request,
+            role,
+            'Update Role',
+            f"Updated role '{role.name}' ({role.code})",
+            old_data=old_data,
+            new_data={'name': role.name, 'code': role.code, 'is_active': role.is_active, 'permission_codes': new_perms},
+            is_critical=(old_perms != new_perms),
+        )
         return Response(SuperAdminRoleSerializer(role).data, status=status.HTTP_200_OK)
 
     def patch(self, request, *args, **kwargs):
         role_id = request.data.get('id') or request.query_params.get('id')
         try:
-            role = SuperAdminRole.objects.get(id=role_id)
+            role = SuperAdminRole.objects.select_related('permissions').get(id=role_id)
         except SuperAdminRole.DoesNotExist:
             return Response({'Error': 'Role not found.'}, status=status.HTTP_404_NOT_FOUND)
+        old_perms = list(role.permissions.permission_codes) if getattr(role, 'permissions', None) else []
+        old_data = {'name': role.name, 'code': role.code, 'is_active': role.is_active, 'permission_codes': old_perms}
         data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
         perm_codes = data.pop('permission_codes', None)
         serializer = SuperAdminRoleSerializer(instance=role, data=data, partial=True)
@@ -56808,16 +56920,40 @@ class SuperAdminRoleCRUD(APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         role = serializer.save()
         if perm_codes is not None:
+            new_perms = list(dict.fromkeys(perm_codes))
             SuperAdminRolePermission.objects.update_or_create(
-                role=role, defaults={'permission_codes': list(dict.fromkeys(perm_codes))}
+                role=role, defaults={'permission_codes': new_perms}
             )
+        else:
+            new_perms = old_perms
         role.refresh_from_db()
+        _log_superadmin_role_audit(
+            request,
+            role,
+            'Update Role',
+            f"Updated role '{role.name}' ({role.code})",
+            old_data=old_data,
+            new_data={'name': role.name, 'code': role.code, 'is_active': role.is_active, 'permission_codes': new_perms},
+            is_critical=(old_perms != new_perms),
+        )
         return Response(SuperAdminRoleSerializer(role).data, status=status.HTTP_200_OK)
 
     def delete(self, request, *args, **kwargs):
         role_id = request.query_params.get('id') or request.data.get('id')
         try:
-            role = SuperAdminRole.objects.get(id=role_id)
+            role = SuperAdminRole.objects.select_related('permissions').get(id=role_id)
+            old_perms = list(role.permissions.permission_codes) if getattr(role, 'permissions', None) else []
+            old_data = {'id': role.id, 'name': role.name, 'code': role.code, 'permission_codes': old_perms}
+            role_name = role.name
+            role_code = role.code
+            _log_superadmin_role_audit(
+                request,
+                role,
+                'Delete Role',
+                f"Deleted role '{role_name}' ({role_code})",
+                old_data=old_data,
+                is_critical=True,
+            )
             role.delete()
             return Response({'status': True, 'message': 'Role deleted.'}, status=status.HTTP_200_OK)
         except SuperAdminRole.DoesNotExist:
@@ -56844,10 +56980,21 @@ class SuperAdminRolePermissionCRUD(APIView):
         if not role_id:
             return Response({'role_id': ['role_id is required.']}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            role = SuperAdminRole.objects.get(id=role_id)
+            role = SuperAdminRole.objects.select_related('permissions').get(id=role_id)
+            old_codes = list(role.permissions.permission_codes) if getattr(role, 'permissions', None) else []
+            new_codes = list(dict.fromkeys(perm_codes))
             rp, _ = SuperAdminRolePermission.objects.update_or_create(
                 role=role,
-                defaults={'permission_codes': list(dict.fromkeys(perm_codes))},
+                defaults={'permission_codes': new_codes},
+            )
+            _log_superadmin_role_audit(
+                request,
+                role,
+                'Update Role Permissions',
+                f"Updated permissions for role '{role.name}' ({len(old_codes)} -> {len(new_codes)} permissions)",
+                old_data={'permission_codes': old_codes},
+                new_data={'permission_codes': new_codes},
+                is_critical=True,
             )
             return Response(SuperAdminRolePermissionSerializer(rp).data, status=status.HTTP_200_OK)
         except SuperAdminRole.DoesNotExist:
