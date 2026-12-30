@@ -10439,52 +10439,151 @@ class CRMRazorpayFeeMail(APIView):
                         payment_link = link.get("short_url")
                         payment_link_id = link.get("id")
 
-                    # PAY BUTTON
+                    # PAY BUTTON (email-client-safe HTML)
+                    import html as _html
+                    safe_account_name = _html.escape(str(account_name or "Customer"))
+                    safe_org_name = _html.escape(str(organization_name or "SuperAdmin"))
+                    safe_sender_name = _html.escape(str(sender_name or organization_name or "Billing Team"))
+                    safe_inv_code = _html.escape(str(invoice.Invoice_Id or ""))
+                    safe_sub_name = _html.escape(str(subscription_name or "Subscription"))
+                    safe_inv_date = _html.escape(invoice.Invoice_Date.strftime('%d %B %Y'))
+                    safe_due_date = _html.escape(str(due_date))
+                    safe_website_url = _html.escape(str(website_url or ""))
+                    safe_renewal_code = _html.escape(str(linked_renewal.Renewal_Id)) if linked_renewal and linked_renewal.Renewal_Id else ""
+                    formatted_total = f"{total:,.2f}"
+                    renewal_row_html = (
+                        f"""
+                        <tr>
+                          <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Renewal Reference</td>
+                          <td style="padding:10px 14px;color:#6222cc;font-size:13px;font-weight:700;text-align:right;font-family:monospace;border-bottom:1px solid #eef2f7;">{safe_renewal_code}</td>
+                        </tr>
+                        """
+                        if safe_renewal_code
+                        else ""
+                    )
+
                     payment_link_html = ""
                     if balance > 0 and payment_link:
+                        safe_pay_link = _html.escape(str(payment_link))
                         payment_link_html = f"""
-                        <p><b>Payment Link:</b></p>
-                        <p>
-                            <a href="{payment_link}">
-                                {payment_link}
-                            </a>
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:24px 0 8px 0;">
+                          <tr>
+                            <td align="center">
+                              <a href="{safe_pay_link}"
+                                 style="display:inline-block;background-color:#6222cc;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:13px 32px;border-radius:10px;letter-spacing:0.2px;">
+                                Pay &#8377; {formatted_total} Securely
+                              </a>
+                            </td>
+                          </tr>
+                        </table>
+                        <p style="margin:10px 0 0 0;font-size:12px;color:#64748b;text-align:center;line-height:1.6;">
+                          Button not working? Copy and open this secure link:<br />
+                          <a href="{safe_pay_link}" style="color:#6222cc;word-break:break-all;">{safe_pay_link}</a>
                         </p>
                         """
 
-                    # EMAIL
-                    message = f"""
-                    <html>
-                    <body style="font-family: Arial; font-size:14px; color:#333;">
+                    # STRUCTURED BRANDED EMAIL
+                    message = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Invoice {safe_inv_code}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f3f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f3f9;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e6e3f2;box-shadow:0 4px 18px rgba(98,34,204,0.08);">
+          <!-- Header Band -->
+          <tr>
+            <td style="background:linear-gradient(135deg,#6222cc 0%,#4a16a1 100%);background-color:#6222cc;padding:28px 32px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:18px;font-weight:800;color:#ffffff;letter-spacing:-0.2px;">{safe_org_name}</div>
+                    <div style="font-size:12px;color:#e9d5ff;margin-top:4px;">Subscription Billing &amp; Renewal Notice</div>
+                  </td>
+                  <td align="right" style="vertical-align:middle;">
+                    <span style="display:inline-block;background-color:rgba(255,255,255,0.18);color:#ffffff;border:1px solid rgba(255,255,255,0.3);font-size:11px;font-weight:700;padding:6px 12px;border-radius:999px;letter-spacing:0.5px;">
+                      INVOICE DUE
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
 
-                    <p>Dear {account_name},</p>
+          <!-- Body Content -->
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px 0;font-size:15px;font-weight:700;color:#0f172a;">Dear {safe_account_name},</p>
+              <p style="margin:0 0 22px 0;font-size:14px;color:#475569;line-height:1.6;">
+                An invoice has been generated for your subscription renewal. Please review the summary below and complete your payment before the due date to ensure uninterrupted service.
+              </p>
 
-                    <p>An invoice has been generated for your subscription.</p>
+              <!-- Invoice Summary Card -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;border-collapse:separate;background-color:#ffffff;">
+                <tr>
+                  <td colspan="2" style="background-color:#f8f7fc;padding:10px 14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#6222cc;border-bottom:1px solid #e6e3f2;">
+                    Invoice Summary
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Invoice Number</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-size:13px;font-weight:700;text-align:right;font-family:monospace;border-bottom:1px solid #eef2f7;">{safe_inv_code}</td>
+                </tr>
+                {renewal_row_html}
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Subscription</td>
+                  <td style="padding:10px 14px;color:#0f172a;font-size:13px;font-weight:600;text-align:right;border-bottom:1px solid #eef2f7;">{safe_sub_name}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Invoice Date</td>
+                  <td style="padding:10px 14px;color:#334155;font-size:13px;text-align:right;border-bottom:1px solid #eef2f7;">{safe_inv_date}</td>
+                </tr>
+                <tr>
+                  <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Due Date</td>
+                  <td style="padding:10px 14px;color:#b45309;font-size:13px;font-weight:700;text-align:right;border-bottom:1px solid #eef2f7;">{safe_due_date}</td>
+                </tr>
+                <tr style="background-color:#f5f3ff;">
+                  <td style="padding:14px;color:#0f172a;font-size:14px;font-weight:800;">Total Amount Due</td>
+                  <td style="padding:14px;color:#6222cc;font-size:18px;font-weight:800;text-align:right;">&#8377; {formatted_total}</td>
+                </tr>
+              </table>
 
-                    <table style="border-collapse: collapse; width: 65%;">
-                    <tr><td><b>Invoice</b></td><td>{invoice.Invoice_Id}</td></tr>
-                    <tr><td><b>Subscription</b></td><td>{subscription_name}</td></tr>
-                    <tr><td><b>Invoice Date</b></td><td>{invoice.Invoice_Date.strftime('%d %B %Y')}</td></tr>
-                    <tr><td><b>Due Date</b></td><td>{due_date}</td></tr>
-                    <tr><td><b>Total</b></td><td>&#8377; {total}</td></tr>
-                    </table>
+              {payment_link_html}
 
-                    {payment_link_html}
+              <!-- Security Note -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:22px;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+                <tr>
+                  <td style="padding:12px 14px;font-size:12px;color:#475569;line-height:1.5;">
+                    <strong style="color:#0f172a;">Secure Payment:</strong> Payments are processed safely via Razorpay. Once your payment is confirmed, your invoice and renewal status will be updated automatically.
+                  </td>
+                </tr>
+              </table>
 
-                    <p>Please complete the payment before the due date.</p>
+              <!-- Sign-off -->
+              <p style="margin:24px 0 0 0;font-size:13px;color:#475569;line-height:1.7;">
+                Warm regards,<br />
+                <strong style="color:#0f172a;">{safe_sender_name}</strong><br />
+                <span style="color:#64748b;">{safe_org_name}</span>
+              </p>
+            </td>
+          </tr>
 
-                    <p><a href="{website_url}">{website_url}</a></p>
-
-                    <br>
-
-                    <p>
-                    Regards,<br>
-                    {sender_name}<br>
-                    {organization_name}
-                    </p>
-
-                    </body>
-                    </html>
-                    """
+          <!-- Footer -->
+          <tr>
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 32px;text-align:center;font-size:11px;color:#64748b;">
+              Visit us at <a href="{safe_website_url}" style="color:#6222cc;text-decoration:none;font-weight:600;">{safe_website_url}</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
 
                     email_resp = RazorSendMailWithAttachment(
                         subject=subject,
@@ -33751,7 +33850,7 @@ def money(value):
 
 
 def invoice_day(value):
-    if isinstance(value, datetime):
+    if isinstance(value, DT.datetime):
         return timezone.localdate(value) if timezone.is_aware(value) else value.date()
     return value or timezone.localdate()
 
