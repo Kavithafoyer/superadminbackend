@@ -1325,6 +1325,7 @@ path('PartnerAdminAccessFilter/',PartnerAdminAccessFilter.as_view()),
 path('PartnerAdminDashboard/',PartnerAdminDashboard.as_view()),
 path('PartnerWithAdminCount/',PartnerWithAdminCount.as_view()),
 path('MyPartnerAdminAccess/',MyPartnerAdminAccess.as_view()),
+path('PartnerEffectiveAccess/',PartnerEffectiveAccess.as_view()),
 
 path('AccessGroupCRUD/',AccessGroupCRUD.as_view()),
 path('AccessGroupListwithPagination/',AccessGroupListwithPagination.as_view()),
@@ -1392,6 +1393,7 @@ path('AdminActivityLogDashboard/', AdminActivityLogDashboard.as_view(), name='Ad
 path('AdminActivityTrend/', AdminActivityTrend.as_view(), name='AdminActivityTrend'),
 path('AdminActivityByModule/', AdminActivityByModule.as_view(), name='AdminActivityByModule'),
 path('RecentCriticalActions/', RecentCriticalActions.as_view(), name='RecentCriticalActions'),
+path('AdminActivityLogFilterOptions/', AdminActivityLogFilterOptions.as_view(), name='AdminActivityLogFilterOptions'),
 
 # Export API
 path('AdminActivityLogExport/', AdminActivityLogExport.as_view(), name='AdminActivityLogExport'),

@@ -6801,6 +6801,19 @@ class ProductAdminAccessSerializer(serializers.ModelSerializer):
         if effective_from and effective_to and effective_to < effective_from:
             raise serializers.ValidationError({'Effective_To': 'Effective To cannot be earlier than Effective From.'})
 
+        if instance is None and is_active and str(status_val or 'Active') != 'Revoked':
+            dup_qs = ProductAdminAccess.objects.filter(
+                Organization_Id=org,
+                User_Id=user,
+                Product_Id=product,
+                Is_Deleted=False,
+                is_active=True,
+            ).exclude(Status='Revoked')
+            if dup_qs.exists():
+                raise serializers.ValidationError({
+                    'User_Id': f'An active Product Admin assignment already exists for this user on {product.Product_Name}. Edit the existing assignment instead.'
+                })
+
         assigned_tenants = attrs.get('Assigned_Tenants')
         if scope == 'Selected Tenants':
             if assigned_tenants is not None and len(assigned_tenants) == 0:
@@ -7855,10 +7868,15 @@ class SSOProviderSerializers(serializers.ModelSerializer):
 
 
 class AccessReviewSerializer(serializers.ModelSerializer):
+    Reviewer_Name = serializers.CharField(source='Reviewer.username', read_only=True)
+    Users_Count = serializers.SerializerMethodField()
 
     class Meta:
         model = AccessReview
         fields = '__all__'
+
+    def get_Users_Count(self, obj):
+        return obj.review_details.count()
 
 class AccessReviewSerializers(serializers.ModelSerializer):
 
@@ -7874,11 +7892,16 @@ class AccessReviewDetailSerializer(serializers.ModelSerializer):
         source='User_Id.username',
         read_only=True
     )
+    User_Full_Name = serializers.SerializerMethodField()
+    User_Email = serializers.CharField(source='User_Id.email', read_only=True)
+    User_Designation = serializers.CharField(source='User_Id.Designation', read_only=True)
+    User_Initials = serializers.SerializerMethodField()
 
     Reviewer_Name = serializers.CharField(
         source='Reviewer.username',
         read_only=True
     )
+    Reviewer_Initials = serializers.SerializerMethodField()
 
     Review_Name = serializers.CharField(
         source='AccessReview_Id.Review_Name',
@@ -7900,6 +7923,30 @@ class AccessReviewDetailSerializer(serializers.ModelSerializer):
             'Created_Date',
             'Updated_Date'
         )
+
+    def get_User_Full_Name(self, obj):
+        u = getattr(obj, 'User_Id', None)
+        if not u:
+            return 'Unknown'
+        full = f"{getattr(u, 'first_name', '') or ''} {getattr(u, 'last_name', '') or ''}".strip()
+        return full or getattr(u, 'username', None) or getattr(u, 'email', None) or 'Unknown'
+
+    def get_User_Initials(self, obj):
+        name = self.get_User_Full_Name(obj)
+        parts = [p for p in str(name).split() if p]
+        if len(parts) >= 2:
+            return f"{parts[0][0]}{parts[1][0]}".upper()
+        return str(name)[:2].upper()
+
+    def get_Reviewer_Initials(self, obj):
+        r = getattr(obj, 'Reviewer', None)
+        if not r:
+            return 'SA'
+        full = f"{getattr(r, 'first_name', '') or ''} {getattr(r, 'last_name', '') or ''}".strip() or getattr(r, 'username', 'SA')
+        parts = [p for p in str(full).split() if p]
+        if len(parts) >= 2:
+            return f"{parts[0][0]}{parts[1][0]}".upper()
+        return str(full)[:2].upper()
 
 
 class AdminActivityLogSerializer(serializers.ModelSerializer):

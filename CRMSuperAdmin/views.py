@@ -4395,6 +4395,24 @@ class subscriptionlist(ListAPIView):
                 module = module.filter(Q(Customer_Id_id=clean_cid) | Q(Customer_Id__Account_Id=clean_cid))
             else:
                 module = module.filter(Customer_Id__Account_Id__iexact=clean_cid)
+        is_unrestricted, allowed_prods, tenants_by_prod = get_user_scoped_product_and_tenant_ids(self.request.user)
+        if not is_unrestricted:
+            if not allowed_prods:
+                return module.none()
+            from tenant_management.models import TenantLifecycleProfile
+            q_scope = Q()
+            for pid in allowed_prods:
+                t_set = tenants_by_prod.get(pid)
+                if t_set is None:
+                    q_scope |= Q(Product_Id_id=pid)
+                elif t_set:
+                    acc_ids = list(
+                        TenantLifecycleProfile.objects.filter(id__in=t_set, account_id__isnull=False)
+                        .values_list('account_id', flat=True)
+                    )
+                    if acc_ids:
+                        q_scope |= Q(Product_Id_id=pid, Customer_Id_id__in=acc_ids)
+            module = module.filter(q_scope) if q_scope else module.none()
         return module
 
 class subscriptionmylist(ListAPIView):
@@ -21740,6 +21758,9 @@ class CustomerAccountListWithoutPagination(ListAPIView):
             module = _customer_list_queryset().filter(
                 Is_Deleted=False
             ).order_by('-id')
+            is_unrestricted, allowed_accounts = get_user_allowed_account_ids(request.user)
+            if not is_unrestricted:
+                module = module.filter(id__in=allowed_accounts) if allowed_accounts else module.none()
 
             serialize = AccountSerializerpartners(
                 module,
@@ -21775,6 +21796,9 @@ class CustomerAccountListWithPagination(ListAPIView):
             module = _customer_list_queryset().filter(
                 Is_Deleted=False
             ).order_by('-id')
+            is_unrestricted, allowed_accounts = get_user_allowed_account_ids(self.request.user)
+            if not is_unrestricted:
+                module = module.filter(id__in=allowed_accounts) if allowed_accounts else module.none()
 
             return module
 
@@ -30237,10 +30261,13 @@ class UsageOverview(APIView):
             # 1. PRODUCT DETAILS
             # =====================================
 
+            products_qs = ProductMaster.objects.filter(Is_Deleted=False)
+            is_unrestricted, allowed_prods, tenants_by_prod = get_user_scoped_product_and_tenant_ids(request.user)
+            if not is_unrestricted:
+                products_qs = products_qs.filter(id__in=allowed_prods) if allowed_prods else products_qs.none()
+
             products = list(
-                ProductMaster.objects.filter(
-                    Is_Deleted=False
-                ).only("Product_Code", "Product_Name", "Is_Active")
+                products_qs.only("Product_Code", "Product_Name", "Is_Active")
             )
 
             total_products = len(products)
@@ -30261,6 +30288,29 @@ class UsageOverview(APIView):
             from .usage_helpers import load_usage_tenant_records
 
             tenant_records = load_usage_tenant_records()
+            if not is_unrestricted:
+                allowed_prod_codes = {
+                    str(p.Product_Code or '').strip().lower()
+                    for p in products if getattr(p, 'Product_Code', None)
+                }
+                allowed_tenant_ids = set()
+                has_unscoped_prod = False
+                for pid in (allowed_prods or set()):
+                    t_set = tenants_by_prod.get(pid)
+                    if t_set is None:
+                        has_unscoped_prod = True
+                    else:
+                        allowed_tenant_ids.update(t_set)
+                def _tr_val(rec, attr):
+                    return rec.get(attr) if isinstance(rec, dict) else getattr(rec, attr, None)
+
+                tenant_records = [
+                    tr for tr in tenant_records
+                    if (
+                        (_tr_val(tr, 'product_id') in (allowed_prods or set()) or str(_tr_val(tr, 'product_code') or '').strip().lower() in allowed_prod_codes)
+                        and (has_unscoped_prod or _tr_val(tr, 'tenant_id') in allowed_tenant_ids or _tr_val(tr, 'id') in allowed_tenant_ids)
+                    )
+                ]
 
             total_tenants = len(tenant_records)
 
@@ -48637,10 +48687,21 @@ class ProductAdminAccessCRUD(APIView):
         if sa_role_id:
             sa_role = SuperAdminRole.objects.filter(pk=sa_role_id).first()
             if sa_role:
-                grp, _ = Group.objects.get_or_create(name=sa_role.name)
+                grp = Group.objects.filter(name__iexact=sa_role.name).first()
+                if not grp:
+                    grp, _ = Group.objects.get_or_create(
+                        name=sa_role.name,
+                        defaults={'Role_Id': f'SA-{sa_role.pk}'},
+                    )
                 data['Role_Id'] = grp.pk
         elif role_name and not data.get('Role_Id'):
-            grp, _ = Group.objects.get_or_create(name=role_name)
+            grp = Group.objects.filter(name__iexact=role_name).first()
+            if not grp:
+                import uuid
+                grp, _ = Group.objects.get_or_create(
+                    name=role_name,
+                    defaults={'Role_Id': f'SA-{uuid.uuid4().hex[:8].upper()}'},
+                )
             data['Role_Id'] = grp.pk
         return data
 
@@ -48875,13 +48936,14 @@ class ProductAdminDashboard(APIView):
                 Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
             )
 
+            active_sa_roles = SuperAdminRole.objects.filter(is_active=True).exclude(
+                name__iexact='SuperAdmin'
+            ).exclude(name__iexact='Platform Super Admin').count()
             data = {
                 "Total_Products": products.count(),
-                "Product_Admins": active_access.filter(
-                    Role_Id__name__icontains="Product Admin"
-                ).values("User_Id").distinct().count(),
+                "Product_Admins": active_access.values("User_Id").distinct().count(),
                 "Users_With_Product_Access": active_access.values("User_Id").distinct().count(),
-                "Admin_Roles": Group.objects.filter(Is_Deleted=False).count(),
+                "Admin_Roles": active_sa_roles or Group.objects.filter(Is_Deleted=False).count(),
                 "Active_Assignments": active_access.count(),
             }
 
@@ -49065,7 +49127,18 @@ def _serialize_partner_record(partner, admin_count=0, product_map=None, tenant_m
             'Assigned_Date': item.get('Assigned_Date'),
         })
 
-    status_str = getattr(partner, 'Status', None) or 'Active'
+    raw_status = str(getattr(partner, 'Status', None) or 'Active').strip()
+    _STATUS_NORMALIZE = {
+        'active': 'Active',
+        'inactive': 'Inactive',
+        'under review': 'Under Review',
+        'pending approval': 'Pending Approval',
+        'suspended': 'Suspended',
+        'rejected': 'Rejected',
+        'expired': 'Expired',
+        'draft': 'Draft',
+    }
+    status_str = _STATUS_NORMALIZE.get(raw_status.lower(), raw_status)
     return {
         'Partner_Id': partner.id,
         'Partner_Code': partner.Partner_Code or partner.Partner_Id or f'P-{partner.id:04d}',
@@ -49146,6 +49219,10 @@ class PartnerOrganizationCRUD(APIView):
             partner_code = (data.get('Partner_Code') or '').strip()
             if partner_code and Partner.objects.filter(Partner_Code__iexact=partner_code, Is_Deleted=False).exists():
                 return HttpResponse(JSONRenderer().render({'Partner_Code': ['A partner with this Partner Code already exists.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
+
+            primary_email = (data.get('Primary_Email') or '').strip()
+            if primary_email and Partner.objects.filter(Primary_Email__iexact=primary_email, Is_Deleted=False).exists():
+                return HttpResponse(JSONRenderer().render({'Primary_Email': ['A partner with this Primary Email already exists.']}), content_type='application/json', status=status.HTTP_400_BAD_REQUEST)
 
             org_id = _get_partner_org_id(request, data.get('Organization_Id'))
             if not partner_code:
@@ -49283,6 +49360,30 @@ class PartnerOrganizationCRUD(APIView):
 class PartnerAdminAccessCRUD(APIView):
     permission_classes = [IsAuthenticated]
 
+    def _resolve_superadmin_role(self, data):
+        sa_role_id = data.pop('SuperAdmin_Role_Id', None)
+        role_name = str(data.pop('Role_Name', '') or '').strip()
+        if sa_role_id:
+            sa_role = SuperAdminRole.objects.filter(pk=sa_role_id).first()
+            if sa_role:
+                grp = Group.objects.filter(name__iexact=sa_role.name).first()
+                if not grp:
+                    grp, _ = Group.objects.get_or_create(
+                        name=sa_role.name,
+                        defaults={'Role_Id': f'SA-{sa_role.pk}'},
+                    )
+                data['Role_Id'] = grp.pk
+        elif role_name and not data.get('Role_Id'):
+            grp = Group.objects.filter(name__iexact=role_name).first()
+            if not grp:
+                import uuid
+                grp, _ = Group.objects.get_or_create(
+                    name=role_name,
+                    defaults={'Role_Id': f'SA-{uuid.uuid4().hex[:8].upper()}'},
+                )
+            data['Role_Id'] = grp.pk
+        return data
+
     def post(self, request, *args, **kwargs):
         try:
             data = self._resolve_superadmin_role(request.data.copy() if hasattr(request.data, 'copy') else dict(request.data))
@@ -49314,7 +49415,7 @@ class PartnerAdminAccessCRUD(APIView):
                         email=email,
                         first_name=first_name,
                         last_name=last_name,
-                        PhoneNo=str(data.get('Mobile_Number') or '').strip() or None,
+                        PhoneNo=str(data.get('Mobile_Number') or '').strip(),
                         Designation=str(data.get('Designation') or 'Partner Admin').strip(),
                         UserType='Partner',
                         Organization_Id=data['Organization_Id'],
@@ -49476,6 +49577,131 @@ class PartnerAdminAccesslistwithoutpaginaton(APIView):
         return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
 
 
+def get_partner_effective_access_payload(user, partner_id=None):
+    """Compute effective partner access for an authenticated partner user without trusting client IDs."""
+    today = timezone.now().date()
+    qs = PartnerAdminAccess.objects.select_related(
+        'Partner_Id', 'User_Id', 'Role_Id'
+    ).prefetch_related('Products', 'Assigned_Tenants', 'Permissions', 'Role_Id__permissions').filter(
+        User_Id=user,
+        Is_Deleted=False,
+        is_active=True,
+        User_Id__is_active=True,
+        Partner_Id__Is_Deleted=False,
+        Partner_Id__Status__iexact='Active',
+    ).exclude(Status='Revoked').filter(
+        Q(Effective_From__isnull=True) | Q(Effective_From__lte=today),
+        Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
+        Q(Partner_Id__Agreement_Start_Date__isnull=True) | Q(Partner_Id__Agreement_Start_Date__lte=today),
+        Q(Partner_Id__Agreement_End_Date__isnull=True) | Q(Partner_Id__Agreement_End_Date__gte=today),
+    )
+    if partner_id:
+        qs = qs.filter(Partner_Id_id=partner_id)
+
+    memberships = []
+    for a in qs:
+        partner = a.Partner_Id
+        partner_prod_ids = set(_extract_partner_product_ids(partner))
+        if a.Product_Access_Scope == 'Selected Products':
+            user_prod_ids = set(a.Products.values_list('id', flat=True))
+            eff_prod_ids = sorted(partner_prod_ids & user_prod_ids)
+        else:
+            eff_prod_ids = sorted(partner_prod_ids)
+
+        partner_tenants_by_prod = {}
+        for item in (getattr(partner, 'Assigned_Tenants', None) or []):
+            if isinstance(item, dict) and item.get('Product_Id') is not None and item.get('Tenant_Id') is not None:
+                if str(item.get('Status', 'Active')).lower() == 'active':
+                    partner_tenants_by_prod.setdefault(int(item['Product_Id']), set()).add(int(item['Tenant_Id']))
+
+        user_tenant_ids = set(a.Assigned_Tenants.values_list('id', flat=True))
+        prod_map = {p.id: p for p in ProductMaster.objects.filter(id__in=eff_prod_ids, Is_Deleted=False)} if eff_prod_ids else {}
+
+        all_eff_tenant_ids = set()
+        per_prod_tenant_ids = {}
+        for pid in eff_prod_ids:
+            p_tenants = partner_tenants_by_prod.get(pid, set())
+            if a.Customer_Access_Scope == 'Selected Customers':
+                eff_t = sorted(p_tenants & user_tenant_ids)
+            else:
+                eff_t = sorted(p_tenants)
+            per_prod_tenant_ids[pid] = eff_t
+            all_eff_tenant_ids.update(eff_t)
+
+        tenant_map = {}
+        if all_eff_tenant_ids:
+            from tenant_management.models import TenantLifecycleProfile
+            tenant_map = {t.id: t for t in TenantLifecycleProfile.objects.filter(id__in=all_eff_tenant_ids)}
+
+        role_perm_ids = set(a.Role_Id.permissions.values_list('id', flat=True)) if a.Role_Id else set()
+        assigned_perm_ids = set(a.Permissions.values_list('id', flat=True))
+        eff_perm_ids = sorted(role_perm_ids & assigned_perm_ids) if assigned_perm_ids else sorted(role_perm_ids)
+
+        product_access = []
+        for pid in eff_prod_ids:
+            p_obj = prod_map.get(pid)
+            if not p_obj:
+                continue
+            product_access.append({
+                'Product_Id': pid,
+                'Product_Name': p_obj.Product_Name,
+                'Product_Code': getattr(p_obj, 'Product_Code', None),
+                'Customer_Scope': a.Customer_Access_Scope,
+                'Customers': [
+                    {
+                        'Customer_Id': tid,
+                        'Customer_Name': getattr(tenant_map.get(tid), 'tenant_name', f'Tenant #{tid}'),
+                        'Tenant_Code': getattr(tenant_map.get(tid), 'tenant_code', None),
+                    }
+                    for tid in per_prod_tenant_ids.get(pid, [])
+                ],
+            })
+
+        memberships.append({
+            'Assignment_Id': a.id,
+            'Partner': {
+                'Partner_Id': partner.id,
+                'Partner_Name': partner.Legal_Name or partner.Trade_Name or f'Partner #{partner.id}',
+                'Partner_Code': partner.Partner_Code or partner.Partner_Id,
+                'Status': partner.Status,
+            },
+            'Role': {
+                'Role_Id': a.Role_Id_id,
+                'Role_Name': a.Role_Id.name if a.Role_Id else None,
+            },
+            'Product_Access': product_access,
+            'Effective_Permission_Ids': eff_perm_ids,
+            'Portal_Privileges': getattr(a, 'Portal_Privileges', None) or [],
+            'Effective_From': str(a.Effective_From) if a.Effective_From else None,
+            'Effective_To': str(a.Effective_To) if a.Effective_To else None,
+        })
+
+    primary = memberships[0] if memberships else None
+    full_name = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip() or user.username
+    return {
+        'User_Id': user.id,
+        'User_Name': full_name,
+        'Email': user.email,
+        'User_Type': 'Partner_User' if memberships else str(getattr(user, 'UserType', '') or ''),
+        'Is_Partner_User': len(memberships) > 0,
+        'Partner': primary['Partner'] if primary else None,
+        'Role': primary['Role'] if primary else None,
+        'Product_Access': primary['Product_Access'] if primary else [],
+        'Effective_Permission_Ids': primary['Effective_Permission_Ids'] if primary else [],
+        'Portal_Privileges': primary['Portal_Privileges'] if primary else [],
+        'Partner_Memberships': memberships,
+    }
+
+
+class PartnerEffectiveAccess(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        partner_id = request.GET.get('Partner_Id')
+        pid = int(partner_id) if partner_id and str(partner_id).isdigit() else None
+        return Response(get_partner_effective_access_payload(request.user, partner_id=pid), status=status.HTTP_200_OK)
+
+
 class PartnerAdminAccessFilter(ListAPIView):
     queryset=PartnerAdminAccess.objects.all()
     serializer_class=PartnerAdminAccessSerializer
@@ -49519,9 +49745,10 @@ class PartnerAdminDashboard(APIView):
                 Is_Deleted=False
             )
 
-            active_partners = partners.filter(Status__iexact='Active')
-
             today = timezone.now().date()
+            active_partners = partners.filter(Status__iexact='Active').filter(
+                Q(Agreement_End_Date__isnull=True) | Q(Agreement_End_Date__gte=today)
+            )
             partner_access = PartnerAdminAccess.objects.filter(
                 Is_Deleted=False,
                 Partner_Id__in=partners
@@ -49543,7 +49770,9 @@ class PartnerAdminDashboard(APIView):
 
             last_30_days = timezone.now() - timedelta(days=30)
 
-            pending_approvals = partners.filter(Status__iexact='Pending Approval').count()
+            pending_approvals = partners.filter(
+                Q(Status__iexact='Pending Approval') | Q(Status__iexact='Under Review')
+            ).count()
 
             data = {
                 "Total_Partners": partners.count(),
@@ -49670,6 +49899,131 @@ class MyPartnerAdminAccess(APIView):
         )
         serialize = PartnerAdminAccessSerializer(qs, many=True)
         return HttpResponse(JSONRenderer().render(serialize.data), content_type='application/json', status=status.HTTP_200_OK)
+
+
+def get_partner_effective_access_payload(user, partner_id=None):
+    """Compute effective partner access for an authenticated partner user without trusting client IDs."""
+    today = timezone.now().date()
+    qs = PartnerAdminAccess.objects.select_related(
+        'Partner_Id', 'User_Id', 'Role_Id'
+    ).prefetch_related('Products', 'Assigned_Tenants', 'Permissions', 'Role_Id__permissions').filter(
+        User_Id=user,
+        Is_Deleted=False,
+        is_active=True,
+        User_Id__is_active=True,
+        Partner_Id__Is_Deleted=False,
+        Partner_Id__Status__iexact='Active',
+    ).exclude(Status='Revoked').filter(
+        Q(Effective_From__isnull=True) | Q(Effective_From__lte=today),
+        Q(Effective_To__isnull=True) | Q(Effective_To__gte=today),
+        Q(Partner_Id__Agreement_Start_Date__isnull=True) | Q(Partner_Id__Agreement_Start_Date__lte=today),
+        Q(Partner_Id__Agreement_End_Date__isnull=True) | Q(Partner_Id__Agreement_End_Date__gte=today),
+    )
+    if partner_id:
+        qs = qs.filter(Partner_Id_id=partner_id)
+
+    memberships = []
+    for a in qs:
+        partner = a.Partner_Id
+        partner_prod_ids = set(_extract_partner_product_ids(partner))
+        if a.Product_Access_Scope == 'Selected Products':
+            user_prod_ids = set(a.Products.values_list('id', flat=True))
+            eff_prod_ids = sorted(partner_prod_ids & user_prod_ids)
+        else:
+            eff_prod_ids = sorted(partner_prod_ids)
+
+        partner_tenants_by_prod = {}
+        for item in (getattr(partner, 'Assigned_Tenants', None) or []):
+            if isinstance(item, dict) and item.get('Product_Id') is not None and item.get('Tenant_Id') is not None:
+                if str(item.get('Status', 'Active')).lower() == 'active':
+                    partner_tenants_by_prod.setdefault(int(item['Product_Id']), set()).add(int(item['Tenant_Id']))
+
+        user_tenant_ids = set(a.Assigned_Tenants.values_list('id', flat=True))
+        prod_map = {p.id: p for p in ProductMaster.objects.filter(id__in=eff_prod_ids, Is_Deleted=False)} if eff_prod_ids else {}
+
+        all_eff_tenant_ids = set()
+        per_prod_tenant_ids = {}
+        for pid in eff_prod_ids:
+            p_tenants = partner_tenants_by_prod.get(pid, set())
+            if a.Customer_Access_Scope == 'Selected Customers':
+                eff_t = sorted(p_tenants & user_tenant_ids)
+            else:
+                eff_t = sorted(p_tenants)
+            per_prod_tenant_ids[pid] = eff_t
+            all_eff_tenant_ids.update(eff_t)
+
+        tenant_map = {}
+        if all_eff_tenant_ids:
+            from tenant_management.models import TenantLifecycleProfile
+            tenant_map = {t.id: t for t in TenantLifecycleProfile.objects.filter(id__in=all_eff_tenant_ids)}
+
+        role_perm_ids = set(a.Role_Id.permissions.values_list('id', flat=True)) if a.Role_Id else set()
+        assigned_perm_ids = set(a.Permissions.values_list('id', flat=True))
+        eff_perm_ids = sorted(role_perm_ids & assigned_perm_ids) if assigned_perm_ids else sorted(role_perm_ids)
+
+        product_access = []
+        for pid in eff_prod_ids:
+            p_obj = prod_map.get(pid)
+            if not p_obj:
+                continue
+            product_access.append({
+                'Product_Id': pid,
+                'Product_Name': p_obj.Product_Name,
+                'Product_Code': getattr(p_obj, 'Product_Code', None),
+                'Customer_Scope': a.Customer_Access_Scope,
+                'Customers': [
+                    {
+                        'Customer_Id': tid,
+                        'Customer_Name': getattr(tenant_map.get(tid), 'tenant_name', f'Tenant #{tid}'),
+                        'Tenant_Code': getattr(tenant_map.get(tid), 'tenant_code', None),
+                    }
+                    for tid in per_prod_tenant_ids.get(pid, [])
+                ],
+            })
+
+        memberships.append({
+            'Assignment_Id': a.id,
+            'Partner': {
+                'Partner_Id': partner.id,
+                'Partner_Name': partner.Legal_Name or partner.Trade_Name or f'Partner #{partner.id}',
+                'Partner_Code': partner.Partner_Code or partner.Partner_Id,
+                'Status': partner.Status,
+            },
+            'Role': {
+                'Role_Id': a.Role_Id_id,
+                'Role_Name': a.Role_Id.name if a.Role_Id else None,
+            },
+            'Product_Access': product_access,
+            'Effective_Permission_Ids': eff_perm_ids,
+            'Portal_Privileges': getattr(a, 'Portal_Privileges', None) or [],
+            'Effective_From': str(a.Effective_From) if a.Effective_From else None,
+            'Effective_To': str(a.Effective_To) if a.Effective_To else None,
+        })
+
+    primary = memberships[0] if memberships else None
+    full_name = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip() or user.username
+    return {
+        'User_Id': user.id,
+        'User_Name': full_name,
+        'Email': user.email,
+        'User_Type': 'Partner_User' if memberships else str(getattr(user, 'UserType', '') or ''),
+        'Is_Partner_User': len(memberships) > 0,
+        'Partner': primary['Partner'] if primary else None,
+        'Role': primary['Role'] if primary else None,
+        'Product_Access': primary['Product_Access'] if primary else [],
+        'Effective_Permission_Ids': primary['Effective_Permission_Ids'] if primary else [],
+        'Portal_Privileges': primary['Portal_Privileges'] if primary else [],
+        'Partner_Memberships': memberships,
+    }
+
+
+class PartnerEffectiveAccess(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        partner_id = request.GET.get('Partner_Id')
+        pid = int(partner_id) if partner_id and str(partner_id).isdigit() else None
+        return Response(get_partner_effective_access_payload(request.user, partner_id=pid), status=status.HTTP_200_OK)
 
 
 
@@ -52046,81 +52400,74 @@ class SSOProviderFilter(ListAPIView):
 
 
 class AccessReviewCRUD(APIView):
-    def post(self,request,*args,**kwargs):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
         try:
-            data=request.data
-            serialize=AccessReviewSerializer(data=data)
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            org_id = data.get('Organization_Id') or getattr(request.user, 'Organization_Id', None)
+            if org_id:
+                data['Organization_Id'] = org_id
+            if not data.get('Reviewer'):
+                data['Reviewer'] = request.user.id
+            if not data.get('Status'):
+                data['Status'] = 'Pending'
+            serialize = AccessReviewSerializer(data=data)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+                serialize.save(Created_By=request.user, Updated_By=request.user)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output,content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def get(self,request,*args,**kwargs):
+    def get(self, request, *args, **kwargs):
         try:
-            data=request.query_params
-            module=AccessReview.objects.get(id=data['id'])
-            serialize=AccessReviewSerializer(module)
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output,content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = AccessReview.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = AccessReviewSerializer(module)
+            return Response(serialize.data, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def put(self,request,*args,**kwargs):
+    def put(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=AccessReview.objects.get(id=data['id'])
-            serialize=AccessReviewSerializer(instance=module,data=data)
+            data = request.data
+            module = AccessReview.objects.get(id=data['id'], Is_Deleted=False)
+            serialize = AccessReviewSerializer(instance=module, data=data, partial=True)
             if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+                serialize.save(Updated_By=request.user)
+                return Response(serialize.data, status=status.HTTP_200_OK)
+            return Response(serialize.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-    def patch(self,request,*args,**kwargs):
+    def patch(self, request, *args, **kwargs):
+        return self.put(request, *args, **kwargs)
+
+    def delete(self, request, *args, **kwargs):
         try:
-            data=request.data
-            module=AccessReview.objects.get(id=data['id'])
-            serialize=AccessReviewSerializer(instance=module,data=data,partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
+            data = request.query_params
+            module = AccessReview.objects.get(id=data['id'])
+            module.Is_Deleted = True
+            module.Updated_By = request.user
+            module.save(update_fields=['Is_Deleted', 'Updated_By', 'Updated_Date'])
+            return Response({"Status": "Deleted"}, status=status.HTTP_200_OK)
         except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json", status=status.HTTP_400_BAD_REQUEST)
-
-
-    def delete(self,request,*args,**kwargs):
-        try:
-            data=request.query_params
-            module=AccessReview.objects.get(id=data['id'])
-            serialize=AccessReviewSerializer(module,{"Is_Deleted":True},partial=True)
-            if serialize.is_valid():
-                serialize.save()
-            output=JSONRenderer().render(serialize.data)
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_200_OK)
-        except Exception as e:
-            output = JSONRenderer().render({"Error":str(e)})
-            return HttpResponse(output, content_type="application/json",status=status.HTTP_400_BAD_REQUEST)
+            return Response({"Error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class AccessReviewListwithPagination(ListAPIView):
+    permission_classes = [IsAuthenticated]
     queryset = AccessReview.objects.all()
     serializer_class = AccessReviewSerializer
-    # pagination_class = CustomPagination
+    pagination_class = PageNumberPagination
+
     def get_queryset(self):
-        try:
-            data=self.request.headers
-            module=AccessReview.objects.filter(Q(Is_Deleted=False)).order_by('-id')
-            return module
-        except Exception as e:
-            raise Exception(f"Error while fetching Expense: {str(e)}")
+        org_id = getattr(self.request.user, 'Organization_Id', None)
+        qs = AccessReview.objects.filter(Is_Deleted=False).order_by('-id')
+        if org_id:
+            qs = qs.filter(Organization_Id_id=org_id)
+        return qs
 
 
 class AccessReviewSearch(ListAPIView):
@@ -52182,7 +52529,7 @@ def get_review_organization(request):
     if not request.user.is_superuser:
         raise PermissionDenied("Permission denied")
 
-    organization_id = request.user.Organization_Id_id
+    organization_id = getattr(request.user, 'Organization_Id', None)
 
     if not organization_id:
         raise ValidationError("Organization not found")
@@ -52499,7 +52846,7 @@ class StartAccessReview(APIView):
             }, status=status.HTTP_400_BAD_REQUEST)
 
         if (
-            review.Reviewer.Organization_Id_id != organization_id
+            getattr(review.Reviewer, 'Organization_Id', None) != organization_id
             or not review.Reviewer.is_active
         ):
             raise ValidationError("Invalid reviewer")
@@ -52510,9 +52857,8 @@ class StartAccessReview(APIView):
             )
 
         users = User.objects.filter(
-            Organization_Id_id=organization_id,
-            Is_Deleted=False
-        )
+            Organization_Id=organization_id
+        ).exclude(id=review.Reviewer_id)
 
         # Partner Admin Users
         if review.Scope == 'Partners':
@@ -52555,10 +52901,9 @@ class StartAccessReview(APIView):
 
         users = users.distinct()
 
-        if users.filter(id=review.Reviewer_id).exists():
+        if not users.exists():
             raise ValidationError(
-                "Reviewer cannot review their own access. "
-                "Assign another eligible reviewer."
+                "No eligible users found for the selected scope."
             )
 
         review_details = []
@@ -52669,8 +53014,7 @@ class AccessReviewAction(APIView):
         user = get_object_or_404(
             User.objects.select_for_update(),
             id=detail.User_Id_id,
-            Organization_Id_id=organization_id,
-            Is_Deleted=False
+            Organization_Id=organization_id
         )
 
         if action in ['Revoke', 'Modify', 'Needs Action']:
@@ -52708,6 +53052,8 @@ class AccessReviewAction(APIView):
                 'Partner_Admin_Access_Ids', []
             )
 
+            revoke_all = bool(data.get('Revoke_All', False))
+
             if (
                 not isinstance(product_access_ids, list)
                 or not isinstance(partner_access_ids, list)
@@ -52716,62 +53062,92 @@ class AccessReviewAction(APIView):
                     "Access IDs must be lists"
                 )
 
-            if not product_access_ids and not partner_access_ids:
-                raise ValidationError(
-                    "Select access assignments to revoke"
+            if revoke_all:
+                ProductAdminAccess.objects.filter(
+                    Organization_Id_id=organization_id,
+                    User_Id=user,
+                    Is_Deleted=False,
+                    is_active=True
+                ).update(
+                    is_active=False,
+                    Updated_By=request.user,
+                    Updated_Date=timezone.now()
                 )
-
-            for ids in [product_access_ids, partner_access_ids]:
-
-                if any(
-                    type(value) is not int or value <= 0
-                    for value in ids
+                PartnerAdminAccess.objects.filter(
+                    Organization_Id_id=organization_id,
+                    User_Id=user,
+                    Is_Deleted=False,
+                    is_active=True
+                ).update(
+                    is_active=False,
+                    Updated_By=request.user,
+                    Updated_Date=timezone.now()
+                )
+                for grp in AccessGroup.objects.filter(
+                    Organization_Id_id=organization_id,
+                    Users=user,
+                    Is_Deleted=False,
+                    is_active=True
                 ):
-                    raise ValidationError("Invalid access ID")
+                    grp.Users.remove(user)
+                detail.Review_Status = 'Revoked'
+            else:
+                if not product_access_ids and not partner_access_ids:
+                    raise ValidationError(
+                        "Select access assignments to revoke"
+                    )
 
-            product_access = ProductAdminAccess.objects.filter(
-                id__in=product_access_ids,
-                Organization_Id_id=organization_id,
-                User_Id=user,
-                Is_Deleted=False,
-                is_active=True
-            )
+                for ids in [product_access_ids, partner_access_ids]:
 
-            partner_access = PartnerAdminAccess.objects.filter(
-                id__in=partner_access_ids,
-                Organization_Id_id=organization_id,
-                User_Id=user,
-                Is_Deleted=False,
-                is_active=True
-            )
+                    if any(
+                        type(value) is not int or value <= 0
+                        for value in ids
+                    ):
+                        raise ValidationError("Invalid access ID")
 
-            if product_access.count() != len(
-                set(product_access_ids)
-            ):
-                raise ValidationError(
-                    "Invalid product access selection"
+                product_access = ProductAdminAccess.objects.filter(
+                    id__in=product_access_ids,
+                    Organization_Id_id=organization_id,
+                    User_Id=user,
+                    Is_Deleted=False,
+                    is_active=True
                 )
 
-            if partner_access.count() != len(
-                set(partner_access_ids)
-            ):
-                raise ValidationError(
-                    "Invalid partner access selection"
+                partner_access = PartnerAdminAccess.objects.filter(
+                    id__in=partner_access_ids,
+                    Organization_Id_id=organization_id,
+                    User_Id=user,
+                    Is_Deleted=False,
+                    is_active=True
                 )
 
-            product_access.update(
-                is_active=False,
-                Updated_By=request.user,
-                Updated_Date=timezone.now()
-            )
+                if product_access.count() != len(
+                    set(product_access_ids)
+                ):
+                    raise ValidationError(
+                        "Invalid product access selection"
+                    )
 
-            partner_access.update(
-                is_active=False,
-                Updated_By=request.user,
-                Updated_Date=timezone.now()
-            )
+                if partner_access.count() != len(
+                    set(partner_access_ids)
+                ):
+                    raise ValidationError(
+                        "Invalid partner access selection"
+                    )
 
-            detail.Review_Status = 'Revoked'
+                product_access.update(
+                    is_active=False,
+                    Updated_By=request.user,
+                    Updated_Date=timezone.now()
+                )
+
+                partner_access.update(
+                    is_active=False,
+                    Updated_By=request.user,
+                    Updated_Date=timezone.now()
+                )
+
+                detail.Review_Status = 'Revoked'
 
         # 3. Modify Access
         elif action == 'Modify':
@@ -53131,11 +53507,16 @@ from django.utils import timezone
 
 
 def get_admin_activity_queryset(request):
-
-    if not request.user.is_superuser:
+    user = getattr(request, 'user', None)
+    if not user or not getattr(user, 'is_authenticated', False):
         raise PermissionDenied("Permission denied")
 
-    organization_id = request.user.Organization_Id_id
+    user_type = str(getattr(user, 'UserType', '') or '').lower()
+    if not (getattr(user, 'is_superuser', False) or user_type == 'superadmin'):
+        raise PermissionDenied("Permission denied")
+
+    org_val = getattr(user, 'Organization_Id', None)
+    organization_id = getattr(org_val, 'id', org_val)
 
     if not organization_id:
         raise ValidationError("Organization not found")
@@ -53596,6 +53977,34 @@ class RecentCriticalActions(APIView):
             "Total_Critical_Actions": queryset.count(),
             "Recent_Critical_Actions": serializer.data
 
+        }, status=status.HTTP_200_OK)
+
+
+class AdminActivityLogFilterOptions(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        queryset = get_admin_activity_queryset(request)
+        activities = sorted({a for a in queryset.values_list('Activity', flat=True).distinct() if a})
+        modules = sorted({m for m in queryset.values_list('Module', flat=True).distinct() if m})
+        user_rows = (
+            queryset.exclude(User_Id__isnull=True)
+            .values('User_Id_id', 'User_Name')
+            .distinct()
+        )
+        seen_uids = set()
+        users = []
+        for row in user_rows:
+            uid = row['User_Id_id']
+            if uid not in seen_uids:
+                seen_uids.add(uid)
+                users.append({'id': uid, 'name': row['User_Name'] or f'User #{uid}'})
+        users.sort(key=lambda u: u['name'].lower())
+        return Response({
+            'Status': 'Success',
+            'Activities': activities,
+            'Modules': modules,
+            'Users': users,
         }, status=status.HTTP_200_OK)
 
 class CSVBuffer:
@@ -57974,6 +58383,34 @@ def get_user_scoped_product_and_tenant_ids(user):
     return False, allowed_prods, tenants_by_prod
 
 
+def get_user_allowed_account_ids(user):
+    """Resolve allowed Account IDs for a scoped Product Admin from TenantLifecycleProfile / Subscriptions."""
+    is_unrestricted, allowed_prods, tenants_by_prod = get_user_scoped_product_and_tenant_ids(user)
+    if is_unrestricted:
+        return True, None
+    if not allowed_prods:
+        return False, set()
+    from tenant_management.models import TenantLifecycleProfile
+    allowed_accounts = set()
+    for pid in allowed_prods:
+        t_set = tenants_by_prod.get(pid)
+        if t_set is None:
+            allowed_accounts.update(
+                TenantLifecycleProfile.objects.filter(product_id=pid, account_id__isnull=False)
+                .values_list('account_id', flat=True)
+            )
+            allowed_accounts.update(
+                Subscriptions.objects.filter(Product_Id_id=pid, Is_Deleted=False, Customer_Id__isnull=False)
+                .values_list('Customer_Id_id', flat=True)
+            )
+        elif t_set:
+            allowed_accounts.update(
+                TenantLifecycleProfile.objects.filter(id__in=t_set, account_id__isnull=False)
+                .values_list('account_id', flat=True)
+            )
+    return False, allowed_accounts
+
+
 def get_user_effective_access_payload(user):
     """Compute complete effective access payload for authenticated user without modifying individual roles."""
     indiv_perms, indiv_roles = get_user_individual_permissions(user)
@@ -58035,11 +58472,74 @@ def get_user_effective_access_payload(user):
             'Is_Active': a.is_active,
         })
 
+    # Resolve SuperAdminRole & SuperAdminMenu permissions assigned to this user
+    role_name = str(getattr(user, 'Roll_Name', '') or getattr(user, 'Designation', '') or '').strip()
+    matched_role = None
+    if role_name:
+        matched_role = (
+            SuperAdminRole.objects.select_related('permissions')
+            .filter(is_active=True, name__iexact=role_name)
+            .first()
+        )
+    role_perm_codes = []
+    if matched_role:
+        rp = getattr(matched_role, 'permissions', None)
+        if rp and isinstance(rp.permission_codes, list):
+            role_perm_codes = list(rp.permission_codes)
+
+    permitted_menu_codes = set()
+    for code_entry in role_perm_codes:
+        if isinstance(code_entry, str) and ':' in code_entry:
+            menu_code, action = code_entry.split(':', 1)
+            if menu_code and action.lower() in ('view', 'create', 'edit', 'delete', '*'):
+                permitted_menu_codes.add(menu_code.strip())
+        elif isinstance(code_entry, str) and code_entry.strip():
+            permitted_menu_codes.add(code_entry.strip())
+
+    allowed_menu_codes = set()
+    allowed_menu_names = set()
+    allowed_routes = set()
+
+    if permitted_menu_codes:
+        all_active_menus = list(
+            SuperAdminMenu.objects.filter(is_active=True).values(
+                'id', 'code', 'name', 'route', 'parent_id', 'menu_type'
+            )
+        )
+        by_parent = {}
+        by_code = {}
+        for m in all_active_menus:
+            by_code[m['code']] = m
+            by_parent.setdefault(m['parent_id'], []).append(m)
+
+        def collect_menu_and_descendants(menu_obj):
+            if menu_obj['code'] in allowed_menu_codes:
+                return
+            allowed_menu_codes.add(menu_obj['code'])
+            if menu_obj.get('name'):
+                allowed_menu_names.add(menu_obj['name'])
+            if menu_obj.get('route'):
+                allowed_routes.add(menu_obj['route'].rstrip('/') or '/')
+            for child in by_parent.get(menu_obj['id'], []):
+                collect_menu_and_descendants(child)
+
+        for mc in permitted_menu_codes:
+            m_obj = by_code.get(mc)
+            if m_obj:
+                collect_menu_and_descendants(m_obj)
+
     full_name = f"{getattr(user, 'first_name', '') or ''} {getattr(user, 'last_name', '') or ''}".strip() or user.username
     return {
         'User_Id': user.id,
         'User_Name': full_name,
         'Email': user.email,
+        'User_Type': getattr(user, 'UserType', None),
+        'Role_Name': role_name or None,
+        'Role_Code': matched_role.code if matched_role else None,
+        'Role_Permission_Codes': role_perm_codes,
+        'Allowed_Menu_Codes': sorted(allowed_menu_codes),
+        'Allowed_Menu_Names': sorted(allowed_menu_names),
+        'Allowed_Routes': sorted(allowed_routes),
         'Is_Super_Admin': is_super_admin,
         'Is_Product_Admin': len(product_access_list) > 0,
         'Individual_Roles': indiv_roles,
@@ -58056,3 +58556,4 @@ class UserEffectiveAccess(APIView):
 
     def get(self, request, *args, **kwargs):
         return Response(get_user_effective_access_payload(request.user), status=status.HTTP_200_OK)
+
