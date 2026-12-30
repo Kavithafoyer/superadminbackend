@@ -5870,9 +5870,21 @@ class KnowledgeBaseContentTypeSerializers(serializers.ModelSerializer):
 
 
 class KnowledgeBaseArticleSerializer(serializers.ModelSerializer):
+    Current_Version_Status = serializers.SerializerMethodField()
+    Current_Version_Number = serializers.SerializerMethodField()
+    Published_Version_Number = serializers.SerializerMethodField()
+
+    def get_Current_Version_Status(self, obj):
+        return obj.Current_Version.Status if obj.Current_Version_id and obj.Current_Version else obj.Status
+
+    def get_Current_Version_Number(self, obj):
+        return obj.Current_Version.Version_Number if obj.Current_Version_id and obj.Current_Version else obj.Version
+
+    def get_Published_Version_Number(self, obj):
+        return obj.Published_Version.Version_Number if obj.Published_Version_id and obj.Published_Version else None
 
     class Meta:
-        model =KnowledgeBaseArticle
+        model = KnowledgeBaseArticle
         fields = '__all__'
 
 class KnowledgeBaseArticleSerializers(serializers.ModelSerializer):
@@ -5885,9 +5897,33 @@ class KnowledgeBaseArticleSerializers(serializers.ModelSerializer):
 
 
 class KnowledgeBaseVersionSerializer(serializers.ModelSerializer):
+    Article_Code = serializers.CharField(source='Article.Article_Id', read_only=True)
+    Content_Kind = serializers.CharField(source='Article.Content_Kind', read_only=True)
+    Category_Name = serializers.SerializerMethodField()
+    Content_Type_Name = serializers.SerializerMethodField()
+    Created_By_Name = serializers.SerializerMethodField()
+    Is_Published_Version = serializers.SerializerMethodField()
+
+    def get_Category_Name(self, obj):
+        cat = getattr(obj.Article, 'Category', None)
+        return cat.Category_Name if cat else None
+
+    def get_Content_Type_Name(self, obj):
+        ct = getattr(obj.Article, 'Content_Type', None)
+        return ct.ContentType_Name if ct else None
+
+    def get_Created_By_Name(self, obj):
+        u = obj.Created_By
+        if not u:
+            return None
+        full = f"{getattr(u, 'first_name', '') or ''} {getattr(u, 'last_name', '') or ''}".strip()
+        return full or getattr(u, 'username', None) or getattr(u, 'email', None)
+
+    def get_Is_Published_Version(self, obj):
+        return obj.Article.Published_Version_id == obj.pk
 
     class Meta:
-        model =KnowledgeBaseVersion
+        model = KnowledgeBaseVersion
         fields = '__all__'
 
 class KnowledgeBaseVersionSerializers(serializers.ModelSerializer):
@@ -6345,6 +6381,10 @@ class IncidentReviewSerializers(serializers.ModelSerializer):
 
 
 class IntegrationCategorySerializer(serializers.ModelSerializer):
+    Provider_Count = serializers.SerializerMethodField()
+
+    def get_Provider_Count(self, obj):
+        return obj.providers.filter(Is_Deleted=False).count()
 
     class Meta:
         model = IntegrationCategory
@@ -6377,6 +6417,7 @@ class IntegrationProviderSerializers(serializers.ModelSerializer):
 
 class IntegrationCredentialSerializer(serializers.ModelSerializer):
     SECRET_FIELDS = ('Access_Token', 'Verify_Token', 'Api_Key', 'Api_Secret')
+    EXTRA_SECRET_KEYS = ('password', 'secret', 'token', 'bot_token', 'client_secret', 'app_secret')
 
     class Meta:
         model = IntegrationCredential
@@ -6387,12 +6428,25 @@ class IntegrationCredentialSerializer(serializers.ModelSerializer):
         for field in self.SECRET_FIELDS:
             if data.get(field):
                 data[field] = mask_integration_secret(data[field])
+        if isinstance(data.get('Extra_Config'), dict):
+            masked_extra = dict(data['Extra_Config'])
+            for k, v in masked_extra.items():
+                if v and any(s in str(k).lower() for s in self.EXTRA_SECRET_KEYS):
+                    masked_extra[k] = mask_integration_secret(v)
+            data['Extra_Config'] = masked_extra
         return data
 
     def update(self, instance, validated_data):
         for field in self.SECRET_FIELDS:
             if field in validated_data and str(validated_data[field] or '').startswith('***'):
                 validated_data.pop(field)
+        if isinstance(validated_data.get('Extra_Config'), dict):
+            existing_extra = instance.Extra_Config if isinstance(instance.Extra_Config, dict) else {}
+            merged_extra = dict(validated_data['Extra_Config'])
+            for k, v in merged_extra.items():
+                if str(v or '').startswith('***') and k in existing_extra:
+                    merged_extra[k] = existing_extra[k]
+            validated_data['Extra_Config'] = merged_extra
         return super().update(instance, validated_data)
 
 
@@ -6617,8 +6671,22 @@ class WebhookEndpointSerializer(serializers.ModelSerializer):
         return data
 
     def validate_Endpoint_URL(self, value):
-        if value and not str(value).lower().startswith('https://'):
-            raise serializers.ValidationError('Endpoint_URL must use HTTPS.')
+        if value:
+            from urllib.parse import urlparse
+            import ipaddress
+
+            parsed = urlparse(str(value).strip())
+            if parsed.scheme.lower() != 'https' or not parsed.hostname:
+                raise serializers.ValidationError('Endpoint_URL must use HTTPS with a valid hostname.')
+            host = parsed.hostname.lower()
+            if host in ('localhost', '0.0.0.0') or host.endswith('.local'):
+                raise serializers.ValidationError('Internal or loopback webhook destinations are not permitted.')
+            try:
+                ip = ipaddress.ip_address(host)
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    raise serializers.ValidationError('Private or reserved IP webhook destinations are not permitted.')
+            except ValueError:
+                pass
         return value
 
     def update(self, instance, validated_data):
