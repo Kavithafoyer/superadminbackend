@@ -900,11 +900,22 @@ class TenantOnboardingAdvanceAPIView(APIView):
                     app.status = 'Approved'
                     app.save(update_fields=['is_instance_created', 'instance_created_at', 'status'])
 
-                _activate_lifecycle_profile(pipeline)
+                profile = _activate_lifecycle_profile(pipeline)
+                from .tenant_subscription_sync import create_and_log_tenant_subscription, serialize_tenant_subscription_log
+                sync_res = create_and_log_tenant_subscription(
+                    pipeline=pipeline,
+                    tenant_profile=profile,
+                    triggered_by=request.user,
+                )
 
                 return Response({
                     'status': True,
                     'message': f"Tenant '{pipeline.tenant_name}' activated and live!",
+                    'tenant_subscription_sync': {
+                        'status': sync_res['status'],
+                        'already_synced': sync_res['already_synced'],
+                        'log': serialize_tenant_subscription_log(sync_res['log']),
+                    },
                     'data': TenantOnboardingPipelineSerializer(pipeline).data
                 })
 
@@ -941,11 +952,22 @@ class TenantOnboardingAdvanceAPIView(APIView):
                     app.status = 'Approved'
                     app.save(update_fields=['is_instance_created', 'instance_created_at', 'status'])
 
-                _activate_lifecycle_profile(pipeline)
+                profile = _activate_lifecycle_profile(pipeline)
+                from .tenant_subscription_sync import create_and_log_tenant_subscription, serialize_tenant_subscription_log
+                sync_res = create_and_log_tenant_subscription(
+                    pipeline=pipeline,
+                    tenant_profile=profile,
+                    triggered_by=request.user,
+                )
 
                 return Response({
                     'status': True,
                     'message': f"Tenant '{pipeline.tenant_name}' fully provisioned and activated!",
+                    'tenant_subscription_sync': {
+                        'status': sync_res['status'],
+                        'already_synced': sync_res['already_synced'],
+                        'log': serialize_tenant_subscription_log(sync_res['log']),
+                    },
                     'data': TenantOnboardingPipelineSerializer(pipeline).data
                 })
 
@@ -1825,5 +1847,160 @@ class TenantOnboardingMigrationStreamAPIView(APIView):
         resp['Cache-Control'] = 'no-cache'
         resp['X-Accel-Buffering'] = 'no'
         return resp
+
+
+class TenantSubscriptionSyncAPIView(APIView):
+    """
+    Create/sync the user-side TenantSubscription record and always log the attempt in TenantSubscriptionLog.
+    Callable directly from the frontend (for initial creation, retries, or forced updates).
+    """
+
+    def post(self, request, *args, **kwargs):
+        from CRMSuperAdmin.models import Subscriptions
+        from .tenant_subscription_sync import (
+            create_and_log_tenant_subscription,
+            serialize_tenant_subscription_log,
+        )
+
+        data = request.data or {}
+        tenant_id = data.get('tenant_id') or data.get('tenant_code')
+        subscription_id = data.get('subscription_id') or data.get('Subscription_Id')
+        pipeline_id = data.get('pipeline_id')
+        tenant_domain = data.get('tenant_domain')
+        org_id_override = data.get('organization_id')
+        force = bool(data.get('force', False))
+
+        if not tenant_id and not subscription_id and not pipeline_id:
+            return Response(
+                {
+                    'status': False,
+                    'message': 'Provide at least one of tenant_id, subscription_id, or pipeline_id.',
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        tenant_profile = None
+        if tenant_id is not None and str(tenant_id).strip() != '':
+            raw_tid = str(tenant_id).strip()
+            tenant_profile = (
+                TenantLifecycleProfile.objects.filter(id=int(raw_tid)).first()
+                if raw_tid.isdigit()
+                else TenantLifecycleProfile.objects.filter(tenant_code=raw_tid).first()
+            )
+
+        pipeline = None
+        if pipeline_id is not None and str(pipeline_id).strip().isdigit():
+            pipeline = TenantOnboardingPipeline.objects.filter(id=int(str(pipeline_id).strip())).first()
+
+        subscription = None
+        if subscription_id is not None and str(subscription_id).strip() != '':
+            raw_sid = str(subscription_id).strip()
+            subscription = (
+                Subscriptions.objects.filter(id=int(raw_sid), Is_Deleted=False).first()
+                if raw_sid.isdigit()
+                else Subscriptions.objects.filter(Subscription_Id=raw_sid, Is_Deleted=False).first()
+            )
+
+        result = create_and_log_tenant_subscription(
+            subscription=subscription,
+            tenant_profile=tenant_profile,
+            pipeline=pipeline,
+            tenant_domain=tenant_domain,
+            triggered_by=request.user,
+            org_id_override=org_id_override,
+            force=force,
+        )
+        log_data = serialize_tenant_subscription_log(result['log'])
+        sync_status = result['status']
+
+        if sync_status == 'SKIPPED':
+            return Response(
+                {
+                    'status': False,
+                    'sync_status': 'SKIPPED',
+                    'already_synced': result['already_synced'],
+                    'message': result['log'].error_message or 'Tenant subscription sync skipped.',
+                    'log': log_data,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if sync_status == 'FAILED':
+            return Response(
+                {
+                    'status': False,
+                    'sync_status': 'FAILED',
+                    'already_synced': result['already_synced'],
+                    'message': result['log'].error_message or 'Tenant subscription sync failed.',
+                    'log': log_data,
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(
+            {
+                'status': True,
+                'sync_status': 'SUCCESS',
+                'already_synced': result['already_synced'],
+                'message': (
+                    'Tenant subscription already synced.'
+                    if result['already_synced']
+                    else 'Tenant subscription created/synced and logged successfully.'
+                ),
+                'log': log_data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class TenantSubscriptionLogListAPIView(APIView):
+    """List TenantSubscriptionLog rows with filters for inspection in the SuperAdmin UI."""
+
+    def get(self, request, *args, **kwargs):
+        from .models import TenantSubscriptionLog
+        from .tenant_subscription_sync import serialize_tenant_subscription_log
+
+        qs = TenantSubscriptionLog.objects.select_related(
+            'tenant_profile', 'subscription', 'account', 'product'
+        ).order_by('-created_at', '-id')
+
+        tenant_id = request.query_params.get('tenant_id')
+        if tenant_id:
+            qs = (
+                qs.filter(tenant_profile_id=int(tenant_id))
+                if str(tenant_id).isdigit()
+                else qs.filter(tenant_profile__tenant_code=tenant_id)
+            )
+
+        subscription_id = request.query_params.get('subscription_id')
+        if subscription_id:
+            qs = (
+                qs.filter(subscription_id=int(subscription_id))
+                if str(subscription_id).isdigit()
+                else qs.filter(subscription_code=subscription_id)
+            )
+
+        tenant_domain = request.query_params.get('tenant_domain')
+        if tenant_domain:
+            qs = qs.filter(tenant_domain__icontains=tenant_domain.strip())
+
+        log_status = request.query_params.get('status')
+        if log_status:
+            qs = qs.filter(status__iexact=log_status.strip())
+
+        search = (request.query_params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(
+                Q(tenant_domain__icontains=search)
+                | Q(subscription_code__icontains=search)
+                | Q(remote_tenant_subscription_id__icontains=search)
+                | Q(error_message__icontains=search)
+            )
+
+        try:
+            limit = max(1, min(int(request.query_params.get('limit', 100)), 500))
+        except (TypeError, ValueError):
+            limit = 100
+
+        rows = [serialize_tenant_subscription_log(row) for row in qs[:limit]]
+        return Response({'status': True, 'count': len(rows), 'results': rows}, status=status.HTTP_200_OK)
 
 

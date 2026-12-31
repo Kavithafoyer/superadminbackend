@@ -11,6 +11,7 @@ from django.urls import path
 from CRMSuperAdmin.quick_email import CustomerQuickEmail, SetupQuickEmailTemplates
 from CRMSuperAdmin.views import *
 from .customer_tickets import ProductPurchasedCustomersAPI, TicketActions, TicketTenants
+from .request_billing import RequestPaymentUpdateAPI, RequestRazorpayFeeMailAPI
 from partner.views import PartnerMailConfigurationCRUD
 
 from .revenue_reports import RevenueReportsDashboardAPI, RevenueReportsBreakdownAPI
@@ -273,6 +274,8 @@ path('CRMRazorpayFeeMail/',CRMRazorpayFeeMail.as_view()),
 
 path('RazorpayWebhookCRM/',RazorpayWebhookCRM.as_view()),
 path('RenewalPaymentUpdate/',RenewalPaymentUpdateAPI.as_view()),
+path('RequestRazorpayFeeMail/', RequestRazorpayFeeMailAPI.as_view(), name='request-razorpay-fee-mail'),
+path('RequestPaymentUpdate/', RequestPaymentUpdateAPI.as_view(), name='request-payment-update'),
 
 path('UserActivityCRUD/',UserActivityCRUD.as_view()),
 

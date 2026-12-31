@@ -30,6 +30,9 @@ from tenant_management.views import (
     # KPI Dashboard Summary
     TenantManagementDashboardSummaryAPIView,
     ProductSQLBackupAPIView,
+    # Tenant Subscription Sync & Logs
+    TenantSubscriptionSyncAPIView,
+    TenantSubscriptionLogListAPIView,
 )
 
 urlpatterns = [
@@ -81,4 +84,6 @@ urlpatterns = [
     # -------------------------------------------------------------------------
     path('dashboard-summary/', TenantManagementDashboardSummaryAPIView.as_view(), name='tenant-dashboard-summary'),
     path('product-sql-backups/', ProductSQLBackupAPIView.as_view(), name='tenant-product-sql-backups'),
+    path('tenant-subscriptions/sync/', TenantSubscriptionSyncAPIView.as_view(), name='tenant-subscription-sync'),
+    path('tenant-subscriptions/logs/', TenantSubscriptionLogListAPIView.as_view(), name='tenant-subscription-logs'),
 ]

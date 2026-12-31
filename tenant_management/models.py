@@ -517,3 +517,76 @@ class TenantPolicyVersion(models.Model):
         ordering = ['-created_at']
         verbose_name = 'Tenant Policy Version'
         verbose_name_plural = 'Tenant Policy Versions'
+
+
+class TenantSubscriptionLog(models.Model):
+    """
+    Audit log of every user-side TenantSubscription creation/sync pushed from SuperAdmin.
+    """
+    ACTION_CHOICES = (
+        ('create', 'Create'),
+        ('update', 'Update'),
+        ('retry', 'Retry'),
+    )
+    STATUS_CHOICES = (
+        ('SUCCESS', 'Success'),
+        ('FAILED', 'Failed'),
+        ('SKIPPED', 'Skipped'),
+    )
+
+    tenant_profile = models.ForeignKey(
+        TenantLifecycleProfile,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='subscription_logs',
+    )
+    subscription = models.ForeignKey(
+        'CRMSuperAdmin.Subscriptions',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tenant_subscription_logs',
+    )
+    account = models.ForeignKey(
+        'CRMSuperAdmin.Account',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tenant_subscription_logs',
+    )
+    product = models.ForeignKey(
+        'CRMSuperAdmin.ProductMaster',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tenant_subscription_logs',
+    )
+    tenant_domain = models.CharField(max_length=255, blank=True, default='', db_index=True)
+    subscription_code = models.CharField(max_length=50, blank=True, default='', db_index=True)
+    target_url = models.CharField(max_length=500, blank=True, default='')
+    remote_id = models.IntegerField(null=True, blank=True)
+    remote_tenant_subscription_id = models.CharField(max_length=50, blank=True, default='')
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES, default='create')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='SKIPPED', db_index=True)
+    http_status = models.IntegerField(null=True, blank=True)
+    request_payload = models.JSONField(default=dict, blank=True)
+    response_body = models.JSONField(default=dict, blank=True)
+    error_message = models.TextField(blank=True, default='')
+    triggered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='triggered_tenant_subscription_logs',
+    )
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    def __str__(self):
+        return f"{self.tenant_domain or 'unknown'} | {self.subscription_code or '-'} | {self.status}"
+
+    class Meta:
+        db_table = 'tenant_subscription_log'
+        ordering = ['-created_at', '-id']
+        verbose_name = 'Tenant Subscription Log'
+        verbose_name_plural = 'Tenant Subscription Logs'

@@ -12273,6 +12273,8 @@ class RazorpayWebhookCRM(APIView):
             proforma_invoice_id = notes.get("proforma_invoice_id")
             renewal_id = notes.get("renewal_id")
             account_id = notes.get("account_id")
+            request_type = notes.get("request_type")
+            request_id = notes.get("request_id")
 
             if not account_id or (not invoice_id and not proforma_invoice_id):
                 return JsonResponse({"error": "Missing notes data"}, status=400)
@@ -12280,6 +12282,20 @@ class RazorpayWebhookCRM(APIView):
             account = Account.objects.filter(id=account_id, Is_Deleted=False).first()
             if not account:
                 return JsonResponse({"error": "Invalid data"}, status=400)
+
+            # ================= LICENSE / STORAGE / ADDON REQUEST BRANCH =================
+            if request_type and request_id and invoice_id:
+                from .request_billing import handle_webhook_request_payment
+                return handle_webhook_request_payment(
+                    request_type=request_type,
+                    request_id=request_id,
+                    invoice_id=invoice_id,
+                    account=account,
+                    payment_id=payment_id,
+                    amount=amount,
+                    payment_link_id=payment_link_id,
+                    signature=signature,
+                )
 
             # ================= PROFORMA / RENEWAL BRANCH =================
             if proforma_invoice_id and not invoice_id:

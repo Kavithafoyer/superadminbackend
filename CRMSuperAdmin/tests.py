@@ -3982,3 +3982,152 @@ class PlanAddonsModulesFeaturesWithoutPaginationTests(SimpleTestCase):
 
 
 
+
+
+class RequestBillingTests(SimpleTestCase):
+    def test_normalize_request_type(self):
+        from CRMSuperAdmin.request_billing import normalize_request_type
+
+        self.assertEqual(normalize_request_type("license"), "license")
+        self.assertEqual(normalize_request_type("additional-licence"), "license")
+        self.assertEqual(normalize_request_type("storage"), "storage")
+        self.assertEqual(normalize_request_type("Additionalstoragerequest"), "storage")
+        self.assertEqual(normalize_request_type("addon"), "addon")
+        self.assertEqual(normalize_request_type("additional-subscription"), "addon")
+        self.assertIsNone(normalize_request_type("unknown"))
+
+    def test_sync_user_side_license_patches_both_endpoints(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from CRMSuperAdmin.request_billing import _sync_user_side_for_request
+
+        sub = SimpleNamespace(id=10, Subscription_Id="SUB000000010")
+        inv = SimpleNamespace(id=55, Invoice_Id="INV000000055")
+        req_obj = SimpleNamespace(
+            id=7,
+            Licensereqid="LIC000000007",
+            TenantSubscription_Id=99,
+            Requestedusers=5,
+            Invoiceflg=True,
+            Paymentsflg=True,
+            sync_status="Synced",
+        )
+        fake_resp = MagicMock(status_code=200)
+        with patch("CRMSuperAdmin.views._resolve_tenant_domain_for_subscription", return_value="acme"), \
+             patch("CRMSuperAdmin.request_billing.requests.patch", return_value=fake_resp) as mock_patch:
+            res = _sync_user_side_for_request("license", req_obj, sub, invoice=inv)
+
+        self.assertEqual(res, {"tenant_sync": "SUCCESS", "user_request_sync": "SUCCESS"})
+        self.assertEqual(mock_patch.call_count, 2)
+        self.assertEqual(
+            mock_patch.call_args_list[0].kwargs["url"],
+            "https://backend.crmfarm.app/acme/user/TenantSubscriptionCRUD/",
+        )
+        self.assertEqual(mock_patch.call_args_list[0].kwargs["json"], {"id": 99, "Additional_users": 5})
+        self.assertEqual(
+            mock_patch.call_args_list[1].kwargs["url"],
+            "https://backend.crmfarm.app/acme/user/Additionallicenserequest/",
+        )
+        self.assertEqual(mock_patch.call_args_list[1].kwargs["json"]["Licensereqid"], "LIC000000007")
+        self.assertTrue(mock_patch.call_args_list[1].kwargs["json"]["Paymentsflg"])
+
+    def test_sync_user_side_storage_and_addon_endpoints(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from CRMSuperAdmin.request_billing import _sync_user_side_for_request
+
+        sub = SimpleNamespace(id=10, Subscription_Id="SUB000000010")
+        inv = SimpleNamespace(id=56, Invoice_Id="INV000000056")
+        storage_req = SimpleNamespace(
+            id=8, AddStorageRequestKey="STR000000008", TenantSubscription_Id=99,
+            Requestedstorage=50, Invoiceflg=True, Paymentsflg=True, sync_status="Synced",
+        )
+        addon_req = SimpleNamespace(
+            id=9, Addonsubscriptionid="ADD000000009", TenantSubscription_Id=99,
+            addonMasterid_id=4, Invoiceflg=True, Paymentsflg=True, sync_status="Synced",
+        )
+        fake_resp = MagicMock(status_code=200)
+        with patch("CRMSuperAdmin.views._resolve_tenant_domain_for_subscription", return_value="acme"), \
+             patch("CRMSuperAdmin.request_billing.requests.patch", return_value=fake_resp) as mock_patch:
+            r_str = _sync_user_side_for_request("storage", storage_req, sub, invoice=inv)
+            r_add = _sync_user_side_for_request("addon", addon_req, sub, invoice=inv)
+
+        self.assertEqual(r_str, {"tenant_sync": "SUCCESS", "user_request_sync": "SUCCESS"})
+        self.assertEqual(r_add, {"tenant_sync": "SUCCESS", "user_request_sync": "SUCCESS"})
+        urls = [c.kwargs["url"] for c in mock_patch.call_args_list]
+        self.assertIn("https://backend.crmfarm.app/acme/user/Additionalstoragerequest/", urls)
+        self.assertIn("https://backend.crmfarm.app/acme/user/Addsubscriptionrequest/", urls)
+        self.assertEqual(mock_patch.call_args_list[0].kwargs["json"], {"id": 99, "Additionalstorage": 50})
+        self.assertEqual(mock_patch.call_args_list[2].kwargs["json"], {"id": 99, "addon_ids": [4]})
+
+    def test_razorpay_webhook_routes_request_type(self):
+        import hashlib, hmac, json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from django.http import JsonResponse
+        from django.test import RequestFactory
+        from CRMSuperAdmin.views import RazorpayWebhookCRM, WEBHOOK_SECRET
+
+        payload = {
+            "event": "payment_link.paid",
+            "payload": {
+                "payment": {"entity": {"id": "pay_req_001", "amount": 50000}},
+                "payment_link": {
+                    "entity": {
+                        "id": "plink_req_001",
+                        "notes": {
+                            "account_id": "44",
+                            "invoice_id": "80",
+                            "request_type": "license",
+                            "request_id": "7",
+                        },
+                    }
+                },
+            },
+        }
+        body = json.dumps(payload).encode("utf-8")
+        sig = hmac.new(WEBHOOK_SECRET.encode("utf-8"), msg=body, digestmod=hashlib.sha256).hexdigest()
+        req = RequestFactory().post(
+            "/RazorpayWebhookCRM/",
+            data=body,
+            content_type="application/json",
+            HTTP_X_RAZORPAY_SIGNATURE=sig,
+        )
+        account = SimpleNamespace(id=44, Organization_Name="Foyer")
+        with patch("CRMSuperAdmin.views.Account.objects.filter") as mock_acc, \
+             patch("CRMSuperAdmin.request_billing.handle_webhook_request_payment", return_value=JsonResponse({"message": "Payment recorded successfully", "request_type": "license"})) as mock_handler:
+            mock_acc.return_value.first.return_value = account
+            resp = RazorpayWebhookCRM.as_view()(req)
+
+        self.assertEqual(resp.status_code, 200)
+        mock_handler.assert_called_once()
+
+    def test_request_payment_update_api_requires_fields(self):
+        from rest_framework.test import APIRequestFactory
+        from CRMSuperAdmin.request_billing import RequestPaymentUpdateAPI
+
+        req = APIRequestFactory().post("/RequestPaymentUpdate/", {}, format="json")
+        resp = RequestPaymentUpdateAPI.as_view()(req)
+        self.assertEqual(resp.status_code, 400)
+
+    def test_request_payment_update_api_unpaid_returns_400(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from rest_framework.test import APIRequestFactory
+        from CRMSuperAdmin.request_billing import RequestPaymentUpdateAPI
+
+        account = SimpleNamespace(id=44, Organization_Name="Foyer")
+        invoice = SimpleNamespace(id=80, Invoice_Id="INV000000080", Customer_Id=account)
+        req_obj = SimpleNamespace(id=7, Invoice_Id_id=80, Invoice_Id=invoice, Customer_Id=account)
+
+        req = APIRequestFactory().post(
+            "/RequestPaymentUpdate/",
+            {"request_type": "storage", "request_id": 7},
+            format="json",
+        )
+        with patch("CRMSuperAdmin.models.Additionalstoragerequest.objects.filter") as mock_req, \
+             patch("CRMSuperAdmin.request_billing.process_request_payment", return_value={"not_paid": True, "invoice_status": "Unpaid"}):
+            mock_req.return_value.first.return_value = req_obj
+            resp = RequestPaymentUpdateAPI.as_view()(req)
+
+        self.assertEqual(resp.status_code, 400)
