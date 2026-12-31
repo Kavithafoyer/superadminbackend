@@ -38,6 +38,8 @@ DEBUG = True
 ALLOWED_HOSTS = [
     "*",
     "163.123.181.180",
+    "pegattosa.crmfarm.in",
+    "backendsa.crmfarm.in",
     "https://backend.crmfarm.in",
     "https://education.pegatto.com/",
 ]
@@ -61,6 +63,10 @@ CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_PRIVATE_NETWORK = True
 CORS_ALLOWED_ORIGINS = [
+    "https://pegattosa.crmfarm.in",
+    "https://backendsa.crmfarm.in",
+    "http://163.123.181.180:3019",
+    "https://163.123.181.180:3019",
     "http://163.123.181.180:3009",
     "https://163.123.181.180:3009",
     "https://education.pegatto.com",
@@ -71,6 +77,10 @@ CORS_ALLOWED_ORIGINS = [
 ]
 
 CSRF_TRUSTED_ORIGINS = [
+    "https://pegattosa.crmfarm.in",
+    "https://backendsa.crmfarm.in",
+    "http://163.123.181.180:3019",
+    "https://163.123.181.180:3019",
     "http://163.123.181.180:3009",
     "https://163.123.181.180:3009",
     "http://localhost:3003",
