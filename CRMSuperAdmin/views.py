@@ -10455,8 +10455,8 @@ class CRMRazorpayFeeMail(APIView):
                     renewal_row_html = (
                         f"""
                         <tr>
-                          <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Renewal Reference</td>
-                          <td style="padding:10px 14px;color:#6222cc;font-size:13px;font-weight:700;text-align:right;font-family:monospace;border-bottom:1px solid #eef2f7;">{safe_renewal_code}</td>
+                          <td align="left" width="42%" style="padding:10px 16px;color:#64748b;font-size:12.5px;border-bottom:1px solid #eef2f7;vertical-align:top;">Renewal Reference</td>
+                          <td align="right" width="58%" style="padding:10px 16px;color:#6222cc;font-size:12.5px;font-weight:700;border-bottom:1px solid #eef2f7;vertical-align:top;">{safe_renewal_code}</td>
                         </tr>
                         """
                         if safe_renewal_code
@@ -10467,19 +10467,25 @@ class CRMRazorpayFeeMail(APIView):
                     if balance > 0 and payment_link:
                         safe_pay_link = _html.escape(str(payment_link))
                         payment_link_html = f"""
-                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:24px 0 8px 0;">
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:20px 0 8px 0;">
                           <tr>
                             <td align="center">
-                              <a href="{safe_pay_link}"
-                                 style="display:inline-block;background-color:#6222cc;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:13px 32px;border-radius:10px;letter-spacing:0.2px;">
-                                Pay &#8377; {formatted_total} Securely
-                              </a>
+                              <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                                <tr>
+                                  <td align="center" bgcolor="#6222cc" style="background-color:#6222cc;border-radius:6px;">
+                                    <a href="{safe_pay_link}"
+                                       style="display:inline-block;padding:8px 18px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px;line-height:1.2;">
+                                      Pay &#8377; {formatted_total}
+                                    </a>
+                                  </td>
+                                </tr>
+                              </table>
                             </td>
                           </tr>
                         </table>
-                        <p style="margin:10px 0 0 0;font-size:12px;color:#64748b;text-align:center;line-height:1.6;">
-                          Button not working? Copy and open this secure link:<br />
-                          <a href="{safe_pay_link}" style="color:#6222cc;word-break:break-all;">{safe_pay_link}</a>
+                        <p style="margin:8px 0 0 0;font-size:11px;color:#64748b;text-align:center;line-height:1.5;">
+                          Having trouble with the button? Open this link:<br />
+                          <a href="{safe_pay_link}" style="color:#6222cc;text-decoration:underline;word-break:break-all;">{safe_pay_link}</a>
                         </p>
                         """
 
@@ -10488,15 +10494,15 @@ class CRMRazorpayFeeMail(APIView):
                         safe_custom_html = _html.escape(custom_message).replace("\r\n", "\n").replace("\n", "<br />")
                         if "{{PAYMENT_LINK}}" in safe_custom_html:
                             inline_link_html = (
-                                f'<a href="{_html.escape(str(payment_link))}" style="color:#6222cc;font-weight:700;text-decoration:underline;word-break:break-all;">{_html.escape(str(payment_link))}</a>'
+                                f'<a href="{_html.escape(str(payment_link))}" style="color:#6222cc;font-weight:600;text-decoration:underline;word-break:break-all;">{_html.escape(str(payment_link))}</a>'
                                 if (balance > 0 and payment_link)
                                 else '<span style="color:#64748b;font-style:italic;">(Payment link attached below)</span>'
                             )
                             safe_custom_html = safe_custom_html.replace("{{PAYMENT_LINK}}", inline_link_html)
-                        intro_body_html = f"""<p style="margin:0 0 22px 0;font-size:14px;color:#334155;line-height:1.65;">{safe_custom_html}</p>"""
+                        intro_body_html = f"""<p style="margin:0 0 20px 0;font-size:13.5px;color:#334155;line-height:1.6;">{safe_custom_html}</p>"""
                     else:
-                        intro_body_html = f"""<p style="margin:0 0 12px 0;font-size:15px;font-weight:700;color:#0f172a;">Dear {safe_account_name},</p>
-              <p style="margin:0 0 22px 0;font-size:14px;color:#475569;line-height:1.6;">
+                        intro_body_html = f"""<p style="margin:0 0 10px 0;font-size:14.5px;font-weight:700;color:#0f172a;">Dear {safe_account_name},</p>
+              <p style="margin:0 0 20px 0;font-size:13.5px;color:#475569;line-height:1.6;">
                 An invoice has been generated for your subscription renewal. Please review the summary below and complete your payment before the due date to ensure uninterrupted service.
               </p>"""
 
@@ -10514,21 +10520,21 @@ class CRMRazorpayFeeMail(APIView):
   <title>Invoice {safe_inv_code}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f4f3f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e293b;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f3f9;padding:32px 16px;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f3f9;padding:28px 14px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e6e3f2;box-shadow:0 4px 18px rgba(98,34,204,0.08);">
+        <table role="presentation" width="580" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;width:100%;background-color:#ffffff;border:1px solid #e6e3f2;border-collapse:collapse;">
           <!-- Header Band -->
           <tr>
-            <td style="background:linear-gradient(135deg,#6222cc 0%,#4a16a1 100%);background-color:#6222cc;padding:28px 32px;">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+            <td bgcolor="#6222cc" style="background-color:#6222cc;padding:22px 28px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                 <tr>
-                  <td style="vertical-align:middle;">
-                    <div style="font-size:18px;font-weight:800;color:#ffffff;letter-spacing:-0.2px;">{safe_org_name}</div>
-                    <div style="font-size:12px;color:#e9d5ff;margin-top:4px;">Subscription Billing &amp; Renewal Notice</div>
+                  <td align="left" style="vertical-align:middle;">
+                    <div style="font-size:17px;font-weight:800;color:#ffffff;letter-spacing:-0.2px;">{safe_org_name}</div>
+                    <div style="font-size:11px;color:#e9d5ff;margin-top:3px;">Subscription Billing &amp; Renewal Notice</div>
                   </td>
-                  <td align="right" style="vertical-align:middle;">
-                    <span style="display:inline-block;background-color:rgba(255,255,255,0.18);color:#ffffff;border:1px solid rgba(255,255,255,0.3);font-size:11px;font-weight:700;padding:6px 12px;border-radius:999px;letter-spacing:0.5px;">
+                  <td align="right" width="120" style="vertical-align:middle;">
+                    <span style="display:inline-block;background-color:#ffffff;color:#6222cc;font-size:10px;font-weight:700;padding:4px 10px;border-radius:999px;letter-spacing:0.5px;">
                       INVOICE DUE
                     </span>
                   </td>
@@ -10539,52 +10545,52 @@ class CRMRazorpayFeeMail(APIView):
 
           <!-- Body Content -->
           <tr>
-            <td style="padding:32px;">
+            <td style="padding:26px 28px;">
               {intro_body_html}
 
               <!-- Invoice Summary Card -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;border-collapse:separate;background-color:#ffffff;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;border:1px solid #e2e8f0;border-collapse:collapse;background-color:#ffffff;">
                 <tr>
-                  <td colspan="2" style="background-color:#f8f7fc;padding:10px 14px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#6222cc;border-bottom:1px solid #e6e3f2;">
+                  <td colspan="2" bgcolor="#f8f7fc" style="background-color:#f8f7fc;padding:9px 16px;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.7px;color:#6222cc;border-bottom:1px solid #e2e8f0;">
                     Invoice Summary
                   </td>
                 </tr>
                 <tr>
-                  <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Invoice Number</td>
-                  <td style="padding:10px 14px;color:#0f172a;font-size:13px;font-weight:700;text-align:right;font-family:monospace;border-bottom:1px solid #eef2f7;">{safe_inv_code}</td>
+                  <td align="left" width="42%" style="padding:10px 16px;color:#64748b;font-size:12.5px;border-bottom:1px solid #eef2f7;vertical-align:top;">Invoice Number</td>
+                  <td align="right" width="58%" style="padding:10px 16px;color:#0f172a;font-size:12.5px;font-weight:700;border-bottom:1px solid #eef2f7;vertical-align:top;">{safe_inv_code}</td>
                 </tr>
                 {renewal_row_html}
                 <tr>
-                  <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Subscription</td>
-                  <td style="padding:10px 14px;color:#0f172a;font-size:13px;font-weight:600;text-align:right;border-bottom:1px solid #eef2f7;">{safe_sub_name}</td>
+                  <td align="left" width="42%" style="padding:10px 16px;color:#64748b;font-size:12.5px;border-bottom:1px solid #eef2f7;vertical-align:top;">Subscription</td>
+                  <td align="right" width="58%" style="padding:10px 16px;color:#0f172a;font-size:12.5px;font-weight:600;border-bottom:1px solid #eef2f7;vertical-align:top;">{safe_sub_name}</td>
                 </tr>
                 <tr>
-                  <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Invoice Date</td>
-                  <td style="padding:10px 14px;color:#334155;font-size:13px;text-align:right;border-bottom:1px solid #eef2f7;">{safe_inv_date}</td>
+                  <td align="left" width="42%" style="padding:10px 16px;color:#64748b;font-size:12.5px;border-bottom:1px solid #eef2f7;vertical-align:top;">Invoice Date</td>
+                  <td align="right" width="58%" style="padding:10px 16px;color:#334155;font-size:12.5px;border-bottom:1px solid #eef2f7;vertical-align:top;">{safe_inv_date}</td>
                 </tr>
                 <tr>
-                  <td style="padding:10px 14px;color:#64748b;font-size:13px;border-bottom:1px solid #eef2f7;">Due Date</td>
-                  <td style="padding:10px 14px;color:#b45309;font-size:13px;font-weight:700;text-align:right;border-bottom:1px solid #eef2f7;">{safe_due_date}</td>
+                  <td align="left" width="42%" style="padding:10px 16px;color:#64748b;font-size:12.5px;border-bottom:1px solid #e2e8f0;vertical-align:top;">Due Date</td>
+                  <td align="right" width="58%" style="padding:10px 16px;color:#b45309;font-size:12.5px;font-weight:700;border-bottom:1px solid #e2e8f0;vertical-align:top;">{safe_due_date}</td>
                 </tr>
-                <tr style="background-color:#f5f3ff;">
-                  <td style="padding:14px;color:#0f172a;font-size:14px;font-weight:800;">Total Amount Due</td>
-                  <td style="padding:14px;color:#6222cc;font-size:18px;font-weight:800;text-align:right;">&#8377; {formatted_total}</td>
+                <tr>
+                  <td align="left" width="42%" bgcolor="#f5f3ff" style="background-color:#f5f3ff;padding:12px 16px;color:#0f172a;font-size:13.5px;font-weight:800;vertical-align:middle;">Total Amount Due</td>
+                  <td align="right" width="58%" bgcolor="#f5f3ff" style="background-color:#f5f3ff;padding:12px 16px;color:#6222cc;font-size:16px;font-weight:800;vertical-align:middle;">&#8377; {formatted_total}</td>
                 </tr>
               </table>
 
               {payment_link_html}
 
               <!-- Security Note -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:22px;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:20px;background-color:#f8fafc;border:1px solid #e2e8f0;border-collapse:collapse;">
                 <tr>
-                  <td style="padding:12px 14px;font-size:12px;color:#475569;line-height:1.5;">
+                  <td style="padding:10px 14px;font-size:11.5px;color:#475569;line-height:1.5;">
                     <strong style="color:#0f172a;">Secure Payment:</strong> Payments are processed safely via Razorpay. Once your payment is confirmed, your invoice and renewal status will be updated automatically.
                   </td>
                 </tr>
               </table>
 
               <!-- Sign-off -->
-              <p style="margin:24px 0 0 0;font-size:13px;color:#475569;line-height:1.7;">
+              <p style="margin:22px 0 0 0;font-size:12.5px;color:#475569;line-height:1.6;">
                 Warm regards,<br />
                 <strong style="color:#0f172a;">{safe_sender_name}</strong><br />
                 <span style="color:#64748b;">{safe_org_name}</span>
@@ -10594,7 +10600,7 @@ class CRMRazorpayFeeMail(APIView):
 
           <!-- Footer -->
           <tr>
-            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 32px;text-align:center;font-size:11px;color:#64748b;">
+            <td bgcolor="#f8fafc" style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;text-align:center;font-size:11px;color:#64748b;">
               {footer_html}
             </td>
           </tr>
@@ -11476,12 +11482,10 @@ def _sync_user_side_renewal_after_payment(
     proforma=None,
     payment_obj=None,
 ):
-    """Optionally sync user-side Renewal table when USER_SIDE_RENEWAL_SYNC_PATH is configured."""
+    """Sync user-side Renewal table via https://backend.crmfarm.app/{tenant}/user/renewalCRUD/."""
     if not renewal:
         return "SKIPPED"
-    sync_path = getattr(settings, "USER_SIDE_RENEWAL_SYNC_PATH", None)
-    if not sync_path:
-        return "SKIPPED"
+    sync_path = getattr(settings, "USER_SIDE_RENEWAL_SYNC_PATH", None) or "renewalCRUD/"
     tenant = _resolve_tenant_domain_for_subscription(subscription) if subscription else None
     if not tenant:
         return "SKIPPED"
@@ -11490,22 +11494,37 @@ def _sync_user_side_renewal_after_payment(
     new_sub = getattr(renewal, "new_Subscription_id", None) or subscription
     plan_obj = getattr(renewal, "RequestedPlan_Id", None) or (getattr(subscription, "Plan_Id", None) if subscription else None)
     plan_name = getattr(plan_obj, "Plan_Name", None) or getattr(subscription, "Plan_Name", None) or ""
+
     payload = {
         "Renewal_Id": str(getattr(renewal, "Renewal_Id", "") or "")[:20],
-        "old_Subscription_id": str(getattr(old_sub, "Subscription_Id", "") or "")[:20] if old_sub else None,
-        "new_Subscription_id": str(getattr(new_sub, "Subscription_Id", "") or "")[:20] if new_sub else None,
-        "Invoice_id": str(getattr(invoice, "Invoice_Id", "") or "")[:20] if invoice else None,
-        "proformaInvoice_id": str(getattr(proforma, "ProformaInvoice_Id", "") or getattr(proforma, "id", "") or "")[:20] if proforma else None,
         "InvoicegenFlag": bool(getattr(renewal, "InvoicegenFlag", False)),
         "proformainvoice_Flag": bool(getattr(renewal, "proformainvoice_Flag", False)),
-        "Payment_id": str(getattr(payment_obj, "Payment_Id", "") or "")[:20] if payment_obj else None,
+        "Invoiceemail_Sent_Flag": bool(getattr(renewal, "Invoiceemail_Sent_Flag", False)),
+        "proformaemail_Sent_Flag": bool(getattr(renewal, "proformaemail_Sent_Flag", False)),
         "Payment_Status": str(getattr(renewal, "Payment_Status", "") or "")[:20],
         "Renewal_Status": str(getattr(renewal, "Renewal_Status", "") or "")[:20],
-        "status": str(getattr(renewal, "status", "") or "")[:100],
-        "Approved_Date": renewal.Approved_Date.isoformat() if getattr(renewal, "Approved_Date", None) else None,
-        "Plan_name": str(plan_name)[:80] if plan_name else None,
-        "TenantSubscription_Id": getattr(renewal, "TenantSubscription_Id", None) or 0,
     }
+    if old_sub and getattr(old_sub, "Subscription_Id", None):
+        payload["old_Subscription_id"] = str(old_sub.Subscription_Id)[:20]
+    if new_sub and getattr(new_sub, "Subscription_Id", None):
+        payload["new_Subscription_id"] = str(new_sub.Subscription_Id)[:20]
+    if invoice and getattr(invoice, "Invoice_Id", None):
+        payload["Invoice_id"] = str(invoice.Invoice_Id)[:20]
+    if proforma:
+        prof_code = getattr(proforma, "ProformaInvoice_Id", None) or getattr(proforma, "id", None)
+        if prof_code is not None:
+            payload["proformaInvoice_id"] = str(prof_code)[:20]
+    if payment_obj and getattr(payment_obj, "Payment_Id", None):
+        payload["Payment_id"] = str(payment_obj.Payment_Id)[:20]
+    if getattr(renewal, "status", None):
+        payload["status"] = str(renewal.status)[:100]
+    if getattr(renewal, "Approved_Date", None):
+        payload["Approved_Date"] = renewal.Approved_Date.isoformat()
+    if plan_name:
+        payload["Plan_name"] = str(plan_name)[:80]
+    if getattr(renewal, "TenantSubscription_Id", None):
+        payload["TenantSubscription_Id"] = int(renewal.TenantSubscription_Id)
+
     try:
         response = requests.patch(
             url=f"https://backend.crmfarm.app/{tenant}/user/{str(sync_path).lstrip('/')}",
@@ -11593,6 +11612,286 @@ def _extend_subscription_and_account_for_renewal(renewal, subscription, *, payme
         customer.save(update_fields=["Next_Renewal", "Subscribed_Plan", "Account_Status"])
 
     return subscription
+
+
+def _notify_renewal_payment_received(
+    *,
+    account,
+    renewal=None,
+    subscription=None,
+    invoice=None,
+    proforma=None,
+    payment_obj=None,
+    actor=None,
+):
+    """Send customer receipt email, team alert email, and in-app notifications when full payment is confirmed."""
+    import html as _html
+
+    result = {
+        "notifications_sent": 0,
+        "customer_email_sent": False,
+        "team_email_sent": False,
+    }
+
+    payment_ref = str(
+        getattr(payment_obj, "Transaction_No", None)
+        or getattr(payment_obj, "Payment_Id", None)
+        or ""
+    ).strip()
+    dedupe_key = payment_ref or str(getattr(payment_obj, "id", "") or "")
+    if dedupe_key:
+        try:
+            if SANotification.objects.filter(
+                payload__event="renewal_payment_received",
+                payload__payment_id=dedupe_key,
+            ).exists():
+                return result
+        except Exception as exc:
+            logger.warning("Notification dedupe check failed: %s", exc)
+
+    org_obj = (
+        getattr(invoice, "Organization_Id", None)
+        or getattr(proforma, "Organization_Id", None)
+        or getattr(subscription, "Organization_Id", None)
+        or getattr(payment_obj, "Organization_Id", None)
+    )
+    org_name = getattr(org_obj, "Organization_Name", None) or "SuperAdmin Billing"
+    customer_name = (
+        getattr(account, "Contact_Name", None)
+        or getattr(account, "Organization_Name", None)
+        or (getattr(renewal, "Customer_Name", None) if renewal else None)
+        or "Customer"
+    )
+    customer_email = str(getattr(account, "Mail", None) or "").strip()
+    doc_code = (
+        getattr(invoice, "Invoice_Id", None)
+        or (getattr(proforma, "ProformaInvoice_Id", None) if proforma else None)
+        or (f"PIN-{proforma.id}" if proforma and getattr(proforma, "id", None) else "")
+        or "—"
+    )
+    renewal_code = (
+        getattr(renewal, "Renewal_Id", None)
+        or (f"REN-{renewal.id}" if renewal and getattr(renewal, "id", None) else "—")
+    )
+    plan_name = (
+        getattr(subscription, "Plan_Name", None)
+        or (getattr(getattr(renewal, "RequestedPlan_Id", None), "Plan_Name", None) if renewal else None)
+        or "Subscription Renewal"
+    )
+    amount_val = float(
+        getattr(payment_obj, "paid_amount", None)
+        or getattr(invoice, "NetAmount", None)
+        or getattr(proforma, "NetAmount", None)
+        or 0
+    )
+    formatted_amount = f"{amount_val:,.2f}"
+    valid_until = (
+        subscription.end_date.strftime("%d %B %Y")
+        if subscription and getattr(subscription, "end_date", None)
+        else ""
+    )
+
+    title = f"Payment Received — {renewal_code} ({doc_code})"
+    plain_message = (
+        f"Payment of INR {formatted_amount} received from {customer_name} "
+        f"for {doc_code} / {renewal_code}"
+        f"{f' (Ref: {payment_ref})' if payment_ref else ''}. "
+        f"Ready to review/apply in Renewals."
+    )
+
+    # 1. Resolve team recipients (actor/owner + active superusers)
+    recipient_map = {}
+    for candidate in (
+        actor,
+        getattr(renewal, "Created_By", None) if renewal else None,
+        getattr(invoice, "Created_By", None) if invoice else None,
+        getattr(proforma, "Created_By", None) if proforma else None,
+    ):
+        if candidate and getattr(candidate, "id", None):
+            recipient_map[candidate.id] = candidate
+
+    try:
+        for admin_user in UserAdmin.objects.filter(is_active=True, is_superuser=True)[:10]:
+            if getattr(admin_user, "id", None):
+                recipient_map[admin_user.id] = admin_user
+    except Exception as exc:
+        logger.warning("Failed querying superusers for payment notification: %s", exc)
+
+    # 2. Create real-time SANotification (bell icon + WebSocket) for each team recipient
+    ws_service = NotificationService()
+    for user_obj in recipient_map.values():
+        try:
+            notif = SANotification.objects.create(
+                user=user_obj,
+                title=title[:255],
+                message=plain_message,
+                link="/request-module/renewal",
+                payload={
+                    "event": "renewal_payment_received",
+                    "renewal_id": getattr(renewal, "id", None),
+                    "renewal_code": renewal_code,
+                    "invoice_id": getattr(invoice, "id", None),
+                    "proforma_invoice_id": getattr(proforma, "id", None),
+                    "document_code": doc_code,
+                    "payment_id": dedupe_key,
+                    "amount": amount_val,
+                    "customer_name": customer_name,
+                },
+            )
+            result["notifications_sent"] += 1
+            ws_service._send_websocket_notification(
+                user_obj.id,
+                {
+                    "id": notif.id,
+                    "title": notif.title,
+                    "message": notif.message,
+                    "link": notif.link,
+                    "payload": notif.payload,
+                    "is_read": False,
+                    "created_at": notif.created_at.isoformat(),
+                },
+            )
+        except Exception as exc:
+            logger.warning("Failed creating SANotification for user %s: %s", getattr(user_obj, "id", None), exc)
+
+    # 3. Also record legacy UserNotification so existing notification screens show it
+    try:
+        legacy_actor = actor or next(iter(recipient_map.values()), None)
+        if org_obj and legacy_actor:
+            UserNotification.objects.create(
+                Organization_Id=org_obj,
+                Notification_Id="NOT" + str(ID(UserNotification, UserNotificationSerializer, "Notification_Id")),
+                NotificationModule="Renewals",
+                Notificationname=title[:5000],
+                NotificationMsg=plain_message[:50000],
+                Created_By=legacy_actor,
+                Updated_By=legacy_actor,
+            )
+    except Exception as exc:
+        logger.warning("Failed creating UserNotification for renewal payment: %s", exc)
+
+    # 4. Resolve SMTP config once for customer receipt & team alert emails
+    mail_config = None
+    for candidate in (
+        actor,
+        getattr(invoice, "Created_By", None) if invoice else None,
+        getattr(proforma, "Created_By", None) if proforma else None,
+        getattr(renewal, "Created_By", None) if renewal else None,
+    ):
+        if candidate and getattr(candidate, "id", None):
+            try:
+                mail_config = UserMailConfiguration.objects.filter(User_Id=candidate.id).first()
+                if mail_config:
+                    break
+            except Exception:
+                pass
+    if not mail_config:
+        try:
+            mail_config = UserMailConfiguration.objects.first()
+        except Exception:
+            mail_config = None
+
+    if not mail_config:
+        return result
+
+    safe_org = _html.escape(str(org_name))
+    safe_cust = _html.escape(str(customer_name))
+    safe_doc = _html.escape(str(doc_code))
+    safe_ren = _html.escape(str(renewal_code))
+    safe_plan = _html.escape(str(plan_name))
+    safe_ref = _html.escape(str(payment_ref or "—"))
+    safe_valid_row = (
+        f"""<tr><td style="padding:8px 12px;color:#64748b;border-bottom:1px solid #eef2f7;">Valid Until</td><td style="padding:8px 12px;font-weight:600;text-align:right;color:#0f172a;border-bottom:1px solid #eef2f7;">{_html.escape(valid_until)}</td></tr>"""
+        if valid_until
+        else ""
+    )
+
+    # Customer payment confirmation receipt
+    if customer_email:
+        customer_html = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8" /></head>
+<body style="margin:0;padding:0;background-color:#f4f3f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e293b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="580" cellspacing="0" cellpadding="0" style="max-width:580px;width:100%;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e6e3f2;">
+        <tr>
+          <td style="background:#6222cc;padding:22px 28px;color:#ffffff;">
+            <div style="font-size:18px;font-weight:800;">{safe_org}</div>
+            <div style="font-size:12px;color:#e9d5ff;margin-top:3px;">Payment Confirmation Receipt</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:26px 28px;font-size:13px;line-height:1.6;">
+            <p style="margin:0 0 10px 0;font-weight:700;font-size:15px;color:#0f172a;">Dear {safe_cust},</p>
+            <p style="margin:0 0 18px 0;color:#475569;">Thank you! We have received your renewal payment. Here is your payment summary:</p>
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:10px;border-collapse:separate;overflow:hidden;font-size:13px;">
+              <tr><td style="padding:8px 12px;color:#64748b;border-bottom:1px solid #eef2f7;">Invoice</td><td style="padding:8px 12px;font-weight:700;text-align:right;color:#0f172a;border-bottom:1px solid #eef2f7;">{safe_doc}</td></tr>
+              <tr><td style="padding:8px 12px;color:#64748b;border-bottom:1px solid #eef2f7;">Renewal Reference</td><td style="padding:8px 12px;font-weight:700;text-align:right;color:#6222cc;border-bottom:1px solid #eef2f7;">{safe_ren}</td></tr>
+              <tr><td style="padding:8px 12px;color:#64748b;border-bottom:1px solid #eef2f7;">Plan</td><td style="padding:8px 12px;font-weight:600;text-align:right;color:#0f172a;border-bottom:1px solid #eef2f7;">{safe_plan}</td></tr>
+              <tr><td style="padding:8px 12px;color:#64748b;border-bottom:1px solid #eef2f7;">Payment Reference</td><td style="padding:8px 12px;font-weight:600;text-align:right;color:#0f172a;border-bottom:1px solid #eef2f7;">{safe_ref}</td></tr>
+              {safe_valid_row}
+              <tr style="background:#f0fdf4;"><td style="padding:12px;font-weight:800;color:#166534;">Amount Paid</td><td style="padding:12px;font-weight:800;font-size:16px;text-align:right;color:#15803d;">&#8377; {formatted_amount}</td></tr>
+            </table>
+            <p style="margin:20px 0 0 0;color:#475569;">Warm regards,<br/><strong style="color:#0f172a;">{safe_org}</strong></p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+        try:
+            resp = RazorSendMailWithAttachment(
+                subject=f"Payment Received — {doc_code} ({renewal_code})",
+                From=mail_config.MailId,
+                To=customer_email,
+                Body=customer_html,
+                Host=mail_config.SMTPHost,
+                Port=mail_config.SMTPPort,
+                Password=mail_config.MailPassword,
+                mail_username=mail_config.MailId,
+            )
+            result["customer_email_sent"] = bool(resp.get("success"))
+        except Exception as exc:
+            logger.warning("Customer payment confirmation email failed: %s", exc)
+
+    # Team alert email
+    team_emails = set()
+    if getattr(mail_config, "MailId", None):
+        team_emails.add(str(mail_config.MailId).strip().lower())
+    for user_obj in recipient_map.values():
+        em = str(getattr(user_obj, "email", None) or "").strip().lower()
+        if em and em != customer_email.lower():
+            team_emails.add(em)
+
+    team_html = (
+        f"<p><strong>Renewal Payment Received</strong></p>"
+        f"<p>{_html.escape(plain_message)}</p>"
+        f"<p><strong>Customer:</strong> {safe_cust}<br/>"
+        f"<strong>Invoice:</strong> {safe_doc}<br/>"
+        f"<strong>Renewal ID:</strong> {safe_ren}<br/>"
+        f"<strong>Payment Ref:</strong> {safe_ref}<br/>"
+        f"<strong>Amount Paid:</strong> &#8377; {formatted_amount}</p>"
+    )
+    for to_addr in team_emails:
+        try:
+            resp = RazorSendMailWithAttachment(
+                subject=title,
+                From=mail_config.MailId,
+                To=to_addr,
+                Body=team_html,
+                Host=mail_config.SMTPHost,
+                Port=mail_config.SMTPPort,
+                Password=mail_config.MailPassword,
+                mail_username=mail_config.MailId,
+            )
+            if resp.get("success"):
+                result["team_email_sent"] = True
+        except Exception as exc:
+            logger.warning("Team payment alert email failed for %s: %s", to_addr, exc)
+
+    return result
 
 
 def _process_invoice_renewal_payment(
@@ -11739,6 +12038,7 @@ def _process_invoice_renewal_payment(
 
     tenant_sync_status = "SKIPPED"
     user_renewal_sync_status = "SKIPPED"
+    notif_result = {"notifications_sent": 0, "customer_email_sent": False, "team_email_sent": False}
     if fully_paid and (renewal or subscription):
         tenant_sync_status = _sync_tenant_subscription_after_renewal(
             renewal, subscription, include_details=True
@@ -11749,6 +12049,15 @@ def _process_invoice_renewal_payment(
             invoice=invoice,
             payment_obj=payment_obj,
         )
+        if not duplicate and payment_obj:
+            notif_result = _notify_renewal_payment_received(
+                account=account,
+                renewal=renewal,
+                subscription=subscription,
+                invoice=invoice,
+                payment_obj=payment_obj,
+                actor=resolved_actor,
+            )
 
     return {
         "duplicate": duplicate,
@@ -11760,6 +12069,9 @@ def _process_invoice_renewal_payment(
         "subscription_end_date": str(subscription.end_date) if subscription and getattr(subscription, "end_date", None) else None,
         "tenant_sync": tenant_sync_status,
         "user_renewal_sync": user_renewal_sync_status,
+        "notifications_sent": notif_result["notifications_sent"],
+        "customer_email_sent": notif_result["customer_email_sent"],
+        "team_email_sent": notif_result["team_email_sent"],
     }
 
 
@@ -11881,6 +12193,7 @@ def _process_proforma_renewal_payment(
 
     tenant_sync_status = "SKIPPED"
     user_renewal_sync_status = "SKIPPED"
+    notif_result = {"notifications_sent": 0, "customer_email_sent": False, "team_email_sent": False}
     if fully_paid and (renewal or subscription):
         tenant_sync_status = _sync_tenant_subscription_after_renewal(
             renewal, subscription, include_details=True
@@ -11891,6 +12204,15 @@ def _process_proforma_renewal_payment(
             proforma=proforma,
             payment_obj=payment_obj,
         )
+        if not duplicate and payment_obj:
+            notif_result = _notify_renewal_payment_received(
+                account=account,
+                renewal=renewal,
+                subscription=subscription,
+                proforma=proforma,
+                payment_obj=payment_obj,
+                actor=resolved_actor,
+            )
 
     return {
         "duplicate": duplicate,
@@ -11902,6 +12224,9 @@ def _process_proforma_renewal_payment(
         "subscription_end_date": str(subscription.end_date) if subscription and getattr(subscription, "end_date", None) else None,
         "tenant_sync": tenant_sync_status,
         "user_renewal_sync": user_renewal_sync_status,
+        "notifications_sent": notif_result["notifications_sent"],
+        "customer_email_sent": notif_result["customer_email_sent"],
+        "team_email_sent": notif_result["team_email_sent"],
     }
 
 

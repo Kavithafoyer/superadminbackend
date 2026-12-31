@@ -3730,6 +3730,65 @@ class RenewalPaymentUpdateTests(SimpleTestCase):
         self.assertEqual(resp_data["tenant_sync"], "SUCCESS")
         mock_proc.assert_called_once()
 
+    def test_sync_user_side_renewal_after_payment_patches_renewal_crud(self):
+        from datetime import datetime, timezone as dt_tz
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from CRMSuperAdmin.views import _sync_user_side_renewal_after_payment
+
+        old_sub = SimpleNamespace(id=21, Subscription_Id="SUB000000021")
+        new_sub = SimpleNamespace(id=22, Subscription_Id="SUB000000022", Plan_Name="ERP Enterprise Plan", Plan_Id=None)
+        invoice = SimpleNamespace(id=80, Invoice_Id="INV000000004")
+        payment = SimpleNamespace(id=101, Payment_Id="PAY000000101")
+        renewal = SimpleNamespace(
+            id=15,
+            Renewal_Id="REN000000001",
+            old_Subscription_id=old_sub,
+            new_Subscription_id=new_sub,
+            RequestedPlan_Id=None,
+            InvoicegenFlag=True,
+            proformainvoice_Flag=False,
+            Invoiceemail_Sent_Flag=True,
+            proformaemail_Sent_Flag=False,
+            Payment_Status="Paid",
+            Renewal_Status="Approved",
+            status="completed",
+            Approved_Date=datetime(2026, 12, 31, 5, 30, tzinfo=dt_tz.utc),
+            TenantSubscription_Id=99,
+        )
+        fake_resp = MagicMock(status_code=200)
+
+        with patch("CRMSuperAdmin.views._resolve_tenant_domain_for_subscription", return_value="acme"), \
+             patch("CRMSuperAdmin.views.requests.patch", return_value=fake_resp) as mock_patch:
+            res = _sync_user_side_renewal_after_payment(
+                renewal,
+                new_sub,
+                invoice=invoice,
+                payment_obj=payment,
+            )
+
+        self.assertEqual(res, "SUCCESS")
+        mock_patch.assert_called_once()
+        self.assertEqual(
+            mock_patch.call_args.kwargs["url"],
+            "https://backend.crmfarm.app/acme/user/renewalCRUD/",
+        )
+        sent = mock_patch.call_args.kwargs["json"]
+        self.assertEqual(sent["Renewal_Id"], "REN000000001")
+        self.assertEqual(sent["old_Subscription_id"], "SUB000000021")
+        self.assertEqual(sent["new_Subscription_id"], "SUB000000022")
+        self.assertEqual(sent["Invoice_id"], "INV000000004")
+        self.assertEqual(sent["Payment_id"], "PAY000000101")
+        self.assertEqual(sent["Payment_Status"], "Paid")
+        self.assertEqual(sent["Renewal_Status"], "Approved")
+        self.assertEqual(sent["status"], "completed")
+        self.assertEqual(sent["Plan_name"], "ERP Enterprise Plan")
+        self.assertEqual(sent["TenantSubscription_Id"], 99)
+        self.assertTrue(sent["InvoicegenFlag"])
+        self.assertTrue(sent["Invoiceemail_Sent_Flag"])
+        self.assertNotIn("proformaInvoice_id", sent)
+        self.assertNotIn("id", sent)
+
 
 
 class PlanAddonsModulesFeaturesWithoutPaginationTests(SimpleTestCase):
