@@ -4090,6 +4090,29 @@ def ExtensionPurchaseRequest_I():
         return "EXTPUR000000001"
 
 
+class ExtensionPriceHistory(models.Model):
+    Extension = models.ForeignKey(
+        ProjectExtensionComponent,
+        on_delete=models.CASCADE,
+        related_name='price_history',
+    )
+    Old_Monthly_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    New_Monthly_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Old_Annual_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    New_Annual_Price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    Old_Free_Months = models.PositiveIntegerField(default=0)
+    New_Free_Months = models.PositiveIntegerField(default=0)
+    Reason = models.TextField(blank=True, null=True)
+    Changed_By_Name = models.CharField(max_length=150, blank=True, null=True)
+    Effective_Date = models.DateField(default=timezone.localdate)
+    Change_Date = models.DateTimeField(default=timezone.now)
+    Is_Deleted = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'ExtensionPriceHistory'
+        ordering = ['-Change_Date', '-id']
+
+
 class ExtensionPurchaseRequest(models.Model):
     BILLING_CYCLE_CHOICES = [
         ('MONTHLY', 'Monthly'),

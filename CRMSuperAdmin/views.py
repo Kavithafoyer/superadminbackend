@@ -3759,6 +3759,105 @@ class SubscriptionTaxResolveAPI(APIView):
         return self._handle(request.data or {})
 
 
+class ProductTaxOptionsAPI(APIView):
+    """Return all Tax Master mappings & rates configured for a Product (Mapping_Type='Product')."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        raw_pid = request.query_params.get("Product_Id") or request.query_params.get("product_id")
+        if not raw_pid:
+            return Response(
+                {"Status": "Failed", "Message": "Product_Id is required", "Tax_Options": []},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        prod_pk = _resolve_product_fk(raw_pid)
+        if not prod_pk:
+            try:
+                prod_pk = int(raw_pid)
+            except (TypeError, ValueError):
+                prod_pk = None
+
+        if not prod_pk:
+            return Response(
+                {"Status": "Success", "Product_Id": None, "Tax_Options": []},
+                status=status.HTTP_200_OK,
+            )
+
+        today = timezone.localdate()
+        mappings = (
+            TaxMapping.objects.select_related("TaxRule_Id", "TaxRule_Id__Tax_Id")
+            .filter(
+                Mapping_Type="Product",
+                Product_Id_id=prod_pk,
+                Is_Deleted=False,
+                Is_Active=True,
+            )
+            .exclude(Status="Inactive")
+            .order_by("TaxRule_Id__Priority", "-id")
+        )
+
+        options = []
+        seen_keys = set()
+        for m in mappings:
+            rule = m.TaxRule_Id
+            if not rule or rule.Is_Deleted or not rule.Is_Active:
+                continue
+            tax_obj = rule.Tax_Id
+            if not tax_obj or tax_obj.Is_Deleted or not tax_obj.Is_Active:
+                continue
+
+            rates_qs = (
+                TaxRate.objects.filter(
+                    Tax_Id=tax_obj,
+                    Is_Deleted=False,
+                    Is_Active=True,
+                )
+                .exclude(Status="Inactive")
+                .order_by("-Version", "-Effective_From", "-id")
+            )
+            active_rates = [
+                r
+                for r in rates_qs
+                if (not r.Effective_From or r.Effective_From <= today)
+                and (not r.Effective_To or r.Effective_To >= today)
+            ] or list(rates_qs[:1])
+
+            for r in active_rates:
+                dedup_key = (m.id, r.id)
+                if dedup_key in seen_keys:
+                    continue
+                seen_keys.add(dedup_key)
+                options.append(
+                    {
+                        "mapping_id": m.id,
+                        "mapping_name": m.Mapping_Name,
+                        "rule_id": rule.id,
+                        "rule_name": rule.Rule_Name,
+                        "calculation_method": rule.Calculation_Method,
+                        "tax_id": tax_obj.id,
+                        "tax_name": tax_obj.Tax_Name,
+                        "tax_code": tax_obj.Tax_Code,
+                        "tax_type": tax_obj.Tax_Type,
+                        "rate_id": r.id,
+                        "rate": float(r.Rate or 0),
+                        "status": r.Status or m.Status,
+                        "effective_from": r.Effective_From.isoformat() if r.Effective_From else None,
+                        "effective_to": r.Effective_To.isoformat() if r.Effective_To else None,
+                    }
+                )
+
+        return Response(
+            {
+                "Status": "Success",
+                "Product_Id": prod_pk,
+                "Tax_Options": options,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class SubscriptionCouponApplicableAPI(APIView):
     """Fetch and validate applicable active discount coupons for a Product / Plan / Date."""
 
@@ -30909,6 +31008,46 @@ def _sync_extension_products(obj, raw_product_ids):
         obj.save(update_fields=['Product_Id', 'Project_Code'])
 
 
+def _record_extension_price_history(
+    ext_obj,
+    old_monthly,
+    old_annual,
+    old_free_months,
+    request=None,
+    reason=None,
+    effective_date=None,
+):
+    try:
+        new_monthly = Decimal(str(ext_obj.Monthly_Price or 0))
+        new_annual = Decimal(str(ext_obj.Annual_Price or 0))
+        new_fm = int(ext_obj.Annual_Free_Months or 0)
+        old_m = Decimal(str(old_monthly or 0))
+        old_a = Decimal(str(old_annual or 0))
+        old_fm = int(old_free_months or 0)
+        if new_monthly == old_m and new_annual == old_a and new_fm == old_fm:
+            return
+        actor = getattr(request, 'user', None) if request else None
+        actor_name = (
+            (actor.get_full_name().strip() or actor.get_username())
+            if actor and getattr(actor, 'is_authenticated', False)
+            else 'Super Admin'
+        )
+        ExtensionPriceHistory.objects.create(
+            Extension=ext_obj,
+            Old_Monthly_Price=old_m,
+            New_Monthly_Price=new_monthly,
+            Old_Annual_Price=old_a,
+            New_Annual_Price=new_annual,
+            Old_Free_Months=old_fm,
+            New_Free_Months=new_fm,
+            Reason=(reason or '').strip() or 'Updated extension pricing configuration',
+            Changed_By_Name=actor_name,
+            Effective_Date=effective_date or timezone.localdate(),
+        )
+    except Exception:
+        pass
+
+
 class ProjectExtensionComponentCRUD(APIView):
     """CRUD API for storing per-project extension components, pricing, free months, and offers."""
 
@@ -31013,12 +31152,14 @@ class ProjectExtensionComponentCRUD(APIView):
                 )
 
             if existing and upsert:
+                old_m, old_a, old_fm = existing.Monthly_Price, existing.Annual_Price, existing.Annual_Free_Months
                 data['Updated_Date'] = timezone.now()
                 serializer = ProjectExtensionComponentSerializer(existing, data=data, partial=True)
                 if serializer.is_valid():
                     save_kwargs = {'Product_Name': data['Product_Name']} if data.get('Product_Name') else {}
                     obj = serializer.save(**save_kwargs)
                     _sync_extension_products(obj, raw_product_ids)
+                    _record_extension_price_history(obj, old_m, old_a, old_fm, request=request, reason=data.get('Price_Change_Reason'))
                     return Response(
                         {
                             "Status": "Success",
@@ -31084,11 +31225,13 @@ class ProjectExtensionComponentCRUD(APIView):
                     data['Product_Name'] = prod_obj.Product_Name or ''
             data['Updated_Date'] = timezone.now()
 
+            old_m, old_a, old_fm = obj.Monthly_Price, obj.Annual_Price, obj.Annual_Free_Months
             serializer = ProjectExtensionComponentSerializer(obj, data=data, partial=partial)
             if serializer.is_valid():
                 save_kwargs = {'Product_Name': data['Product_Name']} if data.get('Product_Name') else {}
                 updated = serializer.save(**save_kwargs)
                 _sync_extension_products(updated, raw_product_ids)
+                _record_extension_price_history(updated, old_m, old_a, old_fm, request=request, reason=data.get('Price_Change_Reason'))
                 return Response(
                     {
                         "Status": "Success",
@@ -31195,6 +31338,137 @@ class ProjectExtensionComponentList(APIView):
                 {"Status": "Failed", "Message": str(exc)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+
+class ExtensionPriceHistoryListAPI(APIView):
+    """List & log extension price change history (Monthly & Yearly) for the Extension History dashboard."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, *args, **kwargs):
+        from datetime import date as _date
+
+        qs = ExtensionPriceHistory.objects.select_related('Extension', 'Extension__Product_Id').prefetch_related(
+            'Extension__Products'
+        ).filter(Is_Deleted=False, Extension__Is_Deleted=False)
+
+        ext_id = request.query_params.get('Extension_Id')
+        product_id = request.query_params.get('Product_Id')
+        from_date = request.query_params.get('From_Date')
+        to_date = request.query_params.get('To_Date')
+
+        if ext_id:
+            qs = qs.filter(Extension__Extension_Id=ext_id.strip())
+        if product_id:
+            resolved = _resolve_product_fk(product_id)
+            if resolved:
+                qs = qs.filter(Q(Extension__Product_Id_id=resolved) | Q(Extension__Products__id=resolved)).distinct()
+        try:
+            if from_date:
+                qs = qs.filter(Effective_Date__gte=_date.fromisoformat(from_date.strip()[:10]))
+            if to_date:
+                qs = qs.filter(Effective_Date__lte=_date.fromisoformat(to_date.strip()[:10]))
+        except ValueError:
+            pass
+
+        rows = []
+        increases = 0
+        decreases = 0
+        last_change = None
+
+        for h in qs:
+            ext = h.Extension
+            old_m = float(h.Old_Monthly_Price or 0)
+            new_m = float(h.New_Monthly_Price or 0)
+            old_a = float(h.Old_Annual_Price or 0)
+            new_a = float(h.New_Annual_Price or 0)
+            if new_m > old_m or new_a > old_a:
+                increases += 1
+            elif new_m < old_m or new_a < old_a:
+                decreases += 1
+            if not last_change and h.Effective_Date:
+                last_change = h.Effective_Date.isoformat()
+
+            prods = list(ext.Products.all())
+            prod_name = (
+                ", ".join(p.Product_Name for p in prods if p.Product_Name)
+                if prods
+                else (ext.Product_Id.Product_Name if ext.Product_Id else ext.Project_Code)
+            )
+            rows.append({
+                "id": h.id,
+                "Extension_Id": ext.Extension_Id,
+                "Component_Key": ext.Component_Key,
+                "Component_Name": ext.Component_Name,
+                "Product_Name": prod_name,
+                "Category": ext.Category or "CRM Extension",
+                "Currency_Code": ext.Currency_Code or "INR",
+                "Old_Monthly_Price": old_m,
+                "New_Monthly_Price": new_m,
+                "Old_Annual_Price": old_a,
+                "New_Annual_Price": new_a,
+                "Old_Free_Months": int(h.Old_Free_Months or 0),
+                "New_Free_Months": int(h.New_Free_Months or 0),
+                "Reason": h.Reason or "Regular price adjustment",
+                "Changed_By_Name": h.Changed_By_Name or "Super Admin",
+                "Effective_Date": h.Effective_Date.isoformat() if h.Effective_Date else None,
+                "Change_Date": h.Change_Date.isoformat() if h.Change_Date else None,
+            })
+
+        return Response(
+            {
+                "Status": "Success",
+                "KPI": {
+                    "total_changes": len(rows),
+                    "price_increases": increases,
+                    "price_decreases": decreases,
+                    "last_change_date": last_change,
+                },
+                "Data": rows,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, *args, **kwargs):
+        from datetime import date as _date
+
+        data = request.data or {}
+        ext_id = (data.get('Extension_Id') or '').strip()
+        if not ext_id:
+            return Response({"Status": "Failed", "Message": "Extension_Id is required"}, status=status.HTTP_400_BAD_REQUEST)
+        ext = ProjectExtensionComponent.objects.filter(Extension_Id=ext_id, Is_Deleted=False).first()
+        if not ext:
+            return Response({"Status": "Failed", "Message": "Extension not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        old_m = ext.Monthly_Price
+        old_a = ext.Annual_Price
+        old_fm = ext.Annual_Free_Months
+
+        if data.get('New_Monthly_Price') is not None:
+            ext.Monthly_Price = Decimal(str(data.get('New_Monthly_Price')))
+        if data.get('New_Annual_Price') is not None:
+            ext.Annual_Price = Decimal(str(data.get('New_Annual_Price')))
+        if data.get('New_Free_Months') is not None:
+            ext.Annual_Free_Months = int(data.get('New_Free_Months'))
+        ext.save()
+
+        eff_dt = timezone.localdate()
+        if data.get('Effective_Date'):
+            try:
+                eff_dt = _date.fromisoformat(str(data.get('Effective_Date')).strip()[:10])
+            except ValueError:
+                pass
+
+        _record_extension_price_history(
+            ext,
+            old_m,
+            old_a,
+            old_fm,
+            request=request,
+            reason=data.get('Reason') or 'Manual price revision',
+            effective_date=eff_dt,
+        )
+        return Response({"Status": "Success", "Message": "Extension price change logged"}, status=status.HTTP_201_CREATED)
 
 
 def _next_extension_invoice_no():
